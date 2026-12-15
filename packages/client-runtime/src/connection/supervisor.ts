@@ -1248,20 +1248,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
-    const canFailOver =
-      lease.prepared.target._tag === "BearerConnectionTarget" &&
-      (yield* availableAlternates(lease)).alternates.length > 0;
-    const requestInterval = canFailOver ? MULTI_ROUTE_CHECK_NANOS : UNANSWERED_REQUEST_CHECK_NANOS;
-    // Stay parked while idle. A pending request still needs two samples
-    // without an inbound frame before it triggers a probe.
+    const canFailOver = Effect.gen(function* () {
+      if (lease.prepared.target._tag !== "BearerConnectionTarget") return false;
+      return (yield* availableAlternates(lease)).alternates.length > 0;
+    });
+    // Stay parked while idle. Discovery and cooldowns can change while parked,
+    // so choose the sampling interval when the request actually starts.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
+      let interval = UNANSWERED_REQUEST_CHECK_NANOS;
       for (;;) {
-        let delay = requestInterval;
-        if (awaitingAtFrames === undefined && lease.session.awaitRequest !== undefined) {
+        let delay = interval;
+        if (awaitingAtFrames === undefined) {
           const parkedAt = yield* Clock.monotonicTimeNanos;
-          yield* lease.session.awaitRequest;
-          delay -= ((yield* Clock.monotonicTimeNanos) - parkedAt) % requestInterval;
+          if (lease.session.awaitRequest) yield* lease.session.awaitRequest;
+          interval = (yield* canFailOver)
+            ? MULTI_ROUTE_CHECK_NANOS
+            : UNANSWERED_REQUEST_CHECK_NANOS;
+          delay = interval - (((yield* Clock.monotonicTimeNanos) - parkedAt) % interval);
         }
         yield* Effect.sleep(Duration.nanos(delay));
         const frames = yield* lease.session.inboundFrames;
@@ -1302,9 +1306,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let longResume = isLongResume(next);
       let resuming = isResume(next);
       let stalled =
-        canFailOver &&
         (next._tag === "RequestUnanswered" ||
-          (next._tag === "Wakeup" && next.reason === "network-changed"))
+          (next._tag === "Wakeup" && next.reason === "network-changed")) &&
+        (yield* canFailOver)
           ? yield* Deferred.make<void>()
           : undefined;
       let stalledFrames = stalled ? yield* lease.session.inboundFrames : undefined;
@@ -1364,7 +1368,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
             Effect.flatMap((exit) =>
               Exit.isSuccess(exit)
-                ? Effect.succeed({ _tag: "ReplacementReady" as const })
+                ? Effect.succeed({
+                    _tag: "ReplacementReady" as const,
+                    target: exit.value.lease.prepared.target,
+                  })
                 : Effect.never,
             ),
           ),
@@ -1393,13 +1400,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
-          // A frame can beat synchronization between two frame watcher ticks.
-          if (
-            stalledFrames !== undefined &&
-            (yield* lease.session.inboundFrames) !== stalledFrames
-          ) {
-            yield* cancelLosingReplacement;
-            continue;
+          if (stalledFrames !== undefined) {
+            // Discovery may remove the candidate, or traffic may resume
+            // between the frame watcher's last tick and synchronization.
+            const { alternates } = yield* availableAlternates(lease);
+            const landed = connectionRouteId(probeEvent.target);
+            if (
+              !alternates.some((route) => connectionRouteId(route.target) === landed) ||
+              (yield* lease.session.inboundFrames) !== stalledFrames
+            ) {
+              yield* cancelLosingReplacement;
+              continue;
+            }
           }
           yield* stopSilentSocketCheck;
           replacementReady = true;

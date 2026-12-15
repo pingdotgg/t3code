@@ -209,6 +209,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly checkHost?: (prepared: PreparedConnection) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
+  readonly awaitRequest?: Effect.Effect<void>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
@@ -276,6 +277,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
         ready: options?.ready?.(attempt) ?? Effect.void,
         probe: options?.probe?.(attempt) ?? Effect.void,
         inboundFrames: options?.inboundFrames ?? Effect.succeed(0),
+        ...(options?.awaitRequest ? { awaitRequest: options.awaitRequest } : {}),
         awaitingReply: options?.awaitingReply?.(attempt) ?? Effect.succeed(false),
         closed: Deferred.await(closed),
       } satisfies RpcSession.RpcSession),
@@ -928,6 +930,7 @@ describe("EnvironmentSupervisor", () => {
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
     readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
+    readonly awaitRequest?: Effect.Effect<void>;
     readonly awaitingReply?: (attempt: number) => boolean;
     readonly replacement?: "fails";
   }) =>
@@ -1033,6 +1036,85 @@ describe("EnvironmentSupervisor", () => {
         if (scenario === "failed") expect(yield* Ref.get(harness.sessionCount)).toBe(1);
         expect(yield* Ref.get(harness.releaseCount)).toBe(switched || scenario === "frame" ? 1 : 0);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("uses a backup learned while the request monitor was parked", () =>
+    Effect.gen(function* () {
+      const request = yield* Deferred.make<void>();
+      const discover = yield* Deferred.make<void>();
+      const learned = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        prepare: (_, target) => Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        configEvents: Stream.fromEffect(
+          Deferred.await(discover).pipe(
+            Effect.as({
+              version: 1 as const,
+              type: "discoveryUpdated" as const,
+              payload: {
+                directEndpoints: [
+                  { kind: "lan" as const, httpBaseUrl: "http://192.168.1.11:3773/" },
+                ],
+              },
+            }),
+          ),
+        ).pipe(Stream.ensuring(Deferred.succeed(learned, undefined))),
+        probe: () => Effect.never,
+        awaitRequest: Deferred.await(request),
+        awaitingReply: (attempt) => Effect.succeed(attempt === 1),
+        checkHost: () => Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+        initiallyDesired: true,
+        learnRoutes: () => Effect.succeedSome(LAN_THEN_RELAY_ENTRY),
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* Deferred.succeed(discover, undefined);
+      yield* Deferred.await(learned);
+      yield* Deferred.succeed(request, undefined);
+      yield* TestClock.adjust("2 seconds");
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+        RELAY_TARGET,
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("discards a backup removed during synchronization", () =>
+    Effect.gen(function* () {
+      const remove = yield* Deferred.make<void>();
+      const removed = yield* Deferred.make<void>();
+      const synced = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        prepare: (_, target) => Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        configEvents: Stream.fromEffect(
+          Deferred.await(remove).pipe(
+            Effect.as({
+              version: 1 as const,
+              type: "discoveryUpdated" as const,
+              payload: { directEndpoints: [] },
+            }),
+          ),
+        ).pipe(Stream.ensuring(Deferred.succeed(removed, undefined))),
+        probe: () => Effect.never,
+        ready: (attempt) => (attempt === 2 ? Deferred.await(synced) : Effect.void),
+        awaitingReply: (attempt) => Effect.succeed(attempt === 1),
+        checkHost: () => Effect.succeed("silent"),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+        learnRoutes: () => Effect.succeedSome(LAN_ENTRY),
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* TestClock.adjust("1300 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      yield* Deferred.succeed(remove, undefined);
+      yield* Deferred.await(removed);
+      yield* Deferred.succeed(synced, undefined);
+      yield* TestClock.adjust("100 millis");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("a resume replaces a dead socket without waiting for its probe to time out", () =>
