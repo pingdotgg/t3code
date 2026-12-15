@@ -1,81 +1,114 @@
+@file:OptIn(FrameworkIntegrationApi::class)
+
 package com.margelo.nitro.app.t3clerk
 
 import android.content.Context
-import android.content.res.Configuration
-import android.graphics.Typeface
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.text.InputType
 import android.util.Base64
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import androidx.browser.customtabs.CustomTabsIntent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import com.clerk.api.Clerk
+import com.clerk.api.FrameworkIntegrationApi
+import com.clerk.api.network.serialization.ClerkResult
+import com.clerk.api.session.GetTokenOptions
+import com.clerk.api.ui.ClerkColors
+import com.clerk.api.ui.ClerkDesign
+import com.clerk.api.ui.ClerkTheme
+import com.clerk.ui.auth.AuthView
+import com.clerk.ui.userprofile.UserProfileView
+import com.clerk.ui.userprofile.custom.UserProfileCustomRow
+import com.clerk.ui.userprofile.custom.UserProfileRowIcon
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.bottomsheet.BottomSheetDragHandleView
-import com.google.android.material.button.MaterialButton
+import com.margelo.nitro.app.t3uikit.T3MenuStyle
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
-import java.io.IOException
 import java.security.KeyStore
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.FormBody
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
+/**
+ * Clerk through clerk-android, as apps/mobile's @clerk/expo-native-components: its Compose AuthView and
+ * UserProfileView in a sheet, themed from the app's palette like the rest of the native chrome.
+ */
 class HybridT3Clerk : HybridT3ClerkSpec() {
   override fun configure(publishableKey: String): Promise<Unit> =
     Promise.async {
-      val host = decodeFrontendApiHost(publishableKey)
-        ?: throw IllegalArgumentException("Invalid Clerk publishable key")
-      ClerkClientState.configure(host)
+      val adopted = withContext(Dispatchers.Main) {
+        if (configuredKey == publishableKey) return@withContext false
+        Clerk.initialize(AndroidHost.context.applicationContext, publishableKey)
+        configuredKey = publishableKey
+        runCatching { Clerk.attachActivity(AndroidHost.activity) }
+        adoptLegacySession()
+      }
+      // Resolve once the stored client is loaded, so a restored session is visible to getUser(). Like
+      // iOS, give up after a while or on an init error so first run can still offer direct pairing;
+      // Clerk keeps retrying in the background and sign-in waits for it.
+      withTimeoutOrNull(CONFIGURE_TIMEOUT_MS) {
+        combine(Clerk.isInitialized, Clerk.initializationError) { ready, error -> ready || error != null }.first { it }
+      }
+      // A stored session that hasn't loaded yet must stay retryable (the app retries on foreground),
+      // not read as signed out.
+      if (!Clerk.isInitialized.value && Clerk.getDeviceToken() != null) {
+        throw IllegalStateException("Clerk has not restored the stored session yet")
+      }
+      if (adopted) Clerk.refreshClient()
     }
 
   override fun presentSignIn(): Promise<Boolean> =
     Promise.async {
-      if (ClerkClientState.currentSessionId != null && ClerkClientState.currentUser != null) {
-        return@async true
-      }
+      if (Clerk.user != null) return@async true
       suspendCancellableCoroutine { cont ->
         mainHandler.post {
-          val activity = runCatching { AndroidHost.activity }.getOrNull()
-          if (activity == null) {
-            if (cont.isActive) cont.resume(false)
-            return@post
+          val shown = presentSheet(onDismiss = { if (cont.isActive) cont.resume(Clerk.user != null) }) { close ->
+            AuthView(
+              modifier = Modifier.fillMaxSize(),
+              clerkTheme = t3Theme(),
+              isDismissible = true,
+              onDismiss = close,
+              onAuthComplete = close,
+            )
           }
-          presentAuthSheet(
-            connectPage = null,
-            onSignedIn = null,
-            onSignedOut = null,
-            onDismiss = {
-              val signedIn = ClerkClientState.currentSessionId != null &&
-                ClerkClientState.currentUser != null
-              if (cont.isActive) cont.resume(signedIn)
-            },
-          )
+          if (!shown && cont.isActive) cont.resume(false)
         }
       }
     }
@@ -88,884 +121,228 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
   ) {
     val controller = connectPage as? HybridViewController
     mainHandler.post {
-      val activity = runCatching { AndroidHost.activity }.getOrNull()
-      if (activity == null || !ClerkClientState.isConfigured) {
-        onDismiss.callAndForget()
-        return@post
+      val shown = presentSheet(onDismiss = { onDismiss.callAndForget() }) { close ->
+        AccountSheet(controller, close, { onSignedIn.callAndForget() }, { onSignedOut.callAndForget() })
       }
-      presentAuthSheet(
-        connectPage = controller,
-        onSignedIn = { onSignedIn.callAndForget() },
-        onSignedOut = { onSignedOut.callAndForget() },
-        onDismiss = { onDismiss.callAndForget() },
-      )
+      if (!shown) onDismiss.callAndForget()
     }
   }
 
   override fun getToken(jwtTemplate: String): Promise<String?> =
     Promise.async {
-      ClerkClientState.getToken(jwtTemplate)
+      if (Clerk.user == null) return@async null
+      val options = if (jwtTemplate.isEmpty()) GetTokenOptions() else GetTokenOptions(template = jwtTemplate)
+      when (val result = Clerk.auth.getToken(options)) {
+        is ClerkResult.Success -> result.value
+        // Only a missing session is "signed out"; anything else is transient for the connection layer.
+        is ClerkResult.Failure ->
+          if (result.code == 401 || result.code == 404) null
+          else throw IllegalStateException("Clerk token request failed (${result.errorType} ${result.code ?: ""})")
+      }
     }
 
-  override fun getUser(): ClerkUser? = ClerkClientState.currentUser
+  override fun getUser(): ClerkUser? =
+    Clerk.user?.let { ClerkUser(it.id, it.primaryEmailAddress?.emailAddress) }
 
   override fun signOut(): Promise<Unit> =
     Promise.async {
-      ClerkClientState.signOut()
+      LegacyClientToken.clear()
+      Clerk.auth.signOut()
     }
 
-  private fun presentAuthSheet(
-    connectPage: HybridViewController?,
-    onSignedIn: (() -> Unit)?,
-    onSignedOut: (() -> Unit)?,
+  /**
+   * Shows [content] in a full-height sheet. Each sheet gets its own ViewModelStore, so Clerk's
+   * navigation starts fresh every time instead of reopening wherever the last one ended.
+   */
+  private fun presentSheet(
     onDismiss: () -> Unit,
-  ) {
-    val activity = runCatching { AndroidHost.activity }.getOrNull() ?: run {
-      onDismiss()
-      return
-    }
+    content: @Composable (close: () -> Unit) -> Unit,
+  ): Boolean {
+    val activity = runCatching { AndroidHost.activity }.getOrNull() as? ComponentActivity ?: return false
+    if (configuredKey == null) return false
     activeDialog?.dismiss()
+    Clerk.attachActivity(activity)
+    // UserProfileView and the screens it pushes read the global theme, not only their parameter. Set
+    // on each open so it follows the app's current palette.
+    Clerk.customTheme = t3Theme(profile = true)
     val dialog = BottomSheetDialog(activity)
-    val density = activity.resources.displayMetrics.density
-    val dp = { v: Int -> (v * density).toInt() }
-    val dark =
-      (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val fgColor = if (dark) 0xFFF5F5F5.toInt() else 0xFF18181B.toInt()
-    val mutedColor = if (dark) 0xFF9CA3AF.toInt() else 0xFF71717A.toInt()
-    val dangerColor = if (dark) 0xFFFF6467.toInt() else 0xFFC10007.toInt()
-
-    val root = LinearLayout(activity).apply {
-      orientation = LinearLayout.VERTICAL
-      layoutParams = ViewGroup.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.MATCH_PARENT,
-      )
-    }
-    root.addView(
-      BottomSheetDragHandleView(activity),
-      LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT,
-      ).apply { gravity = Gravity.CENTER_HORIZONTAL },
-    )
-    val bodyHost = FrameLayout(activity)
-    root.addView(bodyHost, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-    lateinit var renderAccountView: () -> Unit
-
-    fun renderConnectPage() {
-      val page = connectPage ?: return
-      bodyHost.removeAllViews()
-      val container = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        layoutParams = FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-      }
-      val header = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(12), dp(4), dp(16), dp(8))
-      }
-      val back = MaterialButton(
-        activity,
-        null,
-        com.google.android.material.R.attr.materialButtonOutlinedStyle,
-      ).apply {
-        text = "Account"
-        setOnClickListener { renderAccountView() }
-      }
-      val title = TextView(activity).apply {
-        text = "T3 Connect"
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        setTypeface(typeface, Typeface.BOLD)
-        setTextColor(fgColor)
-        setPadding(dp(12), 0, 0, 0)
-      }
-      header.addView(back)
-      header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-      container.addView(header)
-
-      val contentView = page.rootState.view
-      (contentView.parent as? ViewGroup)?.removeView(contentView)
-      container.addView(
-        contentView,
-        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
-      )
-      bodyHost.addView(container)
-    }
-
-    renderAccountView = {
-      val user = ClerkClientState.currentUser
-      if (user != null) {
-        bodyHost.removeAllViews()
-        val scroll = ScrollView(activity)
-        val col = LinearLayout(activity).apply {
-          orientation = LinearLayout.VERTICAL
-          setPadding(dp(20), dp(8), dp(20), dp(24))
-        }
-        col.addView(
-          TextView(activity).apply {
-            text = "T3 Account"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(fgColor)
-          },
-        )
-        col.addView(
-          TextView(activity).apply {
-            text = user.primaryEmail ?: user.id
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setTextColor(mutedColor)
-            setPadding(0, dp(4), 0, dp(20))
-          },
-        )
-        if (connectPage != null) {
-          val connectBtn = MaterialButton(activity).apply {
-            text = "T3 Connect"
-            setOnClickListener { renderConnectPage() }
-          }
-          col.addView(
-            connectBtn,
-            LinearLayout.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { bottomMargin = dp(12) },
-          )
-        }
-        val signOutBtn = MaterialButton(
-          activity,
-          null,
-          com.google.android.material.R.attr.materialButtonOutlinedStyle,
-        ).apply {
-          text = "Sign out"
-          setTextColor(dangerColor)
-          setOnClickListener {
-            isEnabled = false
-            onSignedOut?.invoke()
-            dialog.dismiss()
-          }
-        }
-        col.addView(
-          signOutBtn,
-          LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-          ),
-        )
-        scroll.addView(col)
-        bodyHost.addView(
-          scroll,
-          FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-          ),
-        )
-      }
-    }
-
-    fun renderSignInView() {
-      bodyHost.removeAllViews()
-      val scroll = ScrollView(activity)
-      val col = LinearLayout(activity).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(dp(20), dp(8), dp(20), dp(24))
-      }
-      col.addView(
-        TextView(activity).apply {
-          text = "Sign in to T3 Connect"
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-          setTypeface(typeface, Typeface.BOLD)
-          setTextColor(fgColor)
+    val store = ViewModelStore()
+    val view = ComposeView(activity).apply {
+      setViewTreeViewModelStoreOwner(
+        object : ViewModelStoreOwner {
+          override val viewModelStore = store
         },
       )
-      col.addView(
-        TextView(activity).apply {
-          text = "Sign in with Google, GitHub, or your email address."
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-          setTextColor(mutedColor)
-          setPadding(0, dp(4), 0, dp(16))
-        },
-      )
-
-      val statusView = TextView(activity).apply {
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        setTextColor(dangerColor)
-        visibility = View.GONE
-        setPadding(0, 0, 0, dp(12))
+      setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+      setContent {
+        // An AuthView composed before Clerk loads its environment never shows its form.
+        val ready by Clerk.isInitialized.collectAsStateWithLifecycle()
+        key(ready) { content { dialog.dismiss() } }
       }
-      col.addView(statusView)
-
-      fun showError(message: String) {
-        mainHandler.post {
-          statusView.text = message
-          statusView.visibility = View.VISIBLE
-        }
-      }
-
-      fun completeSignIn() {
-        mainHandler.post {
-          onSignedIn?.invoke()
-          if (connectPage != null) {
-            renderAccountView()
-          } else {
-            dialog.dismiss()
-          }
-        }
-      }
-
-      fun startOAuth(strategy: String) {
-        statusView.visibility = View.GONE
-        val redirectUrl = oauthRedirectUrl(activity)
-        executor.execute {
-          val result = ClerkClientState.beginOAuth(strategy, redirectUrl)
-          result.fold(
-            onSuccess = { authUrl ->
-              pendingOAuthCompletion = { callbackUrl ->
-                executor.execute {
-                  val finish = ClerkClientState.completeOAuthCallback(callbackUrl)
-                  finish.fold(
-                    onSuccess = { completeSignIn() },
-                    onFailure = { err -> showError(err.message ?: "Sign-in did not complete") },
-                  )
-                }
-              }
-              mainHandler.post {
-                try {
-                  CustomTabsIntent.Builder()
-                    .setShowTitle(true)
-                    .build()
-                    .launchUrl(activity, Uri.parse(authUrl))
-                } catch (err: Throwable) {
-                  pendingOAuthCompletion = null
-                  showError(err.message ?: "Could not open browser for sign-in")
-                }
-              }
-            },
-            onFailure = { err -> showError(err.message ?: "Could not start sign-in") },
-          )
-        }
-      }
-
-      val oauthRow = LinearLayout(activity).apply {
-        orientation = LinearLayout.HORIZONTAL
-      }
-      val googleBtn = MaterialButton(
-        activity,
-        null,
-        com.google.android.material.R.attr.materialButtonOutlinedStyle,
-      ).apply {
-        text = "Google"
-        setOnClickListener { startOAuth("oauth_google") }
-      }
-      val githubBtn = MaterialButton(
-        activity,
-        null,
-        com.google.android.material.R.attr.materialButtonOutlinedStyle,
-      ).apply {
-        text = "GitHub"
-        setOnClickListener { startOAuth("oauth_github") }
-      }
-      oauthRow.addView(
-        googleBtn,
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-          marginEnd = dp(6)
-        },
-      )
-      oauthRow.addView(
-        githubBtn,
-        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-          marginStart = dp(6)
-        },
-      )
-      col.addView(
-        oauthRow,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(16) },
-      )
-
-      val emailInput = EditText(activity).apply {
-        hint = "Email address"
-        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-        isSingleLine = true
-      }
-      val secondInput = EditText(activity).apply {
-        hint = "Verification code or password"
-        isSingleLine = true
-        visibility = View.GONE
-      }
-      var activeSignInId: String? = null
-      var activeStrategy: String? = null
-
-      val continueBtn = MaterialButton(activity).apply {
-        text = "Continue with email"
-        setOnClickListener {
-          statusView.visibility = View.GONE
-          val email = emailInput.text?.toString()?.trim().orEmpty()
-          if (email.isEmpty()) {
-            showError("Enter your email address.")
-            return@setOnClickListener
-          }
-          isEnabled = false
-          val signInId = activeSignInId
-          val strategy = activeStrategy
-          if (signInId == null || strategy == null) {
-            executor.execute {
-              val res = ClerkClientState.startEmailSignIn(email)
-              mainHandler.post {
-                isEnabled = true
-                res.fold(
-                  onSuccess = { challenge ->
-                    if (challenge.completed) {
-                      completeSignIn()
-                    } else {
-                      activeSignInId = challenge.signInId
-                      activeStrategy = challenge.strategy
-                      secondInput.visibility = View.VISIBLE
-                      secondInput.hint = if (challenge.strategy == "password") {
-                        "Password"
-                      } else {
-                        "6-digit code sent to $email"
-                      }
-                      secondInput.inputType = if (challenge.strategy == "password") {
-                        InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                      } else {
-                        InputType.TYPE_CLASS_NUMBER
-                      }
-                      text = "Verify and sign in"
-                      secondInput.requestFocus()
-                    }
-                  },
-                  onFailure = { err -> showError(err.message ?: "Could not start email sign-in") },
-                )
-              }
-            }
-          } else {
-            val secret = secondInput.text?.toString()?.trim().orEmpty()
-            if (secret.isEmpty()) {
-              isEnabled = true
-              showError("Enter your verification code or password.")
-              return@setOnClickListener
-            }
-            executor.execute {
-              val res = ClerkClientState.attemptFirstFactor(signInId, strategy, secret)
-              mainHandler.post {
-                isEnabled = true
-                res.fold(
-                  onSuccess = { completeSignIn() },
-                  onFailure = { err -> showError(err.message ?: "Verification failed") },
-                )
-              }
-            }
-          }
-        }
-      }
-
-      col.addView(
-        emailInput,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(10) },
-      )
-      col.addView(
-        secondInput,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { bottomMargin = dp(12) },
-      )
-      col.addView(
-        continueBtn,
-        LinearLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.WRAP_CONTENT,
-        ),
-      )
-
-      scroll.addView(col)
-      bodyHost.addView(
-        scroll,
-        FrameLayout.LayoutParams(
-          ViewGroup.LayoutParams.MATCH_PARENT,
-          ViewGroup.LayoutParams.MATCH_PARENT,
-        ),
-      )
     }
-
-    if (ClerkClientState.currentUser != null && connectPage != null) {
-      renderAccountView()
-    } else {
-      renderSignInView()
-    }
-
-    dialog.setContentView(root)
+    dialog.setContentView(view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     dialog.setOnShowListener {
-      val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
-      if (sheet != null) {
-        val maxHeight = (activity.window.decorView.height * 0.85).toInt()
-        sheet.layoutParams.height = maxHeight
-        sheet.requestLayout()
-        dialog.behavior.peekHeight = maxHeight
-        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
-        dialog.behavior.skipCollapsed = true
-      }
+      val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return@setOnShowListener
+      // Material keeps an expanded sheet below the status bar, so it fills the space under it.
+      val decor = activity.window.decorView
+      val statusBar = ViewCompat.getRootWindowInsets(decor)?.getInsets(WindowInsetsCompat.Type.statusBars())?.top ?: 0
+      sheet.layoutParams.height = decor.height - statusBar
+      sheet.requestLayout()
+      sheet.doOnNextLayout(AndroidNavigationChrome::styleSheetSurface)
+      dialog.behavior.skipCollapsed = true
+      dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
     }
     dialog.setOnDismissListener {
-      connectPage?.rootState?.view?.let { (it.parent as? ViewGroup)?.removeView(it) }
+      store.clear()
       if (activeDialog === dialog) activeDialog = null
-      pendingOAuthCompletion = null
       onDismiss()
     }
     activeDialog = dialog
     dialog.show()
-  }
-
-  private fun oauthRedirectUrl(context: Context): String {
-    val isDebug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-    val scheme = if (isDebug) "t3nitro-dev" else "t3nitro"
-    return "$scheme://oauth-callback"
+    return true
   }
 
   companion object : HybridT3ClerkSpec.Companion {
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val executor = Executors.newSingleThreadExecutor { r ->
-      Thread(r, "t3-clerk-io").apply { isDaemon = true }
-    }
-    private var activeDialog: BottomSheetDialog? = null
-    @Volatile private var pendingOAuthCompletion: ((String) -> Unit)? = null
-
-    fun handleOAuthCallback(url: String): Boolean {
-      val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return false
-      if (uri.host != "oauth-callback") return false
-      val handler = pendingOAuthCompletion ?: return false
-      pendingOAuthCompletion = null
-      handler(url)
-      return true
-    }
-
-    internal fun decodeFrontendApiHost(publishableKey: String): String? {
-      val prefix = when {
-        publishableKey.startsWith("pk_live_") -> "pk_live_"
-        publishableKey.startsWith("pk_test_") -> "pk_test_"
-        else -> return null
-      }
-      val encoded = publishableKey.removePrefix(prefix)
-      return try {
-        val decoded = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
-          .trim()
-          .removeSuffix("$")
-        if (decoded.isEmpty()) null else "https://$decoded"
-      } catch (_: Throwable) {
-        null
-      }
-    }
-
     override fun constructor() = HybridT3Clerk()
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeDialog: BottomSheetDialog? = null
+    @Volatile private var configuredKey: String? = null
+    private const val CONFIGURE_TIMEOUT_MS = 10_000L
+
+    /**
+     * The app palette as Clerk's colors, so sign-in and the profile follow the theme. The profile
+     * draws its rows on `background` and its sections on `muted`, so for it those are the grouped
+     * card and the page, like Settings; sign-in sits on the page itself.
+     */
+    internal fun t3Theme(profile: Boolean = false): ClerkTheme {
+      val palette = AndroidNavigationChrome.paletteFor(AndroidHost.context)
+      fun color(argb: Int) = Color(argb)
+      fun lift(amount: Float): Color {
+        fun channel(shift: Int) =
+          ((palette.screenBg shr shift and 0xFF) * (1 - amount) + (palette.headerFg shr shift and 0xFF) * amount).toInt()
+        return Color((0xFF shl 24) or (channel(16) shl 16) or (channel(8) shl 8) or channel(0))
+      }
+      // Clerk paints `muted` behind whole profile sections and `neutral` behind rows, so they stay a
+      // hair off the page like apps/mobile's clerk-theme.json; inputs keep the stronger fill.
+      val surface = lift(if (palette.dark) 0.04f else 0.03f)
+      val card = Color(T3MenuStyle.resolve(AndroidHost.context).background)
+      val colors = ClerkColors(
+        primary = color(palette.actionBg),
+        primaryForeground = color(palette.actionFg),
+        background = if (profile) card else color(palette.screenBg),
+        foreground = color(palette.headerFg),
+        mutedForeground = color(palette.headerMuted),
+        input = color(palette.subtleBg),
+        inputForeground = color(palette.headerFg),
+        neutral = surface,
+        muted = if (profile) color(palette.screenBg) else surface,
+        border = color(palette.borderColor),
+        ring = color(palette.actionBg),
+        secondaryButtonBackground = color(palette.subtleBg),
+        secondaryButtonForeground = color(palette.headerFg),
+      )
+      return ClerkTheme(colors = colors, design = ClerkDesign(borderRadius = 18.dp))
+    }
+
+    /**
+     * Hands the client token the hand-rolled client stored before this SDK to clerk-android, once, so
+     * people stay signed in across the switch. Returns whether one was adopted.
+     */
+    private fun adoptLegacySession(): Boolean {
+      val legacy = LegacyClientToken.read() ?: return false
+      // Kept until Clerk holds it, so a failed write retries on the next launch.
+      val adopted = Clerk.getDeviceToken() == null && Clerk.setDeviceToken(legacy, null)
+      if (adopted || Clerk.getDeviceToken() != null) LegacyClientToken.clear()
+      return adopted
+    }
   }
 }
 
-private data class EmailSignInChallenge(
-  val signInId: String,
-  val strategy: String,
-  val completed: Boolean,
-)
-
-private object ClerkClientState {
-  private data class CachedJwt(val jwt: String, val expiresAtMs: Long)
-
-  private val lock = Any()
-  private val http = OkHttpClient.Builder()
-    .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(15, TimeUnit.SECONDS)
-    .build()
-
-  @Volatile private var fapiBaseUrl: String? = null
-  @Volatile private var clientToken: String? = null
-  @Volatile var currentSessionId: String? = null
-    private set
-  @Volatile var currentUser: ClerkUser? = null
-    private set
-
-  private val tokenCache = ConcurrentHashMap<String, CachedJwt>()
-
-  val isConfigured: Boolean get() = fapiBaseUrl != null
-
-  fun configure(baseUrl: String) {
-    synchronized(lock) {
-      fapiBaseUrl = baseUrl
-      if (clientToken == null) {
-        clientToken = ClerkTokenStore.read()
-      }
-    }
-    val token = clientToken
-    if (token.isNullOrBlank()) {
-      clearSessionInMemory()
-      return
-    }
-    try {
-      refreshClient()
-    } catch (_: Throwable) {
-      // Keep stored token on transient offline launch; next online getToken/refresh will recover.
+/**
+ * Sign-in until a session exists, then the profile with a T3 Connect row. Signing out from the
+ * profile closes the sheet instead of flashing the sign-in form, like iOS's AccountSheet.
+ */
+@Composable
+private fun AccountSheet(
+  connectPage: HybridViewController?,
+  close: () -> Unit,
+  onSignedIn: () -> Unit,
+  onSignedOut: () -> Unit,
+) {
+  val user by Clerk.userFlow.collectAsStateWithLifecycle()
+  var hasBeenSignedIn by remember { mutableStateOf(Clerk.user != null) }
+  LaunchedEffect(user?.id) {
+    if (user == null && hasBeenSignedIn) {
+      onSignedOut()
+      close()
     }
   }
-
-  fun getToken(template: String): String? {
-    val sessionId = currentSessionId ?: return null
-    val base = fapiBaseUrl ?: return null
-    val now = System.currentTimeMillis()
-    tokenCache[template]?.takeIf { it.expiresAtMs - 30_000L > now }?.let { return it.jwt }
-
-    val path = if (template.isBlank()) {
-      "$base/v1/client/sessions/$sessionId/tokens?_is_native=true"
-    } else {
-      "$base/v1/client/sessions/$sessionId/tokens/${Uri.encode(template)}?_is_native=true"
-    }
-    val req = requestBuilder(path).post(FormBody.Builder().build()).build()
-    http.newCall(req).execute().use { resp ->
-      captureClientToken(resp.header("Authorization"))
-      val bodyText = resp.body?.string().orEmpty()
-      if (resp.code == 401 || resp.code == 404) {
-        clearSessionCompletely()
-        return null
-      }
-      if (!resp.isSuccessful) {
-        throw IOException(extractClerkError(bodyText) ?: "Failed to fetch session token (${resp.code})")
-      }
-      val jwt = JSONObject(bodyText).optString("jwt").takeIf { it.isNotEmpty() } ?: return null
-      val expMs = parseJwtExpMs(jwt) ?: (now + 55_000L)
-      tokenCache[template] = CachedJwt(jwt, expMs)
-      return jwt
-    }
-  }
-
-  fun signOut() {
-    val base = fapiBaseUrl
-    val sessionId = currentSessionId
-    if (base != null && sessionId != null && !clientToken.isNullOrBlank()) {
-      runCatching {
-        val req = requestBuilder("$base/v1/client/sessions/$sessionId?_is_native=true")
-          .delete()
-          .build()
-        http.newCall(req).execute().close()
-      }
-    }
-    clearSessionCompletely()
-  }
-
-  fun beginOAuth(strategy: String, redirectUrl: String): Result<String> = runCatching {
-    val base = fapiBaseUrl ?: throw IllegalStateException("Clerk is not configured")
-    val form = FormBody.Builder()
-      .add("strategy", strategy)
-      .add("redirect_url", redirectUrl)
-      .add("action_complete_redirect_url", redirectUrl)
-      .build()
-    val req = requestBuilder("$base/v1/client/sign_ins?_is_native=true").post(form).build()
-    http.newCall(req).execute().use { resp ->
-      captureClientToken(resp.header("Authorization"))
-      val text = resp.body?.string().orEmpty()
-      if (!resp.isSuccessful) {
-        throw IOException(extractClerkError(text) ?: "Could not start OAuth (${resp.code})")
-      }
-      val root = JSONObject(text)
-      val response = root.optJSONObject("response") ?: root
-      val verification = response.optJSONObject("first_factor_verification")
-      val url = verification?.optString("external_verification_redirect_url")
-      if (url.isNullOrBlank()) throw IOException("Clerk did not return an OAuth redirect URL")
-      url
-    }
-  }
-
-  fun completeOAuthCallback(callbackUrl: String): Result<Unit> = runCatching {
-    val uri = Uri.parse(callbackUrl)
-    val rotatingToken = uri.getQueryParameter("rotating_token_nonce")
-    val createdSessionId = uri.getQueryParameter("created_session_id")
-    val base = fapiBaseUrl ?: throw IllegalStateException("Clerk is not configured")
-
-    if (!rotatingToken.isNullOrBlank()) {
-      val form = FormBody.Builder().add("rotating_token_nonce", rotatingToken).build()
-      val req = requestBuilder("$base/v1/client/sign_ins?_is_native=true").post(form).build()
-      runCatching {
-        http.newCall(req).execute().use { captureClientToken(it.header("Authorization")) }
-      }
-    }
-
-    refreshClient()
-    if (currentSessionId == null && !createdSessionId.isNullOrBlank()) {
-      val touch = requestBuilder("$base/v1/client/sessions/$createdSessionId/touch?_is_native=true")
-        .post(FormBody.Builder().build())
-        .build()
-      runCatching {
-        http.newCall(touch).execute().use { captureClientToken(it.header("Authorization")) }
-      }
-      refreshClient()
-    }
-    if (currentSessionId == null) {
-      // Handle OAuth transfer to sign-up if this is a brand new account.
-      val transferReq = requestBuilder("$base/v1/client/sign_ups?_is_native=true")
-        .post(FormBody.Builder().add("transfer", "true").build())
-        .build()
-      runCatching {
-        http.newCall(transferReq).execute().use { resp ->
-          captureClientToken(resp.header("Authorization"))
-          val text = resp.body?.string().orEmpty()
-          if (resp.isSuccessful) applyClientJson(JSONObject(text).optJSONObject("client"))
-        }
-      }
-      if (currentSessionId == null) refreshClient()
-    }
-    if (currentSessionId == null) {
-      throw IOException("Sign-in did not establish a session")
-    }
-  }
-
-  fun startEmailSignIn(email: String): Result<EmailSignInChallenge> = runCatching {
-    val base = fapiBaseUrl ?: throw IllegalStateException("Clerk is not configured")
-    val createForm = FormBody.Builder().add("identifier", email).build()
-    val createReq = requestBuilder("$base/v1/client/sign_ins?_is_native=true").post(createForm).build()
-    http.newCall(createReq).execute().use { resp ->
-      captureClientToken(resp.header("Authorization"))
-      val text = resp.body?.string().orEmpty()
-      if (!resp.isSuccessful) {
-        throw IOException(extractClerkError(text) ?: "Sign-in failed (${resp.code})")
-      }
-      val root = JSONObject(text)
-      applyClientJson(root.optJSONObject("client"))
-      val response = root.optJSONObject("response") ?: root
-      val signInId = response.optString("id")
-      if (response.optString("status") == "complete") {
-        return@runCatching EmailSignInChallenge(signInId, "complete", completed = true)
-      }
-      val factors = response.optJSONArray("supported_first_factors")
-      var emailCodeId: String? = null
-      var hasPassword = false
-      if (factors != null) {
-        for (i in 0 until factors.length()) {
-          val factor = factors.optJSONObject(i) ?: continue
-          when (factor.optString("strategy")) {
-            "email_code" -> emailCodeId = factor.optString("email_address_id")
-            "password" -> hasPassword = true
-          }
-        }
-      }
-      if (!emailCodeId.isNullOrBlank()) {
-        val prepForm = FormBody.Builder()
-          .add("strategy", "email_code")
-          .add("email_address_id", emailCodeId)
-          .build()
-        val prepReq = requestBuilder("$base/v1/client/sign_ins/$signInId/prepare_first_factor?_is_native=true")
-          .post(prepForm)
-          .build()
-        http.newCall(prepReq).execute().use { prepResp ->
-          captureClientToken(prepResp.header("Authorization"))
-          val prepText = prepResp.body?.string().orEmpty()
-          if (!prepResp.isSuccessful) {
-            throw IOException(extractClerkError(prepText) ?: "Could not send verification code")
-          }
-        }
-        EmailSignInChallenge(signInId, "email_code", completed = false)
-      } else if (hasPassword) {
-        EmailSignInChallenge(signInId, "password", completed = false)
-      } else {
-        throw IOException("Please sign in with Google or GitHub for this account.")
-      }
-    }
-  }
-
-  fun attemptFirstFactor(signInId: String, strategy: String, secret: String): Result<Unit> = runCatching {
-    val base = fapiBaseUrl ?: throw IllegalStateException("Clerk is not configured")
-    val formBuilder = FormBody.Builder().add("strategy", strategy)
-    if (strategy == "password") formBuilder.add("password", secret) else formBuilder.add("code", secret)
-    val req = requestBuilder("$base/v1/client/sign_ins/$signInId/attempt_first_factor?_is_native=true")
-      .post(formBuilder.build())
-      .build()
-    http.newCall(req).execute().use { resp ->
-      captureClientToken(resp.header("Authorization"))
-      val text = resp.body?.string().orEmpty()
-      if (!resp.isSuccessful) {
-        throw IOException(extractClerkError(text) ?: "Verification failed (${resp.code})")
-      }
-      val root = JSONObject(text)
-      applyClientJson(root.optJSONObject("client"))
-      if (currentSessionId == null) refreshClient()
-      if (currentSessionId == null) {
-        throw IOException("Verification succeeded, but additional sign-in steps are required.")
-      }
-    }
-  }
-
-  private fun refreshClient() {
-    val base = fapiBaseUrl ?: return
-    val req = requestBuilder("$base/v1/client?_is_native=true").get().build()
-    http.newCall(req).execute().use { resp ->
-      captureClientToken(resp.header("Authorization"))
-      val text = resp.body?.string().orEmpty()
-      if (!resp.isSuccessful) {
-        if (resp.code == 401) clearSessionCompletely()
-        return
-      }
-      val root = JSONObject(text)
-      applyClientJson(root.optJSONObject("response") ?: root)
-    }
-  }
-
-  private fun applyClientJson(client: JSONObject?) {
-    if (client == null) return
-    val lastActiveId = client.optString("last_active_session_id").takeIf { it.isNotEmpty() }
-    val sessions = client.optJSONArray("sessions")
-    var chosen: JSONObject? = null
-    if (sessions != null) {
-      for (i in 0 until sessions.length()) {
-        val s = sessions.optJSONObject(i) ?: continue
-        if (s.optString("status") != "active") continue
-        if (s.optString("id") == lastActiveId) {
-          chosen = s
-          break
-        }
-        if (chosen == null) chosen = s
-      }
-    }
-    if (chosen == null) {
-      clearSessionInMemory()
-      return
-    }
-    val sessionId = chosen.optString("id").takeIf { it.isNotEmpty() }
-    val userObj = chosen.optJSONObject("user")
-    val userId = userObj?.optString("id")?.takeIf { it.isNotEmpty() }
-    if (sessionId == null || userId == null) {
-      clearSessionInMemory()
-      return
-    }
-    val primaryEmailId = userObj.optString("primary_email_address_id")
-    var email: String? = null
-    val emails = userObj.optJSONArray("email_addresses")
-    if (emails != null) {
-      for (i in 0 until emails.length()) {
-        val item = emails.optJSONObject(i) ?: continue
-        val addr = item.optString("email_address").takeIf { it.isNotEmpty() } ?: continue
-        if (item.optString("id") == primaryEmailId) {
-          email = addr
-          break
-        }
-        if (email == null) email = addr
-      }
-    }
-    currentSessionId = sessionId
-    currentUser = ClerkUser(id = userId, primaryEmail = email)
-  }
-
-  private fun captureClientToken(header: String?) {
-    val token = header?.trim()?.takeIf { it.isNotEmpty() } ?: return
-    synchronized(lock) {
-      if (clientToken != token) {
-        clientToken = token
-        ClerkTokenStore.write(token)
-      }
-    }
-  }
-
-  private fun clearSessionInMemory() {
-    currentSessionId = null
-    currentUser = null
-    tokenCache.clear()
-  }
-
-  private fun clearSessionCompletely() {
-    synchronized(lock) {
-      clientToken = null
-      ClerkTokenStore.clear()
-    }
-    clearSessionInMemory()
-  }
-
-  private fun requestBuilder(url: String): Request.Builder {
-    val builder = Request.Builder()
-      .url(url)
-      .header("Accept", "application/json")
-      .header("x-mobile", "1")
-    clientToken?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", it) }
-    return builder
-  }
-
-  private fun extractClerkError(body: String): String? = try {
-    val errors = JSONObject(body).optJSONArray("errors")
-    val first = errors?.optJSONObject(0)
-    first?.optString("long_message")?.takeIf { it.isNotEmpty() }
-      ?: first?.optString("message")?.takeIf { it.isNotEmpty() }
-  } catch (_: Throwable) {
-    null
-  }
-
-  private fun parseJwtExpMs(jwt: String): Long? = try {
-    val parts = jwt.split('.')
-    if (parts.size < 2) null
-    else {
-      val payload = String(Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8)
-      val expSec = JSONObject(payload).optLong("exp", 0L)
-      if (expSec > 0L) expSec * 1000L else null
-    }
-  } catch (_: Throwable) {
-    null
+  val theme = HybridT3Clerk.t3Theme(profile = hasBeenSignedIn)
+  if (hasBeenSignedIn) {
+    val context = AndroidHost.context
+    val globe = context.resources.getIdentifier("ic_pierre_globe", "drawable", context.packageName)
+    UserProfileView(
+      clerkTheme = theme,
+      customRows = if (connectPage == null) emptyList() else listOf(
+        UserProfileCustomRow(routeKey = CONNECT_ROUTE, title = "T3 Connect", icon = UserProfileRowIcon.Resource(globe)),
+      ),
+      customDestination = { routeKey -> if (routeKey == CONNECT_ROUTE) HostedPage(connectPage) },
+      isDismissible = true,
+      onDismiss = close,
+    )
+  } else {
+    AuthView(
+      modifier = Modifier.fillMaxSize(),
+      clerkTheme = theme,
+      isDismissible = true,
+      onDismiss = close,
+      onAuthComplete = {
+        hasBeenSignedIn = true
+        onSignedIn()
+      },
+    )
   }
 }
 
-private object ClerkTokenStore {
-  private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+private const val CONNECT_ROUTE = "t3-connect"
+
+/** A React root rendered into a view controller, shown as a pushed page; it has one parent at a time. */
+@Composable
+private fun HostedPage(controller: HybridViewController?) {
+  val page = controller?.rootState?.view ?: return
+  AndroidView(
+    modifier = Modifier.fillMaxSize(),
+    factory = {
+      (page.parent as? ViewGroup)?.removeView(page)
+      page
+    },
+  )
+  DisposableEffect(page) { onDispose { (page.parent as? ViewGroup)?.removeView(page) } }
+}
+
+/** Reads, then forgets, the client token the pre-SDK implementation kept in an encrypted preference. */
+private object LegacyClientToken {
   private const val KEY_ALIAS = "com.t3tools.nitrotrial.clerk.v1"
   private const val PREFS_NAME = "com.t3tools.nitrotrial.clerk"
   private const val KEY_CLIENT_TOKEN = "client_token"
-  private const val AES_GCM = "AES/GCM/NoPadding"
   private const val IV_BYTES = 12
-  private const val TAG_BITS = 128
 
   private fun prefs() =
     AndroidHost.context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-  private fun secretKey(): SecretKey {
-    val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
-    (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
-    generator.init(
-      KeyGenParameterSpec.Builder(
-        KEY_ALIAS,
-        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-      )
-        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-        .setKeySize(256)
-        .build(),
-    )
-    return generator.generateKey()
-  }
-
   fun read(): String? {
     val encoded = prefs().getString(KEY_CLIENT_TOKEN, null) ?: return null
-    return try {
+    return runCatching {
+      val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+      val key = store.getKey(KEY_ALIAS, null) as? SecretKey ?: return null
       val payload = Base64.decode(encoded, Base64.NO_WRAP)
       if (payload.size <= IV_BYTES) return null
-      val cipher = Cipher.getInstance(AES_GCM)
-      cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_BITS, payload.copyOfRange(0, IV_BYTES)))
+      val cipher = Cipher.getInstance("${KeyProperties.KEY_ALGORITHM_AES}/GCM/NoPadding")
+      cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, payload.copyOfRange(0, IV_BYTES)))
       String(cipher.doFinal(payload.copyOfRange(IV_BYTES, payload.size)), Charsets.UTF_8)
-    } catch (_: Throwable) {
-      null
-    }
-  }
-
-  fun write(value: String) {
-    runCatching {
-      val cipher = Cipher.getInstance(AES_GCM)
-      cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-      val iv = cipher.iv
-      val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-      val payload = ByteArray(iv.size + encrypted.size)
-      System.arraycopy(iv, 0, payload, 0, iv.size)
-      System.arraycopy(encrypted, 0, payload, iv.size, encrypted.size)
-      prefs().edit().putString(KEY_CLIENT_TOKEN, Base64.encodeToString(payload, Base64.NO_WRAP)).apply()
-    }
+    }.getOrNull()
   }
 
   fun clear() {
