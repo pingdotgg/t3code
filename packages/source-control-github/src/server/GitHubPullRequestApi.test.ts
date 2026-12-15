@@ -23,6 +23,7 @@ import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
+import { gitHubViewerPermissions } from "./GitHubPullRequestProvider.ts";
 
 const appSignedOut = Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
   enabled: false,
@@ -2046,6 +2047,28 @@ layer("GitHubPullRequestApi.layer", (it) => {
         expect(variablesOf("ViewerPermissions")).toHaveLength(1);
         expect(variablesOf("PullRequestCore")).toHaveLength(1);
       }),
+  );
+
+  // GitHub's answer for a read-only author whose pull request a maintainer closed.
+  it.effect("does not offer Reopen to an author GitHub will not let reopen", () =>
+    Effect.gen(function* () {
+      const answer = coreResponse({
+        state: "CLOSED",
+        closedAt: "2026-07-03T00:00:00Z",
+        viewerCanUpdate: true,
+        viewerDidAuthor: true,
+        viewerCanClose: false,
+        viewerCanReopen: false,
+      });
+      answer.data.repository.viewerPermission = "READ";
+      mockedExecute.mockReturnValue(Effect.succeed(output(encodeJson(answer))));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+      const detail = yield* cli.getPullRequestDetail(input);
+      expect(gitHubViewerPermissions(detail.viewerAccess).actions).not.toContain("reopen");
+      const light = yield* cli.getViewerAccess(input);
+      expect(gitHubViewerPermissions(light).actions).not.toContain("reopen");
+    }),
   );
 
   it.effect("enqueues the reviewed head when the repository disallows auto-merge", () =>
