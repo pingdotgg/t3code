@@ -679,8 +679,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
     if (isSubmissionLocked || sendBlockedReason !== null) return;
-    // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
-    if (nativeImageSubmit.deferSend(followUp)) return;
+    // Native can accept a paste before the render that disables Send.
+    if (nativePasteSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
@@ -694,7 +694,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       !flushed ||
       !ownsActiveDraft() ||
       pendingPastedTextAttachmentCountRef.current > 0 ||
-      nativeImageSubmit.deferSend(followUp) ||
+      nativePasteSubmit.deferSend(followUp) ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
@@ -705,7 +705,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
         pendingPastedTextAttachmentCountRef.current === 0 &&
-        !nativeImageSubmit.isPending() &&
+        !nativePasteSubmit.isPending() &&
         draft.text === draftAtSend.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
@@ -738,46 +738,25 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
 
-  const nativeImageSubmit = useSubmitAfterNativeImages({
+  const nativePasteSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
     readResetGeneration,
-    blocked: isSubmissionLocked || sendBlockedReason !== null,
+    blocked: voiceInput.blocksSubmission || pendingPastedTextAttachmentCount > 0,
     onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => void handleSend(followUp),
+    onSubmit: (followUp) => {
+      if (canSend) void handleSend(followUp);
+    },
   });
 
-  const [releasedDictationSend, setReleasedDictationSend] = useState<{
-    readonly draftKey: string;
-    readonly followUp?: ActiveTurnComposerAction;
-  } | null>(null);
-  const consumedDictationSend = useRef<object | null>(null);
-  const sendAfterDictation = useEffectEvent((followUp?: ActiveTurnComposerAction) => {
-    if (canSend) void handleSend(followUp);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- send from the render that holds the recording or transcript after the voice session releases its lock
-  useEffect(() => {
-    if (
-      !releasedDictationSend ||
-      voiceInput.blocksSubmission ||
-      consumedDictationSend.current === releasedDictationSend
-    ) {
-      return;
-    }
-    consumedDictationSend.current = releasedDictationSend;
-    // The composer may show another draft by now; that draft was never the one dictated into.
-    if (releasedDictationSend.draftKey !== composerDraftKey) return;
-    sendAfterDictation(releasedDictationSend.followUp);
-  }, [composerDraftKey, releasedDictationSend, voiceInput.blocksSubmission]);
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
     if (
       !canTapSend ||
-      nativeImageSubmit.isPending() ||
+      nativePasteSubmit.isPending() ||
       pendingPastedTextAttachmentCountRef.current > 0
     )
       return;
-    const draftKey = composerDraftKey;
-    voiceInput.queueSend(() => setReleasedDictationSend({ draftKey, followUp }));
+    voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
 
@@ -1098,6 +1077,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   value={draftMessage}
                   // The save uses a draft snapshot; further typing would be discarded on success.
                   readOnly={isEditorLocked}
+                  onContextPasteStart={nativePasteSubmit.beginContextPaste}
                   acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
                   skills={composerMenu.skills}
                   selection={composerMenu.selection}
@@ -1122,12 +1102,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImages={(uris) => {
                     if (isEditorLocked) return;
                     setPendingNativeImageCount((count) => count + uris.length);
-                    void nativeImageSubmit.pasteImages(uris).finally(() => {
+                    void nativePasteSubmit.pasteImages(uris).finally(() => {
                       setPendingNativeImageCount((count) => count - uris.length);
                     });
                   }}
                   onPasteImagesPending={(delta) => {
-                    nativeImageSubmit.imagesPending(delta);
+                    nativePasteSubmit.imagesPending(delta);
                     setPendingNativeImageCount((count) => count + delta);
                   }}
                   onPasteText={(paste) => {

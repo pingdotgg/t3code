@@ -16,6 +16,7 @@ export function useSubmitAfterNativeImages(props: {
   const pendingCount = useRef(0);
   const missingImages = useRef(0);
   const failed = useRef(false);
+  const failedBatches = useRef(0);
   const heldSend = useRef<HeldSend | null>(null);
   const [releasedSend, setReleasedSend] = useState<HeldSend | null>(null);
   const consumedSend = useRef<HeldSend | null>(null);
@@ -24,7 +25,7 @@ export function useSubmitAfterNativeImages(props: {
       props.onSubmit(held.followUp);
     }
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submits from the render where the native images joined the draft
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- submit from the render containing both the transcript and imported paste
   useEffect(() => {
     if (!releasedSend || props.blocked || consumedSend.current === releasedSend) return;
     consumedSend.current = releasedSend;
@@ -43,10 +44,31 @@ export function useSubmitAfterNativeImages(props: {
     if (pendingCount.current !== 0) return;
     const held = heldSend.current;
     heldSend.current = null;
-    if (held && !failed.current && missingImages.current === 0) setReleasedSend(held);
+    if (failed.current || missingImages.current > 0) {
+      failedBatches.current += 1;
+    } else if (held) setReleasedSend(held);
   };
+  const captureSend = (followUp?: ActiveTurnComposerAction): HeldSend => ({
+    draftKey: props.draftKey,
+    generation: props.readResetGeneration(),
+    followUp,
+  });
   return {
     isPending: () => pendingCount.current > 0,
+    beginContextPaste: () => {
+      begin(1);
+      return (success: boolean) => finish(1, success);
+    },
+    afterDictation: (followUp?: ActiveTurnComposerAction) => {
+      const held = captureSend(followUp);
+      // An accepted paste can start and fail entirely between the tap and transcription.
+      const failures = failedBatches.current;
+      return () => {
+        if (failedBatches.current !== failures) return;
+        if (pendingCount.current > 0) heldSend.current = held;
+        else setReleasedSend(held);
+      };
+    },
     imagesPending: (delta: number) => {
       // iOS reports providers before it has URLs. A failed provider finishes without a URL.
       if (delta > 0) {
@@ -58,11 +80,7 @@ export function useSubmitAfterNativeImages(props: {
     },
     deferSend: (followUp?: ActiveTurnComposerAction) => {
       if (pendingCount.current === 0) return false;
-      heldSend.current = {
-        draftKey: props.draftKey,
-        generation: props.readResetGeneration(),
-        followUp,
-      };
+      heldSend.current = captureSend(followUp);
       return true;
     },
     pasteImages: (uris: ReadonlyArray<string>) => {

@@ -52,6 +52,7 @@ import {
 
 export type ComposerEditorProps = NativeComposerEditorProps & {
   readonly acceptPendingContextPaste?: boolean;
+  readonly onContextPasteStart?: () => (success: boolean) => void;
   readonly draftKey?: string | null;
   readonly hidden?: boolean;
   readonly environmentId?: EnvironmentId;
@@ -63,6 +64,7 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
 
 export function ComposerEditor({
   acceptPendingContextPaste,
+  onContextPasteStart,
   draftKey,
   hidden,
   environmentId,
@@ -114,6 +116,7 @@ export function ComposerEditor({
     const insertion = { text: clipboard.value, ...clipboard.selection };
     const operation = startComposerDraftOperation(draftKey);
     const { signal } = operation;
+    const finishPaste = onContextPasteStart?.();
     setComposerContextImporting(draftKey, true);
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
@@ -127,10 +130,10 @@ export function ComposerEditor({
         linkedEnvironments,
         new Set([...queuedEditAttachmentIds(draftKey), ...cutImageIds.keys()]),
       );
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       if (!result) {
         insertComposerDraftText(draftKey, clipboard.text, insertion);
-        return;
+        return true;
       }
       const records = result.context.records.map((record) => {
         const reused = "attachmentId" in record ? cutImageIds.get(record.attachmentId) : undefined;
@@ -147,7 +150,7 @@ export function ComposerEditor({
           gt`Could not paste context`,
           gt`Remove some attachments or context items from the draft, then paste again.`,
         );
-        return;
+        return false;
       }
       const warnings: string[] = [];
       if (result.failures.length > 0)
@@ -169,9 +172,11 @@ export function ComposerEditor({
           gt`Some context is unavailable`,
           [...warnings, gt`Those references are marked unavailable.`].join("\n\n"),
         );
+      return warnings.length === 0;
     });
     operation.finish();
     setComposerContextImporting(draftKey, false);
+    finishPaste?.(!signal.aborted && AsyncResult.isSuccess(settled) && settled.value);
     if (AsyncResult.isFailure(settled) && !signal.aborted) {
       const error = squashAtomCommandFailure(settled);
       Dialog.alert(
