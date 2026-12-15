@@ -468,9 +468,9 @@ function runLinkMenuAction(
       return;
     case "copy-thread-link":
       if (target.kind === "thread") {
-        void copyText(hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId))).catch(
-          () => undefined,
-        );
+        void copyText(
+          hostedThreadLink(linkedThreadRef(target.link, threadRef.environmentId)),
+        ).catch(() => undefined);
       }
       return;
     case "copy-full-path":
@@ -478,7 +478,9 @@ function runLinkMenuAction(
       const paths = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef));
       const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
       if (path != null)
-        void copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path)).catch(() => undefined);
+        void copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path)).catch(
+          () => undefined,
+        );
       return;
     }
     case "save": {
