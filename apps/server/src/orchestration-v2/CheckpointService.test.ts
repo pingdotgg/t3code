@@ -300,6 +300,43 @@ it.effect.each([
 );
 
 it.effect(
+  "a baseline given the turn's folders looks for submodules without walking them again",
+  () =>
+    Effect.gen(function* () {
+      const scope = scopeFor("known-folders", "/wrapper");
+      const folders = [{ name: "notes", path: "/wrapper/notes", isGitRepository: false }];
+      const submoduleFolders = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () => Effect.die("the turn already discovered its folders"),
+              submodules: (input) => Ref.set(submoduleFolders, input.folders).pipe(Effect.as([])),
+            }),
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(false),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        yield* checkpoints.captureBaseline({
+          scope,
+          ordinalWithinScope: 0,
+          thread: { projectId: ProjectId.make("project:known-folders"), worktreePath: null },
+          workspaceFolders: folders,
+        });
+        assert.deepEqual(yield* Ref.get(submoduleFolders), folders);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);
+
+it.effect(
   "asks Git about a tracked repository once a turn and snapshots it only when changed",
   () =>
     Effect.gen(function* () {

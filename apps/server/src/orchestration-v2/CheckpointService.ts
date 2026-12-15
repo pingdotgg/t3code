@@ -1064,20 +1064,16 @@ export const layer: Layer.Layer<
       },
     );
 
-    const repositoryScopesIfReadable: (
-      input: Parameters<CheckpointServiceV2Shape["repositoryScopes"]>[0],
-      folders?: ReadonlyArray<WorkspaceFolders.ThreadFolder>,
-    ) => ReturnType<CheckpointServiceV2Shape["repositoryScopesIfReadable"]> = Effect.fn(
-      "CheckpointService.repositoryScopes",
-    )(
-      function* (input, folders) {
-        const workspace = folders ? { folders } : yield* workspaceFolders.forThread(input);
-        const submodules = yield* workspaceFolders.submodules({
-          ...input,
-          folders: workspace.folders,
-        });
+    const repositoryScopesIfReadable = Effect.fn("CheckpointService.repositoryScopes")(
+      function* (
+        input: Parameters<CheckpointServiceV2Shape["repositoryScopes"]>[0],
+        // The turn's own discovery, when it has one, so the project is not walked twice.
+        knownFolders: ReadonlyArray<WorkspaceFolders.ThreadFolder> | undefined,
+      ) {
+        const folders = knownFolders ?? (yield* workspaceFolders.forThread(input)).folders;
+        const submodules = yield* workspaceFolders.submodules({ ...input, folders });
         return yield* Effect.forEach(
-          [...workspace.folders.filter((folder) => folder.isGitRepository), ...submodules],
+          [...folders.filter((folder) => folder.isGitRepository), ...submodules],
           (folder) =>
             idAllocator.allocate
               .checkpointScope({
@@ -1117,7 +1113,7 @@ export const layer: Layer.Layer<
         ),
     );
     const repositoryScopes: CheckpointServiceV2Shape["repositoryScopes"] = (input) =>
-      repositoryScopesIfReadable(input).pipe(Effect.map((scopes) => scopes ?? []));
+      repositoryScopesIfReadable(input, undefined).pipe(Effect.map((scopes) => scopes ?? []));
 
     const captureRepositoryBaselines = Effect.fn("CheckpointService.captureRepositoryBaselines")(
       function* (input: {
@@ -1347,7 +1343,7 @@ export const layer: Layer.Layer<
           ),
         ),
       repositoryScopes,
-      repositoryScopesIfReadable,
+      repositoryScopesIfReadable: (input) => repositoryScopesIfReadable(input, undefined),
       nestedScopePaths: resolveNestedScopePaths,
       captureBaseline,
       materializeBaselineCheckpoint,
