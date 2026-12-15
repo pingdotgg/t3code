@@ -1116,6 +1116,33 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("does not show the previous account's refusal under a new account", () =>
+    Effect.gen(function* () {
+      const detail = "Your current account is not eligible for Antigravity.";
+      let email = "refused@example.com";
+      const usage = yield* Ref.make<
+        Effect.Effect<ServerProviderUsageLimits, AntigravityAccountIneligible>
+      >(Effect.fail(new AntigravityAccountIneligible({ detail })));
+      const harness = yield* makeHarness({
+        readAccountEmail: Effect.sync(() => email),
+        probeUsage: Ref.get(usage).pipe(Effect.flatten),
+      });
+      const refused = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits?.unavailable);
+      yield* harness.initialize;
+      expect(yield* refused).toMatchObject({ status: "error", auth: { email } });
+
+      // The new account's own read is still running when its health check publishes.
+      email = "other@example.com";
+      yield* Ref.set(usage, Effect.never);
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const switched = yield* harness.provider.snapshot.refresh;
+      expect(switched.auth.email).toBe(email);
+      expect(switched.status).not.toBe("error");
+      expect(switched.message).not.toBe(detail);
+      expect(switched.usageLimits).toBeUndefined();
+    }),
+  );
+
   it.effect(
     "revoked usage access blocks user refreshes and clears limits while a check hangs; a grant reads",
     () =>

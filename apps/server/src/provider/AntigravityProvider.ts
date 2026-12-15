@@ -480,10 +480,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
+    // While a refusal stands, the limits carry its message, so they go with it.
     yield* SubscriptionRef.updateSome(metadata, (state) =>
       state.ineligible === undefined
         ? Option.none()
-        : Option.some({ ...state, ineligible: undefined }),
+        : Option.some({
+            ...state,
+            ineligible: undefined,
+            draft: { ...state.draft, usageLimits: undefined },
+          }),
     );
     if (options.clearUsage) yield* options.clearUsage;
   });
