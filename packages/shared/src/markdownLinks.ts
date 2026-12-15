@@ -1123,7 +1123,7 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 // Words and remark can pair a dollar in a filename with one in the destination or later text.
-// Escape only links with matching file labels and map parser offsets back to the authored Markdown.
+// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
 export function escapeFileLinkDollars(
   text: string,
   mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
@@ -1140,15 +1140,12 @@ export function escapeFileLinkDollars(
   visitLinkTails(text, (href, from, to, start, image) => {
     if (image) return;
     const label = text.slice(start + 1, from - 1);
-    if (!label.includes("$") || label.includes("`")) return;
+    if (!text.slice(start + 1, to).includes("$") || /`|(?<!\w)\$\$[^$]+\$\$/.test(label)) return;
     // Composer labels escape `_`, `*`, `&` and brackets in file names.
     const shown = decodeString(label);
     const matches = (path: string) =>
       isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    if (!matches(href)) {
-      const decoded = decodeString(href);
-      if (decoded === href || !matches(decoded)) return;
-    }
+    const decoded = decodeString(href);
     // A literal link inside math or raw HTML has no math delimiter of its own.
     delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
     const markers = delimiters;
@@ -1156,7 +1153,7 @@ export function escapeFileLinkDollars(
     const dollars = Array.from(
       link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
       (match) => start + match.index + match[0].length,
-    );
+    ).filter((index) => !markers.has(index) || matches(href) || matches(decoded));
     // Reparse can move an earlier closing dollar into a previously intact link.
     if (dollars.some((index) => markers.has(index))) needsEscape = true;
     else if (!linkStarts.has(start)) return;
