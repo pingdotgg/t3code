@@ -39,6 +39,8 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { navigateReturnedThread, popOutThread } from "../threadPopoutActions";
+import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "../threadPopoutStore";
 import {
   buildBotSupervisionPatch,
   isBotSupervisionEligible,
@@ -132,6 +134,7 @@ export function useThreadActionMenu(input: {
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => failureToast(m(msg("Failed to copy path")), error),
   });
@@ -173,6 +176,8 @@ export function useThreadActionMenu(input: {
           }
         : null;
     const groups = joinableGroups([thread]);
+    // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
+    const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
         canContinueElsewhere:
@@ -180,6 +185,9 @@ export function useThreadActionMenu(input: {
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
+        // With Labs off, an open window still offers its way back.
+        canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+        isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         branch: thread.branch ?? null,
@@ -261,6 +269,16 @@ export function useThreadActionMenu(input: {
           return;
         case "find":
           onFind?.(threadRef);
+          return;
+        case "popout":
+          if (!wasPoppedOut) {
+            popOutThread(threadRef);
+            return;
+          }
+          closeThreadPopout(threadRef);
+          // The thread comes into view in the main window. Chosen in the pop-out, its router
+          // also brings that window to the front.
+          navigateReturnedThread(router.navigate, threadRef);
           return;
         case "project-settings": {
           const project = projects.find(

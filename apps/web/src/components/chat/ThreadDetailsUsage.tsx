@@ -18,7 +18,7 @@ import {
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
@@ -193,14 +193,14 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
+  const { inputTokens = null, cachedInputTokens = null, outputTokens = null } = usage;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
       : null;
   const m = useMessages();
-  const locale = useLocale();
-  const formattingLocale = useFormattingLocale();
-  const usedTokens = formatContextWindowTokens(usage.usedTokens, formattingLocale);
+  const locale = useFormattingLocale();
+  const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   return (
     <ThreadDetailsSection
       headingId="thread-details-context-heading"
@@ -217,7 +217,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
           muted
           value={
             maxTokens !== null
-              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, formattingLocale)}`
+              ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
           ariaValue={
@@ -240,9 +240,24 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                   })}
                 </span>
               ) : null}
+              {inputTokens !== null ? (
+                <span className="text-muted-foreground">
+                  {cachedInputTokens !== null && cachedInputTokens > 0
+                    ? t("Input: {tokens}, {cached} cached", {
+                        tokens: inputTokens.toLocaleString(locale),
+                        cached: cachedInputTokens.toLocaleString(locale),
+                      })
+                    : t("Input: {tokens}", { tokens: inputTokens.toLocaleString(locale) })}
+                </span>
+              ) : null}
+              {outputTokens !== null ? (
+                <span className="text-muted-foreground">
+                  {t("Output: {tokens}", { tokens: outputTokens.toLocaleString(locale) })}
+                </span>
+              ) : null}
               {threshold !== null && threshold > 0 ? (
                 <span className="text-muted-foreground">
-                  {formatContextWindowCompactionMessage(threshold, m)}
+                  {formatContextWindowCompactionMessage(threshold, m, locale)}
                 </span>
               ) : null}
             </>

@@ -69,12 +69,7 @@ vi.mock(import("./ui/toast"), async (original) => {
   return { ...actual, toastManager: { ...actual.toastManager, add: testState.toast } };
 });
 
-import {
-  resetConfirmDialogForTests,
-  subscribeConfirmDialogHost,
-  respondToConfirmDialog,
-  readConfirmDialogState,
-} from "~/confirmDialog";
+import { confirmDialogsFor, resetConfirmDialogForTests } from "~/confirmDialog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ServerUpdateAction,
@@ -192,13 +187,15 @@ describe("ServerUpdatesAction", () => {
     testState.ssh = true;
     testState.updateServer.mockResolvedValue(success());
     await using screen = await renderAction({ selfUpdate: null });
-    const unsubscribe = subscribeConfirmDialogHost(() => undefined);
+    const confirmQueue = confirmDialogsFor(window);
+    const unsubscribe = confirmQueue.subscribe(() => undefined);
     try {
       expect(button(screen, "Update")).toBeDefined();
       await click(screen, "Update");
-      expect(readConfirmDialogState()).toMatchObject({ status: "confirming" });
+      const question = confirmQueue.read();
+      expect(question).toMatchObject({ status: "confirming" });
       expect(testState.clipboard).not.toHaveBeenCalled();
-      await act(() => respondToConfirmDialog(confirmed));
+      await act(() => confirmQueue.respond(question, confirmed));
       expect(testState.updateServer).toHaveBeenCalledTimes(confirmed ? 1 : 0);
     } finally {
       unsubscribe();

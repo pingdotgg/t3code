@@ -139,7 +139,6 @@ import { createGitDiffFileContentsLoader } from "../lib/diffFileContents";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useReviewFilePatches } from "./diffs/useReviewFilePatches";
 import { DiffFileStatus } from "./diffs/DiffFileStatus";
-import { useThreadRouteRef } from "../hooks/useThreadRouteTarget";
 import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import {
   isRelativePathInsideFolder,
@@ -293,6 +292,11 @@ function useRetainedScopedValue<T>(
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
+  /**
+   * The thread whose checkout is diffed; null for a new thread, whose draft names it. The chat
+   * passes its own thread: the route names the main window's, and a thread pop-out is off it.
+   */
+  threadRef: ScopedThreadRef | null;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
   visible: boolean;
@@ -300,6 +304,7 @@ interface DiffPanelProps {
 
 export default function DiffPanel({
   mode = "inline",
+  threadRef,
   composerDraftTarget,
   workspaceMutationId,
   visible,
@@ -337,18 +342,17 @@ export default function DiffPanel({
     path: string;
   } | null>(null);
 
-  const routeThreadRef = useThreadRouteRef();
-  const activeThreadId = routeThreadRef?.threadId ?? null;
-  const serverThread = useQuietThreadShell(routeThreadRef);
+  const activeThreadId = threadRef?.threadId ?? null;
+  const serverThread = useQuietThreadShell(threadRef);
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>
-    routeThreadRef === null && typeof composerDraftTarget === "string"
+    threadRef === null && typeof composerDraftTarget === "string"
       ? store.getDraftSession(composerDraftTarget)
       : null,
   );
   const activeThread = serverThread ?? draftThread;
   const panelThreadRef =
-    routeThreadRef ??
+    threadRef ??
     (draftThread ? scopeThreadRef(draftThread.environmentId, draftThread.threadId) : null);
   const fileAccess = useFilesystemReadAccess(activeThread?.environmentId ?? null, messages);
   const { canReadFiles } = fileAccess;
@@ -362,15 +366,13 @@ export default function DiffPanel({
       : null,
   );
   const selectedResourceId = useDiffPanelStore((state) =>
-    routeThreadRef
-      ? state.selectedRepositoryByThreadKey[scopedThreadKey(routeThreadRef)]
-      : undefined,
+    threadRef ? state.selectedRepositoryByThreadKey[scopedThreadKey(threadRef)] : undefined,
   );
   const repository = resolveThreadWorkspaceRepository(serverThread?.workspace, selectedResourceId);
   const repositoryTarget =
-    serverThread?.workspace && repository && routeThreadRef
+    serverThread?.workspace && repository && threadRef
       ? {
-          threadId: routeThreadRef.threadId,
+          threadId: threadRef.threadId,
           workspaceRevisionId: serverThread.workspace.id,
           resourceId: repository.id,
         }
@@ -412,7 +414,7 @@ export default function DiffPanel({
   const threadFolderIsRepo = gitStatusData?.isRepo ?? true;
   // The checkout the Git scopes read: the thread's folder, or a repository the thread changed.
   // A plain folder has no history of its own, so it starts on the latest one changed.
-  const repositoryStructure = useQuietThreadProjection(routeThreadRef);
+  const repositoryStructure = useQuietThreadProjection(threadRef);
   const tracksFolders = (activeProject?.trackedFolders?.length ?? 0) > 0;
   const threadWorktreePath = activeThread?.worktreePath ?? null;
   // Unchanged repositories are listed too: work done outside a turn only shows in these scopes.
@@ -470,7 +472,7 @@ export default function DiffPanel({
     savedGitRepository ?? (threadFolderIsRepo ? null : (gitRepositories[0] ?? null));
   const gitCwd = gitRepositoryResolving ? null : (gitRepository?.cwd ?? activeCwd);
   const isGitRepo = threadFolderIsRepo || gitRepository !== null;
-  const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadRef);
+  const turnDiffSummaries = useThreadCheckpointSummaries(threadRef);
   const orderedTurnDiffSummaries = turnDiffSummaries.toSorted((left, right) => {
     if (left.checkpointTurnCount !== right.checkpointTurnCount) {
       return right.checkpointTurnCount - left.checkpointTurnCount;
@@ -505,12 +507,12 @@ export default function DiffPanel({
     diffSelection.kind === "branch" ||
     diffSelection.kind === "unstaged" ||
     diffSelection.kind === "commit";
-  const toolCallItems = useQuietThreadVisibleTurnItems(toolCallSelection ? routeThreadRef : null);
+  const toolCallItems = useQuietThreadVisibleTurnItems(toolCallSelection ? threadRef : null);
   const toolCallTarget =
-    toolCallSelection && routeThreadRef
+    toolCallSelection && threadRef
       ? {
           ...resolveToolCallDiffTarget(toolCallSelection, toolCallItems),
-          environmentId: routeThreadRef.environmentId,
+          environmentId: threadRef.environmentId,
         }
       : null;
   const toolCallScopeKey = toolCallTarget
@@ -530,18 +532,18 @@ export default function DiffPanel({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
   useEffect(() => {
-    if (!routeThreadRef || storedDiffSelection.kind !== "turn") return;
-    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
+    if (!threadRef || storedDiffSelection.kind !== "turn") return;
+    if (repository) useDiffPanelStore.getState().selectRepository(threadRef, repository.id);
     useDiffPanelStore.getState().reconcileTurnSelection(
-      routeThreadRef,
+      threadRef,
       orderedTurnDiffSummaries.map((summary) => summary.runId),
     );
-  }, [storedDiffSelection, orderedTurnDiffSummaries, routeThreadRef, repository]);
+  }, [storedDiffSelection, orderedTurnDiffSummaries, threadRef, repository]);
 
   // A side chat's or subagent's tool call lives on its own thread, whose runs the parent lacks.
   const toolCallThread = useQuietThreadProjection(
-    toolCallSelection && routeThreadRef && toolCallSelection.threadId !== routeThreadRef.threadId
-      ? scopeThreadRef(routeThreadRef.environmentId, toolCallSelection.threadId)
+    toolCallSelection && threadRef && toolCallSelection.threadId !== threadRef.threadId
+      ? scopeThreadRef(threadRef.environmentId, toolCallSelection.threadId)
       : null,
   );
   const runRolledBack = (
@@ -561,10 +563,10 @@ export default function DiffPanel({
         false));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection when a rewind discards the selected tool call
   useEffect(() => {
-    if (!routeThreadRef || !toolCallRolledBack) return;
-    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
-    useDiffPanelStore.getState().selectGitScope(routeThreadRef, "branch");
-  }, [toolCallRolledBack, routeThreadRef, repository]);
+    if (!threadRef || !toolCallRolledBack) return;
+    if (repository) useDiffPanelStore.getState().selectRepository(threadRef, repository.id);
+    useDiffPanelStore.getState().selectGitScope(threadRef, "branch");
+  }, [toolCallRolledBack, threadRef, repository]);
 
   const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
   const selectedGitScope =
@@ -780,7 +782,7 @@ export default function DiffPanel({
     gitRepository === null && !gitRepositoryResolving ? activeProject?.repositoryIdentity : null;
   const selectedCommitUrl =
     headerCommitSha !== null ? projectCommitUrl(commitLinkIdentity, headerCommitSha) : null;
-  const openLink = useOpenLink(routeThreadRef);
+  const openLink = useOpenLink(threadRef);
   // A SHA link goes to the code host; it must not route back into this pane's commit selection.
   const openCommitUrl = (event: MouseEvent<HTMLElement>, url: string) => {
     event.stopPropagation();
@@ -1234,7 +1236,7 @@ export default function DiffPanel({
     const resource = workspaceAssetResource({
       kind: "workspace-file",
       threadRef: panelThreadRef,
-      draft: routeThreadRef === null,
+      draft: threadRef === null,
       workspaceRoot: activeCwd,
       absolutePath,
     });
@@ -1269,10 +1271,10 @@ export default function DiffPanel({
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             console.warn("Failed to open diff file in editor.", {
               operation: "open-diff-file",
-              ...(routeThreadRef
+              ...(threadRef
                 ? {
-                    environmentId: routeThreadRef.environmentId,
-                    threadId: routeThreadRef.threadId,
+                    environmentId: threadRef.environmentId,
+                    threadId: threadRef.threadId,
                   }
                 : {}),
               ...safeErrorLogAttributes(squashAtomCommandFailure(result)),
@@ -1339,9 +1341,9 @@ export default function DiffPanel({
     });
   };
   const selectTurn = (runId: RunId) => {
-    if (!routeThreadRef) return;
-    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
-    useDiffPanelStore.getState().selectTurn(routeThreadRef, runId);
+    if (!threadRef) return;
+    if (repository) useDiffPanelStore.getState().selectRepository(threadRef, repository.id);
+    useDiffPanelStore.getState().selectTurn(threadRef, runId);
   };
   const selectGitScope = (scope: "branch" | "unstaged") => {
     if (!panelThreadRef) return;
@@ -1372,15 +1374,11 @@ export default function DiffPanel({
         ? "latest"
         : selectedTurnValue;
   const selectRepository = (key: string) => {
-    if (!routeThreadRef || !selectedTurn) return;
-    if (repository) useDiffPanelStore.getState().selectRepository(routeThreadRef, repository.id);
+    if (!threadRef || !selectedTurn) return;
+    if (repository) useDiffPanelStore.getState().selectRepository(threadRef, repository.id);
     useDiffPanelStore
       .getState()
-      .selectTurnRepository(
-        routeThreadRef,
-        selectedTurn.runId,
-        key === ALL_REPOSITORIES ? null : key,
-      );
+      .selectTurnRepository(threadRef, selectedTurn.runId, key === ALL_REPOSITORIES ? null : key);
   };
   const selectScopeValue = (value: string) => {
     if (value === "unstaged" || value === "branch") {
@@ -1411,17 +1409,14 @@ export default function DiffPanel({
   const headerRow = (
     <>
       <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
-        {serverThread?.workspace &&
-        serverThread.workspace.resources.length > 1 &&
-        routeThreadRef ? (
+        {serverThread?.workspace && serverThread.workspace.resources.length > 1 && threadRef ? (
           <Select
             value={repository?.id ?? ""}
             onValueChange={(value) => {
               const resource = serverThread.workspace!.resources.find(
                 (entry) => entry.id === value,
               );
-              if (resource)
-                useDiffPanelStore.getState().selectRepository(routeThreadRef, resource.id);
+              if (resource) useDiffPanelStore.getState().selectRepository(threadRef, resource.id);
             }}
           >
             <SelectTrigger

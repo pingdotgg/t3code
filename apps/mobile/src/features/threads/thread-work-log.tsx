@@ -2,7 +2,6 @@ import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentR
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { Button } from "../../components/ui/Button";
-import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import {
   WorkLogLabel,
@@ -567,10 +566,6 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(plan.id))}
       />
     );
-  }
-
-  if (props.activities[0]?.projectedItem.item.type === "subagent") {
-    return <ThreadSubagentGroup {...props} />;
   }
 
   if (

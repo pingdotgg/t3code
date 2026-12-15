@@ -37,7 +37,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { expandedImageKey } from "./ExpandedImagePreview";
-import { registerThreadOverlay } from "./threadOverlayRetention";
+import { registerChatOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -505,9 +505,9 @@ function closeExpandedImagePreview(): void {
 }
 
 // Leaving the thread's route (or the chat view) drops its preview.
-registerThreadOverlay((threadKey) => {
+registerChatOverlay((shown) => {
   const current = appAtomRegistry.get(expandedImagePreviewAtom);
-  if (current !== null && current.threadKey !== threadKey) closeExpandedImagePreview();
+  if (current !== null && !shown(current.threadKey)) closeExpandedImagePreview();
 });
 
 export function ExpandedImageDialogHost({

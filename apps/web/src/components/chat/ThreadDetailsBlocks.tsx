@@ -14,6 +14,7 @@ import { useGT, useMessages, type Msg } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { usePortalContainer } from "../ui/portal-container";
 
 import { updateClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -53,6 +54,7 @@ export function ThreadDetailsBlocks<Id extends string = ThreadDetailsBlockId>(pr
 }) {
   const gt = useGT();
   const m = useMessages();
+  const portalContainer = usePortalContainer();
   const definitions = (props.definitions ?? THREAD_DETAILS_BLOCKS) as ReadonlyArray<
     DetailsBlockDefinition<Id>
   >;
@@ -221,7 +223,7 @@ export function ThreadDetailsBlocks<Id extends string = ThreadDetailsBlockId>(pr
             </div>
           ) : null}
         </DragOverlay>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </DndContext>
   );

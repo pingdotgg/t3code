@@ -73,8 +73,6 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
-  readonly hasSubagents?: boolean;
-  readonly onOpenAgentsInspector?: () => void;
 }) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -93,17 +91,7 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const [isUpdatingBotSupervision, setIsUpdatingBotSupervision] = useState(false);
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
-  if (props.hasSubagents && props.onOpenAgentsInspector) {
-    actions.push({
-      accessibilityLabel: gt`Agents`,
-      icon: "person.2",
-      selected: agentsVisible,
-      separateBackground: false,
-      onPress: agentsVisible ? toggleAuxiliaryPane : props.onOpenAgentsInspector,
-    });
-  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

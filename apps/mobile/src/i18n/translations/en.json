@@ -3382,6 +3382,8 @@
   "410d2dafa1c24692": [["hours"], "h"],
   "82e06f1c9780e8ed": [["days"], "d"],
   "7ac271fd763812bc": "Queued message",
+  "d01cbbcbbb3545c6": "Move up",
+  "020d18c320e5dd3f": "Move down",
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -5205,6 +5207,7 @@
   "dcfb78b72269e855": ["Continued for ", ["duration"]],
   "01d648b9b0fedad7": "Continued",
   "5ede12d8455e7071": "Earlier work",
+  "ee4d104c54e60bd3": "Agents",
   "01a5a4203bb508e0": ["Running ", ["program"]],
   "d0afd5296ea5b685": ["Failed ", ["program"]],
   "fa8fc2599c4baea4": ["Declined ", ["program"]],
@@ -7092,7 +7095,8 @@
   "d4f11bddd5433567": "File password",
   "bbd1f0ff713dfe01": "Unlock",
   "e659068c7ee0070c": ["Loading ", ["name"]],
-  "bbb646ab4aec078f": "Select text",
+  "a8241e5e113bd569": "Select line",
+  "3febc68d653d9a80": "Select line range",
   "0b303b3ba7026e1f": "Files",
   "3e7ac644de5ef747": "Search files",
   "f6709876b351298a": "Close file search",
@@ -7102,6 +7106,7 @@
   "774325636ca6ed11": "This thread does not have an active workspace path.",
   "9038266d0044fab2": "Save to device",
   "db0ba6dfd35ed1db": "Done selecting",
+  "bbb646ab4aec078f": "Select text",
   "ee361b7450085f83": "Copy preview",
   "537ec701af9e7cd6": "Copy contents",
   "b9743b02c1cb496d": "The image could not be rendered.",
@@ -7576,7 +7581,6 @@
   "255cee0e782b345c": "New thread in…",
   "abd95723403df0ca": ["New thread in ", ["project"]],
   "8253bf01dd74b3f5": "Go to file",
-  "ee4d104c54e60bd3": "Agents",
   "b0fa7077d63b1b71": "Open terminal",
   "e5303c69b96c06dc": "Review changes",
   "d06b4f34bb41ab30": "Copy PR link or thread",
@@ -8870,6 +8874,9 @@
   "aa9a4fcd17ffd3c9": "New file has no newline at end of file.",
   "126fbad19fa72d64": "Old file has no newline at end of file.",
   "872ff6a35b52bd14": [["start"], " to ", ["end"]],
+  "d5fee41d56b41893": "File excerpt",
+  "3abbdc3094b1008f": "Review guide",
+  "ceaff808ba0d18b9": ["PR #", ["number"], " review"],
   "b0de4bd3441de464": "Review",
   "1dfec1c0298657df": "line",
   "9928b8d47dd6995d": "Staged, unstaged, and untracked files",
@@ -8897,7 +8904,17 @@
   "75e52cedfdbdcedd": "Failed to parse patch. Showing raw patch.",
   "03964e427345c66f": "This preview exceeds the size limit. Changes shown are incomplete. Counts include all changes.",
   "c935146ed628e321": "This preview exceeds the size limit. Changes shown are incomplete.",
-  "4638e55382990dda": ["Comment on ", ["range"]],
+  "2f88c222a37f8bb1": "Tap another line to select a range",
+  "96d0a9d0e6ec43e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " line"],
+        "other": [["count"], " lines"]
+      }
+    ]
+  ],
   "1a81ba3d88b688b6": "Select range end",
   "c48d0a86cc82958b": "File preview exceeds the size limit. Counts include all changes.",
   "71ad2e0105adec60": "Could not display file preview.",
@@ -9050,6 +9067,9 @@
   "e36ec1053d6d6d48": "Steer",
   "4f45df35356752d3": "Your message reaches the agent right away, changing what it is working on.",
   "c6b68b5251170cac": "While the agent is running",
+  "509a461bc24d0107": "Attachments",
+  "291741e84bb0c0fd": "Resize image attachments",
+  "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
   "5963543c7c6a2c47": "Feedback",
   "b5db608b982cf547": "Streaming haptics",
   "83b0225b2d79b155": "Vibrate while replies stream in.",
@@ -9652,6 +9672,13 @@
   "b20b211e83d282ce": "queue",
   "70e10e8240b25752": "steer",
   "29af836a9813fd87": "while the agent is running",
+  "4daec1de835dc173": "attachments",
+  "5af6e43fb2e80520": "resize image attachments",
+  "5875fe560386f2e8": "image resizing",
+  "dc0b6c3b3e9d9c2c": "downscale",
+  "b871ee0fa3883270": "2000px",
+  "ff76abc4460e9be7": "full resolution",
+  "d54b1c23533a3a4c": "original size",
   "d10ff70f121a7296": "haptics",
   "b81bb062c27f461b": "streaming haptics",
   "a1c25237e923958d": "vibration",
@@ -10217,6 +10244,8 @@
   "1e4799a24780496c": "Copy prompt link",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pending",
+  "fb9c21fffbf9a7a4": ["Open agents, ", ["agents"]],
+  "da53e8b2e6b0f117": "Opens this turn's subagents",
   "c2cd1abeed1da46d": "Context compaction",
   "202218c66cf95127": "Sent by T3 Code",
   "c37f986818531665": "Edit pending message",
@@ -10468,7 +10497,6 @@
   ],
   "660cc8dae49b790d": "Could not send queued message",
   "4fb2612d7b539d95": "Could not resume queue",
-  "509a461bc24d0107": "Attachments",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
   "88fd7892a67d9bac": "Opens this message in the composer for editing",
   "b5e9dcc6e500bf20": ["Send now, queued message ", ["number"]],
@@ -10816,17 +10844,6 @@
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
-  "31dc3f2217048e35": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " subagent"],
-        "other": [["count"], " subagents"]
-      }
-    ]
-  ],
-  "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
@@ -11525,7 +11542,6 @@
   "1cddd78588e82fc5": "Chats",
   "d203713c8ff65b1e": "PRs",
   "a959d634705a5dc5": "New chat",
-  "3abbdc3094b1008f": "Review guide",
   "842ced6f4ffb6e4f": [
     [
       "count",

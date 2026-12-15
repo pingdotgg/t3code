@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { textDirection } from "../../textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { ProjectLabel } from "../ProjectLabel";
@@ -173,7 +174,11 @@ export function SettingsScopeNotice({
               className="text-sm font-medium"
             />
           ) : (
-            <span data-privacy="project" className="block truncate text-sm font-medium">
+            <span
+              data-privacy="project"
+              className="block truncate text-sm font-medium"
+              dir={textDirection(choice.label)}
+            >
               {choice.label}
             </span>
           )}

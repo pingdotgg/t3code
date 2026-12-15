@@ -4,7 +4,7 @@ import { mobileResponseContext } from "../../lib/assistantCitations";
 import { requestThreadMessageJump } from "./threadMessageJump";
 import { threadForkFailure } from "./threadForkFailure";
 import { useUiTranslation } from "../../lib/useUiTranslation";
-import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -70,8 +70,10 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
+  fileQuotePreview,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
+  splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -94,6 +96,7 @@ import {
   type RuntimeMode,
   type RunId,
   type ResponseContextRecord,
+  type ReviewCommentContextRecord,
   type ScheduledTaskId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -176,6 +179,7 @@ import {
   type NativeSyntheticEvent,
   Pressable,
   StyleSheet,
+  Text as RNText,
   type ColorValue,
   useWindowDimensions,
   View,
@@ -264,6 +268,8 @@ import {
 import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
+import { highlightCode, withTokenStarts } from "../../lib/highlights";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
   normalizeNativeMarkdownUrl,
@@ -282,6 +288,7 @@ import {
   isLinkRequestActivityGroup,
   isHandoffRequestActivityGroup,
   isSecretRequestActivityGroup,
+  type ThreadFeedDisplay,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
   type WorkRowCopyCoordinator,
@@ -316,6 +323,7 @@ import {
   type ThreadWorkLogProps,
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
+import { ThreadSubagentGroup } from "./thread-subagent-group";
 import {
   appendGuestPendingMessages,
   appendPendingThreadMessages,
@@ -450,6 +458,8 @@ export interface ThreadFeedHistoryControls {
 }
 
 export interface ThreadFeedProps {
+  readonly childThreadInputs?: ThreadFeedDisplay["childThreadInputs"];
+  readonly onOpenAgents?: (() => void) | undefined;
   /** The cached messages can be out of date while the thread checks in; they dim until it is current. */
   readonly syncing?: boolean;
   readonly runRetry?: ThreadWorkLogProps["runRetry"];
@@ -2063,26 +2073,20 @@ function RunFoldWorking(props: {
       ? speed.tokensPerSecond
       : undefined;
   return (
-    <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
-      style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
+    <Text
+      key={props.rowSizing.textSizeKey}
+      numberOfLines={outputTokensPerSecond === undefined ? 1 : undefined}
+      className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
     >
-      <Text
-        key={props.rowSizing.textSizeKey}
-        numberOfLines={outputTokensPerSecond === undefined ? 1 : undefined}
-        className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-      >
-        {gt`Working for ${{
-          duration:
-            seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-        }}`}
-        {outputTokensPerSecond === undefined
-          ? null
-          : ` · ${t("{rate} tokens/s", {
-              rate: Math.round(outputTokensPerSecond * 10) / 10,
-            })}`}
-      </Text>
-    </View>
+      {gt`Working for ${{
+        duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+      }}`}
+      {outputTokensPerSecond === undefined
+        ? null
+        : ` · ${t("{rate} tokens/s", {
+            rate: Math.round(outputTokensPerSecond * 10) / 10,
+          })}`}
+    </Text>
   );
 }
 
@@ -2140,22 +2144,36 @@ function RunFoldButton({
         }
         onPress={entry.summaryOnly ? undefined : toggle}
         hitSlop={4}
-        className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
-        style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, rowSizing.estimatedRowHeight) }}
+        className="min-w-0 flex-1 flex-row items-center gap-2"
+        style={{
+          minHeight: Math.max(
+            entry.agents ? 44 : TURN_FOLD_HEIGHT - 3.5,
+            rowSizing.estimatedRowHeight,
+          ),
+        }}
       >
-        <Text
-          key={rowSizing.textSizeKey}
-          numberOfLines={1}
-          className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
-        >
-          {entry.label}
-          {entry.outputTokensPerSecond === undefined
-            ? null
-            : ` · ${t("{rate} tokens/s", {
-                rate: Math.round(entry.outputTokensPerSecond * 10) / 10,
-              })}`}
-          {error ? ` · ${error}` : ""}
-        </Text>
+        {entry.workingSince ? (
+          <RunFoldWorking
+            environmentId={environmentId}
+            startedAt={entry.workingSince}
+            runId={entry.runId}
+            rowSizing={rowSizing}
+          />
+        ) : (
+          <Text
+            key={rowSizing.textSizeKey}
+            numberOfLines={1}
+            className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
+          >
+            {entry.label}
+            {entry.outputTokensPerSecond === undefined
+              ? null
+              : ` · ${t("{rate} tokens/s", {
+                  rate: Math.round(entry.outputTokensPerSecond * 10) / 10,
+                })}`}
+            {error ? ` · ${error}` : ""}
+          </Text>
+        )}
         {entry.summaryOnly ? null : (
           <ThreadDisclosureChevron
             expanded={entry.expanded}
@@ -2188,6 +2206,7 @@ function renderFeedEntry(
   props: Pick<
     ThreadFeedProps,
     | "environmentId"
+    | "onOpenAgents"
     | "onUseArtifactTemplate"
     | "onQuote"
     | "onCiteAssistantText"
@@ -2292,15 +2311,35 @@ function renderFeedEntry(
   }
 
   if (entry.type === "run-fold") {
+    const active = !entry.expanded && entry.agents?.active;
+    const count = !entry.expanded && (active || entry.agents?.total);
+    const agentsLabel = entry.agentsOnly
+      ? entry.label
+      : !count
+        ? null
+        : active
+          ? m(
+              msg`${plural({ count }, { one: part`${{ count }} active agent`, other: part`${{ count }} active agents` })}`,
+            )
+          : m(
+              msg`${plural({ count }, { one: part`${{ count }} agent`, other: part`${{ count }} agents` })}`,
+            );
     return (
       <View className="mb-1 flex-row items-center border-b border-border-subtle px-2">
-        {entry.workingSince ? (
-          <RunFoldWorking
-            environmentId={props.environmentId}
-            startedAt={entry.workingSince}
-            runId={entry.runId}
-            rowSizing={props.workRowSizing}
-          />
+        {entry.agentsOnly ? null : entry.workingSince && !entry.agents ? (
+          <View
+            className="min-h-11 min-w-0 flex-1 flex-row items-center"
+            style={{
+              minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.workRowSizing.estimatedRowHeight),
+            }}
+          >
+            <RunFoldWorking
+              environmentId={props.environmentId}
+              startedAt={entry.workingSince}
+              runId={entry.runId}
+              rowSizing={props.workRowSizing}
+            />
+          </View>
         ) : (
           <RunFoldButton
             key={entry.id}
@@ -2312,6 +2351,20 @@ function renderFeedEntry(
             iconColor={iconSubtleColor}
           />
         )}
+        {agentsLabel ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={m(msg`Open agents, ${{ agents: agentsLabel }}`)}
+            accessibilityHint={m(msg("Opens this turn's subagents"))}
+            onPress={props.onOpenAgents}
+            className="min-h-[44px] max-w-[52%] flex-row items-center gap-1 pl-2 active:opacity-70"
+          >
+            <Text numberOfLines={1} className="shrink font-t3-medium text-sm text-foreground-muted">
+              {agentsLabel}
+            </Text>
+            <SymbolView name="chevron.right" size={12} tintColor={iconSubtleColor} />
+          </Pressable>
+        ) : null}
         {props.worktreeSetup && entry.id === props.setupFoldRowId ? (
           <WorktreeSetupFoldChip
             {...props.worktreeSetup}
@@ -3039,6 +3092,16 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.activities[0]?.projectedItem.item.type === "subagent") {
+    return (
+      <ThreadSubagentGroup
+        entry={entry}
+        environmentId={props.environmentId}
+        onToggle={props.onToggleWorkGroup}
+      />
+    );
+  }
+
   return (
     <ThreadWorkLog
       runRetry={props.runRetry ?? null}
@@ -3075,6 +3138,38 @@ type UserMessageContentProps = {
   readonly onCancelPendingWorkRowCopy: () => void;
 };
 
+function FileQuotePreview({ record }: { readonly record: ReviewCommentContextRecord }) {
+  const { themeAppearance } = useAppearancePreferences();
+  const { lines, code } = fileQuotePreview(record);
+  const language = resolveHighlightLanguage({ path: record.filePath });
+  const tokens =
+    code && language !== "text"
+      ? withTokenStarts(highlightCode(code, language, themeAppearance))
+      : null;
+  return (
+    <View className="flex-row gap-3">
+      <Text className="text-right font-mono text-xs text-user-bubble-foreground/55">
+        {lines.map((line) => line.number).join("\n")}
+      </Text>
+      <View className="min-w-0 shrink">
+        {lines.map((line, index) => (
+          <Text
+            key={line.number}
+            className="font-mono text-xs text-user-bubble-foreground-muted"
+            numberOfLines={1}
+          >
+            {tokens?.[index]?.map(({ token, start }) => (
+              <RNText key={start} style={token.color ? { color: token.color } : undefined}>
+                {token.content}
+              </RNText>
+            )) ?? line.text}
+          </Text>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function UserMessageContent(props: UserMessageContentProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -3099,7 +3194,8 @@ function UserMessageContent(props: UserMessageContentProps) {
       ? reviewCommentChipLabel(label, record.rangeLabel, messages)
       : label;
   };
-  const text = replaceComposerContextReferences(liveText, (ref) => {
+  const body = splitUserMessageFileQuotes(liveText, props.context?.records);
+  const text = replaceComposerContextReferences(body.text, (ref) => {
     const available = props.context?.records.some((record) => record.contextId === ref.contextId);
     const label = available
       ? displayLabel(ref.label, ref.contextId)
@@ -3202,6 +3298,26 @@ function UserMessageContent(props: UserMessageContentProps) {
             ),
         }}
       />
+      {body.quotes.map(({ record, start }, index) => {
+        const label = displayLabel(record.label, record.contextId);
+        return (
+          <Pressable
+            key={start}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            onPress={() => setSelected({ contextId: record.contextId, label })}
+            className={cn(
+              "min-w-0 rounded-lg bg-user-bubble-foreground/10 px-2.5 py-1.5",
+              (text || index > 0) && "mt-2.5",
+            )}
+          >
+            <Text className="text-xs font-t3-medium text-user-bubble-foreground" numberOfLines={1}>
+              {label}
+            </Text>
+            <FileQuotePreview record={record} />
+          </Pressable>
+        );
+      })}
       {selected || selectedCitation ? (
         <ComposerContextSheet
           label={selectedCitation ? assistantCitationLabel(selectedCitation) : selected!.label}
@@ -3244,6 +3360,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         records: props.context.records,
       }) ?? undefined)
     : undefined;
+  if (!text) return null;
   if (!hasReviewComment) {
     return (
       <SelectableMarkdownText
@@ -3351,6 +3468,9 @@ function useThreadFeedPresentation(
       props.runlessWorkActive ?? false,
       feedCache,
       {
+        hasSubagents: props.onOpenAgents !== undefined,
+        environmentId: props.environmentId,
+        childThreadInputs: props.childThreadInputs,
         toolCallVisibility: props.toolCallVisibility ?? "showAll",
         revealedMessageId,
         windowsHost: props.windowsHost ?? false,
@@ -4911,6 +5031,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
     switch (entry.type) {
       case "run-fold":
+        if (entry.agents || entry.agentsOnly || entry.deferredWorkItemIds?.length) return undefined;
         return entry.workingSince === undefined
           ? resolveThreadFeedFixedItemSize(entry.type)
           : undefined;
@@ -5077,6 +5198,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 setupDetailsOpen,
                 onOpenSetupDetails: openSetupDetails,
                 onEditPendingMessage: props.onEditPendingMessage,
+                onOpenAgents: props.onOpenAgents,
                 onUseArtifactTemplate: props.onUseArtifactTemplate,
                 onQuote: props.onQuote,
                 onCiteAssistantText: props.onCiteAssistantText,

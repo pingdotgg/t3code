@@ -1,3 +1,4 @@
+import { getFiletypeFromFileName } from "@pierre/diffs/utils/getFiletypeFromFileName";
 import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
@@ -11,6 +12,8 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { readThreadShell } from "~/state/entities";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { fileQuotePreview } from "@t3tools/client-runtime/user-message";
+import { useRenderedAppearance } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { lazy, Suspense, use, type ReactNode } from "react";
 import {
@@ -21,7 +24,17 @@ import {
 } from "../../types";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
-import { ResponseReplyCard } from "./AssistantCitationChip";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { fileToolResultGridClassName, fileToolResultLineNumberClassName } from "./FileToolResult";
+import { HighlightedTokens } from "./HighlightedTokens";
+import {
+  CitationCardTitle,
+  citationCardClassName,
+  ResponseReplyCard,
+} from "./AssistantCitationChip";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+import { cn } from "~/lib/utils";
+import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
 import type { ComposerContextId, KnownComposerContextRecord } from "@t3tools/contracts";
 import { buildExpandedImagePreview } from "./ExpandedImagePreview";
@@ -64,6 +77,62 @@ const LazyUserMessageReviewCommentCard = lazy(() =>
 
 function preloadUserMessageReviewCommentCard(): void {
   preloadChunk(loadUserMessageReviewCommentCard);
+}
+
+function FileQuoteCard(props: {
+  record: Extract<KnownComposerContextRecord, { kind: "review-comment" }>;
+  label: string;
+  title: string;
+  copyMarkdown: string;
+  children: ReactNode;
+}) {
+  const t = useUiTranslation();
+  const theme = useRenderedAppearance();
+  const language = getFiletypeFromFileName(props.record.filePath);
+  const { lines, code } = fileQuotePreview(props.record);
+  const plain = lines.map((line) => <span key={line.number}>{line.text}</span>);
+
+  return (
+    <Popover>
+      <PopoverTrigger
+        aria-label={t("{label}. Show details", { label: props.title })}
+        data-markdown-copy={props.copyMarkdown}
+        onPointerEnter={preloadUserMessageReviewCommentCard}
+        onFocus={preloadUserMessageReviewCommentCard}
+        render={
+          <button type="button" className={cn(citationCardClassName, "w-full cursor-pointer")} />
+        }
+      >
+        <CitationCardTitle>{props.label}</CitationCardTitle>
+        <span
+          dir="ltr"
+          className={cn(fileToolResultGridClassName, "mt-0.5 text-left font-mono text-xs")}
+        >
+          <span
+            aria-hidden
+            className={cn(fileToolResultLineNumberClassName, "whitespace-pre opacity-80")}
+          >
+            {lines.map((line) => line.number).join("\n")}
+          </span>
+          <span className="min-w-0 opacity-90 saturate-65 *:block *:min-h-lh *:truncate *:whitespace-pre">
+            {code && language !== "text" ? (
+              <RenderErrorBoundary fallback={plain} resetKeys={[code, language, theme]}>
+                <Suspense fallback={plain}>
+                  <HighlightedTokens code={code} language={language} theme={theme} />
+                </Suspense>
+              </RenderErrorBoundary>
+            ) : (
+              plain
+            )}
+          </span>
+        </span>
+      </PopoverTrigger>
+      <PopoverPopup side="top" width="lg" padding="compact">
+        <PopoverTitle className="sr-only">{props.title}</PopoverTitle>
+        {props.children}
+      </PopoverPopup>
+    </Popover>
+  );
 }
 
 function UserMessageMentionChip(props: {
@@ -472,10 +541,13 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           return <UnavailableUserMessageContextChip {...context} />;
         }
         const isPullRequest = isPullRequestSummaryContext(record);
+        const isFileQuote = !isPullRequest && isFileQuoteReviewComment(record);
         const label = reviewCommentContextLabel(record, context.m);
         const kindLabel = isPullRequest
           ? pullRequestContextKindLabel(record, context.m)
-          : context.t("Review comment");
+          : isFileQuote
+            ? context.t("File excerpt")
+            : context.t("Review comment");
         const pullRequestState = pullRequestContextDisplayState(record) ?? "unknown";
         if (isPullRequest && record.pullRequest !== undefined) {
           return (
@@ -486,42 +558,40 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             />
           );
         }
+        const details = (
+          <Suspense fallback={null}>
+            <LazyUserMessageReviewCommentCard comment={{ ...record, id: record.contextId }} />
+          </Suspense>
+        );
+        const accessibleLabel = record.pullRequest
+          ? context.t("{kind}, {label}, {title}", {
+              kind: kindLabel,
+              label,
+              title: record.pullRequest.title,
+            })
+          : context.t("{kind}, {label}", { kind: kindLabel, label });
+        if (isFileQuote) {
+          return (
+            <FileQuoteCard
+              record={record}
+              label={label}
+              title={accessibleLabel}
+              copyMarkdown={context.copyMarkdown}
+            >
+              {details}
+            </FileQuoteCard>
+          );
+        }
         return (
           <UserMessageContextPopover
             copyMarkdown={context.copyMarkdown}
-            accessibleLabel={
-              record.pullRequest
-                ? context.t("{kind}, {label}, {title}", {
-                    kind: kindLabel,
-                    label,
-                    title: record.pullRequest.title,
-                  })
-                : context.t("{kind}, {label}", { kind: kindLabel, label })
-            }
+            accessibleLabel={accessibleLabel}
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
             onPreload={preloadUserMessageReviewCommentCard}
           >
-            <Suspense fallback={null}>
-              <LazyUserMessageReviewCommentCard
-                comment={{
-                  id: record.contextId,
-                  sectionId: record.sectionId,
-                  sectionTitle: record.sectionTitle,
-                  filePath: record.filePath,
-                  startIndex: record.startIndex,
-                  endIndex: record.endIndex,
-                  rangeLabel: record.rangeLabel,
-                  text: record.text,
-                  diff: record.diff,
-                  ...(record.fenceLanguage !== undefined
-                    ? { fenceLanguage: record.fenceLanguage }
-                    : {}),
-                  ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-                }}
-              />
-            </Suspense>
+            {details}
           </UserMessageContextPopover>
         );
       },

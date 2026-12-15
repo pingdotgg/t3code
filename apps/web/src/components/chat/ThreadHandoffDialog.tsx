@@ -10,11 +10,12 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useUiTranslation } from "~/hooks/useUiTranslation";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useEnvironmentMachines } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
-import { threadHandoffDialogThreadAtom, threadHandoffEnvironment } from "~/state/threadHandoff";
+import { threadHandoffDialog, threadHandoffEnvironment } from "~/state/threadHandoff";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { DialogWindow } from "../DialogWindow";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Button } from "../ui/button";
 import {
@@ -37,14 +38,13 @@ import {
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
 export function ThreadHandoffDialogHost() {
-  const threadRef = useAtomValue(threadHandoffDialogThreadAtom);
-  if (threadRef === null) return null;
+  const request = useAtomValue(threadHandoffDialog.atom);
+  if (request === null) return null;
+  const close = () => threadHandoffDialog.close(request);
   return (
-    <ThreadHandoffDialog
-      key={`${threadRef.environmentId}:${threadRef.threadId}`}
-      threadRef={threadRef}
-      onClose={() => appAtomRegistry.set(threadHandoffDialogThreadAtom, null)}
-    />
+    <DialogWindow key={request.id} onWindowClosed={close}>
+      <ThreadHandoffDialog threadRef={request.threadRef} onClose={close} />
+    </DialogWindow>
   );
 }
 
@@ -57,6 +57,7 @@ function ThreadHandoffDialog({
 }) {
   const gt = useGT();
   const t = useUiTranslation();
+  const view = useOwnerWindow();
   const machines = useEnvironmentMachines();
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
@@ -167,7 +168,14 @@ function ThreadHandoffDialog({
           ) : options.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               {gt`This machine has no linked machines.`}{" "}
-              <Link to="/settings/connections" className="underline" onClick={onClose}>
+              <Link
+                to="/settings/connections"
+                className="underline"
+                onClick={() => {
+                  if (view !== window) void window.desktopBridge?.revealWindow();
+                  onClose();
+                }}
+              >
                 {gt`Link one in Settings`}
               </Link>
             </p>

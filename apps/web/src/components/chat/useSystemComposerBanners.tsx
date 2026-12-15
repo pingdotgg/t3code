@@ -37,6 +37,7 @@ import {
   supportsDesktopAppUpdate,
 } from "../../versionSkew";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 
 export type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
@@ -75,6 +76,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const messages = useMessages();
   const navigate = useNavigate();
   const router = useRouter();
+  const onRoute = useOwnerWindow() === window;
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
@@ -139,7 +141,8 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       return;
     }
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
-    if (router.latestLocation.pathname !== pathname) return;
+    // A thread pop-out is off the route, which shows another thread in the main window.
+    if (!onRoute || router.latestLocation.pathname !== pathname) return;
     void navigate({ to: "/", replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(

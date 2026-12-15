@@ -66,7 +66,8 @@ interface ChatHeaderProps {
   activeProjectIsGroupOverride?: boolean | undefined;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
-  onNewThreadInProject: () => void;
+  /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
+  onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
 }
@@ -279,6 +280,31 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  const projectLabel = activeProject ? (
+    <>
+      <ProjectFavicon project={activeProject} className="size-3.5" />
+      <MiddleTruncate
+        data-slot="workspace-breadcrumb-text"
+        data-privacy={activeProject.isScratch ? undefined : "project"}
+        value={
+          activeProject.isScratch
+            ? t("No project")
+            : formatProjectDisplayName(
+                activeProjectName ?? activeProject.title,
+                capitalizeProjectNames,
+              )
+        }
+        showTitle={false}
+        variant="cap-aligned"
+      />
+      {!activeProject.isScratch &&
+      (activeProjectIsGroupOverride || projectDisplayKind(activeProject) === "group") ? (
+        <Badge variant="secondary" size="sm">
+          {t("group")}
+        </Badge>
+      ) : null}
+    </>
+  ) : null;
   return (
     <div
       ref={breadcrumbContainerRef}
@@ -292,50 +318,53 @@ export const ChatHeader = memo(function ChatHeader({
         {activeProject ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={t("New thread in {project}", {
-                      project: activeProjectName ?? "",
-                    })}
-                    onClick={onNewThreadInProject}
-                    className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  />
-                }
-                label={
-                  activeProject.isScratch ? (
-                    t("New thread in {project}", { project: activeProjectName ?? "" })
-                  ) : (
-                    <span data-privacy="project">
-                      {t("New thread in {project}", { project: activeProjectName ?? "" })}
-                    </span>
-                  )
-                }
-                side="top"
-              >
-                <ProjectFavicon project={activeProject} className="size-3.5" />
-                <MiddleTruncate
-                  data-slot="workspace-breadcrumb-text"
-                  data-privacy={activeProject.isScratch ? undefined : "project"}
-                  value={
-                    activeProject.isScratch
-                      ? t("No project")
-                      : formatProjectDisplayName(
+              {onNewThreadInProject === undefined ? (
+                <SharedTooltipTrigger
+                  render={
+                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
+                  }
+                  label={
+                    activeProject.isScratch ? (
+                      activeProjectName
+                    ) : (
+                      <span data-privacy="project">
+                        {formatProjectDisplayName(
                           activeProjectName ?? activeProject.title,
                           capitalizeProjectNames,
-                        )
+                        )}
+                      </span>
+                    )
                   }
-                  showTitle={false}
-                  variant="cap-aligned"
-                />
-                {!activeProject.isScratch &&
-                (activeProjectIsGroupOverride || projectDisplayKind(activeProject) === "group") ? (
-                  <Badge variant="secondary" size="sm">
-                    {t("group")}
-                  </Badge>
-                ) : null}
-              </SharedTooltipTrigger>
+                  side="top"
+                >
+                  {projectLabel}
+                </SharedTooltipTrigger>
+              ) : (
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      aria-label={t("New thread in {project}", {
+                        project: activeProjectName ?? "",
+                      })}
+                      onClick={onNewThreadInProject}
+                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    />
+                  }
+                  label={
+                    activeProject.isScratch ? (
+                      t("New thread in {project}", { project: activeProjectName ?? "" })
+                    ) : (
+                      <span data-privacy="project">
+                        {t("New thread in {project}", { project: activeProjectName ?? "" })}
+                      </span>
+                    )
+                  }
+                  side="top"
+                >
+                  {projectLabel}
+                </SharedTooltipTrigger>
+              )}
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>

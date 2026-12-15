@@ -1,10 +1,13 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
 
+import { PortalContainerContext } from "~/components/ui/portal-container";
+import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 
 // The pool starts its workers before showing any code, which can outlast a cold CI browser.
@@ -172,5 +175,132 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBeNull();
     document.getSelection()!.setBaseAndExtent(firstText, 4, pre, pre.childNodes.length);
     expect(copiedText(rows()[0]!)).toBeNull();
+  });
+
+  it("shows a floating Quote button for highlighted lines and emits the exact line range", async () => {
+    const source = "line 1\nline 2\nline 3\nline 4\n";
+    const onQuoteSelection = vi.fn();
+    await getSyntaxHighlighterPromise("text");
+    await using screen = await render(
+      <div className="flex h-100 flex-col">
+        <ReadOnlySourcePreview
+          name="readonly.txt"
+          text={source}
+          wordWrap={false}
+          onQuoteSelection={onQuoteSelection}
+        />
+      </div>,
+    );
+    const root = screen.container.querySelector("diffs-container")!.shadowRoot!;
+    const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
+    await vi.waitFor(() => expect(rows().length).toBeGreaterThanOrEqual(4));
+
+    const startNode = rows()[1]!.querySelector("span")!.firstChild!;
+    const endNode = rows()[3]!.querySelector("span")!.firstChild!;
+    const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    document.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 6);
+    document.dispatchEvent(new Event("selectionchange"));
+    window.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+
+    const quoteButton = await vi.waitFor(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+
+    await userEvent.click(quoteButton);
+    expect(onQuoteSelection).toHaveBeenCalledWith({
+      startLine: 2,
+      endLine: 4,
+      contents: source,
+    });
+    await vi.waitFor(() =>
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
+    );
+  });
+
+  it("selects all and quotes highlighted lines inside a thread pop-out window", async () => {
+    const source = "alpha\nbeta\ngamma\n";
+    const onQuoteSelection = vi.fn();
+    await getSyntaxHighlighterPromise("text");
+    function PopOutPreview() {
+      const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+      const view = frame?.contentWindow;
+      return (
+        <>
+          {/* oxlint-disable-next-line react/iframe-missing-sandbox -- test iframe mirrors an unsandboxed about:blank pop-out so selection timers run */}
+          <iframe title="Pop-out" ref={setFrame} className="h-100 w-full" />
+          {view &&
+            createPortal(
+              <OwnerWindowContext value={view}>
+                <PortalContainerContext value={view.document.body}>
+                  <div style={{ display: "flex", height: "400px", flexDirection: "column" }}>
+                    <ReadOnlySourcePreview
+                      name="popout.txt"
+                      text={source}
+                      wordWrap={false}
+                      onQuoteSelection={onQuoteSelection}
+                    />
+                  </div>
+                </PortalContainerContext>
+              </OwnerWindowContext>,
+              view.document.body,
+            )}
+        </>
+      );
+    }
+    await using screen = await render(<PopOutPreview />);
+    const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
+    const popoutDoc = frame.contentDocument!;
+    const popoutWin = frame.contentWindow!;
+    const root = await vi.waitFor(() => {
+      const found = popoutDoc.querySelector("diffs-container")?.shadowRoot ?? null;
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const rows = () => root.querySelectorAll<HTMLElement>("[data-line]");
+    await vi.waitFor(() => expect(rows().length).toBeGreaterThanOrEqual(3));
+
+    const scroller = popoutDoc.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    scroller.tabIndex = 0;
+    scroller.focus();
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    const selectedRange = popoutDoc.getSelection()?.getComposedRanges({ shadowRoots: [root] })[0];
+    expect(selectedRange && root.contains(selectedRange.startContainer)).toBe(true);
+    expect(copiedText(rows()[0]!)).toBe(source);
+
+    const startNode = rows()[0]!.querySelector("span")!.firstChild!;
+    const endNode = rows()[1]!.querySelector("span")!.firstChild!;
+    scroller.dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutDoc.getSelection()!.setBaseAndExtent(startNode, 0, endNode, 4);
+    popoutDoc.dispatchEvent(new Event("selectionchange"));
+    popoutWin.dispatchEvent(
+      new PointerEvent("pointerup", { bubbles: true, button: 0, isPrimary: true }),
+    );
+    popoutWin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+
+    const quoteButton = await vi.waitFor(() => {
+      const button = popoutDoc.querySelector<HTMLButtonElement>(
+        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
+      );
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    quoteButton.click();
+    expect(onQuoteSelection).toHaveBeenCalledWith({
+      startLine: 1,
+      endLine: 2,
+      contents: source,
+    });
   });
 });

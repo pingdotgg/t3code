@@ -21,6 +21,7 @@ import {
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 
@@ -135,6 +136,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 }: PanelLayoutControlsProps) {
   const t = useUiTranslation();
   const gt = useGT();
+  const ownerDocument = useOwnerWindow().document;
   const closeFromPanelByPointer = useRef(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [pinnedShortcutIds, setPinnedShortcutIds] = usePinnedPanelShortcuts();
@@ -350,14 +352,16 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               // The press moves focus onto this button, so read where it was first.
               closeFromPanelByPointer.current =
                 rightPanelOpen &&
-                document.activeElement?.closest('[data-workspace-area="panel"]') != null;
+                ownerDocument.activeElement?.closest('[data-workspace-area="panel"]') != null;
             }}
             onPressedChange={(_pressed, { event }) => {
-              const isPointerClick = event instanceof MouseEvent && event.detail > 0;
+              // Not `instanceof MouseEvent`: a click in a thread pop-out is that window's event.
+              const isPointerClick =
+                "detail" in event && typeof event.detail === "number" && event.detail > 0;
               const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
               closeFromPanelByPointer.current = false;
               onToggleRightPanel();
-              if (shouldFocusChat) requestWorkspaceContentFocus();
+              if (shouldFocusChat) requestWorkspaceContentFocus(ownerDocument);
             }}
             aria-label={t("Toggle right panel")}
             data-right-panel-toggle
