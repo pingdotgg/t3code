@@ -15,6 +15,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
+import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -165,8 +166,58 @@ function ConnectionSection({ environmentId }: { readonly environmentId: Environm
           </>
         )}
       </SettingsSection>
-      {current?.state === "connected" ? <CommsLinkSection /> : null}
+      {current?.state === "connected" ? (
+        <>
+          <PresenceSection />
+          <CommsLinkSection />
+        </>
+      ) : null}
     </>
+  );
+}
+
+/** What others see of this person: their status and how far they've read. */
+function PresenceSection() {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsSection title={gt`Presence and read receipts`}>
+      <SettingsRow
+        serverScoped
+        {...setting("messaging-presence")}
+        title={gt`Do Not Disturb`}
+        settingKeys={["messagingDoNotDisturb"]}
+        description={gt`Others see you as busy, and Messaging doesn't notify you.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingDoNotDisturb"]}
+            checked={settings.messagingDoNotDisturb}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingDoNotDisturb: Boolean(checked) })
+            }
+            aria-label={gt`Do Not Disturb`}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        title={gt`Send read receipts`}
+        settingKeys={["messagingReadReceipts"]}
+        description={gt`Show people when you've read their messages. Turning this off also hides when they've read yours.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["messagingReadReceipts"]}
+            checked={settings.messagingReadReceipts}
+            onCheckedChange={(checked) =>
+              updateSettings({ messagingReadReceipts: Boolean(checked) })
+            }
+            aria-label={gt`Send read receipts`}
+          />
+        }
+      />
+    </SettingsSection>
   );
 }
 

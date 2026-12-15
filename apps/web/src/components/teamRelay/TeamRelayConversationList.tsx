@@ -1,3 +1,4 @@
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayConversationKey,
   type EnvironmentId,
@@ -39,12 +40,15 @@ import type { MessagingDialog } from "./messagingDialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { distinctPeople, personKey, presenceOf } from "./teamRelayAvatar.logic";
+import { usePresenceClock } from "./TeamRelayPresence";
 import { channelTitle, displayName, unreadOf } from "./teamRelayChat.logic";
 import { conversationBadge } from "./teamRelayConversationList.logic";
 
 function dmIconForChannel(
   channel: TeamRelayChatChannel,
   overview: TeamRelayChatOverview,
+  presence: TeamRelayLiveState["presence"],
+  now: number,
 ): ReactNode {
   const me = personKey(overview.me, overview.people);
   const others = distinctPeople(channel.members, overview.people).filter((key) => key !== me);
@@ -58,7 +62,7 @@ function dmIconForChannel(
       people={overview.people}
       size={20}
       surface="sidebar"
-      presence={presenceOf(peer, overview.people)}
+      presence={presenceOf(peer, overview.people, presence, now)}
     />
   );
 }
@@ -105,6 +109,7 @@ export function TeamRelayConversationList({
   const live = useEnvironmentQuery(
     teamRelayEnvironment.chatLive({ environmentId, input: { conversation: selected } }),
   );
+  const presenceNow = usePresenceClock();
   const selectedKey = selected ? teamRelayConversationKey(selected) : null;
   const splitColumns = useSplitViewStore((state) => state.columns);
   const focusedPaneId = useSplitViewStore((state) => state.focusedPaneId);
@@ -213,7 +218,7 @@ export function TeamRelayConversationList({
                     direct={channel.kind === "dm"}
                     icon={
                       channel.kind === "dm" ? (
-                        dmIconForChannel(channel, overview)
+                        dmIconForChannel(channel, overview, live.data?.presence, presenceNow)
                       ) : channel.kind === "private" ? (
                         <LockIcon aria-hidden />
                       ) : (

@@ -1717,6 +1717,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("team relay nostr url key org sign in trusphere status google client id")],
   },
   {
+    id: "messaging-presence",
+    title: msg("Messaging presence and read receipts"),
+    to: "/settings/messaging",
+    searchTerms: [msg("do not disturb dnd busy status online away seen read receipts typing")],
+  },
+  {
     id: "messaging-comms",
     title: msg("Messaging: people, bots and org admin"),
     to: "/settings/messaging",

@@ -1,4 +1,6 @@
-import type { TeamRelayChatPerson } from "@t3tools/contracts";
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
+import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
+import type { TeamRelayChatPerson, TeamRelayPresenceStatus } from "@t3tools/contracts";
 
 type People = ReadonlyArray<TeamRelayChatPerson>;
 
@@ -72,11 +74,17 @@ export function initialsFor(name: string) {
 }
 
 /**
- * The presence dot for a 1:1 DM. The relay reports no human presence, so people show the quiet
- * hollow ring and bots, which answer whenever their host runs, show as online.
+ * A person's presence dot from the live statuses their servers send (the strongest across
+ * their keys). Without one they show the quiet hollow ring; bots, which answer whenever their
+ * host runs, show as online.
  */
-export function presenceOf(pubkey: string, people: People): "online" | "offline" {
-  return personOf(pubkey, people)?.bot ? "online" : "offline";
+export function presenceOf(
+  pubkey: string,
+  people: People,
+  presence?: TeamRelayLiveState["presence"],
+  now: number = Date.now(),
+): TeamRelayPresenceStatus {
+  return personPresence(pubkey, people, presence, now);
 }
 
 /** Distinct people among these keys, in order, each under their main key. */

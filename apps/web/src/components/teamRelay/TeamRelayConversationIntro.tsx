@@ -1,3 +1,4 @@
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import type {
   TeamRelayChatChannel,
   TeamRelayChatOverview,
@@ -22,7 +23,9 @@ export function TeamRelayConversationIntro({
   canEdit,
   onAddPeople,
   onEditDetails,
+  presence,
 }: {
+  readonly presence?: TeamRelayLiveState["presence"];
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
@@ -50,7 +53,7 @@ export function TeamRelayConversationIntro({
             pubkey={others[0] ?? me}
             people={overview.people}
             size={72}
-            presence={presenceOf(others[0] ?? me, overview.people)}
+            presence={presenceOf(others[0] ?? me, overview.people, presence)}
           />
         ) : (
           <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={72} />

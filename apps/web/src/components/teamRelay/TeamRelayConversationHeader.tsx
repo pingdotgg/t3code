@@ -1,3 +1,4 @@
+import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
 import {
   teamRelayConversationKey,
   type TeamRelayChatChannel,
@@ -16,6 +17,7 @@ import { MessagingHeader } from "./MessagingHeader";
 import { MessagingNotifyMenu } from "./MessagingNotifyMenu";
 import { TeamRelayAvatar, TeamRelayAvatarStack, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { presenceOf } from "./teamRelayAvatar.logic";
+import { TeamRelayPersonPopover, usePresenceClock } from "./TeamRelayPresence";
 import { displayName, type TeamRelayMessageItem } from "./teamRelayChat.logic";
 
 /** The open conversation's title bar: who or what it is, and its tools on the right. */
@@ -33,7 +35,10 @@ export function TeamRelayConversationHeader({
   onSearch,
   onDetails,
   threadOpen,
+  presence,
 }: {
+  /** Live statuses from the conversation's subscription. */
+  readonly presence?: TeamRelayLiveState["presence"];
   readonly overview: TeamRelayChatOverview;
   readonly conversation: TeamRelayConversation;
   readonly channel: TeamRelayChatChannel | undefined;
@@ -51,6 +56,7 @@ export function TeamRelayConversationHeader({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const now = usePresenceClock();
   const confidential = conversation._tag === "confidential";
   const others = confidential
     ? [conversation.peer]
@@ -68,11 +74,18 @@ export function TeamRelayConversationHeader({
       />
     </span>
   ) : isDm && others.length === 1 ? (
-    <TeamRelayAvatar
+    <TeamRelayPersonPopover
       pubkey={others[0]!}
-      people={overview.people}
-      size={24}
-      presence={presenceOf(others[0]!, overview.people)}
+      overview={overview}
+      presence={presenceOf(others[0]!, overview.people, presence, now)}
+      trigger={
+        <TeamRelayAvatar
+          pubkey={others[0]!}
+          people={overview.people}
+          size={24}
+          presence={presenceOf(others[0]!, overview.people, presence, now)}
+        />
+      }
     />
   ) : isDm && others.length > 1 ? (
     <TeamRelayGroupAvatar pubkeys={others} people={overview.people} size={24} overflow />

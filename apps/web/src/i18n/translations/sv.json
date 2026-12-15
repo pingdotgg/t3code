@@ -21993,6 +21993,11 @@
   "ef2ba397e3989592": "wss://-adressen till organisationens teamrelä.",
   "1163115342c084ee": "Använd en wss://- eller ws://-adress.",
   "dc7c1d76580ba420": "Det gick inte att läsa meddelandestatus",
+  "146a638ef476c31e": "Närvaro och läskvitton",
+  "2ef3ae8943716798": "Stör ej",
+  "37ae3bb3d5eda845": "Andra ser dig som upptagen, och Meddelanden aviserar dig inte.",
+  "caf76f0c9cf61e74": "Skicka läskvitton",
+  "07685923904d117d": "Visar andra när du har läst deras meddelanden. Om du stänger av det ser du inte heller när de har läst dina.",
   "1e59dfadf23231a6": "Google-klient-ID",
   "7f620b45de03dbae": "OAuth-webbklienten som ditt relä godtar. Lämna tomt för att dölja Google-inloggning.",
   "7b1ec13aeec11baf": "TruSphere-URL",
@@ -23067,6 +23072,8 @@
   "f1d6eafab620f7a8": "nytt 1password valv op cli konto",
   "868393efee1be61b": "Meddelandeanslutning",
   "7814052c9b01eaab": "team relä nostr url nyckel organisation logga in trusphere status google klient id",
+  "559c201bd020f738": "Närvaro och läskvitton i Meddelanden",
+  "69a8b66a673e6091": "stör ej dnd upptagen status online borta sett läskvitton skriver",
   "805d8d6addd1fadf": "Meddelanden: personer, botar och organisationsadministration",
   "5a93a2584e728181": "personer roller bjud in förfrågningar användare grupper botar godkänn katalog organisation inställningar konfidentiellt läge full åtkomst tråd delningar efterlevnad ansvarig legal hold ediscovery sök exportera lagring",
   "3ef2f40a87c9dfca": "Arkiverade trådar",
@@ -24013,6 +24020,35 @@
   "8cda83eb67ebde32": "DM är fullt",
   "2c99a798cb952de3": "I 1 av dina kanaler",
   "4ad47697612aad04": ["I ", ["count"], " av dina kanaler"],
+  "a3033a8cf3b28727": "Aktiv",
+  "2a754fa13d4950d5": "Borta",
+  "08e529dc80ba6a85": "Offline",
+  "285f9d500fe29eaf": [["name"], " skriver…"],
+  "38e584e75e56cfe7": [["first"], " och ", ["second"], " skriver…"],
+  "9f11ef31138eb770": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " person skriver…"],
+        "other": [["count"], " personer skriver…"]
+      }
+    ]
+  ],
+  "e08e824fea3a602b": ["Sett ", ["time"]],
+  "4580e64329323713": [
+    "Sett av ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " person"],
+        "other": [["count"], " personer"]
+      }
+    ]
+  ],
+  "41aa3c53f34fa679": ["Profil för ", ["name"]],
+  "640455579b2de655": "Skicka meddelande",
   "353896a3e1940ac9": "Lägg till reaktion",
   "e33d833421eaad1d": "Sök meddelanden",
   "6b730bcc60dbc71f": ["Endast i ", ["channel"]],

@@ -2,7 +2,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { TeamRelayChatMessage, TeamRelayChatOverview } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon } from "lucide-react";
-import type { ReactElement, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -46,7 +46,10 @@ export function TeamRelayTimeline({
   busy,
   onAwayChange,
   onStartReached,
+  receipt,
 }: {
+  /** The read-receipt line, under this person's last message. */
+  readonly receipt?: { readonly messageId: string; readonly line: ReactNode } | null;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly status: "loading" | "error" | "ready";
   readonly error: string | null;
@@ -221,6 +224,7 @@ export function TeamRelayTimeline({
                     busy={busy}
                   />
                 )}
+                {receipt && receipt.messageId === item.id ? receipt.line : null}
               </div>
             );
           }}

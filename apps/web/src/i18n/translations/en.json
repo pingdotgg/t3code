@@ -21868,6 +21868,11 @@
   "ef2ba397e3989592": "The wss:// address of your org's Team Relay.",
   "1163115342c084ee": "Use a wss:// or ws:// address.",
   "dc7c1d76580ba420": "Could not read the Messaging status",
+  "146a638ef476c31e": "Presence and read receipts",
+  "2ef3ae8943716798": "Do Not Disturb",
+  "37ae3bb3d5eda845": "Others see you as busy, and Messaging doesn't notify you.",
+  "caf76f0c9cf61e74": "Send read receipts",
+  "07685923904d117d": "Show people when you've read their messages. Turning this off also hides when they've read yours.",
   "1e59dfadf23231a6": "Google client ID",
   "7f620b45de03dbae": "The OAuth web client your relay accepts. Leave empty to hide Google sign-in.",
   "7b1ec13aeec11baf": "TruSphere URL",
@@ -22913,6 +22918,8 @@
   "f1d6eafab620f7a8": "new 1password vault op cli account",
   "868393efee1be61b": "Messaging connection",
   "7814052c9b01eaab": "team relay nostr url key org sign in trusphere status google client id",
+  "559c201bd020f738": "Messaging presence and read receipts",
+  "69a8b66a673e6091": "do not disturb dnd busy status online away seen read receipts typing",
   "805d8d6addd1fadf": "Messaging: people, bots and org admin",
   "5a93a2584e728181": "people roles invite requests user groups bots approve directory org settings confidential mode full access thread shares compliance officer legal hold ediscovery search export retention",
   "3ef2f40a87c9dfca": "Archived threads",
@@ -23852,6 +23859,35 @@
   "8cda83eb67ebde32": "DM is full",
   "2c99a798cb952de3": "In 1 of your channels",
   "4ad47697612aad04": ["In ", ["count"], " of your channels"],
+  "a3033a8cf3b28727": "Active",
+  "2a754fa13d4950d5": "Away",
+  "08e529dc80ba6a85": "Offline",
+  "285f9d500fe29eaf": [["name"], " is typing…"],
+  "38e584e75e56cfe7": [["first"], " and ", ["second"], " are typing…"],
+  "9f11ef31138eb770": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " person is typing…"],
+        "other": [["count"], " people are typing…"]
+      }
+    ]
+  ],
+  "e08e824fea3a602b": ["Seen ", ["time"]],
+  "4580e64329323713": [
+    "Seen by ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " person"],
+        "other": [["count"], " people"]
+      }
+    ]
+  ],
+  "41aa3c53f34fa679": ["Profile of ", ["name"]],
+  "640455579b2de655": "Message",
   "353896a3e1940ac9": "Add reaction",
   "e33d833421eaad1d": "Search messages",
   "6b730bcc60dbc71f": ["Only in ", ["channel"]],

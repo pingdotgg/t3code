@@ -23,6 +23,7 @@ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings
 import { m } from "../i18n/messages";
 import { isWindowsPlatform } from "../lib/utils";
 import { syncSidebarModeForSection } from "../sidebarModeStore";
+import { environmentPresentations } from "../state/presentation";
 import { teamRelayEnvironment } from "../state/teamRelay";
 import {
   hasDesktopNotifications,
@@ -118,6 +119,8 @@ export interface MessagingNotifierDeps {
   readonly toast: Pick<typeof toastManager, "add" | "close">;
   /** Seconds since the epoch. */
   readonly now: () => number;
+  /** That server's Do Not Disturb: messages still count, but nothing pops up or sounds. */
+  readonly doNotDisturb?: (environmentId: EnvironmentId) => boolean;
 }
 
 const defaultDeps: MessagingNotifierDeps = {
@@ -146,6 +149,11 @@ export function startMessagingNotifications(
   deps: MessagingNotifierDeps = defaultDeps,
 ): () => void {
   const getSettings = deps.getSettings;
+  const doNotDisturb =
+    deps.doNotDisturb ??
+    ((environmentId: EnvironmentId) =>
+      registry.get(environmentPresentations.serverConfigsAtom).get(environmentId)?.settings
+        .messagingDoNotDisturb === true);
   const pending = new Map<string, PendingConversation>();
   let notificationSequence = 0;
   let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
@@ -291,6 +299,7 @@ export function startMessagingNotifications(
         arrived.set(event.message.id, event.message.createdAt);
         arrivedSinceCount.set(event.key, arrived);
       }
+      if (watching !== null && doNotDisturb(watching.environmentId)) continue;
       present(event.key, event.message);
     }
     updateBadge();

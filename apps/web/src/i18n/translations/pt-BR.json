@@ -22126,6 +22126,11 @@
   "ef2ba397e3989592": "O endereço wss:// do relay da equipe da sua organização.",
   "1163115342c084ee": "Use um endereço wss:// ou ws://.",
   "dc7c1d76580ba420": "Não foi possível consultar o status das mensagens",
+  "146a638ef476c31e": "Presença e confirmações de leitura",
+  "2ef3ae8943716798": "Não perturbe",
+  "37ae3bb3d5eda845": "Os outros veem você como ocupado, e as mensagens não notificam você.",
+  "caf76f0c9cf61e74": "Enviar confirmações de leitura",
+  "07685923904d117d": "Mostra às pessoas quando você leu as mensagens delas. Se desativar, você também não verá quando elas leram as suas.",
   "1e59dfadf23231a6": "ID do cliente Google",
   "7f620b45de03dbae": "O cliente web OAuth que seu relay aceita. Deixe em branco para ocultar o login com Google.",
   "7b1ec13aeec11baf": "URL do TruSphere",
@@ -23198,6 +23203,8 @@
   "f1d6eafab620f7a8": "novo 1password cofre op cli conta",
   "868393efee1be61b": "Conexão de mensagens",
   "7814052c9b01eaab": "equipe relay nostr url chave organização entrar trusphere status google id cliente",
+  "559c201bd020f738": "Presença e confirmações de leitura das mensagens",
+  "69a8b66a673e6091": "não perturbe dnd ocupado status online ausente visto confirmações de leitura digitando",
   "805d8d6addd1fadf": "Mensagens: pessoas, bots e administração da organização",
   "5a93a2584e728181": "pessoas funções convidar solicitações usuários grupos bots aprovar diretório organização configurações confidencial modo acesso total thread compartilhamentos conformidade responsável retenção legal ediscovery busca exportar retenção",
   "3ef2f40a87c9dfca": "Threads arquivadas",
@@ -24150,6 +24157,35 @@
   "8cda83eb67ebde32": "A DM está cheia",
   "2c99a798cb952de3": "Em 1 dos seus canais",
   "4ad47697612aad04": ["Em ", ["count"], " dos seus canais"],
+  "a3033a8cf3b28727": "Ativo",
+  "2a754fa13d4950d5": "Ausente",
+  "08e529dc80ba6a85": "Offline",
+  "285f9d500fe29eaf": [["name"], " está digitando…"],
+  "38e584e75e56cfe7": [["first"], " e ", ["second"], " estão digitando…"],
+  "9f11ef31138eb770": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pessoa está digitando…"],
+        "other": [["count"], " pessoas estão digitando…"]
+      }
+    ]
+  ],
+  "e08e824fea3a602b": ["Visto ", ["time"]],
+  "4580e64329323713": [
+    "Visto por ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pessoa"],
+        "other": [["count"], " pessoas"]
+      }
+    ]
+  ],
+  "41aa3c53f34fa679": ["Perfil de ", ["name"]],
+  "640455579b2de655": "Enviar mensagem",
   "353896a3e1940ac9": "Adicionar reação",
   "e33d833421eaad1d": "Pesquisar mensagens",
   "6b730bcc60dbc71f": ["Somente em ", ["channel"]],

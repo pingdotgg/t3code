@@ -13,6 +13,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactElement,
 } from "react";
 import {
   CheckIcon,
@@ -123,6 +124,8 @@ export interface TeamRelayMessageHandlers {
   readonly onPin: (message: TeamRelayChatMessage, pinned: boolean) => void;
   readonly onMarkUnread: (messageId: string) => void;
   readonly onDownload: (attachment: TeamRelayAttachment) => void;
+  /** Wraps an author's avatar or name so a click opens their profile. */
+  readonly renderPerson?: (pubkey: string, children: ReactElement) => ReactElement;
   /** Inline previews of image attachments; without it every file shows as a card. */
   readonly imagePreviews?: TeamRelayImagePreviewSource;
   readonly onAnswer: (
@@ -177,6 +180,8 @@ export function TeamRelayMessageRow({
   const own = message.author === overview.me;
   const author = personOf(message.author, overview.people);
   const name = displayName(message.author, overview.people);
+  const person = (children: ReactElement) =>
+    handlers.renderPerson ? handlers.renderPerson(message.author, children) : children;
   const botThread = message.botThread;
   const canOpenBotThread =
     botThread !== undefined && overview.channels.some((c) => c.groupId === botThread);
@@ -328,12 +333,14 @@ export function TeamRelayMessageRow({
             {timeLabel.replace(/\s?[AP]M$/iu, "")}
           </time>
         ) : (
-          <TeamRelayAvatar
-            pubkey={message.author}
-            people={overview.people}
-            size={36}
-            className="mt-0.5 size-8 @md/pane:size-9"
-          />
+          person(
+            <TeamRelayAvatar
+              pubkey={message.author}
+              people={overview.people}
+              size={36}
+              className="mt-0.5 size-8 @md/pane:size-9"
+            />,
+          )
         )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -344,9 +351,11 @@ export function TeamRelayMessageRow({
           </>
         ) : (
           <div className="flex min-w-0 items-baseline gap-2">
-            <span className={cn("truncate font-bold text-foreground", RELAY_MESSAGE_TEXT)}>
-              {name}
-            </span>
+            {person(
+              <span className={cn("truncate font-bold text-foreground", RELAY_MESSAGE_TEXT)}>
+                {name}
+              </span>,
+            )}
             {author?.bot ? (
               <Badge variant="outline" size="sm" className="self-center">
                 <span className="font-semibold text-messaging-muted uppercase tracking-wide">

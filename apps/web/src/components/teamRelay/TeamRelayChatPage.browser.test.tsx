@@ -182,6 +182,99 @@ const post = (content: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("TeamRelayChatPage", () => {
+  it("shows presence, who is typing, and Seen under my last message in a DM", async () => {
+    const now = 1_765_000_100_000;
+    vi.setSystemTime(now);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const message = (id: string, author: string, createdAt: number, content: string) => ({
+      id,
+      author,
+      createdAt,
+      content,
+      edited: false,
+      attachments: [],
+    });
+    setup({
+      history: {
+        messages: [
+          message("m1", BOB, 1_765_000_000, "hello"),
+          message("m2", ME, 1_765_000_010, "see you soon"),
+        ],
+        activity: [],
+        hasMore: false,
+        receipts: [
+          { pubkey: BOB, eventId: "c".repeat(64), at: 1_765_000_010, readAt: 1_765_000_020 },
+        ],
+      },
+      live: {
+        messages: [],
+        deleted: new Set(),
+        activity: [],
+        pings: {},
+        presence: { [BOB]: { status: "away", until: now + 60_000 } },
+        typing: { [BOB]: now + 60_000 },
+        receipts: {},
+      },
+    });
+    await using _ = await renderAt("g:dm-1");
+    await expect.element(page.getByText("Bob is typing…")).toBeVisible();
+    const seenAt = new Date(1_765_000_020_000).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+    await expect.element(page.getByText(`Seen ${seenAt}`)).toBeVisible();
+    expect(document.querySelectorAll('[data-presence-dot="away"]').length).toBeGreaterThan(0);
+
+    await userEvent.fill(page.getByRole("textbox", { name: "Message Bob" }), "on my way");
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "typing", groupId: "dm-1" },
+    });
+    // Typing reports at most every three seconds, however many keys.
+    await userEvent.keyboard(" now");
+    expect(
+      state.run.mock.calls.filter(
+        ([call]) => (call as { input: { _tag: string } }).input._tag === "typing",
+      ),
+    ).toHaveLength(1);
+
+    await userEvent.click(page.getByRole("button", { name: "Profile of Bob" }).nth(1));
+    await expect.element(page.getByText("Away", { exact: true })).toBeVisible();
+    state.run.mockImplementation(async () => ({ _tag: "Success", value: { groupId: "dm-1" } }));
+    await userEvent.click(page.getByRole("button", { name: "Message", exact: true }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: { _tag: "startDm", people: [BOB] },
+    });
+  });
+
+  it("counts who has seen my last message in a channel", async () => {
+    setup({
+      history: {
+        messages: [
+          {
+            id: "m1",
+            author: ME,
+            createdAt: 1_765_000_000,
+            content: "standup in 5",
+            edited: false,
+            attachments: [],
+          },
+        ],
+        activity: [],
+        hasMore: false,
+        receipts: [
+          { pubkey: BOB, eventId: "c".repeat(64), at: 1_765_000_000, readAt: 1_765_000_005 },
+        ],
+      },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByText("Seen by 1 person")).toBeVisible();
+    expect(page.getByText("is typing").elements()).toHaveLength(0);
+  });
+
   it("lists conversations and sends a message only when submitted", async () => {
     setup();
     await using _ = await renderAt("g:general");

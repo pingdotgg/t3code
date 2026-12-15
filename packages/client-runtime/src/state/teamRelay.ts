@@ -4,8 +4,11 @@ import {
   type EnvironmentId,
   type TeamRelayChatEvent,
   type TeamRelayChatMessage,
+  type TeamRelayPresenceStatus,
+  type TeamRelayReadReceipt,
   type TeamRelayThreadActivityEntry,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -125,25 +128,63 @@ export interface TeamRelayLiveState {
   readonly activity: ReadonlyArray<TeamRelayThreadActivityEntry>;
   /** Conversation key → newest activity time, for conversations not on screen. */
   readonly pings: Readonly<Record<string, number>>;
+  /** Key → status until a time in ms on this device's clock (older states leave it out). */
+  readonly presence?: Readonly<Record<string, TeamRelayLivePresence>>;
+  /** Key → typing in the conversation on screen until a time in ms on this device's clock. */
+  readonly typing?: Readonly<Record<string, number>>;
+  /** Key → their newest receipt in the conversation on screen, since the subscription opened. */
+  readonly receipts?: Readonly<Record<string, TeamRelayReadReceipt>>;
 }
 
-const EMPTY_LIVE: TeamRelayLiveState = {
+export interface TeamRelayLivePresence {
+  readonly status: TeamRelayPresenceStatus;
+  readonly until: number;
+}
+
+export const EMPTY_TEAM_RELAY_LIVE: TeamRelayLiveState = {
   messages: [],
   deleted: new Set(),
   activity: [],
   pings: {},
+  presence: {},
+  typing: {},
+  receipts: {},
 };
 const LIVE_LIMIT = 500;
 
-function applyTeamRelayChatEvent(
+/**
+ * One live event folded in. Expiries count from `now`, when it arrived here, never from a
+ * sender's or server's clock.
+ */
+export function applyTeamRelayChatEvent(
   state: TeamRelayLiveState,
   event: TeamRelayChatEvent,
+  now: number,
 ): TeamRelayLiveState {
   switch (event._tag) {
     case "message": {
       const rest = state.messages.filter((m) => m.id !== event.message.id);
-      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT) };
+      const { [event.message.author]: _typed, ...typing } = state.typing ?? {};
+      return { ...state, messages: [...rest, event.message].slice(-LIVE_LIMIT), typing };
     }
+    case "presence":
+      return {
+        ...state,
+        presence: {
+          ...state.presence,
+          [event.pubkey]: { status: event.status, until: now + event.expiresIn * 1000 },
+        },
+      };
+    case "typing":
+      return {
+        ...state,
+        typing: { ...state.typing, [event.pubkey]: now + event.expiresIn * 1000 },
+      };
+    case "receipt":
+      return {
+        ...state,
+        receipts: { ...state.receipts, [event.receipt.pubkey]: event.receipt },
+      };
     case "activity":
       return { ...state, activity: [...state.activity, event.entry].slice(-LIVE_LIMIT) };
     case "deleted":
@@ -218,7 +259,16 @@ function createTeamRelayChatAtoms<R, E>(
     chatLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:team-relay:chat-live",
       tag: WS_METHODS.teamRelayChatSubscribe,
-      transform: (stream) => stream.pipe(Stream.scan(() => EMPTY_LIVE, applyTeamRelayChatEvent)),
+      transform: (stream) =>
+        stream.pipe(
+          Stream.mapEffect((event) =>
+            Clock.currentTimeMillis.pipe(Effect.map((now) => ({ event, now }))),
+          ),
+          Stream.scan(
+            () => EMPTY_TEAM_RELAY_LIVE,
+            (state, { event, now }) => applyTeamRelayChatEvent(state, event, now),
+          ),
+        ),
     }),
     /** New messages from other conversations, for notifications. Subscribe with `incoming: true`. */
     chatIncoming: createEnvironmentRpcSubscriptionAtomFamily(runtime, {

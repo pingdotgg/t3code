@@ -1,4 +1,5 @@
 import type { LegendListRef } from "@legendapp/list/react";
+import { readReceiptSummary, receiptsOf } from "@t3tools/client-runtime/state/team-relay-presence";
 import {
   teamRelayConversationKey,
   teamRelayThreadActionAllowed,
@@ -42,6 +43,13 @@ import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
+import {
+  TeamRelayPersonPopover,
+  TeamRelayReadReceiptLine,
+  TeamRelayTypingIndicator,
+  usePresenceClock,
+} from "./TeamRelayPresence";
+import { presenceOf } from "./teamRelayAvatar.logic";
 import { TeamRelayThreadDrawer } from "./TeamRelayThreadDrawer";
 import { TeamRelayTimeline } from "./TeamRelayTimeline";
 import {
@@ -190,6 +198,44 @@ export function TeamRelayConversationPane({
     markUnread: true,
   };
   const readCursor = holdRead || awayFromEnd ? null : nextReadCursor(items, channel?.readCursor);
+  const presenceNow = usePresenceClock();
+  // Typing and receipts are separate runs: a relay that doesn't take them yet shows no error.
+  const quiet = useAtomCommand(teamRelayEnvironment.chatAction, {
+    label: "Messaging presence",
+    reportFailure: false,
+  });
+  const lastTyped = useRef(0);
+  const onTyping =
+    groupId !== null && !archived
+      ? () => {
+          const now = Date.now();
+          if (now - lastTyped.current < 3000) return;
+          lastTyped.current = now;
+          void quiet({ environmentId, input: { _tag: "typing", groupId } });
+        }
+      : undefined;
+  const receipt =
+    groupId !== null && !thread
+      ? readReceiptSummary({
+          messages: stream.flatMap((item) =>
+            item.kind === "message" && !item.removed ? [item.message] : [],
+          ),
+          receipts: receiptsOf(pages, live.data),
+          me: overview.me,
+          people: overview.people,
+          members: channel?.members ?? [],
+          kind: channel?.kind === "dm" ? "dm" : "channel",
+        })
+      : null;
+  const messagePerson = async (pubkey: string) => {
+    const result = await act({ _tag: "startDm", people: [pubkey] });
+    if (!result?.groupId) return;
+    onOverviewChanged();
+    void navigate({
+      to: "/messaging/chat",
+      search: { c: teamRelayConversationKey({ _tag: "group", groupId: result.groupId }) },
+    });
+  };
 
   const markRead = useEffectEvent((cursor: NonNullable<typeof readCursor>) => {
     if (lastMarked.current === cursor.eventId) return;
@@ -350,6 +396,15 @@ export function TeamRelayConversationPane({
         requestId: approval.requestId,
         decision,
       }),
+    renderPerson: (pubkey, children) => (
+      <TeamRelayPersonPopover
+        pubkey={pubkey}
+        overview={overview}
+        presence={presenceOf(pubkey, overview.people, live.data?.presence, presenceNow)}
+        trigger={children}
+        onMessage={(person) => void messagePerson(person)}
+      />
+    ),
     onOpenThread: (botThreadId) =>
       void navigate({
         to: "/messaging/chat",
@@ -371,6 +426,7 @@ export function TeamRelayConversationPane({
 
   const header = (
     <TeamRelayConversationHeader
+      presence={live.data?.presence}
       overview={overview}
       conversation={conversation}
       channel={channel}
@@ -477,6 +533,7 @@ export function TeamRelayConversationPane({
             intro={
               hasMore ? null : (
                 <TeamRelayConversationIntro
+                  presence={live.data?.presence}
                   overview={overview}
                   conversation={conversation}
                   channel={channel}
@@ -501,6 +558,14 @@ export function TeamRelayConversationPane({
             busy={busy}
             onAwayChange={(away) => setAwayFromEnd(away ? stream.at(-1)!.id : null)}
             onStartReached={() => void loadOlder()}
+            receipt={
+              receipt
+                ? {
+                    messageId: receipt.messageId,
+                    line: <TeamRelayReadReceiptLine summary={receipt} overview={overview} />,
+                  }
+                : null
+            }
           />
           {requests.length > 0 && canThread("answer_approval") ? (
             <div className="grid gap-1 border-t px-3 py-2 @md/pane:px-5">
@@ -563,9 +628,11 @@ export function TeamRelayConversationPane({
               ) : !canPost ? (
                 <p className="text-messaging-muted text-xs">{gt`Your level lets you read this thread only.`}</p>
               ) : (
-                <>
+                <div className="relative">
+                  <TeamRelayTypingIndicator live={live.data} overview={overview} />
                   <TeamRelayComposer
                     key={editing?.id ?? "new"}
+                    onTyping={editing === null && !promptMode ? onTyping : undefined}
                     banner={
                       editing !== null ? (
                         <div className="flex px-2 items-center gap-2 text-messaging-muted text-xs">
@@ -633,7 +700,7 @@ export function TeamRelayConversationPane({
                       {gt`Only you and this person can read it. Files, threads and reactions aren't available in confidential DMs.`}
                     </p>
                   ) : null}
-                </>
+                </div>
               )}
               {failure ? (
                 <p className="mt-1 text-destructive text-xs" role="alert">
