@@ -67,7 +67,7 @@ export function MiddleTruncate({
 // The head and tail are flex items, so Chromium copies a line break between them. A
 // selection wholly inside the value has no other text to keep, so copy its text as one run.
 function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
-  const selection = window.getSelection();
+  const selection = event.currentTarget.ownerDocument.getSelection();
   if (selection?.rangeCount !== 1) return;
   const range = selection.getRangeAt(0);
   if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
