@@ -407,7 +407,16 @@ function OriginBeat({ model, vp }: BeatProps) {
             </Mask>
           )}
         </div>
-        <p className="hz-statement hz-gap hz-fade" style={d(320)}>
+        <p
+          className="hz-statement hz-gap hz-fade"
+          style={{
+            fontSize: portrait
+              ? "clamp(19px, 5.4cqw, 28px)"
+              : "clamp(26px, min(3cqw, 4.6cqh), 48px)",
+            marginTop: "clamp(14px, 2.2cqh, 28px)",
+            ...d(320),
+          }}
+        >
           <b className="hg-num">
             <Count to={model.threads} ms={320} />
           </b>{" "}
@@ -641,8 +650,7 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
               right: 0,
               top: 0,
               bottom: 0,
-              background:
-                "repeating-linear-gradient(135deg,rgba(124,243,194,.34) 0 2px,transparent 2px 11px)",
+              background: "rgba(124,243,194,0.05)",
             }}
           />
         </div>
@@ -1023,14 +1031,14 @@ function TimeBeat({ model, vp }: BeatProps) {
   const ticks: number[] = [];
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
-  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(58, Math.min(w * 0.068, h * 0.115), 124);
-  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(36, Math.min(w * 0.042, h * 0.072), 74);
+  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(64, Math.min(w * 0.072, h * 0.125), 132);
+  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(44, Math.min(w * 0.052, h * 0.088), 86);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
   const copyBottom = top + hero + statement * 1.3 + 14;
 
-  const cols = portrait ? 20 : 25;
-  let gap = portrait ? 4 : w > 1700 ? 7 : 6;
-  const maxMatrixW = portrait ? rw : Math.min(w * 0.37, rw * 0.4);
+  const cols = portrait ? 20 : 18;
+  let gap = portrait ? 4 : w > 1700 ? 8 : 7;
+  const maxMatrixW = portrait ? rw : Math.min(w * 0.4, rw * 0.43);
   let cell = Math.max(8, Math.floor((maxMatrixW + gap) / cols) - gap);
   if (portrait && dotCount > 0) {
     const rows = Math.ceil(dotCount / cols);
@@ -1273,12 +1281,17 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
         style={
           portrait
             ? undefined
-            : { display: "flex", justifyContent: "space-between", alignItems: "flex-end" }
+            : {
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: "clamp(16px, 2.4cqw, 40px)",
+              }
         }
       >
         <div
           className="hz-headline"
-          style={portrait ? undefined : { fontSize: "clamp(52px,min(9.6cqw,22cqh),260px)" }}
+          style={portrait ? undefined : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }}
         >
           {portrait ? (
             <>
@@ -1293,12 +1306,12 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
         </div>
         <div
           style={{
-            fontSize: side,
+            fontSize: portrait ? side : "clamp(44px,min(7.2cqw,16cqh),190px)",
             fontWeight: 700,
             letterSpacing: "-0.055em",
-            lineHeight: 1,
+            lineHeight: portrait ? 1 : 0.94,
             whiteSpace: "nowrap",
-            ...(portrait ? { marginTop: 18 } : { paddingBottom: "0.5cqh" }),
+            ...(portrait ? { marginTop: 18 } : {}),
           }}
         >
           <Mask ms={260}>

@@ -1271,20 +1271,12 @@ function tileTotals(
     o.push(text(sx + vw + ns * 0.16, base, unit, ls, 500, th.ink2, { track: -0.015 }));
   };
   if (port) {
-    stat(x + pad, y + 92, promptsStr, "prompts");
-    stat(x + w * 0.54, y + 92, threadsStr, "threads");
+    stat(x + pad, y + h * 0.62, promptsStr, "prompts");
+    stat(x + w * 0.54, y + h * 0.62, threadsStr, "threads");
   } else {
-    stat(x + pad, y + 100, promptsStr, "prompts");
-    stat(x + pad, y + 178, threadsStr, "threads");
+    stat(x + pad, y + 116, promptsStr, "prompts");
+    stat(x + pad, y + 202, threadsStr, "threads");
   }
-  const rangeStr = formatDateRangeUpper(model.firstDay, model.lastDay, model.year);
-  const rangeS = fit(rangeStr, port ? 22 : 15, 500, true, 0.1, w - pad * 2);
-  o.push(
-    text(x + pad, y + h - (port ? 30 : 32), rangeStr, rangeS, 500, th.ink3, {
-      mono: true,
-      track: 0.1,
-    }),
-  );
 }
 
 export function buildCard(

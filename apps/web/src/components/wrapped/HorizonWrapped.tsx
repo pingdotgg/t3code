@@ -166,7 +166,7 @@ export const HZ_CSS = `
 .hz-wipe{clip-path:inset(0 100% 0 0);animation:hzWipe 1100ms ${EASE} var(--d,0ms) forwards}
 .hz-pop{opacity:0;transform:scale(.4);animation:hzPop 420ms ${EASE} var(--d,0ms) forwards}
 .hz-draw{stroke-dasharray:1;stroke-dashoffset:1;animation:hzDraw 1000ms ${EASE} var(--d,0ms) forwards}
-.hz-lit{opacity:.18;animation:hzLit 380ms ease-out var(--d,0ms) forwards}
+.hz-lit{opacity:0;animation:hzLit 380ms ease-out var(--d,0ms) forwards}
 .hz-scan{transform:translate3d(var(--from,-40cqw),0,0);opacity:0;animation:hzScan 820ms ${EASE} var(--d,0ms) forwards}
 .hz-ink{display:inline-block;padding:.05em .07em .16em 0;margin:-.05em -.07em -.16em 0;background-clip:text;-webkit-background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
 
@@ -186,8 +186,8 @@ export const HZ_CSS = `
 
 .hz-head{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(16px,3.2cqh,34px);display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:clamp(14px,1.25cqw,19px);font-weight:500;letter-spacing:-.015em;line-height:1;white-space:nowrap;z-index:25;pointer-events:none}
 .hz-head.electron{top:clamp(38px,4.4cqh,46px)}
-.hz-brand{display:flex;align-items:baseline;gap:.3em}
-.hz-brand svg{height:.727em;width:auto;overflow:visible;flex:none}
+.hz-brand{display:flex;align-items:baseline;gap:.34em;font-size:clamp(19px,1.9cqw,28px);font-weight:600;letter-spacing:-.025em}
+.hz-brand svg{height:.86em;width:auto;overflow:visible;flex:none}
 .hz-head-right{display:flex;align-items:center;gap:12px;pointer-events:auto}
 .hz-head.static .hz-head-right{pointer-events:none}
 .hz-ver{display:inline-flex;align-items:center;height:28px;padding:3px;gap:2px;border-radius:999px;background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%)}
@@ -199,6 +199,7 @@ export const HZ_CSS = `
 .hz-root .hz-close:active{transform:scale(.94)}
 .hz-head-year-short{display:none}
 @container hz (max-width: 520px){
+  .hz-brand{font-size:clamp(16px,4.2cqw,20px)}
   .hz-head-right{gap:8px}
   .hz-head-year-full{display:none}
   .hz-head-year-short{display:inline}
@@ -224,7 +225,7 @@ export const HZ_CSS = `
 .hz-root .hz-usage-cta:active{transform:scale(.97)}
 
 .hz-vessel-glass{position:absolute;inset:0;border-radius:12px 12px 0 0;border:1px solid rgba(255,255,255,.13);border-bottom:0;background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.hz-vessel-hatch{position:absolute;top:1px;bottom:0;right:1px;border-radius:0 11px 0 0;background:repeating-linear-gradient(135deg,rgba(255,255,255,.1) 0 1px,transparent 1px 8px)}
+.hz-vessel-hatch{position:absolute;top:1px;bottom:0;right:1px;border-radius:0 11px 0 0;background:rgba(255,255,255,.025)}
 .hz-vessel-solid{position:absolute;left:0;top:0;bottom:0;border-radius:12px 0 0 0;background:linear-gradient(180deg,#F4FFFA 0%,#A7F3D0 34%,#34D399 100%);box-shadow:0 0 26px rgba(16,185,129,.6),0 0 90px rgba(16,185,129,.38),inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,.9)}
 
 .hz-vessel-ticks{position:absolute;inset:0;border-radius:12px 12px 0 0;overflow:hidden}
@@ -550,7 +551,16 @@ function OriginBeat({ model, vp }: BeatProps) {
             </Mask>
           </div>
         )}
-        <p className="hz-statement hz-gap hz-fade" style={d(320)}>
+        <p
+          className="hz-statement hz-gap hz-fade"
+          style={{
+            fontSize: portrait
+              ? "clamp(19px, 5.4cqw, 28px)"
+              : "clamp(26px, min(3cqw, 4.6cqh), 48px)",
+            marginTop: "clamp(14px, 2.2cqh, 28px)",
+            ...d(320),
+          }}
+        >
           <b>{model.threads.toLocaleString("en-US")}</b>{" "}
           {model.threads === 1 ? "thread" : "threads"} ·{" "}
           <b>{model.prompts.toLocaleString("en-US")}</b>{" "}
@@ -1236,14 +1246,14 @@ function TimeBeat({ model, vp }: BeatProps) {
   const ticks: number[] = [];
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
-  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(58, Math.min(w * 0.068, h * 0.115), 124);
-  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(36, Math.min(w * 0.042, h * 0.072), 74);
+  const big = portrait ? clamp(44, w * 0.13, 68) : clamp(64, Math.min(w * 0.072, h * 0.125), 132);
+  const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(44, Math.min(w * 0.052, h * 0.088), 86);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
   const copyBottom = top + hero + statement * 1.3 + 14;
 
-  const cols = portrait ? 20 : 25;
-  let gap = portrait ? 4 : w > 1700 ? 7 : 6;
-  const maxMatrixW = portrait ? rw : Math.min(w * 0.37, rw * 0.4);
+  const cols = portrait ? 20 : 18;
+  let gap = portrait ? 4 : w > 1700 ? 8 : 7;
+  const maxMatrixW = portrait ? rw : Math.min(w * 0.4, rw * 0.43);
   let cell = Math.max(8, Math.floor((maxMatrixW + gap) / cols) - gap);
   if (portrait && dotCount > 0) {
     const rows = Math.ceil(dotCount / cols);
@@ -1520,12 +1530,17 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
         style={
           portrait
             ? undefined
-            : { display: "flex", justifyContent: "space-between", alignItems: "flex-end" }
+            : {
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: "clamp(16px, 2.4cqw, 40px)",
+              }
         }
       >
         <div
           className="hz-headline"
-          style={portrait ? undefined : { fontSize: "clamp(52px,min(9.6cqw,22cqh),260px)" }}
+          style={portrait ? undefined : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }}
         >
           {portrait ? (
             <>
@@ -1538,13 +1553,13 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
             </Mask>
           )}
         </div>
-        <div style={portrait ? { marginTop: 18 } : { textAlign: "right", paddingBottom: "0.5cqh" }}>
+        <div style={portrait ? { marginTop: 18 } : { textAlign: "right" }}>
           <div
             style={{
-              fontSize: side,
+              fontSize: portrait ? side : "clamp(44px,min(7.2cqw,16cqh),190px)",
               fontWeight: 600,
               letterSpacing: "-0.045em",
-              lineHeight: 1,
+              lineHeight: portrait ? 1 : 0.94,
               whiteSpace: "nowrap",
             }}
           >

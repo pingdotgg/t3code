@@ -15,7 +15,6 @@ import {
   eraLinesFor,
   exportScenePng,
   fit,
-  formatDateRangeUpper,
   formatHourLabel,
   formatHoursHero,
   formatMinuteLabel,
@@ -166,15 +165,13 @@ function tileValue(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolean
   );
 
   o.push({
-    k: "hatch",
+    k: "rect",
     x: x + pad,
     y: barY,
     w: iw,
     h: barH,
     r: 12,
-    pitch: port ? 17 : 13,
-    stroke: "rgba(110,231,183,0.4)",
-    sw: 2,
+    fill: "rgba(124,243,194,0.06)",
   });
   o.push({ k: "path", d: leftRounded(x + pad, barY, solid, barH, 12), fill: MINT });
   o.push({
@@ -515,20 +512,12 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel) {
     o.push(text(sx + vw + ns * 0.14, base, unit, ls, 600, ink(0.66), { track: -0.02 }));
   };
   if (port) {
-    stat(x + pad, y + 90, promptsStr, "prompts");
-    stat(x + w * 0.54, y + 90, threadsStr, "threads");
+    stat(x + pad, y + h * 0.62, promptsStr, "prompts");
+    stat(x + w * 0.54, y + h * 0.62, threadsStr, "threads");
   } else {
-    stat(x + pad, y + 98, promptsStr, "prompts");
-    stat(x + pad, y + 178, threadsStr, "threads");
+    stat(x + pad, y + 114, promptsStr, "prompts");
+    stat(x + pad, y + 200, threadsStr, "threads");
   }
-  const rangeStr = formatDateRangeUpper(model.firstDay, model.lastDay, model.year);
-  const rangeS = fit(rangeStr, port ? 21 : 15, 600, true, 0.1, w - pad * 2);
-  o.push(
-    text(x + pad, y + h - (port ? 28 : 32), rangeStr, rangeS, 600, ink(0.62), {
-      mono: true,
-      track: 0.1,
-    }),
-  );
 }
 
 /* Design-space insets, so the on-screen frame radius can stay concentric with the tiles. */
