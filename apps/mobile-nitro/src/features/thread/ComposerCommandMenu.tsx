@@ -18,7 +18,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   matchingProviderSlashCommands,
-  providerSlashCommandDescription,
+  providerSlashCommandPluginName,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
@@ -122,6 +122,7 @@ type CommandItem =
       readonly id: string;
       readonly type: "provider-slash-command";
       readonly command: ServerProviderSlashCommand;
+      readonly pluginName?: string | undefined;
       readonly label: string;
       readonly description: string;
     }
@@ -322,7 +323,8 @@ function slashItems(input: {
         type: "provider-slash-command",
         command,
         label: `/${command.name}`,
-        description: providerSlashCommandDescription(command, query),
+        description: command.description ?? "",
+        pluginName: providerSlashCommandPluginName(command, query),
       });
     }
   }
@@ -627,6 +629,7 @@ function Row(props: {
 }) {
   const theme = useTheme();
   const { item } = props;
+  const pluginName = item.type === "provider-slash-command" ? item.pluginName : undefined;
   return (
     <Pressable
       onPress={props.onPress}
@@ -669,7 +672,7 @@ function Row(props: {
           color={theme.foreground}
           numberOfLines={1}
           iosRenderer="core-text"
-          layout={{ flexShrink: item.type === "thread" ? 1 : 0 }}
+          layout={pluginName ? { maxWidth: "45%" } : { flexShrink: item.type === "thread" ? 1 : 0 }}
         >
           {item.label}
         </Text>
@@ -686,6 +689,18 @@ function Row(props: {
           {item.description}
         </Text>
       )}
+      {pluginName ? (
+        <Text
+          fontSize={13}
+          color={theme.muted}
+          numberOfLines={1}
+          iosRenderer="core-text"
+          ellipsizeMode="tail"
+          layout={{ marginLeft: "auto", maxWidth: "30%", flexShrink: 0 }}
+        >
+          {pluginName}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

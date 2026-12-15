@@ -1,6 +1,6 @@
 import {
   isExplicitSkillQuery,
-  providerSlashCommandDescription,
+  providerSlashCommandPluginName,
 } from "@t3tools/client-runtime/providerSkills";
 import {
   insertRankedSearchResult,
@@ -131,11 +131,11 @@ export function searchSlashCommandItems(
 
   return ranked.map(({ item }) => {
     if (item.type !== "provider-slash-command" || !item.command.menuSkill) return item;
-    const description = providerSlashCommandDescription(
+    const pluginName = providerSlashCommandPluginName(
       item.command,
       normalizedQuery,
       item.description,
     );
-    return description === item.description ? item : { ...item, description };
+    return pluginName ? { ...item, pluginName } : item;
   });
 }

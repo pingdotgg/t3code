@@ -68,6 +68,7 @@ export type ComposerCommandItem =
       readonly id: string;
       readonly type: "provider-slash-command";
       readonly command: ServerProviderSlashCommand;
+      readonly pluginName?: string | undefined;
       readonly label: string;
       readonly description: string;
     }
@@ -191,6 +192,9 @@ const CommandRow = memo(function CommandRow(props: {
 }) {
   const iconName = itemIcon(props.item);
 
+  const pluginName =
+    props.item.type === "provider-slash-command" ? props.item.pluginName : undefined;
+
   return (
     <Pressable
       accessibilityRole="button"
@@ -221,7 +225,7 @@ const CommandRow = memo(function CommandRow(props: {
       <Text
         className={cn(
           "shrink-0 text-base font-t3-medium text-foreground",
-          props.item.type === "thread" && "max-w-[45%]",
+          (props.item.type === "thread" || pluginName) && "max-w-[45%]",
         )}
         numberOfLines={1}
       >
@@ -237,6 +241,14 @@ const CommandRow = memo(function CommandRow(props: {
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {props.item.description}
+        </Text>
+      ) : null}
+      {pluginName ? (
+        <Text
+          className="ml-auto max-w-[30%] shrink-0 text-xs text-foreground-muted"
+          numberOfLines={1}
+        >
+          {pluginName}
         </Text>
       ) : null}
     </Pressable>

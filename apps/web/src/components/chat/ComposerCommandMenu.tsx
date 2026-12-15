@@ -61,6 +61,7 @@ export type ComposerCommandItem =
       type: "provider-slash-command";
       provider: ProviderDriverKind;
       command: ProviderSlashMenuCommand;
+      pluginName?: string;
       label: string;
       description: string;
     }
@@ -400,6 +401,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
+        {props.item.type === "provider-slash-command" && props.item.pluginName ? (
+          <Badge className="ms-auto max-w-[30%]" variant="secondary">
+            <span className="truncate">{props.item.pluginName}</span>
+          </Badge>
+        ) : null}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}
