@@ -593,6 +593,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11)", "src/bad.js", "2:11"],
+    ["[error] src/bad.js: SyntaxError: Unexpected token (2:11) later", "src/bad.js", null],
+  ])("opens the path in the Prettier error %j at its line and column", (line, path, position) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: position ? `${path}:${position}` : path,
+        start,
+        end: start + path.length,
+      },
+    ]);
+  });
+
+  it.each([
     [
       "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
       "App/ContentView.swift",
