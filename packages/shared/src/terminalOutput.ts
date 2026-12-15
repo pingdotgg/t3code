@@ -1243,9 +1243,9 @@ export function terminalOutputPlainText(text: string): string {
 // tqdm redraws a progress bar after a carriage return; JupyterLab shows only what the last
 // redraws leave on the line. Walking the frames from the last keeps this linear.
 function lastFrame(line: string): string {
+  if (!line.includes("\r")) return line;
   const frames = line.split("\r");
   let row = frames.pop()!;
-  if (frames.length === 0) return row;
   // A tab can skip over cells left by an earlier frame.
   if (line.includes("\t")) return replaySavedLine(line, "redraw") ?? row;
   let width = textWidth(row);
