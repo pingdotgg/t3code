@@ -110,7 +110,7 @@ function markdownDestination(url: string): string {
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 
-/** Replacements for the anchor tags still ahead, and how many emitted links are open. */
+/** Replacements for the anchor tags still ahead, how many emitted links are open, and whether the label's output ends a line. */
 type AnchorState = { readonly pending: string[]; open: number; lineEnd?: boolean };
 
 // Code spans keep their text; an odd trailing backslash would escape the closing "]".
