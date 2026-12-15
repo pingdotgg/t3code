@@ -444,6 +444,8 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     '"成功！"',
     '"次に進みます。"',
   ]);
+  const bn = readAloudText("টেস্ট শেষ। এবার কোড দেখো।", true);
+  expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
   const ar = "هل فشل الاختبار؟ هل كان المنفذ مشغولا الآن؟";
   expect(splitReadAloudText(ar, 30)).toEqual(["هل فشل الاختبار؟", "هل كان المنفذ مشغولا الآن؟"]);
 });
@@ -458,6 +460,8 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     ["「成功！」次に進みます。", "進み", "次に"],
     ["هل فشل الاختبار؟ نعم، كان المنفذ مشغولا.", "المنفذ", "نعم"],
     ["ٹیسٹ ناکام ہوا۔ سرور دوبارہ شروع کریں۔", "دوبارہ", "سرور"],
+    ["টেস্ট শেষ। এবার কোড দেখো।", "কোড", "এবার"],
+    ["श्लोक समाप्त॥ अब आगे पढ़ें॥", "आगे", "अब"],
   ] as const)
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;

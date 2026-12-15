@@ -4073,3 +4073,38 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.live(
+  "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const chromiumBrowser = yield* Effect.acquireRelease(
+          Effect.promise(() => chromium.launch({ headless: true })),
+          (launched) => Effect.promise(() => launched.close()),
+        );
+        realContextOverride = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoderContext = yield* Effect.promise(() => chromiumBrowser.newContext());
+        const encoder = yield* Effect.promise(() => encoderContext.newPage());
+        encoderPageOverride = encoder;
+        const { broker, tabId } = yield* ready;
+        yield* broker.invoke({ scope, tabId, operation: "recordingStart", input: {} });
+        // The encoder's renderer dies (as on out-of-memory); the recorded tab stays healthy.
+        const crashed = new Promise<void>((resolve) => encoder.once("crash", () => resolve()));
+        yield* Effect.promise(() => encoder.goto("chrome://crash").catch(() => undefined));
+        yield* Effect.promise(() => crashed);
+        const status = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(status.tabId).toBe(tabId);
+        const failure = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(JSON.stringify(failure)).not.toContain("page.evaluate: Target crashed");
+        expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
