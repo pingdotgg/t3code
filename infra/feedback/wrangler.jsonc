@@ -4,6 +4,10 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
+  "rules": [
+    { "type": "Text", "globs": ["**/*.css", "**/*.client.js"], "fallthrough": true },
+    { "type": "Data", "globs": ["**/favicon-32x32.png"], "fallthrough": true },
+  ],
   "observability": { "enabled": false },
   "durable_objects": {
     "bindings": [{ "name": "FEEDBACK", "class_name": "Feedback" }],

@@ -13,15 +13,11 @@ import {
   runRequest,
   workflow,
 } from "./control.ts";
-import {
-  completeLogin,
-  currentApproval,
-  fromReview,
-  leave,
-  reviewer,
-  reviewPage,
-  signIn,
-} from "./review.ts";
+import { completeLogin, currentApproval, fromReview, leave, reviewer, signIn } from "./review.ts";
+import { inboxPage, reviewError, signInPage, type InboxRow } from "./inbox.ts";
+import styles from "./inbox.css";
+import icon from "../../apps/web/public/favicon-32x32.png";
+import client from "./inbox.client.js";
 import {
   cancel,
   day,
@@ -54,7 +50,7 @@ const cors = {
   "access-control-allow-headers": "authorization, content-type",
 };
 const decodeInput = Schema.decodeUnknownOption(FeedbackFixInput);
-const paths = /^\/review\/([0-9a-f-]{36})(?:\/(login|logout))?$/;
+const paths = /^\/review(?:\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}))?(?:\/(login|logout))?$/;
 const isBody = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -73,6 +69,24 @@ async function body(request: Request): Promise<Record<string, unknown>> {
 export default {
   async fetch(request: Request, env: Bindings) {
     const url = new URL(request.url);
+    if (request.method === "GET") {
+      if (url.pathname === "/" || url.pathname === "/review/")
+        return Response.redirect(FEEDBACK_ORIGIN + "/review", 302);
+      if (url.pathname === "/favicon.ico")
+        return new Response(icon, {
+          headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" },
+        });
+      if (url.pathname === "/inbox.css" || url.pathname === "/inbox.js") {
+        const css = url.pathname === "/inbox.css";
+        return new Response(css ? styles : client, {
+          headers: {
+            "content-type": (css ? "text/css" : "text/javascript") + "; charset=utf-8",
+            "cache-control": "no-cache",
+            "x-content-type-options": "nosniff",
+          },
+        });
+      }
+    }
     const submit = url.pathname === "/feedback";
     if (submit && request.method === "OPTIONS")
       return new Response(null, { status: 204, headers: cors });
@@ -103,30 +117,58 @@ export default {
         response = await inbox.ci(event, run, await body(request));
       } else {
         const match = paths.exec(url.pathname);
-        const run = match?.[1];
-        if (!run) return json({ error: "Not found." }, 404);
+        if (!match) return json({ error: "Not found." }, 404);
+        const run = match[1] ?? "";
         if (match[2] === "login") return await signIn(request, run, env.SESSION_KEY);
         if (match[2] === "logout") {
           fromReview(request);
-          return leave(run);
+          return leave();
         }
-        const reviewerSession = await reviewer(request, run, env.SESSION_KEY);
-        if (request.method === "GET")
-          return reviewerSession ? await inbox.view(run, reviewerSession.csrf) : reviewPage(run);
-        fromReview(request);
-        const data = await request.formData();
-        if (!reviewerSession || data.get("csrf") !== reviewerSession.csrf)
+        const viewing = request.method === "GET";
+        if (!viewing) fromReview(request);
+        const reviewerSession = await reviewer(request, env.SESSION_KEY);
+        if (!reviewerSession) {
+          if (viewing) return signInPage(run);
           throw refused(403, "Open the review again.");
+        }
+        const anchor = await inbox.accessRun(run);
+        const access = await reviewerSession.access(anchor);
+        if (!access) {
+          if (viewing) return signInPage(run, true);
+          throw refused(403, "Your account cannot review this change.");
+        }
+        if (viewing) {
+          // Profile access alone cannot reveal requests that have no sandbox yet.
+          if (!anchor) return inboxPage([], null, reviewerSession.csrf, { missing: !!run });
+          return await inbox.view(
+            run,
+            reviewerSession.csrf,
+            url.searchParams.has("panel"),
+            run === anchor ? access.summary : "",
+          );
+        }
+        if (!run || run !== anchor) throw refused(404, "No such request.");
+        const data = await request.formData();
+        if (data.get("csrf") !== reviewerSession.csrf) throw refused(403, "Open the review again.");
         const action = String(data.get("decision"));
         const commit = String(data.get("commit"));
-        const proof = action === "publish" ? await reviewerSession.approvalFor(commit) : null;
+        const proof = action === "publish" ? await reviewerSession.approvalFor(run, commit) : null;
         response = await inbox.decision(run, commit, action, proof);
         if (response.ok) return Response.redirect(FEEDBACK_ORIGIN + "/review/" + run, 303);
       }
     } catch (error) {
       response = failure(error);
     }
-    if (!submit) return response;
+    if (!submit) {
+      if (
+        !response.ok &&
+        request.headers.get("accept")?.includes("text/html") &&
+        (url.pathname === "/oauth/callback" || paths.test(url.pathname))
+      ) {
+        return reviewError(paths.exec(url.pathname)?.[1] ?? "", response.status);
+      }
+      return response;
+    }
     return new Response(response.body, {
       status: response.status,
       headers: { ...cors, "content-type": "application/json", "cache-control": "no-store" },
@@ -270,9 +312,34 @@ export class Feedback extends DurableObject<Bindings> {
     }
   }
 
-  async view(run: string, csrf: string) {
-    const job = this.find("run", run);
-    return job ? reviewPage(run, job, csrf) : json({ error: "Review expired." }, 404);
+  // Only profile admins can read an inbox service key's runs through their own OAuth grant.
+  // Never use a caller-supplied ID as proof unless it belongs to this inbox.
+  async accessRun(run: string) {
+    return (
+      this.sql
+        .exec<{ run: string }>(
+          "SELECT run FROM jobs WHERE run IS NOT NULL ORDER BY run=? DESC, created DESC LIMIT 1",
+          run,
+        )
+        .toArray()[0]?.run ?? null
+    );
+  }
+
+  async view(run: string, csrf: string, panel: boolean, summary: string) {
+    const job = run ? (this.find("run", run) ?? this.find("id", run)) : null;
+    const rows =
+      panel && job
+        ? []
+        : this.sql
+            .exec<InboxRow>(
+              `SELECT coalesce(run,id) AS ref, state AS status, account=? AS smoke, lease IS NOT NULL AS claimed, created,
+        json_extract(data,'$.updated') AS updated, json_extract(data,'$.platform') AS platform,
+        json_extract(data,'$.text') AS text, json_extract(data,'$.commitId') AS commitId
+      FROM jobs ORDER BY created DESC`,
+              smokeAccount,
+            )
+            .toArray();
+    return inboxPage(rows, job, csrf, { panel, summary, missing: !!run && !job });
   }
 
   async decision(

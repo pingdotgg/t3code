@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { cancel, decide, finish, progress, receipt, submission } from "./state.ts";
-import { reviewPage } from "./review.ts";
+import { inboxPage, signInPage } from "./inbox.ts";
 
 const base = "a".repeat(40);
 const commit = "b".repeat(40);
@@ -66,17 +66,50 @@ describe("feedback publication", () => {
     expect(queued.text).not.toContain("alice@example.com");
     expect(receipt(checked)).not.toHaveProperty("patch");
     expect(receipt(checked)).not.toHaveProperty("account");
-    const login = reviewPage(run);
+    const login = signInPage(run);
     expect(login.headers.get("referrer-policy")).toBe("same-origin");
     const signedOut = await login.text();
     expect(signedOut).toContain(`href="/review/${run}/login"`);
     expect(signedOut).not.toContain("decorative icon");
     expect(signedOut).not.toContain("actions/workflows");
-    expect(await reviewPage(run, reported).text()).toContain("actions/workflows/feedback.yml");
-    expect(await reviewPage(run, candidate).text()).toContain("actions/runs/34");
-    const page = await reviewPage(run, checked, "csrf").text();
+    expect(await inboxPage([], reported, "csrf").text()).toContain(
+      "actions/workflows/feedback.yml",
+    );
+    expect(await inboxPage([], candidate, "csrf").text()).toContain("actions/runs/34");
+    const page = await inboxPage([], checked, "csrf").text();
     expect(page).not.toContain("<script>");
     expect(page).toContain("&lt;script&gt;");
     expect(page).toContain(commit);
+    expect(page).toContain('value="publish"');
+    const smoke = { ...checked, account: "ci:smoke" };
+    expect(() => decide(smoke, commit, "publish", base)).toThrow();
+    const panel = await inboxPage([], smoke, "csrf", {
+      panel: true,
+      summary: "</dialog><script>alert(1)</script>",
+    }).text();
+    expect(panel).not.toContain('value="publish"');
+    expect(panel).not.toContain("<script>");
+    expect(panel).toContain("Preview approval");
+    const list = await inboxPage(
+      [
+        {
+          ref: run,
+          text: checked.text,
+          created: checked.created,
+          updated: checked.updated,
+          platform: checked.platform,
+          commitId: checked.commitId,
+          status: checked.status,
+          smoke: 0,
+          claimed: 0,
+        },
+      ],
+      null,
+      "csrf",
+    ).text();
+    expect(list).toContain(run);
+    expect(list).not.toContain("not a script");
+    expect(list).not.toContain('name="csrf"');
+    expect(list).not.toContain("<script>");
   });
 });

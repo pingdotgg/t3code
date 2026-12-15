@@ -6,9 +6,13 @@ The [feedback service](https://s3-feedback.alexjamesgodfrey.workers.dev/health) 
 
 One private sandbox prepares each request. The Worker stores the proposal and sends a notification when the sandbox finishes. It retains receipts and pending changes for seven days. A requester can cancel until a maintainer approves. Closing a client leaves the job running.
 
+Open the [feedback inbox](https://s3-feedback.alexjamesgodfrey.workers.dev/review) with an sbx account that administers `t3-feedback`. **Open** includes everyone’s outstanding requests. **Needs review** shows the verified changes awaiting a decision. Search by request, run ID or commit, or filter by platform. A notification opens the same request directly. Close the dialog to return to the table.
+
+Open a request to compare the sandbox summary with the verified diff and independent checks. **Technical details** includes the full revisions and raw patch while the proposal is retained. Confirm **Approve for main** or **Decline** for that revision. Approval expires after ten minutes. **Tests** keeps deployment checks separate. **Preview approval** on a passing test never authorizes publication.
+
 On one trusted S3 host with GitHub CLI write access to `colechristini/t3code`, set `T3CODE_FEEDBACK_DISPATCH=1` before launching the server. The host checks a public yes/no signal and starts only [S3 feedback](https://github.com/colechristini/t3code/actions/workflows/feedback.yml) on main. The dispatch process receives no request text, patch or command from the Worker. Remove the setting and restart to stop dispatching. With no dispatcher online, both verification and approved publication wait. A maintainer can start one pending job from the workflow page or with `gh workflow run feedback.yml --repo colechristini/t3code --ref main`.
 
-The first dispatch verifies the proposed commit on a disposable GitHub runner. The result comes from a separate workflow. Only a maintainer signed in through the review page can approve the displayed revision. A second dispatch reconstructs the approved commit without running it, rechecks access and the branch tip, and performs a fast-forward push. If the approval expires, review again. If main changes, send fresh feedback. Publication and app release are separate.
+The first dispatch takes a request from **Needs checks** to **Checking** and verifies the proposed commit on a disposable GitHub runner. A separate workflow records the result. Only a maintainer signed in through the review page can approve the displayed revision. A second dispatch takes the request from **Approved** to **Publishing**, reconstructs the approved commit without running it, rechecks access and the branch tip, and performs a fast-forward push. If the approval expires, review again. If main changes, send fresh feedback. Publication and app release are separate.
 
 ## Connect Grok Bot
 

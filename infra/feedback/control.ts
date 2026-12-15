@@ -126,7 +126,7 @@ export async function runRequest(token: string, path: string, body?: object) {
 
 // A key's runs are private to that key and current profile admins. The browser must
 // complete its own PKCE flow. A bearer presented directly to this service never suffices.
-export async function canReview(token: string, run: string) {
+export async function reviewAccess(token: string, run: string | null) {
   const response = await fetch(control + "/mcp", {
     method: "POST",
     redirect: "manual",
@@ -140,13 +140,36 @@ export async function canReview(token: string, run: string) {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "profile_run", arguments: { profile, id: run } },
+      params: run
+        ? { name: "profile_run", arguments: { profile, id: run } }
+        : { name: "profile_runs", arguments: { profile, limit: 1 } },
     }),
   });
-  if (!response.ok) return false;
+  if (!response.ok) return null;
   const data = await response.json<{
-    result?: { structuredContent?: { id?: string; profile?: string } };
+    result?: {
+      isError?: boolean;
+      structuredContent?: {
+        id?: string;
+        profile?: string;
+        runs?: unknown;
+        outputs?: Record<string, string>;
+      };
+    };
   }>();
+  if (data.result?.isError) return null;
   const item = data.result?.structuredContent;
-  return item?.id === run && item.profile === profile;
+  if (!run) return Array.isArray(item?.runs) ? { summary: "" } : null;
+  if (item?.id !== run || item.profile !== profile) return null;
+  const report = item.outputs?.["report.json"];
+  if (report) {
+    try {
+      const parsed = JSON.parse(report) as { run?: unknown; summary?: unknown };
+      if (parsed?.run === run && typeof parsed.summary === "string")
+        return { summary: parsed.summary.slice(0, 1500) };
+    } catch {
+      // A missing or malformed sandbox write-up cannot change the authorization decision.
+    }
+  }
+  return { summary: "" };
 }
