@@ -747,6 +747,39 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }).pipe(Effect.provide(realQueryRunner)),
   );
 
+  // What Claude Code writes when a `claude --bg` session holds the resumed session.
+  it.effect("stops a background session that holds the conversation and says so", () =>
+    Effect.gen(function* () {
+      const held =
+        "Error: That session is running in the background (0a1b2c3d). Run `claude attach 0a1b2c3d` to open it, or `claude stop 0a1b2c3d` first to resume it here. Add --fork-session to branch off a copy instead.";
+      const cli = fakeClaudeCli(
+        [
+          'case "$1" in stop|rm) printf "%s %s\\n" "$1" "$2" >> "$(dirname "$0")/calls"; exit 0;; esac',
+          `printf '%s\\n' '${held}' >&2`,
+          "exit 1",
+        ].join("\n"),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
+      );
+      const session = yield* openFakeCli(cli);
+      const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        const message = makeProviderFailure({
+          cause: exit.cause,
+          class: "transport_error",
+        }).message;
+        assert.include(message, "session 0a1b2c3d was running in the background");
+        assert.include(message, "send your message again");
+      }
+      assert.strictEqual(
+        NodeFS.readFileSync(NodePath.join(NodePath.dirname(cli), "calls"), "utf8"),
+        "stop 0a1b2c3d\nrm 0a1b2c3d\n",
+      );
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
   // The CLI keeps running its turn after its pipes close, so a server that
   // crashed would leave it working next to the session it resumes. One that ignores
   // TERM needs the KILL, which a `sleep` on a hung PATH entry used to hold off forever.
