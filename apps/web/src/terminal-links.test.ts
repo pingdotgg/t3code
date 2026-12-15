@@ -447,6 +447,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("reads no webpack position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
+      { kind: "path", text: "./src/index.js", start: 9, end: 23 },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");

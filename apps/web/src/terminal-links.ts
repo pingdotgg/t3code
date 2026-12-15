@@ -328,7 +328,7 @@ function collectMatches(
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
-              (/^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
+              (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
