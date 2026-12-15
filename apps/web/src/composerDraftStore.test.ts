@@ -592,9 +592,15 @@ describe("composerDraftStore context persistence", () => {
       window.dispatchEvent(
         Object.assign(new Event("storage"), { key: COMPOSER_DRAFT_STORAGE_KEY }),
       );
+      const before = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
       thisTab.useComposerDraftStore.getState().setPrompt(alphaRef, "alpha draft");
+      vi.spyOn(sharedStorage, "getItem").mockImplementationOnce(() => {
+        throw new Error("Storage temporarily unavailable");
+      });
       await vi.advanceTimersByTimeAsync(300);
+      expect(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBe(before);
 
+      window.dispatchEvent(new Event("beforeunload"));
       const saved = JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(betaRef)]?.prompt).toBe("beta draft");
       expect(saved.state.draftsByThreadKey[scopedThreadKey(alphaRef)]?.prompt).toBe("alpha draft");
