@@ -411,9 +411,7 @@ export default function DiffPanel({
   );
   const changedRepositories = useRetainedScopedValue(
     threadRef ? JSON.stringify([threadRef.environmentId, threadRef.threadId]) : null,
-    repositoryStructure === null
-      ? undefined
-      : threadChangedRepositories(repositoryStructure.projection),
+    repositoryStructure === null ? null : threadChangedRepositories(repositoryStructure.projection),
     !visible,
   );
   const gitRepositories = threadGitRepositories({

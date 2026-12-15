@@ -208,7 +208,10 @@ export function AnnotatableCodeView({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
   useEffect(() => {
     if (reviewComments.length === 0) return;
-    const filesByPath = new Map(files.map((candidate) => [candidate.filePath, candidate] as const));
+    const filesByPath = new Map<string, (typeof files)[number]>();
+    for (const candidate of files) {
+      if (!filesByPath.has(candidate.filePath)) filesByPath.set(candidate.filePath, candidate);
+    }
     let moved = false;
     const next = reviewComments.map((comment) => {
       if (comment.sectionId !== sectionId || (comment.fenceLanguage ?? "diff") !== "diff") {

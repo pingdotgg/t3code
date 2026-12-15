@@ -524,9 +524,8 @@ export interface ComposerThreadDraftState {
 function hasNonWhitespace(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
-    if (code > 32 && code !== 160 && code !== 0xfeff && !/\s/.test(text[index]!)) {
-      return true;
-    }
+    if (code === 32 || (code >= 9 && code <= 13)) continue;
+    if (code < 128 || !/\s/.test(text[index]!)) return true;
   }
   return false;
 }
@@ -4982,7 +4981,10 @@ function computeUnsentDraftKeys(
     keys.add(key);
     const session = sessions[key];
     if (session !== undefined) {
-      keys.add(scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId)));
+      const targetKey = scopedThreadKey(scopeThreadRef(session.environmentId, session.threadId));
+      if (!drafts[targetKey]) {
+        keys.add(targetKey);
+      }
     }
   }
   return keys ?? EMPTY_UNSENT_DRAFT_KEYS;
