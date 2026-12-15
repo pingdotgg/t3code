@@ -261,6 +261,7 @@ describe("DocumentText", () => {
       );
       expect(unicodeTruncated).toContain("[Extracted text truncated");
       expect(unicodeTruncated.isWellFormed()).toBe(true);
+      expect(unicodeTruncated.startsWith("x".repeat(999_999))).toBe(true);
 
       NodeFS.truncateSync(truncatedPath, 17 * 1024 * 1024);
       expect(yield* Effect.promise(() => extractDocumentText(truncatedPath, ".rtf"))).toContain(
@@ -358,6 +359,33 @@ describe("DocumentText", () => {
       expect(limited).toContain("## Cell 10000");
       expect(limited).not.toContain("## Cell 10001");
       expect(limited.match(/\[Extracted text truncated/g)).toHaveLength(1);
+
+      const errorPath = NodePath.join(config.attachmentsDir, "limited-error.ipynb");
+      NodeFS.writeFileSync(
+        errorPath,
+        JSON.stringify({
+          cells: [
+            {
+              cell_type: "code",
+              source: "1 / 0",
+              outputs: [
+                {
+                  output_type: "error",
+                  ename: "ZeroDivisionError",
+                  evalue: "division by zero",
+                  traceback: ["\u001b[31m" + "trace".repeat(250_000) + "\u001b[0m", "After limit"],
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      const errorLimited = yield* Effect.promise(() => extractDocumentText(errorPath, ".ipynb"));
+      expect(errorLimited).toContain("ZeroDivisionError: division by zero\ntrace");
+      expect(errorLimited.length).toBeLessThan(1_000_100);
+      expect(errorLimited.match(/\[Extracted text truncated/g)).toHaveLength(1);
+      expect(errorLimited).not.toContain("After limit");
+      expect(errorLimited).not.toContain("\u001b");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -381,9 +409,11 @@ describe("DocumentText", () => {
               "<w:p><w:r><w:t>Fee </w:t></w:r><w:del><w:r><w:delText>$500</w:delText></w:r></w:del><w:ins><w:r><w:t>$700</w:t></w:r></w:ins></w:p>" +
               "<w:p><w:r><w:drawing><wps:wsp><wps:txbx><w:txbxContent><w:p><w:r><w:t>Callout box</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp></w:drawing></w:r></w:p>" +
               "</w:body></w:document>",
+            "word/media/black.bmp": "\0".repeat(64 * 1024),
+            "word/embeddings/unused.bin": "\0".repeat(33 * 1024 * 1024),
           },
           expected: ["## Report & totals", "North\t12 34", "Fee $700", "Callout box"],
-          absent: ["$500"],
+          absent: ["$500", "[Extracted text truncated"],
         },
         {
           ext: "xlsx",
