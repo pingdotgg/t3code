@@ -17,6 +17,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -555,7 +556,7 @@ it.effect(
   },
 );
 
-it.effect("creates pull requests using the official REST payload shape", () => {
+it.effect("sends draft only when requested in the Bitbucket create pull request payload", () => {
   const { execute, layer } = makeLayer({
     response: () => Response.json(bitbucketPullRequest),
   });
@@ -565,25 +566,29 @@ it.effect("creates pull requests using the official REST payload shape", () => {
     const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
     yield* fileSystem.writeFileString(bodyFile, "PR body");
 
-    const bitbucket = yield* BitbucketApi.BitbucketApi;
-    yield* bitbucket.createPullRequest({
+    const provider = yield* BitbucketSourceControlProvider.make;
+    const input = {
       cwd: "/repo",
-      baseBranch: "main",
+      baseRefName: "main",
       headSelector: "owner:feature/provider",
       title: "Provider PR",
       bodyFile,
-    });
+    };
+    yield* provider.createChangeRequest(input);
+    yield* provider.createChangeRequest({ ...input, draft: false });
+    yield* provider.createChangeRequest({ ...input, draft: true });
 
-    const request = execute.mock.calls[0]?.[0];
-    assert.strictEqual(
-      request?.url,
-      "https://api.test.local/2.0/repositories/pingdotgg/t3code/pullrequests",
-    );
-    assert.strictEqual(request?.method, "POST");
-    assert.ok(request);
-    const rawBody = (request.body as { readonly body?: Uint8Array }).body;
-    assert.ok(rawBody);
-    assert.deepStrictEqual(JSON.parse(new TextDecoder().decode(rawBody)), {
+    const bodies = execute.mock.calls.map(([request]) => {
+      assert.strictEqual(
+        request.url,
+        "https://api.test.local/2.0/repositories/pingdotgg/t3code/pullrequests",
+      );
+      assert.strictEqual(request.method, "POST");
+      const rawBody = (request.body as { readonly body?: Uint8Array }).body;
+      assert.ok(rawBody);
+      return JSON.parse(new TextDecoder().decode(rawBody));
+    });
+    const expected = {
       title: "Provider PR",
       description: "PR body",
       source: {
@@ -593,7 +598,9 @@ it.effect("creates pull requests using the official REST payload shape", () => {
       destination: {
         branch: { name: "main" },
       },
-    });
+    };
+    assert.deepStrictEqual(bodies, [expected, expected, { ...expected, draft: true }]);
+    assert.strictEqual(provider.createsDraftChangeRequests, true);
   }).pipe(Effect.provide(layer));
 });
 
