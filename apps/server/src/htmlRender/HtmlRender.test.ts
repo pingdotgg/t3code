@@ -196,7 +196,10 @@ describe("HtmlRender", () => {
         "<style>details{display:none;position:absolute;max-height:55vh;overflow:auto}details:open{display:block}</style><details open></details>",
         `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}[data-state="a  b"]{display:block}</style><div class="menu" data-state="a  b"></div>`,
         `<style>ol{display:none;position:absolute;max-height:55vh;overflow:auto}[type="a"]{display:block}</style><ol type="A"></ol>`,
+        `<style>.menu{display:none;position:absolute;max-height:55vh;overflow:auto}.menu:focus-within{display:block}</style><div class="menu"><input autofocus></div>`,
+        `<style>.menu{display:none!important;position:absolute;max-height:55vh;overflow:auto}.menu{display:block!important}</style><div class="menu" style="display:block"></div>`,
         `<style>${".a,.b{".repeat(30)}display:none;position:absolute;max-height:55vh;overflow:auto${"}".repeat(30)}</style>`,
+        `<style>${".menu{display:none;position:absolute;max-height:55vh;overflow:auto}".repeat(300)}</style>${'<div class="menu"></div>'.repeat(300)}`,
       ]) {
         const error = yield* htmlRender.prepare(page, true).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);

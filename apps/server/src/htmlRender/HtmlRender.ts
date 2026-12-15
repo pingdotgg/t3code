@@ -118,7 +118,7 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 // A start tag's attributes, where a quoted value may hold `>`, as in `media="(width > 400px)"`.
 const TAG_BODY = String.raw`(?:=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<([a-z][^\s/>]*)(${TAG_BODY})`,
+  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<\/template(?=[\s>])[^>]*>|<script(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])(${TAG_BODY})(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<([a-z][^\s/>]*)(${TAG_BODY})`,
   "gi",
 );
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
@@ -155,8 +155,8 @@ const OVERFLOW_KEYWORD =
 const BOUNDED_OVERFLOW = /^(?:auto|scroll|hidden|clip)$/;
 const OUT_OF_FLOW = /^(?:absolute|fixed)$/;
 const CONDITIONAL_AT = /^(?:media|supports|container|scope)$/;
-const INTERACTIVE_PSEUDO =
-  /^:(?:hover|focus|focus-within|focus-visible|active|popover-open|modal|fullscreen)$/i;
+const INTERACTIVE_PSEUDO = /^:(?:hover|active|popover-open|modal|fullscreen)$/i;
+const MAX_VIEWPORT_GUARD_CHECKS = 50_000;
 const PSEUDO_ELEMENT = /^(?:::|:(?:before|after|first-line|first-letter)$)/i;
 const SIMPLE_SEL_TOKEN =
   /^(?:([a-z][a-z0-9-]*)|\*|#([a-z0-9_-]+)|\.([a-z0-9_-]+)|\[([a-z0-9_-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s\]"'=<>`]+)))?\]|(::?[a-z0-9_-]+(?:\([^()]*\))?))/i;
@@ -562,49 +562,62 @@ const isHidden = (v: string) => v === "none";
 const isOutOfFlow = (v: string) => OUT_OF_FLOW.test(v);
 const isBoundedOverflow = (v: string) => BOUNDED_OVERFLOW.test(v);
 
-const hasBreaker = (
-  rules: ReadonlyArray<StyleRule>,
-  pick: (d: ResolvedDecls) => PropVal | undefined,
-  safe: (v: string) => boolean,
-  matches: (sel: ParsedSel, prop: PropVal) => boolean,
-) =>
-  rules.some((rule) => {
-    const prop = pick(rule.decls);
-    return (
-      prop !== undefined &&
-      !safe(prop.value) &&
-      rule.selectors.some((sel) => !sel.neverInitial && !sel.isPseudoElement && matches(sel, prop))
-    );
-  });
+type BreakerKey = "display" | "position" | "overflowY";
+type Breaker = { readonly sel: ParsedSel; readonly important: boolean };
 
-// Allow only a narrowly proven hidden out-of-flow container with bounded vertical overflow and max-height < 100vh/vb.
-// Safety is never granted across separate rules or stylesheets, so inert <template>/<style type=...> cannot hide elements.
+// Allow only a narrowly proven hidden out-of-flow container with bounded vertical overflow and max-height < 100vh.
+// Inert <template> and non-CSS <style type=...> blocks are excluded from active rules and cannot grant exemptions.
 const verifyBoundedViewportHeights = (html: string): string | undefined => {
   const rules: Array<StyleRule> = [];
   const elements: Array<ElementInfo> = [];
+  let templateDepth = 0;
 
-  for (const [, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
+  for (const [full, scriptTag, script, styleTag, sheet, tagName, tagAttrs] of html.matchAll(
     HTML_CSS_SOURCE,
   )) {
+    if (/^<\/template/i.test(full)) {
+      if (templateDepth > 0) templateDepth -= 1;
+      continue;
+    }
     if (script !== undefined) {
       const found = findInStyleAttributes(scriptTag ?? "") ?? findInScript(script);
       if (found !== undefined) return found;
     } else if (sheet !== undefined) {
       const styleTagFound = findInStyleAttributes(styleTag ?? "");
       if (styleTagFound !== undefined) return styleTagFound;
-      const err = parseStylesheet(sheet, rules);
-      if (err !== undefined) return err;
+      const type =
+        parseTagAttributes(styleTag ?? "")
+          .attrs.get("type")
+          ?.trim()
+          .toLowerCase() ?? "";
+      const activeStyle = templateDepth === 0 && (type === "" || type === "text/css");
+      if (!activeStyle) {
+        const found = findInCss(sheet);
+        if (found !== undefined) return found;
+      } else {
+        const err = parseStylesheet(sheet, rules);
+        if (err !== undefined) return err;
+      }
     } else if (tagName !== undefined) {
+      const lowerTag = tagName.toLowerCase();
       const { attrs, styles } = parseTagAttributes(tagAttrs ?? "");
       let inlineStyle: ResolvedDecls | undefined;
       for (let idx = 0; idx < styles.length; idx += 1) {
-        const parsed = parseDeclarations(splitCssTopLevel(styles[idx]!, ";"), idx === 0);
+        const parsed = parseDeclarations(
+          splitCssTopLevel(styles[idx]!, ";"),
+          idx === 0 && templateDepth === 0,
+        );
         if (!parsed.ok) return parsed.found;
         if (idx === 0) inlineStyle = parsed.resolved;
       }
+      if (lowerTag === "template") {
+        templateDepth += 1;
+        continue;
+      }
+      if (templateDepth > 0) continue;
       const hiddenAttr = attrs.get("hidden");
       elements.push({
-        tag: tagName.toLowerCase(),
+        tag: lowerTag,
         id: attrs.get("id"),
         classes: new Set((attrs.get("class") ?? "").split(/\s+/).filter(Boolean)),
         attrs,
@@ -614,29 +627,59 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     }
   }
 
-  const inlineBroken = (
-    el: ElementInfo,
-    prop: PropVal | undefined,
+  const collectBreakers = (
     pick: (d: ResolvedDecls) => PropVal | undefined,
     safe: (v: string) => boolean,
-  ) =>
-    hasBreaker(
-      rules,
-      pick,
-      safe,
-      (sel, bProp) =>
-        (!sel.target || matchesCompound(sel.target, el)) &&
-        (prop === undefined || (bProp.important && !prop.important)),
-    );
+  ): ReadonlyArray<Breaker> =>
+    rules.flatMap((rule) => {
+      const prop = pick(rule.decls);
+      if (!prop || safe(prop.value)) return [];
+      return rule.selectors
+        .filter((sel) => !sel.neverInitial && !sel.isPseudoElement)
+        .map((sel) => ({ sel, important: prop.important }));
+    });
+  const breakers: Record<BreakerKey, ReadonlyArray<Breaker>> = {
+    display: collectBreakers((d) => d.display, isHidden),
+    position: collectBreakers((d) => d.position, isOutOfFlow),
+    overflowY: collectBreakers((d) => d.overflowY, isBoundedOverflow),
+  };
+
+  let budget = 0;
+  const overBudget = () => ++budget > MAX_VIEWPORT_GUARD_CHECKS;
+  const breakerCache = new Map<ElementInfo, Map<string, boolean>>();
+
+  const elementBroken = (el: ElementInfo, key: BreakerKey, importantOnly: boolean): boolean => {
+    const cacheKey = importantOnly ? `${key}!` : key;
+    let perEl = breakerCache.get(el);
+    const cached = perEl?.get(cacheKey);
+    if (cached !== undefined) return cached;
+    let broken = false;
+    for (const breaker of breakers[key]) {
+      if (overBudget()) return true;
+      if (importantOnly && !breaker.important) continue;
+      if (!breaker.sel.target || matchesCompound(breaker.sel.target, el)) {
+        broken = true;
+        break;
+      }
+    }
+    if (!perEl) {
+      perEl = new Map();
+      breakerCache.set(el, perEl);
+    }
+    perEl.set(cacheKey, broken);
+    return broken;
+  };
+
+  const inlineBroken = (el: ElementInfo, prop: PropVal | undefined, key: BreakerKey) => {
+    if (prop?.important) return false;
+    return elementBroken(el, key, prop !== undefined);
+  };
 
   const isLocallyHidden = (el: ElementInfo) => {
     const inlineDisp = el.inlineStyle?.display;
     const byInline = inlineDisp !== undefined && isHidden(inlineDisp.value);
     const byAttr = el.hasHiddenAttr && inlineDisp === undefined;
-    return (
-      (byInline || byAttr) &&
-      !inlineBroken(el, byInline ? inlineDisp : undefined, (d) => d.display, isHidden)
-    );
+    return (byInline || byAttr) && !inlineBroken(el, byInline ? inlineDisp : undefined, "display");
   };
 
   for (const el of elements) {
@@ -649,8 +692,8 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
       !isOutOfFlow(inline.position.value) ||
       !inline.overflowY ||
       !isBoundedOverflow(inline.overflowY.value) ||
-      inlineBroken(el, inline.position, (d) => d.position, isOutOfFlow) ||
-      inlineBroken(el, inline.overflowY, (d) => d.overflowY, isBoundedOverflow)
+      inlineBroken(el, inline.position, "position") ||
+      inlineBroken(el, inline.overflowY, "overflowY")
     ) {
       return found;
     }
@@ -669,48 +712,41 @@ const verifyBoundedViewportHeights = (html: string): string | undefined => {
     ) {
       return found;
     }
-    const checks = [
-      ...(selfHidden
-        ? [[rule.decls.display!, (d: ResolvedDecls) => d.display, isHidden] as const]
-        : []),
-      [rule.decls.position, (d: ResolvedDecls) => d.position, isOutOfFlow] as const,
-      [rule.decls.overflowY, (d: ResolvedDecls) => d.overflowY, isBoundedOverflow] as const,
+    const checks: ReadonlyArray<
+      readonly [BreakerKey, (d: ResolvedDecls) => PropVal | undefined, (v: string) => boolean]
+    > = [
+      ...(selfHidden ? ([["display", (d: ResolvedDecls) => d.display, isHidden]] as const) : []),
+      ["position", (d: ResolvedDecls) => d.position, isOutOfFlow] as const,
+      ["overflowY", (d: ResolvedDecls) => d.overflowY, isBoundedOverflow] as const,
     ];
 
     for (const sel of rule.selectors) {
       if (!sel.exact || sel.neverInitial || !sel.target) return found;
-      const matched = elements.filter((el) => matchesCompound(sel.target!, el));
+      const matched: Array<ElementInfo> = [];
+      for (const el of elements) {
+        if (overBudget()) return found;
+        if (matchesCompound(sel.target, el)) matched.push(el);
+      }
       if (matched.length === 0) {
-        if (
-          !selfHidden ||
-          checks.some(([, pick, safe]) =>
-            hasBreaker(
-              rules,
-              pick,
-              safe,
-              (bSel) => !bSel.target || compoundSubsumes(bSel.target, sel.target!),
-            ),
-          )
-        ) {
-          return found;
+        if (!selfHidden) return found;
+        for (const [key] of checks) {
+          for (const breaker of breakers[key]) {
+            if (overBudget()) return found;
+            if (!breaker.sel.target || compoundSubsumes(breaker.sel.target, sel.target)) {
+              return found;
+            }
+          }
         }
         continue;
       }
       for (const el of matched) {
         if (!selfHidden && !isLocallyHidden(el)) return found;
-        const broken = checks.some(([selfProp, pick, safe]) => {
+        const broken = checks.some(([key, pick, safe]) => {
           const inlineProp = el.inlineStyle ? pick(el.inlineStyle) : undefined;
           if (inlineProp) {
-            return safe(inlineProp.value)
-              ? inlineBroken(el, inlineProp, pick, safe)
-              : inlineProp.important || !selfProp.important;
+            return safe(inlineProp.value) ? inlineBroken(el, inlineProp, key) : true;
           }
-          return hasBreaker(
-            rules,
-            pick,
-            safe,
-            (bSel) => !bSel.target || matchesCompound(bSel.target, el),
-          );
+          return elementBroken(el, key, false);
         });
         if (broken) return found;
       }
