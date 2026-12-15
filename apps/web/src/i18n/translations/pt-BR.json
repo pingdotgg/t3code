@@ -3218,6 +3218,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "8419c31b2a41633a": "Essa solicitação de segredo não existe.",
+  "3c16d6e54c777caf": "Esta solicitação de segredo é para outra pessoa.",
+  "8734936c5103fe3d": "Esta solicitação de segredo já foi respondida.",
+  "90e678309899f113": "Esta solicitação de segredo foi cancelada.",
+  "bdf742d23d47f761": "Esta solicitação de segredo expirou. Peça ao bot para solicitá-la de novo.",
+  "b7b2d51080f983ad": "Esta solicitação de segredo foi revogada: o bot está desligado ou não existe mais.",
+  "045c9363e47784ef": "Não foi possível salvar o segredo. Tente de novo.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
   "faf9a54c3da0cfa0": "Hub de dispositivos",
@@ -10457,6 +10464,39 @@
   "2d182ed5d79396fe": "AGENTS.md e MEMORY.md na pasta do cérebro. Outras pessoas podem lê-los, mas não editá-los.",
   "e7d35c9928d3ed3f": "Este bot trabalha em uma pasta de projeto, então não há memória separada por pessoa.",
   "6ebc59f64c761a49": "Nada ainda.",
+  "48fc82312af79518": "Este bot",
+  "65d5ae66e04f6777": ["Solicitação de segredo de ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " precisa de um segredo"
+  ],
+  "618b05dc65f54a89": [
+    "Enviado só para ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", para ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Expira às ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Armazenado com segurança e nunca mostrado no chat.",
+  "7d31bb9e55843ab2": "Você precisa de permissão para alterar as configurações aqui para fornecer este segredo.",
   "7df78f54a045b44b": "Quais mensagens preciso responder hoje?",
   "2ece074985643b4c": "Me ajude a preparar a próxima reunião.",
   "7100bd1b7d388e31": "O que mudou neste projeto recentemente?",

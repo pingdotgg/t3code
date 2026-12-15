@@ -8025,6 +8025,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "8419c31b2a41633a": "No existe esa solicitud de secreto.",
+  "3c16d6e54c777caf": "Esta solicitud de secreto es para otra persona.",
+  "8734936c5103fe3d": "Esta solicitud de secreto ya se respondió.",
+  "90e678309899f113": "Esta solicitud de secreto se canceló.",
+  "bdf742d23d47f761": "Esta solicitud de secreto caducó. Pide al bot que la vuelva a solicitar.",
+  "b7b2d51080f983ad": "Esta solicitud de secreto se revocó: su bot está apagado o ya no existe.",
+  "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Device hub",
