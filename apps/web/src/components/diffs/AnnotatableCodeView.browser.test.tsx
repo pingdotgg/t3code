@@ -19,10 +19,13 @@ type ViewerProps = Omit<ComponentProps<typeof StyledDiffCodeView<unknown>>, "opt
   };
 };
 
+const viewer = vi.hoisted(() => ({ renders: 0 }));
+
 // Replace only the virtualized viewer; comment editing and submission use the real components.
 vi.mock("./StyledDiffCodeView", () => ({
-  StyledDiffCodeView: (props: ViewerProps) =>
-    props.items
+  StyledDiffCodeView: (props: ViewerProps) => {
+    viewer.renders += 1;
+    return props.items
       ?.filter((item) => item.type === "diff")
       .map((item) => (
         <section key={item.id}>
@@ -47,7 +50,8 @@ vi.mock("./StyledDiffCodeView", () => ({
             </div>
           ))}
         </section>
-      )),
+      ));
+  },
 }));
 
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
@@ -175,5 +179,23 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+  });
+
+  it("types into a draft without rendering the viewer and its queued comments again", async () => {
+    using _drafts = setup();
+    await using _screen = await render(view([file("queued.ts"), file("draft.ts")]), { container });
+    await click("Comment on queued.ts");
+    await typeComment("Already queued");
+    await click("Comment");
+    await click("Comment on draft.ts");
+    const renders = viewer.renders;
+
+    await typeComment("a");
+    await typeComment("ab");
+    await typeComment("abc");
+
+    expect(editor().value).toBe("abc");
+    expect(viewer.renders).toBe(renders);
+    expect(container.querySelector("p")?.textContent).toBe("Already queued");
   });
 });
