@@ -434,8 +434,10 @@ rule) with these keys:
   argument, so it fails closed instead of signing a lease as a sudo.
 - When a thread settles, is archived or is deleted, the server asks latchd to
   revoke its leases with one unsigned line,
-  `{"v":1,"id","op":"revoke_thread","thread_id"}`, and reads one reply of at
-  most 65536 bytes, `{"v":1,"id","ok":true,...}` with the same `id` on success
+  `{"v":1,"id","op":"session_revoke","session_id"}`, and reads one reply of at
+  most 65536 bytes with the same `id` and `code: "ok"` on success:
+  `{"v":1,"id","code":"ok","payload":{"kind":"session_revoked","revoked":<n>}}`
+  on `agent.sock`, or `{"v":1,"id","ok":true,"code":"ok",...}` on `admin.sock`
   (`LatchRevocation.ts`). latchd takes it on `agent.sock`, which agents and a
   server running as `User=agent` may reach, and on `admin.sock`. Only a
   signature can widen a lease and anyone may narrow one, so this is best

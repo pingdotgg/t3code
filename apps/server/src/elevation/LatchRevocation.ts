@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
@@ -37,7 +38,7 @@ export interface LatchRevokeSocket {
 const SOCKET_VARIABLES = ["LATCH_REVOKE_SOCKET", "LATCH_AGENT_SOCKET", "LATCH_ADMIN_SOCKET"];
 
 /**
- * Where to send `revoke_thread`, in the order tried: the first set of `SOCKET_VARIABLES`, else
+ * Where to send `session_revoke`, in the order tried: the first set of `SOCKET_VARIABLES`, else
  * latch's `agent.sock` defaults. Empty where latch has none.
  */
 export function latchRevokeSockets(input: {
@@ -103,11 +104,11 @@ export const revokesLeases = (event: Pick<OrchestrationV2DomainEvent, "type">): 
   event.type === "thread.deleted";
 
 const revokeThreadLine = (id: string, threadId: ThreadId): string =>
-  `${JSON.stringify({ v: 1, id, op: "revoke_thread", thread_id: threadId })}\n`;
+  `${JSON.stringify({ v: 1, id, op: "session_revoke", session_id: threadId })}\n`;
 
 export type RevokeOutcome = "revoked" | "refused" | "unreachable";
 
-/** Writes one line and reads latchd's one-line reply, `{"v":1,"id","ok":true}` on success. */
+/** Writes one line and reads latchd's one-line reply. */
 const exchange = (path: string, line: string) =>
   Effect.callback<string | null>((resume) => {
     let settled = false;
@@ -132,22 +133,40 @@ const exchange = (path: string, line: string) =>
     });
   }).pipe(Effect.timeoutOption(REVOKE_TIMEOUT), Effect.map(Option.getOrNull));
 
-const replyOk = (reply: string, id: string): boolean => {
+const parseReply = (reply: string): unknown => {
   try {
-    const parsed: unknown = JSON.parse(reply);
-    return (
-      typeof parsed === "object" &&
-      parsed !== null &&
-      "v" in parsed &&
-      parsed.v === 1 &&
-      "id" in parsed &&
-      parsed.id === id &&
-      "ok" in parsed &&
-      parsed.ok === true
-    );
+    return JSON.parse(reply);
   } catch {
-    return false;
+    return undefined;
   }
+};
+
+/**
+ * Success is `code: "ok"` with either agent.sock's `session_revoked` payload or admin.sock's
+ * `ok: true`; anything else, including a contradictory `ok: false`, is a refusal.
+ */
+const readReply = (
+  reply: string,
+  id: string,
+): { readonly revoked: boolean; readonly code?: string } => {
+  const parsed = parseReply(reply);
+  if (!Predicate.isObject(parsed) || parsed.v !== 1 || parsed.id !== id) return { revoked: false };
+  if (parsed.code !== "ok") {
+    return typeof parsed.code === "string"
+      ? { revoked: false, code: parsed.code }
+      : { revoked: false };
+  }
+  if ("ok" in parsed && parsed.ok !== true) return { revoked: false };
+  const payload = parsed.payload;
+  if (payload === undefined || payload === null) return { revoked: parsed.ok === true };
+  return {
+    revoked:
+      Predicate.isObject(payload) &&
+      payload.kind === "session_revoked" &&
+      typeof payload.revoked === "number" &&
+      Number.isSafeInteger(payload.revoked) &&
+      payload.revoked >= 0,
+  };
 };
 
 /** Asks latchd, on the first usable socket, to drop every lease minted for the thread. */
@@ -166,12 +185,14 @@ export const revokeThread = Effect.fn("LatchRevocation.revokeThread")(function* 
   if (path === null) return "unreachable" as const;
   const id = NodeCrypto.randomUUID();
   const reply = yield* exchange(path, revokeThreadLine(id, threadId));
-  const outcome: RevokeOutcome =
-    reply === null ? "unreachable" : replyOk(reply, id) ? "revoked" : "refused";
-  if (outcome === "refused") {
-    yield* Effect.logWarning("latch refused to revoke a thread's leases", { threadId });
-  }
-  return outcome;
+  if (reply === null) return "unreachable" as const;
+  const { revoked, code } = readReply(reply, id);
+  if (revoked) return "revoked" as const;
+  yield* Effect.logWarning("latch refused to revoke a thread's leases", {
+    threadId,
+    ...(code === undefined ? {} : { code }),
+  });
+  return "refused" as const;
 });
 
 export class ThreadLeaseRevocation extends Context.Reference<

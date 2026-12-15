@@ -18,7 +18,8 @@ const fakeLatchd = Effect.fn("test.fakeLatchd")(function* (
   reply: (request: { readonly id: string }) => object | string | null = (request) => ({
     v: 1,
     id: request.id,
-    ok: true,
+    code: "ok",
+    payload: { kind: "session_revoked", revoked: 0 },
   }),
 ) {
   // `/tmp`, not `os.tmpdir()`: a long TMPDIR pushes the path past the socket limit.
@@ -123,7 +124,7 @@ describe("revokesLeases", () => {
 });
 
 describe("revokeThread", () => {
-  it.effect("sends one unsigned revoke_thread line and reads latchd's answer", () =>
+  it.effect("sends one unsigned session_revoke line and reads latchd's answer", () =>
     Effect.gen(function* () {
       const latchd = yield* fakeLatchd();
       const socket = [{ path: latchd.path, ownedBySelf: false }];
@@ -132,25 +133,74 @@ describe("revokeThread", () => {
         "revoked",
       );
       const request = yield* Queue.take(latchd.received);
-      assert.deepStrictEqual(Object.keys(request), ["v", "id", "op", "thread_id"]);
+      assert.deepStrictEqual(Object.keys(request), ["v", "id", "op", "session_id"]);
       assert.deepStrictEqual(
         { ...request, id: "" },
-        { v: 1, id: "", op: "revoke_thread", thread_id: threadId },
+        { v: 1, id: "", op: "session_revoke", session_id: threadId },
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a refusal or a closed socket without failing", () =>
+  const outcomeFor = (reply: (request: { readonly id: string }) => object | string) =>
     Effect.gen(function* () {
-      const refusing = yield* fakeLatchd((request) => ({ v: 1, id: request.id, ok: false }));
-      assert.strictEqual(
-        yield* LatchRevocation.revokeThread(
-          [{ path: refusing.path, ownedBySelf: false }],
-          threadId,
-          0,
-        ),
-        "refused",
+      const latchd = yield* fakeLatchd(reply);
+      return yield* LatchRevocation.revokeThread(
+        [{ path: latchd.path, ownedBySelf: false }],
+        threadId,
+        0,
       );
+    });
+
+  it.effect("accepts agent.sock's and admin.sock's success replies", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(
+        yield* outcomeFor(({ id }) => ({
+          v: 1,
+          id,
+          code: "ok",
+          payload: { kind: "session_revoked", revoked: 3 },
+        })),
+        "revoked",
+      );
+      assert.strictEqual(
+        yield* outcomeFor(({ id }) => ({
+          v: 1,
+          id,
+          ok: true,
+          code: "ok",
+          message: "thread leases revoked",
+          details: { revoked_count: 3 },
+        })),
+        "revoked",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses error codes and malformed or contradictory replies", () =>
+    Effect.gen(function* () {
+      const payload = { kind: "session_revoked", revoked: 1 };
+      const replies: ReadonlyArray<(request: { readonly id: string }) => object | string> = [
+        ({ id }) => ({ v: 1, id, code: "forbidden", message: "no" }),
+        ({ id }) => ({ v: 1, id, ok: false, code: "denied", message: "no" }),
+        ({ id }) => ({ v: 1, id, code: "ok" }),
+        ({ id }) => ({ v: 1, id, code: "ok", payload: { ...payload, kind: "lease_revoked" } }),
+        ({ id }) => ({ v: 1, id, code: "ok", payload: { ...payload, revoked: -1 } }),
+        ({ id }) => ({ v: 1, id, code: "ok", payload: { ...payload, revoked: 1.5 } }),
+        ({ id }) => ({ v: 1, id, code: "ok", payload: { ...payload, revoked: "1" } }),
+        ({ id }) => ({ v: 1, id, code: "ok", ok: false, payload }),
+        ({ id }) => ({ v: 1, id, ok: true }),
+        () => ({ v: 1, id: "someone-else", code: "ok", payload }),
+        ({ id }) => [{ v: 1, id, code: "ok", payload }],
+        () => "not json\n",
+      ];
+      for (const [index, reply] of replies.entries()) {
+        assert.strictEqual(yield* outcomeFor(reply), "refused", `reply ${index}`);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports a closed or missing socket without failing", () =>
+    Effect.gen(function* () {
       const closing = yield* fakeLatchd(() => null);
       assert.strictEqual(
         yield* LatchRevocation.revokeThread(
@@ -277,7 +327,7 @@ describe("LatchRevocation", () => {
         yield* LatchRevocation.start(Stream.fromIterable(events));
         const revoked = new Set<unknown>();
         for (let index = 0; index < 4; index++) {
-          revoked.add((yield* Queue.take(latchd.received)).thread_id);
+          revoked.add((yield* Queue.take(latchd.received)).session_id);
         }
         assert.deepStrictEqual(
           revoked,
