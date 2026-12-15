@@ -44,11 +44,12 @@ type Size = typeof Size.Type;
 
 type ImageEvent =
   | { readonly _tag: "viewport"; readonly size: Size }
-  | { readonly _tag: "natural"; readonly size: Size };
+  | { readonly _tag: "natural"; readonly size: Size }
+  | { readonly _tag: "pinch"; readonly factor: number };
 
 /**
- * Reports the pane's size as it resizes, and the image's natural size once it loads. The
- * computed size keeps a fractional pane's fraction, which clientWidth rounds up.
+ * Reports the pane's size as it resizes, the image's natural size once it loads, and trackpad
+ * pinches. The computed size keeps a fractional pane's fraction, which clientWidth rounds up.
  */
 const MeasureImagePane = Mount.makeStream(
   "MeasureImagePane",
@@ -78,16 +79,40 @@ const MeasureImagePane = Mount.makeStream(
           const loaded = (event: Event) => {
             if (event.target instanceof HTMLImageElement) natural(event.target);
           };
+          // A pinch arrives as a ctrl wheel (Chromium, Electron) or as gesture events with a
+          // cumulative scale (Safari). Without these the browser zooms the whole app instead.
+          const ready = () => (node.querySelector("img")?.naturalWidth ?? 0) > 0;
+          const pinch = (factor: number) => Queue.offerUnsafe(queue, { _tag: "pinch", factor });
+          let gestureScale = 1;
+          const wheel = (event: WheelEvent) => {
+            if (!event.ctrlKey || !ready()) return;
+            event.preventDefault();
+            pinch(Math.exp(-Math.max(-25, Math.min(25, event.deltaY)) / 100));
+          };
+          const gesture = (event: Event) => {
+            if (!ready()) return;
+            event.preventDefault();
+            const next = "scale" in event ? event.scale : undefined;
+            if (typeof next !== "number" || !Number.isFinite(next) || next <= 0) return;
+            if (event.type === "gesturechange") pinch(next / gestureScale);
+            gestureScale = next;
+          };
           viewport();
           const image = node.querySelector("img");
           if (image?.complete) natural(image);
           // `load` does not bubble, so the pane hears its image's in the capture phase.
           node.addEventListener("load", loaded, true);
+          node.addEventListener("wheel", wheel, { passive: false });
+          node.addEventListener("gesturestart", gesture, { passive: false });
+          node.addEventListener("gesturechange", gesture, { passive: false });
           const observer = new ResizeObserver(viewport);
           observer.observe(node);
           return () => {
             observer.disconnect();
             node.removeEventListener("load", loaded, true);
+            node.removeEventListener("wheel", wheel);
+            node.removeEventListener("gesturestart", gesture);
+            node.removeEventListener("gesturechange", gesture);
             cancelDetachedImages(node);
           };
         }),
@@ -103,6 +128,7 @@ export const PreviewImageMessage = UiSchema.TaggedEnum({
   FailedDecodeImage: { failure: PreviewFailure },
   PressedZoomOut: {},
   PressedZoomIn: {},
+  PinchedImage: { factor: Schema.Number },
   PressedFit: {},
   PressedActualSize: {},
   PressedImage: {},
@@ -145,8 +171,12 @@ const fitOf = (model: PreviewImageModel) =>
 
 const scaleOf = (model: PreviewImageModel) => model.zoom ?? fitOf(model);
 
-const zoomed = (model: PreviewImageModel, factor: number) =>
-  Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, scaleOf(model) * factor));
+const zoomed = (model: PreviewImageModel, factor: number) => {
+  const from = scaleOf(model);
+  // Fit can be below the manual minimum. Zooming out must not enlarge the image or leave fit.
+  if (factor === 1 || (factor < 1 && from <= MIN_ZOOM)) return model.zoom;
+  return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, from * factor));
+};
 
 const PreviewImageProps = Schema.Struct({
   src: Schema.String,
@@ -200,6 +230,8 @@ export const PreviewImageNoDeps = Html.component({
     FailedDecodeImage: ($, { failure }) => $.evolve({ failed: true, decodeFailure: failure }),
     PressedZoomOut: ($) => $.evolve({ zoom: zoomed($.model, 1 / ZOOM_STEP) }),
     PressedZoomIn: ($) => $.evolve({ zoom: zoomed($.model, ZOOM_STEP) }),
+    PinchedImage: ($, { factor }) =>
+      $.model.natural === null ? $.model : $.evolve({ zoom: zoomed($.model, factor) }),
     PressedFit: ($) => $.evolve({ zoom: null }),
     PressedActualSize: ($) => $.evolve({ zoom: 1 }),
     PressedImage: ($) =>
@@ -381,7 +413,9 @@ export const PreviewImageNoDeps = Html.component({
                 Mount.map((event: ImageEvent) =>
                   event._tag === "viewport"
                     ? Msg.MeasuredViewport({ size: event.size })
-                    : Msg.LoadedImage({ size: event.size }),
+                    : event._tag === "natural"
+                      ? Msg.LoadedImage({ size: event.size })
+                      : Msg.PinchedImage({ factor: event.factor }),
                 ),
               ),
             )

@@ -21,6 +21,17 @@ it("zoom steps from the fitted scale and stops at 800 %", () => {
   assert.strictEqual(s.current.model.zoom, null);
 });
 
+it("pinching out a huge image that fits below 5 % keeps it fitted, as apps/web", () => {
+  const s = Story.start(PreviewImageNoDeps, { src: "/huge.png", name: "huge.png" });
+  // A 40000×20000 image in a 532×282 pane fits at 1.25 %.
+  s.send(PreviewImageMessage.MeasuredViewport({ size: { width: 532, height: 282 } }))
+    .send(PreviewImageMessage.LoadedImage({ size: { width: 40000, height: 20000 } }))
+    .send(PreviewImageMessage.PinchedImage({ factor: 0.9 }));
+  assert.isNull(s.current.model.zoom);
+  s.send(PreviewImageMessage.PinchedImage({ factor: 1.1 }));
+  assert.strictEqual(s.current.model.zoom, 0.05);
+});
+
 it.effect("the image's menu saves it under its file name and says why a save failed", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(PreviewImageNoDeps, {
