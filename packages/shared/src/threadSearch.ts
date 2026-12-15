@@ -74,7 +74,11 @@ function scanThreadSearchOccurrences(
         pattern.lastIndex += 1;
         continue;
       }
-      if (splitsCharacter(foldedText, pattern.lastIndex)) continue;
+      if (splitsCharacter(foldedText, pattern.lastIndex)) {
+        // Resume inside the rejected hit: a valid match can overlap it.
+        pattern.lastIndex = match.index + (foldedText.codePointAt(match.index)! > 0xffff ? 2 : 1);
+        continue;
+      }
       offsets?.push(match.index);
       lengths?.push(match[0].length);
       count += 1;

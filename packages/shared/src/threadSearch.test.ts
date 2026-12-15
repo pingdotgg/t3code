@@ -16,6 +16,8 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   const decomposed = "café cafe cafétéria cafeteria".normalize("NFD");
   expect(findThreadSearchOccurrences(decomposed, "cafe")).toEqual([6, 23]);
   expect(findThreadSearchOccurrences("le café".normalize("NFD"), "le cafe")).toEqual([]);
+  // A rejected hit must not swallow a valid match that overlaps it.
+  expect(findThreadSearchOccurrences("ée\u0301e", "ée")).toEqual([1]);
   const marked = "กิน नमस्ते ❤\uFE0F";
   expect(["ก", "नमस", "❤"].map((query) => findThreadSearchOccurrences(marked, query))).toEqual([
     [0],
