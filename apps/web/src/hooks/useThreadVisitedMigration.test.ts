@@ -164,7 +164,8 @@ describe("startThreadVisitedMigration", () => {
 
   it("waits for a cached shell without a server visit before seeding it", () => {
     const { lastVisitedAt: _, ...legacy } = makeThreadFixture({ lastVisitedAt: null });
-    using migration = setup([legacy]);
+    using migration = setup([legacy], {});
+    state.localVisits = visitMap([legacy]);
     expect(runAtomCommand).not.toHaveBeenCalled();
 
     migration.setThreads([{ ...legacy, lastVisitedAt: null }]);

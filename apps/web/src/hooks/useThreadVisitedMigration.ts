@@ -17,10 +17,6 @@ export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry)
   const migrateRef = (ref: ScopedThreadRef) => {
     const threadKey = scopedThreadKey(ref);
     if (migratedThreadKeys.has(threadKey)) return;
-    const local = useUiStateStore.getState().threadLastVisitedAtById[threadKey];
-    if (!local) return;
-    const localMs = Date.parse(local);
-    if (!Number.isFinite(localMs)) return;
     const shellAtom = environmentThreadShells.quietThreadShellAtom(ref);
     const thread = registry.get(shellAtom);
     if (thread?.lastVisitedAt === undefined) {
@@ -37,6 +33,9 @@ export function startThreadVisitedMigration(registry: AtomRegistry.AtomRegistry)
     migratedThreadKeys.add(threadKey);
     // An established server watermark may be deliberately older after Mark unread.
     if (thread.lastVisitedAt !== null) return;
+    // Read late: the visit may have been recorded locally while the shell waited.
+    const local = useUiStateStore.getState().threadLastVisitedAtById[threadKey];
+    if (!local || !Number.isFinite(Date.parse(local))) return;
     void runAtomCommand(
       registry,
       threadEnvironment.visit,
