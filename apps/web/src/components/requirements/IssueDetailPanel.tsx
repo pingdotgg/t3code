@@ -157,7 +157,10 @@ function LegacyIssueDetailPanel({
   return (
     <aside
       onKeyDown={(event) => {
-        if (event.key === "Escape") close?.();
+        if (event.key === "Escape" && close) {
+          event.preventDefault();
+          close();
+        }
       }}
       className={
         embedded
