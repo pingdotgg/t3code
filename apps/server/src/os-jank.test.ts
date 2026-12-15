@@ -56,8 +56,7 @@ it.effect("falls back to existing CLI dirs when probes return no PATH", () =>
     ];
 
     for (const testCase of cases) {
-      // A Windows drive letter would split this simulated POSIX PATH at the colon.
-      const home = yield* fileSystem.makeTempDirectoryScoped({ directory: "." });
+      const home = yield* fileSystem.makeTempDirectoryScoped();
       if (testCase.localBin) {
         yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
       }

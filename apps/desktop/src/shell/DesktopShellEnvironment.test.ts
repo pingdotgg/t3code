@@ -122,14 +122,11 @@ function runShellEnvironment(input: {
   readonly failure?: PlatformError.PlatformError;
   readonly processSpawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }) {
-  // The fake process environment can omit the variables Windows uses to find its temp folder.
-  const tempDir = NodeOS.tmpdir();
   const layerEnvironment = Layer.effect(
     DesktopEnvironment.DesktopEnvironment,
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const stateDir =
-        input.stateDir ?? (yield* fs.makeTempDirectoryScoped({ directory: tempDir }));
+      const stateDir = input.stateDir ?? (yield* fs.makeTempDirectoryScoped());
       return DesktopEnvironment.DesktopEnvironment.of({
         platform: input.platform,
         stateDir,
@@ -773,8 +770,7 @@ describe("DesktopShellEnvironment", () => {
         ];
 
         for (const testCase of cases) {
-          // A Windows drive letter would split this simulated POSIX PATH at the colon.
-          const home = yield* fileSystem.makeTempDirectoryScoped({ directory: "." });
+          const home = yield* fileSystem.makeTempDirectoryScoped();
           if (testCase.localBin) {
             yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
           }
