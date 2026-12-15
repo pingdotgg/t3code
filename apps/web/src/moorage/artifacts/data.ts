@@ -274,6 +274,47 @@ const threadSummaryAtom = Atom.family((key: string) =>
 export const useThreadSummary = (ref: ScopedThreadRef) =>
   useAtomValue(threadSummaryAtom(threadKey(ref)));
 
+type Named = Pick<Artifact, "number" | "title" | "kind" | "file">;
+
+const titled = ({ title, file }: Artifact, name: string) =>
+  title.toLowerCase() === name || file?.name.toLowerCase() === name;
+
+/**
+ * An artifact a thread's message names, by number or by its title or file name: from the thread's
+ * first page, which its blocks read anyway. A number not there is read by itself. Null until known
+ * and when it is not there.
+ */
+const namedArtifactAtom = Atom.family((key: string) => {
+  const [threadOf, wanted] = JSON.parse(key) as [string, number | string];
+  const { environmentId, filter } = readThreadKey(threadOf);
+  return Atom.make((get): Named | null => {
+    if (get(keepsArtifactsAtom(environmentId)) !== true) return null;
+    const first = readPages(get, environmentId, filter, () => true);
+    const own = first.artifacts.find((entry) =>
+      typeof wanted === "number" ? entry.number === wanted : titled(entry, wanted),
+    );
+    if (own !== undefined || first.loading || typeof wanted === "string") return own ?? null;
+    const read = get(artifactsEnvironment.artifact({ environmentId, input: { number: wanted } }));
+    return Option.getOrNull(AsyncResult.value(read));
+  }).pipe(Atom.withLabel(`moorage-named-artifact:${key}`));
+});
+const NO_ARTIFACT_ATOM = Atom.make((): Named | null => null);
+
+export const useNamedArtifact = (
+  ref: ScopedThreadRef | undefined,
+  wanted: number | string | null,
+) =>
+  useAtomValue(
+    ref === undefined || wanted === null
+      ? NO_ARTIFACT_ATOM
+      : namedArtifactAtom(
+          JSON.stringify([
+            threadKey(ref),
+            typeof wanted === "string" ? wanted.toLowerCase() : wanted,
+          ]),
+        ),
+  );
+
 const madeInRunAtom = Atom.family((key: string) => {
   const [threadOf, runId, finishedAt] = JSON.parse(key) as [string, RunId, string];
   const { environmentId, filter } = readThreadKey(threadOf);
