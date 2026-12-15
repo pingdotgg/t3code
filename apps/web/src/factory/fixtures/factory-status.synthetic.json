@@ -182,7 +182,9 @@
       "state": "capped",
       "detail": "resets in 3 hours",
       "checkedAt": 1765813920000,
-      "resetsAt": 1765825200000
+      "resetsAt": 1765825200000,
+      "usage": "Synthetic session: 42% used",
+      "limits": "Synthetic weekly limit: 58% left"
     },
     {
       "id": "grok",
@@ -190,7 +192,8 @@
       "state": "live",
       "detail": "answered",
       "checkedAt": 1765813920000,
-      "resetsAt": null
+      "resetsAt": null,
+      "usage": "Synthetic daily usage: 25% used"
     },
     {
       "id": "opencode",

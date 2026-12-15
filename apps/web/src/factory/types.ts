@@ -109,6 +109,9 @@ const Crew = Schema.Struct({
   detail: Text,
   checkedAt: Instant,
   resetsAt: NullOr(Instant),
+  /** Sanitized Usage summaries when the collector has them for this crew. */
+  usage: optionalKey(Text),
+  limits: optionalKey(Text),
 });
 
 const PullRequest = Schema.Struct({

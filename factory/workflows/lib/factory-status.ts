@@ -335,15 +335,62 @@ const crewState = (status: unknown, detail: string): (typeof CREW_STATES)[number
   return "error";
 };
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** A reset or top-up time the probe text states. Nothing is guessed when the text has none. */
+export const parseCrewResetAt = (detail: string, base: number): number | null => {
+  const iso = /\b(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)/.exec(detail);
+  if (iso?.[1] !== undefined) {
+    const at = Date.parse(iso[1]);
+    if (Number.isFinite(at)) return at;
+  }
+  const relative = /\bin\s+(\d{1,4})\s*(minute|min|hour|hr|day)s?\b/i.exec(detail);
+  if (relative?.[1] !== undefined && relative[2] !== undefined) {
+    const unit = relative[2].toLowerCase();
+    const size = unit.startsWith("min") ? MINUTE_MS : unit.startsWith("h") ? HOUR_MS : DAY_MS;
+    return base + Number(relative[1]) * size;
+  }
+  const dated =
+    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/i.exec(
+      detail,
+    );
+  if (dated?.[1] !== undefined && dated[2] !== undefined) {
+    const month = MONTHS.indexOf(dated[1].toLowerCase());
+    const day = Number(dated[2]);
+    if (month < 0 || day < 1 || day > 31) return null;
+    const year = dated[3] === undefined ? new Date(base).getFullYear() : Number(dated[3]);
+    let at = new Date(year, month, day).getTime();
+    if (dated[3] === undefined && at < base - DAY_MS) at = new Date(year + 1, month, day).getTime();
+    return Number.isFinite(at) ? at : null;
+  }
+  return null;
+};
+
+const resetOf = (state: string, detail: string, base: number) =>
+  state === "capped" || state === "needs-top-up" ? parseCrewResetAt(detail, base) : null;
+
+const crewUsage = (row: Row) => {
+  const usage = scrub(row.usage, 180);
+  const limits = scrub(row.limits, 180);
+  return {
+    ...(usage === "" ? {} : { usage }),
+    ...(limits === "" ? {} : { limits }),
+  };
+};
+
 export const crewRow = (row: Row, checkedAt: number) => {
   const detail = scrub(row.detail, 180);
+  const state = crewState(row.status, detail);
   return {
     id: scrub(row.id, 40),
     name: scrub(row.crew, 60),
-    state: crewState(row.status, detail),
+    state,
     detail,
     checkedAt,
-    resetsAt: null,
+    resetsAt: resetOf(state, detail, checkedAt),
+    ...crewUsage(row),
   };
 };
 
@@ -354,7 +401,8 @@ const keptCrewRow = (row: Row): ReturnType<typeof crewRow> => ({
   state: CREW_STATES.find((state) => state === row.state) ?? "error",
   detail: scrub(row.detail, 180),
   checkedAt: instant(row.checkedAt),
-  resetsAt: null,
+  resetsAt: instant(row.resetsAt) || null,
+  ...crewUsage(row),
 });
 
 const localDay = (at: number) => {
