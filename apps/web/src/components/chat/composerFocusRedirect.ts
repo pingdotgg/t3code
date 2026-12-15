@@ -9,8 +9,7 @@ export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
 ].join(",");
-const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
-  "button",
+const INTERACTIVE_NON_BUTTON_SELECTORS = [
   "a[href]",
   "summary",
   "audio[controls]",
@@ -23,6 +22,14 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   '[role="radio"]',
   '[role="switch"]',
   '[role="tab"]',
+];
+const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = ["button", ...INTERACTIVE_NON_BUTTON_SELECTORS].join(
+  ",",
+);
+// Letters typed on a `data-type-to-composer` button start the draft; Space, Enter, paste and dictation don't.
+const TYPING_INTERACTIVE_SELECTOR = [
+  "button:not([data-type-to-composer])",
+  ...INTERACTIVE_NON_BUTTON_SELECTORS,
 ].join(",");
 // Closed popups can stay mounted; match only open or closing layers.
 export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
@@ -97,12 +104,15 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     );
 }
 
-export function shouldRedirectInputToComposer(event: Event): boolean {
+export function shouldRedirectInputToComposer(
+  event: Event,
+  interactiveSelector = TYPE_TO_FOCUS_INTERACTIVE_SELECTOR,
+): boolean {
   if (event.defaultPrevented) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Never persist or send secret-request typing through the composer.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+  if (eventPathContainsSelector(event, interactiveSelector)) return false;
   const doc = eventDocument(event);
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
@@ -113,7 +123,9 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key.length !== 1) return false;
-  if (!shouldRedirectInputToComposer(event)) return false;
+  const interactiveSelector =
+    event.key === " " ? TYPE_TO_FOCUS_INTERACTIVE_SELECTOR : TYPING_INTERACTIVE_SELECTOR;
+  if (!shouldRedirectInputToComposer(event, interactiveSelector)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
   if (isKeyClaimedInPath(event)) return false;
