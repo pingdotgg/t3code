@@ -387,7 +387,7 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
-  readonly activeOperations: number;
+  readonly activeOperations: ReadonlySet<symbol>;
 }
 
 interface SessionSubscriber {
@@ -2467,7 +2467,7 @@ export const layerWithOptions = (
           readonly threadId: ThreadId;
           readonly providerThread: OrchestrationV2ProviderThread;
           readonly runtime?: ProviderAdapter.ProviderAdapterSessionRuntime;
-          readonly countOperation?: boolean;
+          readonly operationToken?: symbol;
         }): Effect.fn.Return<boolean> {
           if (input.providerThread.nativeThreadRef === null) return false;
           const result = yield* Ref.modify(sessions, (current) => {
@@ -2482,13 +2482,17 @@ export const layerWithOptions = (
               return [undefined, current] as const;
             }
             const previous = entry.idleThreadUnloads.get(input.providerThread.id);
+            const activeOperations = new Set(previous?.activeOperations);
+            if (input.operationToken !== undefined) {
+              activeOperations.add(input.operationToken);
+            }
             const idleThreadUnloads = new Map(entry.idleThreadUnloads);
             idleThreadUnloads.set(input.providerThread.id, {
               threadId: input.threadId,
               providerThread: input.providerThread,
               generation: (previous?.generation ?? 0) + 1,
               fiber: null,
-              activeOperations: (previous?.activeOperations ?? 0) + (input.countOperation ? 1 : 0),
+              activeOperations,
             });
             const updated = new Map(current);
             updated.set(key, { ...entry, idleThreadUnloads });
@@ -2505,23 +2509,30 @@ export const layerWithOptions = (
           providerSessionId: ProviderSessionId,
           providerThreadId: ProviderThreadId,
           runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
+          operationToken: symbol,
         ) {
           const remaining = yield* Ref.modify(sessions, (current) => {
             const key = sessionKey(providerSessionId);
             const entry = current.get(key);
             const pending = entry?.idleThreadUnloads.get(providerThreadId);
-            if (entry === undefined || entry.runtime !== runtime || pending === undefined) {
+            if (
+              entry === undefined ||
+              entry.runtime !== runtime ||
+              pending === undefined ||
+              !pending.activeOperations.has(operationToken)
+            ) {
               return [undefined, current] as const;
             }
-            const nextActiveOperations = Math.max(0, pending.activeOperations - 1);
+            const activeOperations = new Set(pending.activeOperations);
+            activeOperations.delete(operationToken);
             const idleThreadUnloads = new Map(entry.idleThreadUnloads);
             idleThreadUnloads.set(providerThreadId, {
               ...pending,
-              activeOperations: nextActiveOperations,
+              activeOperations,
             });
             const updated = new Map(current);
             updated.set(key, { ...entry, idleThreadUnloads });
-            return [nextActiveOperations, updated] as const;
+            return [activeOperations.size, updated] as const;
           });
           if (remaining === 0) {
             yield* scheduleThreadUnload(providerSessionId, providerThreadId);
@@ -2534,7 +2545,7 @@ export const layerWithOptions = (
           const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
           if (entry === undefined || hasBusyTurn(entry, providerThreadId)) return;
           const pending = entry.idleThreadUnloads.get(providerThreadId);
-          if (pending === undefined || pending.activeOperations > 0) return;
+          if (pending === undefined || pending.activeOperations.size > 0) return;
           const generation = pending.generation + 1;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
@@ -2550,12 +2561,12 @@ export const layerWithOptions = (
             providerSessionId,
             providerThreadId,
             (current) =>
-              current?.generation === pending.generation && current.activeOperations === 0
+              current?.generation === pending.generation && current.activeOperations.size === 0
                 ? { ...current, generation, fiber }
                 : current,
           );
           yield* cancelIdleFiber(
-            previous?.generation === pending.generation && previous.activeOperations === 0
+            previous?.generation === pending.generation && previous.activeOperations.size === 0
               ? previous.fiber
               : fiber,
           );
@@ -2683,7 +2694,7 @@ export const layerWithOptions = (
                 entry === undefined ||
                 pending === undefined ||
                 pending.generation !== input.generation ||
-                pending.activeOperations > 0 ||
+                pending.activeOperations.size > 0 ||
                 unloadThread === undefined ||
                 !entry.attachedThreadIds.has(input.threadId) ||
                 hasBusyTurn(entry, pending.providerThread.id)
@@ -2720,7 +2731,7 @@ export const layerWithOptions = (
                   if (
                     latest?.runtime !== entry.runtime ||
                     latestPending?.generation !== input.generation ||
-                    latestPending.activeOperations > 0
+                    latestPending.activeOperations.size > 0
                   ) {
                     return [null, current];
                   }
@@ -3013,18 +3024,24 @@ export const layerWithOptions = (
                 yieldToOtherInstance: true,
               }),
             );
+            const operationToken = Symbol("attachedThreadOperation");
             return yield* Effect.acquireUseRelease(
               holdThreadLoaded({
                 providerSessionId,
                 threadId,
                 providerThread,
                 runtime,
-                countOperation: true,
+                operationToken,
               }),
               () => run(),
               (held) =>
                 held
-                  ? releaseThreadOperation(providerSessionId, providerThread.id, runtime)
+                  ? releaseThreadOperation(
+                      providerSessionId,
+                      providerThread.id,
+                      runtime,
+                      operationToken,
+                    )
                   : Effect.void,
             );
           },
