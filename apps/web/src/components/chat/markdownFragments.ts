@@ -89,8 +89,14 @@ export function githubHeadingSlug(text: string): string {
 }
 
 export function collectMarkdownIds(node: HeadingHastNode, ids: Set<string>) {
-  const id = node.properties?.id;
-  if (typeof id === "string") ids.add(id);
+  if (node.properties) {
+    const { id, dataFootnoteBackref, href } = node.properties;
+    if (typeof id === "string") ids.add(id);
+    // The footnotes section links back to every citation using its document-wide number.
+    if (dataFootnoteBackref !== undefined && typeof href === "string" && href.startsWith("#")) {
+      ids.add(SANITIZED_FRAGMENT_PREFIX + href.slice(1));
+    }
+  }
   if (node.children) for (const child of node.children) collectMarkdownIds(child, ids);
 }
 

@@ -642,15 +642,14 @@ export function ChunkedMarkdown(props: {
     // A later HTML anchor takes precedence over a generated heading ID. Only
     // parse pieces that could contain an authored ID before numbering headings.
     const targets = new Set<string>();
-    for (const item of items) {
-      const source = item.kind === "footnotes" ? item.section.text : item.chunk.text;
-      if (item.kind === "chunk" && source.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
+    const notes =
+      footnotesSection &&
+      chunkHast({ text: footnotesSection.text, footnotesMode: "only" }, math, true);
+    if (notes) collectMarkdownIds(notes, targets);
+    for (const { text: source } of chunks) {
+      if (source.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
       if (!source.includes("<") || !/\bid\s*=/i.test(source)) continue;
-      const tree =
-        item.kind === "footnotes"
-          ? chunkHast({ text: source, footnotesMode: "only" }, math, true)
-          : copyTree(source);
-      collectMarkdownIds(tree, targets);
+      collectMarkdownIds(copyTree(source), targets);
     }
     const serializeMarkdownHtml = markdownHtmlSerializer(theme, targets, (kind) => {
       const label = GITHUB_ALERT_PRESENTATIONS[kind]?.label;
@@ -663,21 +662,31 @@ export function ChunkedMarkdown(props: {
       footnotes: props.footnotes,
       render: (text, numbers) => serializeMarkdownHtml(copyTree(text), numbers),
     });
-    // Serialize one preview piece at a time without mounting offscreen rows.
     const meta = '<meta charset="utf-8">';
     const pieces: ReturnType<typeof serializeMarkdownHtml>[] = [];
     let length = meta.length;
-    for (const item of items) {
-      let piece;
-      if (item.kind === "footnotes") {
-        piece = serializeMarkdownHtml(
-          chunkHast({ text: item.section.text, footnotesMode: "only" }, math, true),
-        );
-      } else if (item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        piece = `<pre>${toHtml({ type: "text", value: item.chunk.text })}</pre>`;
-      } else {
-        piece = renderRange(item.index, item.index + 1);
+    for (let i = 0; i < chunks.length;) {
+      const start = i;
+      const chunk = chunks[i++]!;
+      let size = chunk.text.length;
+      // Amortize the shared definitions over a bounded batch instead of parsing them per row.
+      while (
+        props.definitions &&
+        i < chunks.length &&
+        size + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS
+      ) {
+        size += 1 + chunks[i++]!.text.length;
       }
+      const piece =
+        size > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? `<pre>${toHtml({ type: "text", value: chunk.text })}</pre>`
+          : renderRange(start, i);
+      length += piece.length;
+      if (length > MAX_RICH_COPY_CHARS) return;
+      pieces.push(piece);
+    }
+    if (notes) {
+      const piece = serializeMarkdownHtml(notes);
       length += piece.length;
       if (length > MAX_RICH_COPY_CHARS) return;
       pieces.push(piece);

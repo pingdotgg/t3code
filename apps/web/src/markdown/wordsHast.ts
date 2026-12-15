@@ -940,12 +940,14 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       props.id = `user-content-${props.id}`;
     } else if (tagName === "section" && props.dataFootnotes !== undefined) {
       child.properties = { dataFootnotes: "", className: ["footnotes"] };
-      child.children.unshift({
-        type: "element",
-        tagName: "h2",
-        properties: { className: ["sr-only"], id: "footnote-label" },
-        children: [{ type: "text", value: "Footnotes" }],
-      });
+      if (!walk.options.forClipboard) {
+        child.children.unshift({
+          type: "element",
+          tagName: "h2",
+          properties: { className: ["sr-only"], id: "footnote-label" },
+          children: [{ type: "text", value: "Footnotes" }],
+        });
+      }
     } else if (tagName === "a" && typeof props.href === "string") {
       // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
       const path = windowsPath(props.href);

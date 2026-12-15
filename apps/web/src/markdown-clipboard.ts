@@ -963,9 +963,10 @@ const HTML_HEADER_CELL_STYLE = `${HTML_CELL_STYLE};background-color:#f6f8fa;colo
 /** Prepare fresh, sanitized preview trees for editors without the app's CSS or controls. */
 export function markdownHtmlSerializer(
   theme: "dark" | "light",
-  targets: Set<string>,
+  reserved: ReadonlySet<string>,
   alertLabel: (kind: string) => string | undefined,
 ) {
+  const targets = new Set(reserved);
   const addHeadingIds = createHeadingIdAssigner(targets);
   const prefixed: Array<() => void> = [];
   const references = new Map<number, number>();
@@ -1009,12 +1010,6 @@ export function markdownHtmlSerializer(
           children: [{ type: "text", value: label }],
         });
     }
-    if (props.dataFootnotes !== undefined) {
-      node.children = node.children.filter((child) => {
-        const classes = child.type === "element" && child.properties.className;
-        return !Array.isArray(classes) || !classes.includes("sr-only");
-      });
-    }
     const label =
       node.tagName === "a" && node.children[0]?.type === "text" ? node.children[0] : null;
     if (props.dataFootnoteRef !== undefined && !/^[1-9]\d*$/.test(label?.value ?? "")) {
@@ -1037,7 +1032,16 @@ export function markdownHtmlSerializer(
       props.href.length > 1
     ) {
       const href = props.href;
-      props.href = `#${SANITIZED_FRAGMENT_PREFIX}${href.slice(1)}`;
+      const id = decodeMarkdownFragmentId(href);
+      const target = SANITIZED_FRAGMENT_PREFIX + id;
+      // Words prefixes footnotes before sanitization. An explicit anchor wins the short spelling.
+      const isFootnote =
+        /^(?:fn-\d+|fnref-\d+(?:-\d+)?)$/.test(id) &&
+        !reserved.has(target) &&
+        reserved.has(SANITIZED_FRAGMENT_PREFIX + target);
+      props.href = isFootnote
+        ? `#${SANITIZED_FRAGMENT_PREFIX}${target}`
+        : `#${SANITIZED_FRAGMENT_PREFIX}${href.slice(1)}`;
       // A legacy link may already contain the prefix. Prefer an authored slug with that spelling.
       if (
         href.startsWith(`#${SANITIZED_FRAGMENT_PREFIX}`) &&
@@ -1045,8 +1049,7 @@ export function markdownHtmlSerializer(
         props.dataFootnoteBackref === undefined
       ) {
         prefixed.push(() => {
-          const id = decodeMarkdownFragmentId(href);
-          if (targets.has(id) && !targets.has(SANITIZED_FRAGMENT_PREFIX + id)) props.href = href;
+          if (targets.has(id) && !targets.has(target)) props.href = href;
         });
       }
     }
