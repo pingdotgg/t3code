@@ -512,13 +512,15 @@ export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(funct
     const decoded = yield* Effect.result(decodeRow(row));
     if (Result.isSuccess(decoded)) {
       const task = decoded.success;
-      // next_run_at is freeform; skip unparseable values before they defect the poll.
-      if (task.nextRunAt === null || Option.isSome(DateTime.make(task.nextRunAt))) {
-        tasks.push(task);
-      } else {
+      if (task.nextRunAt === null) continue;
+      const dueAt = DateTime.make(task.nextRunAt);
+      if (Option.isNone(dueAt)) {
         yield* Effect.logWarning("Skipping schedule task row with invalid next_run_at", {
           taskId: row.task_id,
         });
+      } else if (DateTime.isLessThanOrEqualTo(dueAt.value, now)) {
+        // Expanded years such as +010000 sort before ordinary ISO dates in SQLite.
+        tasks.push(task);
       }
     } else {
       yield* Effect.logWarning("Skipping undecodable schedule task row", {
@@ -549,18 +551,20 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
-    // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
+    // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
+    // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
-    // since stopped being a repository, still carry a worktree strategy. Selected tracked
-    // repositories get worktrees whether or not the project folder is a repository.
+    // since changed, still carry a worktree strategy.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" &&
-          ((yield* managedFolders.isScratchProject(projectId)) ||
-            ((strategy.repositories ?? []).length === 0 &&
-              (yield* threadLaunch.isNonGitProject(projectId))))
-          ? ({ type: "root" } as const)
-          : strategy;
+        if (strategy.type !== "worktree") return strategy;
+        if (yield* managedFolders.isScratchProject(projectId)) return { type: "root" } as const;
+        if ((strategy.repositories ?? []).length > 0) return strategy;
+        if (!(yield* threadLaunch.isNonGitProject(projectId))) return strategy;
+        const resolved = yield* threadLaunch
+          .resolveClientWorkspaceStrategy({ projectId, workspaceStrategy: strategy })
+          .pipe(Effect.orElseSucceed(() => strategy));
+        return resolved.type === "root" ? resolved : strategy;
       },
     );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
@@ -1830,11 +1834,21 @@ export const layer = Layer.effect(
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
-              // A slot still on time that came after the interrupted run started was never sent.
+              // A slot still on time that came after the interrupted run started was never sent,
+              // unless an edit or re-enable during the run already saved a later occurrence. A
+              // stored time between the two (another host zone's today) still means today's slot.
+              const laterOccurrence =
+                slot === null ? null : nextScheduledRunAt(task.schedule, slot);
               const next =
                 slot !== null &&
                 Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
+                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot) &&
+                !(
+                  laterOccurrence !== null &&
+                  Option.isSome(scheduledNext) &&
+                  DateTime.toEpochMillis(scheduledNext.value) >=
+                    DateTime.toEpochMillis(laterOccurrence)
+                )
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
               // A one-time run, a still-due fixed-time slot inside its grace period, or an interval

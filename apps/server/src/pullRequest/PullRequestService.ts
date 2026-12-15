@@ -506,6 +506,18 @@ function unavailableRequirement(
   return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
 }
 
+function repositoryReadError(
+  repository: string,
+  error: PullRequestProviderError | null | undefined,
+): string {
+  if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
+    return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  return error?.accessHint === undefined
+    ? `${repository} could not be read.`
+    : `${repository} could not be read. ${error.accessHint}`;
+}
+
 function providerDetail(
   requirementOf: UnavailableRequirementOf,
   error: PullRequestProviderError,
@@ -824,7 +836,7 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
   return { value: yield* read, observedAt };
 });
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
   const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
@@ -1722,10 +1734,13 @@ export const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
+      .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message: `${repository} could not be read.`,
+        message: repositoryReadError(
+          repository,
+          viewerResults.find((result) => result.host === host)?.error,
+        ),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1826,10 +1841,7 @@ export const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
+                    message: repositoryReadError(project.repository, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],
@@ -2209,6 +2221,15 @@ export const make = Effect.gen(function* () {
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
+      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+      // own copy can be nearly as old again, kept warm by the checks reads that share it.
+      Effect.tap(
+        (project) =>
+          project.api.forgetChangeRequestReads?.({
+            repository: project.repository,
+            number: input.number,
+          }) ?? Effect.void,
+      ),
       Effect.flatMap((project) =>
         Effect.all(
           [
@@ -4528,6 +4549,9 @@ export const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
+    // The epochs below move only this project's repositories, and the pull request a turn
+    // edited with the host's CLI can be in any other, also one this project has no remote for.
+    yield* Cache.invalidateAll(detailCache);
     const indexFresh = yield* isWorkspaceRepoIndexFresh();
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];

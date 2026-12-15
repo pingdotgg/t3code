@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   ORCHESTRATION_V2_WS_METHODS,
@@ -77,6 +77,10 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
+/** The event sequence an environment's shell has applied through; undefined before its snapshot. */
+export const shellSnapshotSequence = (state: EnvironmentShellState): number | undefined =>
+  Option.getOrUndefined(state.snapshot)?.snapshotSequence;
+
 interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];
@@ -131,7 +135,7 @@ function withoutDeferredPullRequests(value: DeferredShellSnapshot): Orchestratio
 const SHELL_SYNCHRONIZATION_ERROR_MESSAGE = msg("Could not synchronize environment data.");
 
 /** @public The shell's sync error in the active language; other messages stay as they are. */
-export function shellErrorText(error: string, resolve: M = mFallback): string {
+export function shellErrorText(error: string, resolve: M = mSource): string {
   return error === SHELL_SYNCHRONIZATION_ERROR_MESSAGE ? resolve(error) : error;
 }
 
