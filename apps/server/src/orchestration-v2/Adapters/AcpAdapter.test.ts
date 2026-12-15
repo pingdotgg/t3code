@@ -69,6 +69,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
@@ -1419,6 +1421,174 @@ describe("AcpAdapter", () => {
         assert.isAtLeast(reopenAttempts, 1);
         assert.isEmpty(acp.controller().prompts());
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  const OPTION_WARNING = "ACP session rejected a configuration option value";
+  const captureLogs = (entries: Array<Logger.Options<unknown>>) =>
+    Layer.merge(
+      layerTest,
+      Logger.layer([Logger.make((entry) => void entries.push(entry))], {
+        mergeWithExisting: false,
+      }),
+    );
+  const optionWarnings = (entries: ReadonlyArray<Logger.Options<unknown>>) =>
+    entries.flatMap((entry) => {
+      const message = entry.message;
+      return Array.isArray(message) && String(message[0]).includes(OPTION_WARNING)
+        ? [message[1] as Readonly<Record<string, unknown>>]
+        : [];
+    });
+  const failModeWrites = (details: string, failures = Number.POSITIVE_INFINITY) => {
+    let failed = 0;
+    return (configId: string, value: string | boolean) => {
+      if (configId === "mode" && failed < failures) {
+        failed += 1;
+        return Effect.fail(
+          acpRequestError({
+            code: -32603,
+            message: "Internal error",
+            method: "session/set_config_option",
+            data: { details },
+          }),
+        );
+      }
+      return Effect.succeed({
+        configOptions: DEFAULT_CONFIG_OPTIONS().map((option) =>
+          option.id === configId && option.type === "select" && typeof value === "string"
+            ? { ...option, currentValue: value }
+            : option,
+        ),
+      });
+    };
+  };
+  const architect = (instanceId: ProviderInstanceId): ModelSelection => ({
+    instanceId,
+    model: "default",
+    options: [{ id: "mode", value: "architect" }],
+  });
+  const modeWrites = (ctrl: FakeAcpRuntimeController) =>
+    ctrl
+      .configWrites()
+      .filter((write) => write.configId === "mode")
+      .map((write) => write.value);
+
+  // regression: #52185 an option write that keeps failing warns and opens, and is sent again
+  // next turn instead of being recorded as applied.
+  it.effect(
+    "opens with a warning when a picked option keeps failing and resends it next turn",
+    () => {
+      const logs: Array<Logger.Options<unknown>> = [];
+      return Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-config-option-warning");
+        const acp = yield* openAcpHarness({
+          instanceId,
+          modelSelection: architect(instanceId),
+          runtime: { onSetConfigOption: failModeWrites("unknown permission_mode: yolo") },
+        });
+        assert.deepEqual(optionWarnings(logs), [
+          {
+            optionId: "mode",
+            value: "architect",
+            code: -32603,
+            agentDetail: "unknown permission_mode: yolo",
+          },
+        ]);
+        assert.deepEqual(modeWrites(acp.controller()), ["architect", "architect"]);
+        const { terminal } = yield* acp.thread.turn("hello");
+        assert.equal(terminal.status, "completed");
+        assert.deepEqual(modeWrites(acp.controller()), [
+          "architect",
+          "architect",
+          "architect",
+          "architect",
+        ]);
+      }).pipe(Effect.provide(captureLogs(logs)));
+    },
+  );
+
+  it.effect("retries a transient picked-option failure once without warning", () => {
+    const logs: Array<Logger.Options<unknown>> = [];
+    return Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-config-option-retry");
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: architect(instanceId),
+        runtime: { onSetConfigOption: failModeWrites("busy", 1) },
+      });
+      assert.deepEqual(optionWarnings(logs), []);
+      yield* acp.thread.turn("hello");
+      assert.deepEqual(modeWrites(acp.controller()), ["architect", "architect"]);
+    }).pipe(Effect.provide(captureLogs(logs)));
+  });
+
+  it.effect("sanitizes and caps the agent detail in a rejected option warning", () => {
+    const logs: Array<Logger.Options<unknown>> = [];
+    return Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-config-option-warning-detail");
+      yield* openAcpHarness({
+        instanceId,
+        modelSelection: architect(instanceId),
+        runtime: {
+          onSetConfigOption: failModeWrites(
+            `unknown\u0007permission_mode:\u202Eyolo\n${"x".repeat(600)}`,
+          ),
+        },
+      });
+      assert.deepEqual(
+        optionWarnings(logs).map((warning) => warning.agentDetail),
+        [`${`unknown permission_mode: yolo ${"x".repeat(600)}`.slice(0, 511)}…`],
+      );
+    }).pipe(Effect.provide(captureLogs(logs)));
+  });
+
+  it.effect("carries sanitized agent details on a failed session open", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-open-error-detail");
+      const adapter = yield* makeAcpAdapter({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilities,
+          makeRuntime: (input) =>
+            Effect.gen(function* () {
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: SESSION_ID,
+                initializeResult: acpInit(),
+                onStart: () =>
+                  Effect.fail(
+                    acpRequestError({
+                      code: -32603,
+                      message: "Internal error",
+                      method: "session/new",
+                      data: { details: "denied\u202Egnp.exe\u202C\u200Bpayload" },
+                    }),
+                  ),
+              });
+              yield* Effect.addFinalizer(() => fake.controller.close());
+              return fake.attach(input);
+            }),
+        },
+      });
+      const error = yield* adapter
+        .openSession({
+          threadId: ThreadId.make("thread-acp-open-error-detail"),
+          providerSessionId: ProviderSessionId.make("provider-session-acp-open-error-detail"),
+          modelSelection: { instanceId, model: "default" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+          }),
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+      assert.equal(error.detail, "denied gnp.exe payload");
+      assert.equal(
+        error.message,
+        "Failed to open acp-test provider session provider-session-acp-open-error-detail.",
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 
   // regression: #27646 an agent that leaves its mode itself must not be forced back,
