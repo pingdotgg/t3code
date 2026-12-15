@@ -4,13 +4,14 @@ import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { chooseProductsHome, productEntriesOf } from "@t3tools/client-runtime/moorage-products";
 import { createMoorageProductsEnvironmentAtoms } from "@t3tools/client-runtime/state/moorage-products";
+import { createMoorageWorkEnvironmentAtoms } from "@t3tools/client-runtime/state/moorage-work";
 import {
   type AtomCommand,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { EnvironmentId, type MoorageProductsList } from "@t3tools/contracts";
+import { EnvironmentId, type MoorageProductsList, type MoorageWorkList } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
@@ -44,6 +45,8 @@ import { repositoryKey, repositoryLabel } from "./repository";
  * answer, for while that server is away.
  */
 const productsEnvironment = createMoorageProductsEnvironmentAtoms(connectionAtomRuntime);
+/** Work Items, Milestones and Goals, kept on the same server as the Products. */
+export const workEnvironment = createMoorageWorkEnvironmentAtoms(connectionAtomRuntime);
 
 const HOME_KEY = "moorage:products:home";
 const LAST_PROJECT = "moorage:last-project";
@@ -122,39 +125,76 @@ export interface ProductsState {
   readonly home: ProductsHome;
   /** Nothing to show yet, but there will be: pages wait instead of saying it is gone. */
   readonly loading: boolean;
+  /** The Work is not read yet, so a page waits instead of saying there is none. */
+  readonly workLoading: boolean;
+  /** Why the Work could not be read, when nothing was kept from before. */
+  readonly workError: string | null;
   /** The server answered this session, rather than the copy kept from before. */
   readonly fresh: boolean;
   readonly error: string | null;
 }
 
 const NONE: ReadonlyArray<ProductEntry> = [];
-const entriesCache = new WeakMap<MoorageProductsList, Map<boolean, ReadonlyArray<ProductEntry>>>();
+const NO_WORK = {};
+const entriesCache = new WeakMap<
+  MoorageProductsList,
+  WeakMap<object, ReadonlyArray<ProductEntry>>
+>();
 
-/** The same array for the same answer, so a refetch that changed nothing draws nothing again. */
-function entriesOf(list: MoorageProductsList, exampleWork: boolean) {
-  const byExample = entriesCache.get(list) ?? new Map<boolean, ReadonlyArray<ProductEntry>>();
-  entriesCache.set(list, byExample);
-  const known = byExample.get(exampleWork);
+/** The same array for the same answers, so a refetch that changed nothing draws nothing again. */
+function entriesOf(list: MoorageProductsList, work: MoorageWorkList | null) {
+  const byWork = entriesCache.get(list) ?? new WeakMap<object, ReadonlyArray<ProductEntry>>();
+  entriesCache.set(list, byWork);
+  const known = byWork.get(work ?? NO_WORK);
   if (known) return known;
-  const made = productEntriesOf(list.products, exampleWork);
-  byExample.set(exampleWork, made);
+  const made = productEntriesOf(list.products, work, Date.now());
+  byWork.set(work ?? NO_WORK, made);
   return made;
 }
+
+/** False for a server from before Work was kept; unknown while it is away, when the kept copy shows. */
+const keepsWorkAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const config = get(serverEnvironment.configValueAtom(environmentId));
+    return config === null || config.environment.capabilities.moorageWork === true;
+  }),
+);
 
 const productsStateAtom = Atom.make((get): ProductsState => {
   const home = get(homeAtom);
   if (home.server === null)
-    return { products: NONE, home, loading: home.state === "starting", fresh: false, error: null };
+    return {
+      products: NONE,
+      home,
+      loading: home.state === "starting",
+      workLoading: home.state === "starting",
+      workError: null,
+      fresh: false,
+      error: null,
+    };
   const result = get(productsEnvironment.list({ environmentId: home.server.id, input: {} }));
   const list = Option.getOrNull(AsyncResult.value(result));
   const error =
     result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, mSource) : null;
-  const products = list === null ? NONE : entriesOf(list, get(exampleWorkAtom(home.server.id)));
+  // A server from before Work was kept answers without it: its pages show no Work.
+  const keepsWork = get(keepsWorkAtom(home.server.id));
+  const workResult = keepsWork
+    ? get(workEnvironment.list({ environmentId: home.server.id, input: {} }))
+    : null;
+  const work = workResult === null ? null : Option.getOrNull(AsyncResult.value(workResult));
+  // A read that failed with nothing kept from before says why, instead of waiting for ever.
+  const workError =
+    work === null && workResult?._tag === "Failure"
+      ? formatEnvironmentQueryError(workResult.cause, mSource)
+      : null;
+  const products = list === null ? NONE : entriesOf(list, work);
   const next: ProductsState = {
     products,
     home,
     // A failed first read is no answer either: nothing is gone because the server did not answer.
     loading: list === null,
+    workLoading: keepsWork && work === null && workError === null,
+    workError,
     fresh: list !== null && !result.waiting && home.connected,
     error,
   };
@@ -162,6 +202,8 @@ const productsStateAtom = Atom.make((get): ProductsState => {
   return before !== null &&
     before.products === next.products &&
     before.loading === next.loading &&
+    before.workLoading === next.workLoading &&
+    before.workError === next.workError &&
     before.fresh === next.fresh &&
     before.error === next.error &&
     before.home.state === home.state &&
@@ -226,8 +268,8 @@ export function useMayChangeProducts(): boolean {
 /** Null when it was kept; otherwise what to tell the person. */
 type Problem = string | null;
 
-/** Sends a change to the server that keeps Products, or says why it can't. */
-async function send<W, A, E>(
+/** Sends a change to the server that keeps Products (and Work), or says why it can't. */
+export async function send<W, A, E>(
   command: AtomCommand<{ readonly environmentId: EnvironmentId; readonly input: W }, A, E>,
   input: W,
 ): Promise<{ readonly value: A } | { readonly problem: string; readonly error?: unknown }> {
@@ -263,7 +305,9 @@ async function send<W, A, E>(
  * Waits until the list shows what the server kept, so a page never draws the old value after a
  * change, nor misses a Product that was just added. Gives up after a while: the list follows anyway.
  */
-function untilShown(shown: (products: ReadonlyArray<ProductEntry>) => boolean): Promise<void> {
+export function untilShown(
+  shown: (products: ReadonlyArray<ProductEntry>) => boolean,
+): Promise<void> {
   if (shown(readProducts())) return Promise.resolve();
   return new Promise((resolve) => {
     const done = () => {

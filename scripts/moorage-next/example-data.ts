@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console-in-effect, effecttsgo/crypto-random-uuid, effecttsgo/crypto-random-uuid-in-effect, effecttsgo/global-date-in-effect, effecttsgo/global-fetch-in-effect, effecttsgo/global-json-in-effect -- A command for one dev version on this machine.
 /**
- * Fills a dev version with example Products, projects, threads in each state and artifacts, and
- * throws away the ones it made before.
+ * Fills a dev version with example Products, projects, Work Items, Milestones, Goals, threads in
+ * each state and artifacts, and throws away the ones it made before.
  * `node scripts/moorage-next/example-data.ts <data folder of the dev version>`
  */
 import * as NodeFS from "node:fs";
@@ -27,7 +27,10 @@ import * as Effect from "effect/Effect";
 import type { MOORAGE_CONVERSATIONS } from "../../apps/server/scripts/dev-replay/moorageConversations.ts";
 import { run } from "../scenarios/shell.ts";
 import { rpcClient, runPromise } from "../scenarios/t3.ts";
+import { repositoryKey } from "../../packages/client-runtime/src/moorageRepositories.ts";
+
 import { EXAMPLE_ARTIFACTS } from "./example-artifacts.ts";
+import { exampleWork, SAMPLE_PROJECTS } from "./example-work.ts";
 
 const REPO = NodePath.resolve(NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)), "../..");
 const EXAMPLE_FILES = NodePath.join(REPO, "scripts/moorage-next/example-files");
@@ -295,6 +298,8 @@ interface Made {
   readonly threadIds: ReadonlyArray<string>;
   /** Slugs of the Products, which take their Projects along. */
   readonly products?: ReadonlyArray<string>;
+  /** Numbers of the Work Items, Milestones and Goals. */
+  readonly work?: ReadonlyArray<number>;
 }
 
 const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
@@ -341,6 +346,8 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     });
   }
   forgetArtifacts(home, before);
+  if ((before.work ?? []).length > 0)
+    yield* client["moorage.work.remove"]({ numbers: before.work ?? [] });
   const { products: kept } = yield* client["moorage.products.list"]({});
   for (const slug of before.products ?? []) {
     const product = kept.find((entry) => entry.slug === slug);
@@ -355,8 +362,12 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
   const numbers: Array<number> = [];
   const threadIds: Array<string> = [];
   const products: Array<string> = [];
+  const work: Array<number> = [];
   const account = () =>
-    NodeFS.writeFileSync(madeFile, JSON.stringify({ numbers, threadIds, products } satisfies Made));
+    NodeFS.writeFileSync(
+      madeFile,
+      JSON.stringify({ numbers, threadIds, products, work } satisfies Made),
+    );
 
   /** Sends an example file the way the app sends one. */
   const upload = Effect.fn("moorage.exampleUpload")(function* (name: string) {
@@ -407,6 +418,43 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     }
   }
   console.log(`✓ ${products.length} Products`);
+
+  // The made-up Work goes to the Projects the examples just made, through the server's own call.
+  const { products: listed } = yield* client["moorage.products.list"]({});
+  const places = new Map(
+    SAMPLE_PROJECTS.flatMap((sample) => {
+      const key = repositoryKey(sample.repository);
+      for (const product of listed) {
+        if (!products.includes(product.slug)) continue;
+        const project = product.projects.find((entry) => repositoryKey(entry.repository) === key);
+        if (project)
+          return [
+            [
+              sample.slug,
+              { product: product.slug, project: project.slug, repository: sample.repository },
+            ] as const,
+          ];
+      }
+      return [];
+    }),
+  );
+  const held = yield* client["moorage.work.list"]({});
+  const taken = new Set([
+    ...held.items.map(({ number }) => number),
+    ...held.milestones.map(({ number }) => number),
+    ...held.goals.map(({ number }) => number),
+  ]);
+  const made = exampleWork(places, taken, Date.now());
+  yield* client["moorage.work.put"](made);
+  work.push(
+    ...(made.items ?? []).map(({ number }) => number),
+    ...(made.milestones ?? []).map(({ number }) => number),
+    ...(made.goals ?? []).map(({ number }) => number),
+  );
+  account();
+  console.log(
+    `✓ ${made.items?.length ?? 0} Work Items, ${made.milestones?.length ?? 0} Milestones and ${made.goals?.length ?? 0} Goals`,
+  );
 
   const projectIds = new Map<string, ProjectId>();
   for (const [name, project] of Object.entries(PROJECTS)) {

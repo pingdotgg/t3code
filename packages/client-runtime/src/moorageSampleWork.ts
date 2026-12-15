@@ -1,9 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- sample content, as a person would have typed it */
 /**
- * Prototype stand-in for the server's Work: made-up items, the same ones on the web, desktop and
- * phone. The server keeps the Products and Projects; a dev version joins these to its example
- * Projects by repository (moorageProducts.ts), and the real app shows none of them.
+ * The shapes the Work, Milestone and Goal pages draw, and the made-up items a dev version's
+ * examples put on its server (scripts/moorage-next/example-work.ts). The pages read the server's
+ * own items, turned into these shapes by moorageWork.ts.
  */
+import type { MoorageWorkItem } from "@t3tools/contracts";
+
 import {
   MOORAGE_NEXT_GOALS,
   MOORAGE_NEXT_ITEMS,
@@ -47,10 +49,18 @@ export interface WorkRow {
   readonly area: string;
   /** p0 is the most urgent. */
   readonly priority: "p0" | "p1" | "p2" | "p3";
-  readonly size: "s" | "m" | "l" | "xl";
+  /** Null until somebody sizes it. */
+  readonly size: "s" | "m" | "l" | "xl" | null;
   readonly hoursAgo: number;
+  /** Null until the item is read whole, or while nothing is written. */
   readonly detail: SampleDetail | null;
   readonly record: WorkRecord;
+  /** The server's; send it back with a change. */
+  readonly revision?: number;
+  /** Counts every change to it on the server. */
+  readonly touched?: number;
+  /** The whole item as the server keeps it, once it was read. */
+  readonly item?: MoorageWorkItem;
 }
 
 export interface Milestone {
@@ -59,6 +69,8 @@ export interface Milestone {
   readonly title: string;
   readonly outcome: string;
   readonly numbers: ReadonlyArray<number>;
+  readonly status?: "planned" | "active" | "closed";
+  readonly version?: number;
 }
 
 export interface ProjectEntry {

@@ -10,7 +10,7 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -95,6 +95,7 @@ export function PanelHeader({
   covers,
   onMode,
   onClose,
+  actions,
 }: {
   /** Empty for something that belongs to no Project. */
   readonly project: string;
@@ -111,6 +112,8 @@ export function PanelHeader({
   readonly covers: boolean;
   readonly onMode: (mode: OpenMode) => void;
   readonly onClose: () => void;
+  /** What only this kind of thing has, before its size. */
+  readonly actions?: ReactNode;
 }) {
   return (
     <div className="flex min-h-11 shrink-0 items-center gap-1 pr-2 pl-4 @lg/item:pl-5">
@@ -149,6 +152,7 @@ export function PanelHeader({
           </Button>
         </>
       )}
+      {actions}
       {mode === null ? null : <OpenAs mode={mode} onMode={onMode} />}
       {covers ? null : (
         <Button size="icon-sm" variant="ghost" aria-label={`Close ${noun}`} onClick={onClose}>

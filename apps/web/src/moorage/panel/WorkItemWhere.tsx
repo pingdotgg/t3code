@@ -101,7 +101,7 @@ export function usePlaces(
       onOpen: () => openThread(thread.title),
     })),
     ...(record.pullRequests ?? []).map((pullRequest) => {
-      const checks = pullRequestChecksStatePresentation(pullRequest.checks, resolve);
+      const checks = pullRequestChecksStatePresentation(pullRequest.checks ?? "pending", resolve);
       const merged = pullRequest.state === "merged";
       // Checks that run look like any other work in progress here.
       const running = pullRequest.checks === "pending" ? STATUS_LOOK["in-progress"] : null;
@@ -111,16 +111,19 @@ export function usePlaces(
         key: `pull-request:${pullRequest.number}`,
         icon: merged ? PullRequestGlyph.merged : PullRequestGlyph.pullRequest,
         label: "Pull request",
-        title: `${pullRequest.number} ${pullRequest.title}`,
+        title: `${pullRequest.number} ${pullRequest.title}`.trim(),
         aside: merged ? (
           <span className="text-muted-foreground">Merged</span>
-        ) : (
+        ) : pullRequest.checks === undefined ? undefined : (
           <SharedTooltipTrigger label={checks.label} render={<span className="flex" />}>
             <ChecksIcon aria-hidden className={cn("size-4", tone)} />
             <span className="sr-only">{checks.label}</span>
           </SharedTooltipTrigger>
         ),
-        onOpen: () => pretend(`Pull request ${pullRequest.number}`),
+        onOpen: () =>
+          pullRequest.url
+            ? void window.open(pullRequest.url, "_blank", "noopener")
+            : pretend(`Pull request ${pullRequest.number}`),
       };
     }),
     ...item("Feature", record.feature),

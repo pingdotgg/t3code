@@ -3,7 +3,8 @@ import { chooseProductsHome, productEntriesOf } from "@t3tools/client-runtime/mo
 import { repositoryKey } from "@t3tools/client-runtime/moorage-repositories";
 import type { ProductEntry } from "@t3tools/client-runtime/moorage-sample-work";
 import { createMoorageProductsEnvironmentAtoms } from "@t3tools/client-runtime/state/moorage-products";
-import { EnvironmentId, type MoorageProductsList } from "@t3tools/contracts";
+import { createMoorageWorkEnvironmentAtoms } from "@t3tools/client-runtime/state/moorage-work";
+import { EnvironmentId, type MoorageProductsList, type MoorageWorkList } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -18,6 +19,8 @@ import { serverEnvironment } from "../state/server";
  * MOORAGE.md). The phone has no server of its own; the one it chose is kept across starts.
  */
 const productsEnvironment = createMoorageProductsEnvironmentAtoms(connectionAtomRuntime);
+/** Work Items, Milestones and Goals, kept on the same server as the Products. */
+export const workEnvironment = createMoorageWorkEnvironmentAtoms(connectionAtomRuntime);
 
 const rememberedHomeAtom = Atom.make<EnvironmentId | null>(null).pipe(Atom.keepAlive);
 const hydratedAtom = Atom.make(false).pipe(Atom.keepAlive);
@@ -58,7 +61,22 @@ export interface MobileProducts {
 }
 
 const NONE: ReadonlyArray<ProductEntry> = [];
-const entriesCache = new WeakMap<MoorageProductsList, Map<boolean, ReadonlyArray<ProductEntry>>>();
+const NO_WORK = {};
+const entriesCache = new WeakMap<
+  MoorageProductsList,
+  WeakMap<object, ReadonlyArray<ProductEntry>>
+>();
+
+const entriesOf = (list: MoorageProductsList, work: MoorageWorkList | null) => {
+  const byWork = entriesCache.get(list) ?? new WeakMap<object, ReadonlyArray<ProductEntry>>();
+  entriesCache.set(list, byWork);
+  const products = byWork.get(work ?? NO_WORK) ?? productEntriesOf(list.products, work, Date.now());
+  byWork.set(work ?? NO_WORK, products);
+  return products;
+};
+
+/** The server that keeps Products and Work, once it is known. */
+export const workHomeAtom = Atom.make((get) => get(homeAtom).home);
 
 const productsAtom = Atom.make((get): MobileProducts => {
   const { home, waiting } = get(homeAtom);
@@ -66,13 +84,20 @@ const productsAtom = Atom.make((get): MobileProducts => {
   const result = get(productsEnvironment.list({ environmentId: home, input: {} }));
   const list = Option.getOrNull(AsyncResult.value(result));
   if (list === null) return { products: NONE, loading: true };
-  const exampleWork = capabilitiesOf(get, home)?.moorageExampleWork === true;
-  const byExample = entriesCache.get(list) ?? new Map<boolean, ReadonlyArray<ProductEntry>>();
-  entriesCache.set(list, byExample);
-  const products = byExample.get(exampleWork) ?? productEntriesOf(list.products, exampleWork);
-  byExample.set(exampleWork, products);
+  // A server from before Work was kept answers without it; while it is away, the kept copy shows.
+  const capabilities = capabilitiesOf(get, home);
+  const keepsWork = capabilities === null || capabilities.moorageWork === true;
+  const work = keepsWork
+    ? Option.getOrNull(
+        AsyncResult.value(get(workEnvironment.list({ environmentId: home, input: {} }))),
+      )
+    : null;
+  const products = entriesOf(list, work);
+  const loading = keepsWork && work === null;
   const before = Option.getOrNull(get.self<MobileProducts>());
-  return before?.products === products && !before.loading ? before : { products, loading: false };
+  return before?.products === products && before.loading === loading
+    ? before
+    : { products, loading };
 });
 
 const repositoriesAtom = Atom.make((get): ReadonlyArray<string> => {
