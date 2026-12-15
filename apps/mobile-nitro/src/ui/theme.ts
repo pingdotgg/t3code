@@ -203,6 +203,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     threadSelectedForegroundMuted: v["--color-thread-selected-foreground-muted"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
+    sheetSolid: v["--color-sheet-solid"],
     card: v["--color-card"],
     groupedCard: v["--color-grouped-card"],
     foreground: v["--color-foreground"],
