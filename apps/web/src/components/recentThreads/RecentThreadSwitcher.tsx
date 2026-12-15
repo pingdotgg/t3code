@@ -98,7 +98,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   let stop: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
-  // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view).
+  // Include subagents opened in the main view. Settled threads rejoin when unsettled.
   const openableThreadKeys = () => {
     const active = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
@@ -106,7 +106,11 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
     const moved = movedThreadCopyKeys(active);
     return new Set(
       active
-        .filter((t) => !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id))))
+        .filter(
+          (t) =>
+            t.settledOverride !== "settled" &&
+            !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id))),
+        )
         .map(threadKeyOf),
     );
   };
@@ -129,7 +133,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       releaseKeys?.();
       releaseKeys = null;
     }
-    // A thread archived or deleted while the list was open is not opened.
+    // A thread settled, archived or deleted while the list was open is not opened.
     if (result.switchTo !== null && openableThreadKeys().has(result.switchTo))
       navigateTo(result.switchTo);
   };

@@ -101,7 +101,6 @@ function threadShell(name: string) {
 const threadA = threadShell("thread-a");
 const threadB = threadShell("thread-b");
 const threadC = threadShell("thread-c");
-const ALL_THREADS = [threadA, threadB, threadC] as const;
 
 const pathOf = (thread: { readonly id: string }) => `/${ENVIRONMENT_ID}/${thread.id}`;
 const threadKeyOf = (thread: { readonly id: ThreadId }) =>
@@ -164,7 +163,8 @@ function createTestRouter(onStash: () => void) {
   });
 }
 
-function createTestRegistry() {
+function createTestRegistry(middleThread: typeof threadB) {
+  const threads = [threadA, middleThread, threadC];
   const atoms: Array<Atom.Atom<unknown>> = [];
   const seed = <A,>(atom: Atom.Atom<A>, value: A) => {
     atoms.push(atom);
@@ -173,9 +173,9 @@ function createTestRegistry() {
   const registry = AtomRegistry.make({
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
-      seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
-      seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
-      ...ALL_THREADS.map((thread) =>
+      seed(environmentThreadShells.visibleThreadShellsAtom, threads),
+      seed(environmentThreadShells.liveNavigationThreadShellsAtom, threads),
+      ...threads.map((thread) =>
         seed(
           environmentThreadShells.quietThreadShellAtom(
             scopeThreadRef(thread.environmentId, thread.id),
@@ -199,9 +199,9 @@ function createTestRegistry() {
 }
 
 /** Visits A, B and C in turn, then focuses C's composer. */
-async function renderAfterVisitingThreeThreads() {
+async function renderAfterVisitingThreeThreads(middleThread = threadB) {
   const onStash = vi.fn();
-  const registry = createTestRegistry();
+  const registry = createTestRegistry(middleThread);
   const router = createTestRouter(onStash);
   await router.load();
   await using stack = new AsyncDisposableStack();
@@ -217,7 +217,7 @@ async function renderAfterVisitingThreeThreads() {
       },
     ),
   );
-  for (const thread of [threadA, threadB, threadC]) {
+  for (const thread of [threadA, middleThread, threadC]) {
     if (thread !== threadA) {
       await act(() =>
         router.navigate({
@@ -259,6 +259,22 @@ it("taps back to the previous thread without drawing the list", async () => {
 
   await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
   expect(document.querySelector('[role="listbox"]')).toBeNull();
+});
+
+it("skips a settled thread even when it was the previous visit", async () => {
+  const { router, app } = await renderAfterVisitingThreeThreads({
+    ...threadB,
+    settledOverride: "settled",
+    settledAt: DateTime.formatIso(AT),
+  });
+  await using _app = app;
+
+  await userEvent.keyboard("{Control>}{Tab}");
+  await expect.element(recentThreads()).toBeVisible();
+  await expect.element(recentThreads().getByText(threadB.title)).not.toBeInTheDocument();
+  await userEvent.keyboard("{/Control}");
+
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
 });
 
 it("shows the list on a held second Tab and opens the highlighted thread on release", async () => {
