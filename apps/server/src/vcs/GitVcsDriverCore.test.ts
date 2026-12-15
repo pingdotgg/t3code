@@ -10090,6 +10090,43 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // regression: #56608 a git wrapper on PATH that invokes git before exec'ing the push
+    it.effect("names a pre-push hook when a git wrapper runs git before the push", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(
+          hook,
+          `#!/bin/sh\necho 'error: script "test" exited with code 1' >&2\nexit 1\n`,
+          { mode: 0o755 },
+        );
+        const env = yield* HostProcess.Environment;
+        const realGit = (env.PATH ?? "")
+          .split(NodePath.delimiter)
+          .map((directory) => NodePath.join(directory, "git"))
+          .find((candidate) => NodeFS.existsSync(candidate));
+        assert.isDefined(realGit);
+        const bin = yield* makeTmpDir("git-wrapper-");
+        NodeFS.writeFileSync(
+          NodePath.join(bin, "git"),
+          `#!/bin/sh\n'${realGit}' --version >/dev/null\nexec '${realGit}' "$@"\n`,
+          { mode: 0o755 },
+        );
+        const wrappedGit = Effect.provideService(HostProcess.Environment, {
+          ...env,
+          PATH: `${bin}${NodePath.delimiter}${env.PATH}`,
+        });
+
+        const error = yield* repo.driver
+          .pushCurrentBranch(repo.cwd, null)
+          .pipe(wrappedGit, Effect.flip);
+        assert.deepInclude(error, { reason: "push_hook_failed" });
+        assert.include(error.message, "pre-push hook exited with status 1");
+      }),
+    );
+
     it.effect("does not blame the push on a failed hook of a Git its own hook ran", () =>
       Effect.gen(function* () {
         if ((yield* HostProcess.Platform) === "win32") return;
