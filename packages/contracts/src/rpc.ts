@@ -518,7 +518,15 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
-import { FactoryStatusInput, FactoryStatusResult } from "./factory.ts";
+import {
+  FactoryActionError,
+  FactoryAnswerNeedInput,
+  FactoryCheckNowInput,
+  FactoryForemanSendInput,
+  FactorySaveSpecInput,
+  FactoryStatusInput,
+  FactoryStatusResult,
+} from "./factory.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -532,6 +540,10 @@ export const WS_METHODS = {
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
   factoryStatus: "factory.status",
+  factoryForemanSend: "factory.foremanSend",
+  factoryCheckNow: "factory.checkNow",
+  factoryAnswerNeed: "factory.answerNeed",
+  factorySaveSpec: "factory.saveSpec",
   threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
@@ -2708,6 +2720,26 @@ const WsFactoryStatusRpc = Rpc.make(WS_METHODS.factoryStatus, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsFactoryForemanSendRpc = Rpc.make(WS_METHODS.factoryForemanSend, {
+  payload: FactoryForemanSendInput,
+  error: Schema.Union([FactoryActionError, EnvironmentAuthorizationError]),
+});
+
+const WsFactoryCheckNowRpc = Rpc.make(WS_METHODS.factoryCheckNow, {
+  payload: FactoryCheckNowInput,
+  error: Schema.Union([FactoryActionError, EnvironmentAuthorizationError]),
+});
+
+const WsFactoryAnswerNeedRpc = Rpc.make(WS_METHODS.factoryAnswerNeed, {
+  payload: FactoryAnswerNeedInput,
+  error: Schema.Union([FactoryActionError, EnvironmentAuthorizationError]),
+});
+
+const WsFactorySaveSpecRpc = Rpc.make(WS_METHODS.factorySaveSpec, {
+  payload: FactorySaveSpecInput,
+  error: Schema.Union([FactoryActionError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2715,6 +2747,10 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   WsFactoryStatusRpc,
+  WsFactoryForemanSendRpc,
+  WsFactoryCheckNowRpc,
+  WsFactoryAnswerNeedRpc,
+  WsFactorySaveSpecRpc,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,

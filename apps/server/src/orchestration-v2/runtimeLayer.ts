@@ -72,6 +72,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as FactoryActions from "../factory/FactoryActions.ts";
 import * as FactoryStatus from "../factory/FactoryStatus.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -399,6 +400,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  */
 export const layerCore = Layer.mergeAll(
   FactoryStatus.layer,
+  FactoryActions.layer,
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,

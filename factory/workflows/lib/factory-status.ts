@@ -332,7 +332,7 @@ const crewState = (status: unknown, detail: string): (typeof CREW_STATES)[number
   return "error";
 };
 
-const crewRow = (row: Row, checkedAt: number) => {
+export const crewRow = (row: Row, checkedAt: number) => {
   const detail = scrub(row.detail, 180);
   return {
     id: scrub(row.id, 40),

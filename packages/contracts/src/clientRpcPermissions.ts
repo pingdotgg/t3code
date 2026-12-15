@@ -94,6 +94,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsCancel]: AuthOrchestrationOperateScope,
+  // Each tells the factory's agents what to do next, or runs a program on this Mac.
+  [WS_METHODS.factoryForemanSend]: AuthOrchestrationOperateScope,
+  [WS_METHODS.factoryCheckNow]: AuthOrchestrationOperateScope,
+  [WS_METHODS.factoryAnswerNeed]: AuthOrchestrationOperateScope,
+  [WS_METHODS.factorySaveSpec]: AuthOrchestrationOperateScope,
   // The server runs this file: saving it is running code there, as a terminal does.
   [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
   [WS_METHODS.workflowsDeleteDefinition]: AuthTerminalOperateScope,
