@@ -17,8 +17,10 @@ export function planProjectRemoval<
     readonly hasOtherMembers: boolean;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
-    /** The members' threads this client does not hold: older settled threads its shell left out. */
-    readonly unloadedThreadCount?: number;
+    /** A member's threads this client does not hold: older settled threads its shell left out. */
+    readonly unloadedThreadCount?: (
+      member: Pick<EnvironmentProject, "id" | "environmentId">,
+    ) => number;
   },
   resolve: M = mFallback,
 ) {
@@ -28,9 +30,17 @@ export function planProjectRemoval<
     memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
   );
   // Side chats and subagents go with their parent but never show in thread lists.
-  const threadCount =
-    projectThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length +
-    (options.unloadedThreadCount ?? 0);
+  // One count per member, in order: each delete sends its own as `expectedThreadCount`.
+  const memberThreadCounts = members.map(
+    (member) =>
+      projectThreads.filter(
+        (thread) =>
+          thread.environmentId === member.environmentId &&
+          thread.projectId === member.id &&
+          isListedThreadLineage(thread.lineage),
+      ).length + (options.unloadedThreadCount?.(member) ?? 0),
+  );
+  const threadCount = memberThreadCounts.reduce((sum, count) => sum + count, 0);
   const isWholeGroup = members.length === groupMemberCount;
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
   const singleMember = members.length === 1 ? members[0]! : null;
@@ -86,5 +96,5 @@ export function planProjectRemoval<
     resolve(msg("This action cannot be undone.")),
   ].join("\n");
 
-  return { projectThreads, isWholeGroup, targetKind, confirmationMessage };
+  return { projectThreads, memberThreadCounts, isWholeGroup, targetKind, confirmationMessage };
 }

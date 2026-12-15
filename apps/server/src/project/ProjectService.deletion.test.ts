@@ -423,6 +423,15 @@ it.effect("deletes a project without force once its imported threads were delete
         .delete({ commandId: CommandId.make("command:emptied:early"), projectId })
         .pipe(Effect.flip);
       assert.equal(early._tag, "ProjectNotEmptyError");
+      const unconfirmed = yield* service
+        .delete({
+          commandId: CommandId.make("command:emptied:unconfirmed"),
+          projectId,
+          force: true,
+          expectedThreadCount: 0,
+        })
+        .pipe(Effect.flip);
+      assert.equal(unconfirmed._tag, "ProjectThreadsChangedError");
 
       yield* importer.ensureTranscript(threadId);
       const command = {

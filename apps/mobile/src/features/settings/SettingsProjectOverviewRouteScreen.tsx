@@ -247,7 +247,7 @@ function ProjectOverviewContent(props: {
         hasOtherMembers: props.hasOtherMembers,
         displayName,
         threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        unloadedThreadCount: (member) => readUnloadedThreadCount([member], threads),
       },
       m,
     );
@@ -261,11 +261,15 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          for (const member of members) {
+          for (const [index, member] of members.entries()) {
             if (!checkRemovalAccess([member])) return;
             const result = await deleteProject({
               environmentId: member.environmentId,
-              input: { projectId: member.id, force: true },
+              input: {
+                projectId: member.id,
+                force: true,
+                expectedThreadCount: plan.memberThreadCounts[index]!,
+              },
             });
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {

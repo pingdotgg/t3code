@@ -1,5 +1,6 @@
 import {
   CommandId,
+  isListedThreadLineage,
   type OrchestrationProjectShell,
   PROJECT_TRACKED_FOLDERS_MAX,
   ProjectId,
@@ -75,6 +76,8 @@ export interface ProjectDeleteInput {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
   readonly force?: boolean;
+  /** The listed threads the caller confirmed deleting; more than that refuses the delete. */
+  readonly expectedThreadCount?: number;
 }
 
 export class ProjectNotFoundError extends Schema.TaggedError<ProjectNotFoundError>()(
@@ -105,6 +108,16 @@ export class ProjectNotEmptyError extends Schema.TaggedError<ProjectNotEmptyErro
 ) {
   override get message(): string {
     return `Project ${this.projectId} is not empty.`;
+  }
+}
+
+/** A forced delete whose caller confirmed fewer listed threads than the project now has. */
+export class ProjectThreadsChangedError extends Schema.TaggedError<ProjectThreadsChangedError>()(
+  "ProjectThreadsChangedError",
+  { projectId: ProjectId, expectedThreadCount: Schema.Number, threadCount: Schema.Number },
+) {
+  override get message(): string {
+    return `Project ${this.projectId} has ${this.threadCount} listed threads, more than the ${this.expectedThreadCount} confirmed for deletion.`;
   }
 }
 
@@ -143,6 +156,7 @@ export type ProjectServiceError =
   | ProjectNotFoundError
   | ProjectConflictError
   | ProjectNotEmptyError
+  | ProjectThreadsChangedError
   | ProjectInvalidError
   | ProjectOperationError;
 
@@ -883,6 +897,19 @@ export const make = Effect.gen(function* () {
     );
     if (projectThreads.length > 0 && input.force !== true) {
       return yield* new ProjectNotEmptyError({ projectId });
+    }
+    if (input.expectedThreadCount !== undefined) {
+      // The count clients show: side chats, subagents and archived threads are not in it.
+      const threadCount = snapshot.threads.filter((thread) =>
+        isListedThreadLineage(thread.lineage),
+      ).length;
+      if (threadCount > input.expectedThreadCount) {
+        return yield* new ProjectThreadsChangedError({
+          projectId,
+          expectedThreadCount: input.expectedThreadCount,
+          threadCount,
+        });
+      }
     }
     // Delete children durably before the project so a failed cascade can be retried.
     yield* Effect.forEach(

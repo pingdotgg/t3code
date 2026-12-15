@@ -363,17 +363,18 @@ function ProjectDetail({
     if (!api) return;
 
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage } = planProjectRemoval(
-      {
-        members,
-        groupMemberCount: group.memberProjects.length,
-        hasOtherMembers,
-        displayName: group.displayName,
-        threads,
-        unloadedThreadCount: readUnloadedThreadCount(members, threads),
-      },
-      resolveMessage,
-    );
+    const { projectThreads, memberThreadCounts, isWholeGroup, confirmationMessage } =
+      planProjectRemoval(
+        {
+          members,
+          groupMemberCount: group.memberProjects.length,
+          hasOtherMembers,
+          displayName: group.displayName,
+          threads,
+          unloadedThreadCount: (member) => readUnloadedThreadCount([member], threads),
+        },
+        resolveMessage,
+      );
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
     );
@@ -388,7 +389,7 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const [index, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`)) return;
       const memberThreads = projectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
@@ -399,6 +400,7 @@ function ProjectDetail({
           input: {
             projectId: member.id,
             force: true,
+            expectedThreadCount: memberThreadCounts[index]!,
           },
         }),
         () => undefined,

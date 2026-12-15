@@ -14,6 +14,7 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
@@ -21,7 +22,7 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
-  type EnvironmentId,
+  EnvironmentId,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
@@ -74,6 +75,22 @@ export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threa
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
+);
+const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+/** What each environment's shell left out, for the environment ids joined by a newline. */
+export const olderSettledByEnvironmentAtom = Atom.family((environmentIds: string) =>
+  Atom.make(
+    (get) =>
+      new Map(
+        environmentIds.split("\n").map((id) => {
+          const environmentId = EnvironmentId.make(id);
+          return [environmentId, get(olderSettledThreads.olderSettledAtom(environmentId))] as const;
+        }),
+      ),
+  ),
 );
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,

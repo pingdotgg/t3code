@@ -4101,9 +4101,12 @@ export const layerWsRpc = (
                 new ProjectMutationError({
                   commandId: mutation.commandId,
                   message:
-                    cause._tag === "ProjectNotEmptyError" || cause._tag === "ProjectInvalidError"
-                      ? cause.message
-                      : "Failed to mutate project.",
+                    cause._tag === "ProjectThreadsChangedError"
+                      ? "Threads were added to this project after you confirmed. Nothing was deleted. Remove it again to see the new count."
+                      : cause._tag === "ProjectNotEmptyError" ||
+                          cause._tag === "ProjectInvalidError"
+                        ? cause.message
+                        : "Failed to mutate project.",
                   cause,
                 }),
             ),

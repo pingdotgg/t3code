@@ -137,4 +137,24 @@ describe("project removal confirmation", () => {
       'Remove checkout "Repo" and delete its 1 thread?\nPath: /work/repo\nEnvironment: Local\nThose threads and any archived threads are deleted from T3 Code. Provider sessions are kept.\nOther entries in this grouped project are unaffected.\nThis action cannot be undone.',
     );
   });
+
+  it("counts each member's listed and unloaded threads separately", () => {
+    const plan = planProjectRemoval({
+      members: [local, remote],
+      groupMemberCount: 2,
+      hasOtherMembers: false,
+      displayName: "Repo",
+      threads: [
+        { environmentId: local.environmentId, projectId: local.id, lineage: listed },
+        {
+          environmentId: local.environmentId,
+          projectId: local.id,
+          lineage: { ...child, relationshipToParent: "subagent" },
+        },
+      ],
+      unloadedThreadCount: (member) => (member.environmentId === remote.environmentId ? 3 : 0),
+    });
+    expect(plan.memberThreadCounts).toEqual([1, 3]);
+    expect(plan.confirmationMessage).toContain('Remove project "Repo" and delete its 4 threads?');
+  });
 });
