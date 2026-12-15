@@ -135,6 +135,15 @@ const SLIDES: readonly Slide[] = [
     dark: false,
   },
   {
+    id: "leverage",
+    dur: 7500,
+    bg: "#BF1E0E",
+    ink: "#FFF6EC",
+    dim: "rgba(255,246,236,.86)",
+    accent: "#160A08",
+    dark: true,
+  },
+  {
     id: "finale",
     dur: 0,
     bg: "#191C25",
@@ -208,6 +217,8 @@ const HG_CSS = `
 .hg-root .hg-curtain .hz-transport{pointer-events:none}
 @keyframes hgNext{from{clip-path:inset(0 0 0 0)}to{clip-path:inset(0 0 0 100%)}}
 @keyframes hgPrev{from{clip-path:inset(0 0 0 0)}to{clip-path:inset(0 100% 0 0)}}
+@keyframes hgRise{from{clip-path:inset(100% 0 0 0)}to{clip-path:inset(0 0 0 0)}}
+.hg-rise{clip-path:inset(100% 0 0 0);animation:hgRise 1100ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards}
 `;
 
 function Count({
@@ -1735,7 +1746,237 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
   );
 }
 
-/* ───────────────────────── 08 · Finale ───────────────────────── */
+/* ───────────────────────── 08 · Leverage ───────────────────────── */
+
+const VERMILION_INK = "#FFF6EC";
+const VERMILION_OBSIDIAN = "#160A08";
+
+function formatCompactActions(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+  return n.toLocaleString("en-US");
+}
+
+function LeverageBeat({ model, vp }: BeatProps) {
+  const { w, m, portrait, hy, top, hero, statement } = vp;
+  const iw = w - m * 2;
+  const rule = portrait ? 4 : 5;
+
+  const hasToolCalls = model.toolCalls > 0;
+  const heroValue = hasToolCalls ? model.toolCalls : model.runs;
+  const isCompact = heroValue >= 1_000_000;
+  const heroStr = isCompact ? formatCompactActions(heroValue) : heroValue.toLocaleString("en-US");
+  const heroSize = fit(heroStr, hero, 700, false, -0.055, portrait ? iw : iw * 0.6);
+
+  const rawRatio = hasToolCalls && model.prompts > 0 ? model.toolCalls / model.prompts : 0;
+  const showRatio = hasToolCalls && rawRatio >= 1.5;
+  const ratioRounded = Math.round(rawRatio);
+
+  const rawLayers = hasToolCalls
+    ? [
+        { key: "commands", label: "commands", count: model.commandExecutions },
+        { key: "edits", label: "edits", count: model.fileChanges },
+        { key: "searches", label: "searches", count: model.searches },
+        { key: "tools", label: "tools", count: model.dynamicTools },
+      ]
+        .filter((item) => item.count > 0)
+        .toSorted((a, b) => b.count - a.count)
+    : [{ key: "runs", label: "runs", count: Math.max(1, model.runs) }];
+
+  const totalLayerCount = rawLayers.reduce((acc, item) => acc + item.count, 0) || 1;
+  const copyBottom = top + heroSize + statement * (portrait ? 2.5 : 1.5) + 20;
+  const blockSide = Math.round(
+    portrait
+      ? clamp(140, Math.min(hy - copyBottom - 28, iw * 0.66), 300)
+      : clamp(180, Math.min(hy - top - 8, iw * 0.3), 420),
+  );
+  const gapPx = 3;
+  const totalGaps = Math.max(0, rawLayers.length - 1) * gapPx;
+  const usableH = Math.max(20, blockSide - totalGaps);
+  const minBandH = 4;
+
+  const heights = rawLayers.map((layer) =>
+    Math.max(minBandH, Math.round((layer.count / totalLayerCount) * usableH)),
+  );
+  const heightSum = heights.reduce((a, b) => a + b, 0);
+  if (heights.length > 0 && heightSum !== usableH) {
+    heights[0] = Math.max(minBandH, heights[0]! + (usableH - heightSum));
+  }
+
+  const bands: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly count: number;
+    readonly y: number;
+    readonly h: number;
+  }> = [];
+  let cursorY = blockSide;
+  for (let idx = 0; idx < rawLayers.length; idx++) {
+    const layer = rawLayers[idx]!;
+    const bh = heights[idx]!;
+    cursorY -= bh;
+    bands.push({ ...layer, y: cursorY, h: bh });
+    cursorY -= gapPx;
+  }
+
+  const youSide = showRatio
+    ? Math.max(6, Math.round(blockSide / Math.sqrt(Math.max(1.5, rawRatio))))
+    : 0;
+
+  const blockX = w - m - blockSide;
+  const blockTop = hy - blockSide;
+  const staffH = 34;
+
+  const payoffPill =
+    model.linkedPullRequests > 0
+      ? `${model.linkedPullRequests.toLocaleString("en-US")} ${model.linkedPullRequests === 1 ? "pull request" : "pull requests"}`
+      : model.subagentsSpawned > 0
+        ? `${model.subagentsSpawned.toLocaleString("en-US")} ${model.subagentsSpawned === 1 ? "subagent" : "subagents"}`
+        : null;
+
+  const legendLayers = portrait ? rawLayers.slice(0, 2) : rawLayers.slice(0, 3);
+  const legendStr = legendLayers
+    .map((l) => `${l.count.toLocaleString("en-US")} ${l.label}`)
+    .join(" · ");
+
+  return (
+    <>
+      <div className="hz-copy" style={portrait ? undefined : { maxWidth: Math.round(iw * 0.62) }}>
+        <div className="hz-hero" style={{ fontSize: heroSize }}>
+          <Mask ms={140}>{isCompact ? heroStr : <Count to={heroValue} ms={200} dur={1400} />}</Mask>
+        </div>
+        <p className="hz-statement hz-gap hz-fade" style={d(320)}>
+          {hasToolCalls ? (
+            <>
+              actions taken by your agents.
+              {showRatio ? (
+                <>
+                  {portrait ? <br /> : " "}
+                  <span className="hz-fade" style={d(1700)}>
+                    <b>{ratioRounded.toLocaleString("en-US")}</b> for every prompt.
+                  </span>
+                </>
+              ) : null}
+            </>
+          ) : (
+            <>
+              agent runs across <b>{model.threads.toLocaleString("en-US")}</b>{" "}
+              {model.threads === 1 ? "thread" : "threads"}.
+            </>
+          )}
+        </p>
+      </div>
+
+      {showRatio ? (
+        <>
+          <div
+            className="hz-abs hz-pop"
+            style={{
+              left: m,
+              top: hy - youSide,
+              width: youSide,
+              height: youSide,
+              background: VERMILION_OBSIDIAN,
+              transformOrigin: "left bottom",
+              ...d(420),
+            }}
+          />
+          <div
+            className="hz-abs hz-mono hz-in"
+            style={{
+              left: m,
+              top: hy + rule + 14,
+              ...d(520),
+            }}
+          >
+            1 prompt
+          </div>
+        </>
+      ) : null}
+
+      <div
+        className="hz-abs hg-rise"
+        style={{
+          left: blockX,
+          top: blockTop,
+          width: blockSide,
+          height: blockSide,
+          ...d(620),
+        }}
+      >
+        <svg
+          width={blockSide}
+          height={blockSide}
+          viewBox={`0 0 ${blockSide} ${blockSide}`}
+          aria-hidden="true"
+        >
+          {bands.map((band) => (
+            <rect
+              key={band.key}
+              x={0}
+              y={band.y}
+              width={blockSide}
+              height={band.h}
+              fill={VERMILION_INK}
+            />
+          ))}
+        </svg>
+      </div>
+
+      {payoffPill ? (
+        <>
+          <svg
+            className="hz-abs"
+            style={{ left: w - m - 2, top: blockTop - staffH, overflow: "visible" }}
+            width={2}
+            height={staffH}
+            viewBox={`0 0 2 ${staffH}`}
+            aria-hidden="true"
+          >
+            <path
+              className="hz-draw"
+              d={`M1,${staffH} V0`}
+              pathLength={1}
+              fill="none"
+              stroke={VERMILION_INK}
+              strokeWidth={2}
+              style={d(1780)}
+            />
+          </svg>
+          <div
+            className="hz-abs hz-fade"
+            style={{
+              right: m,
+              top: blockTop - staffH - 30,
+              ...d(1900),
+            }}
+          >
+            <span className="hg-pill">
+              <span className="hz-mono">{payoffPill}</span>
+            </span>
+          </div>
+        </>
+      ) : null}
+
+      <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
+
+      {hasToolCalls && legendStr ? (
+        <div
+          className="hz-abs hz-mono hz-fade"
+          style={{
+            right: m,
+            top: hy + rule + 14,
+            textAlign: "right",
+            ...d(2000),
+          }}
+        >
+          {legendStr}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/* ───────────────────────── 09 · Finale ───────────────────────── */
 
 const FRAMES: readonly FinaleFinish<GraphicFrame>[] = [
   { id: "dark", label: "Dark", swatch: "#0B0D12" },
@@ -2050,6 +2291,8 @@ export function HorizonGabrielWrapped({
         return <RhythmBeat {...props} />;
       case 6:
         return <ModelsBeat {...props} />;
+      case 7:
+        return <LeverageBeat {...props} />;
       default:
         return (
           <FinaleBeat {...props} setHideMoney={setHideMoney} frame={frame} setFrame={setFrame} />

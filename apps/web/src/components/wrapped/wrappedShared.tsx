@@ -20,7 +20,7 @@ import {
 const EASE = "cubic-bezier(.22,1,.36,1)";
 export const T3_VIEWBOX = `${T3_BOX.x} ${T3_BOX.y} ${T3_BOX.w} ${T3_BOX.h}`;
 export const SPECTROGRAM_ROWS = [0, 1, 2, 3, 4, 5] as const;
-const BEAT_COUNT = 8;
+const BEAT_COUNT = 9;
 const LAST = BEAT_COUNT - 1;
 
 const GRAIN_URL =
@@ -242,6 +242,10 @@ export function horizonFor(beat: number, v: Omit<Vp, "hy">): number {
       return Math.round(h - 190);
     case 6:
       return Math.round(p ? h * 0.64 : Math.min(h * 0.745, h - 170));
+    case 7:
+      return Math.round(
+        p ? h * 0.72 : Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 150), h - 140),
+      );
     default: {
       const f = finaleLayout(v);
       return f.cy + f.ch;

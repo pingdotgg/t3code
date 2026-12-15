@@ -65,6 +65,12 @@ export interface WrappedStoryModel {
   readonly threads: number;
   readonly subagentThreads: number;
   readonly toolCalls: number;
+  readonly commandExecutions: number;
+  readonly fileChanges: number;
+  readonly searches: number;
+  readonly dynamicTools: number;
+  readonly linkedPullRequests: number;
+  readonly subagentsSpawned: number;
   readonly activeAgentHours: number;
   readonly activeAgentSeconds: number;
   readonly longestTurnSeconds: number;
@@ -492,6 +498,12 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     threads: o.userThreads,
     subagentThreads: o.subagentThreads,
     toolCalls,
+    commandExecutions: o.tools.commandExecutions,
+    fileChanges: o.tools.fileChanges,
+    searches: o.tools.fileSearches + o.tools.webSearches,
+    dynamicTools: o.tools.dynamicTools,
+    linkedPullRequests: o.shipping.linkedPullRequests,
+    subagentsSpawned: o.tools.subagentsSpawned,
     activeAgentHours,
     activeAgentSeconds: o.activeAgentSeconds,
     longestTurnSeconds: o.longestTurnSeconds,
