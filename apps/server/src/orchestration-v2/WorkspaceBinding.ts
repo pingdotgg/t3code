@@ -63,7 +63,9 @@ export function planWorkspaceBinding(input: {
         ["queued", "preparing", "starting", "running", "waiting"].includes(run.status) &&
         !(run.id === command.preparingRunId && run.status === "preparing") &&
         !(
-          (command.preparingRunId !== undefined || command.restoringFromCleanup === true) &&
+          (command.preparingRunId !== undefined ||
+            command.expectedWorkspaceRevisionId === null ||
+            command.restoringFromCleanup === true) &&
           run.status === "queued"
         ),
     ) ||
