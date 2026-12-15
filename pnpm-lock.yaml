@@ -1116,6 +1116,12 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
+      '@t3tools/extension':
+        specifier: workspace:*
+        version: link:../../packages/extension-default
+      '@t3tools/extension-api':
+        specifier: workspace:*
+        version: link:../../packages/extension-api
       '@t3tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1390,6 +1396,12 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/extension':
+        specifier: workspace:*
+        version: link:../../packages/extension-default
+      '@t3tools/extension-api':
+        specifier: workspace:*
+        version: link:../../packages/extension-api
       '@t3tools/provider-core':
         specifier: workspace:*
         version: link:../../packages/provider-core
@@ -1797,6 +1809,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@t3tools/extension-api':
+        specifier: workspace:*
+        version: link:../extension-api
       '@t3tools/issue-tracker-linear':
         specifier: workspace:*
         version: link:../issue-tracker-linear
@@ -1882,6 +1897,12 @@ importers:
 
   packages/contracts:
     dependencies:
+      '@t3tools/extension':
+        specifier: workspace:*
+        version: link:../extension-default
+      '@t3tools/extension-api':
+        specifier: workspace:*
+        version: link:../extension-api
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)

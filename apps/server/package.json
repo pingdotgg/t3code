@@ -44,6 +44,8 @@
     "@noble/ciphers": "2.4.0",
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
+    "@t3tools/extension": "workspace:*",
+    "@t3tools/extension-api": "workspace:*",
     "@t3tools/issue-tracker-jira": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
