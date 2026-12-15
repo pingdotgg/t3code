@@ -2799,6 +2799,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE owned.owner_node_id IS NOT NULL AND owner.thread_id = ${threadId}
     `;
 
+    const providerThreadBelongsToThread = (threadId: ThreadId) => sql`(
+      thread_id = ${threadId}
+      OR EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes AS owner
+        WHERE owner.node_id = orchestration_v2_projection_provider_threads.owner_node_id
+          AND owner.thread_id = ${threadId})
+      OR EXISTS (SELECT 1 FROM orchestration_v2_projection_subagents AS subagent INDEXED BY orchestration_v2_projection_subagents_provider_thread_idx
+        WHERE subagent.provider_thread_id = orchestration_v2_projection_provider_threads.provider_thread_id
+          AND subagent.thread_id = ${threadId}))`;
+
     const keepRecordedRunField = (payload: Statement.Fragment, path: string) => sql`
       CASE
         WHEN json_type(excluded.payload_json, ${path}) IS NULL
@@ -8007,11 +8016,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             yield* requireThread(threadId);
             const [threadRows, turnRows, attemptRows, messageRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
-            WHERE provider_thread_id = ${target.providerThreadId} AND (
-              thread_id = ${threadId}
-              OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
-              OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId})
-            )`,
+            WHERE provider_thread_id = ${target.providerThreadId} AND ${providerThreadBelongsToThread(threadId)}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
             WHERE thread_id = ${threadId} AND provider_turn_id = ${target.providerTurnId}`,
               target.attemptId === undefined
@@ -8329,9 +8334,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${run?.providerThreadId ?? null}
-              AND (thread_id = ${threadId}
-                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
-                OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
+              AND ${providerThreadBelongsToThread(threadId)}`,
               sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
             FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
@@ -8392,9 +8395,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const [providerRows, checkpointRows, scopeRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId}
-              AND (thread_id = ${threadId}
-                OR owner_node_id IN (${nodesOwningProviderThreads(threadId)})
-                OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
+              AND ${providerThreadBelongsToThread(threadId)}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoints
             WHERE thread_id = ${threadId} AND checkpoint_id = ${target.checkpointId}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes

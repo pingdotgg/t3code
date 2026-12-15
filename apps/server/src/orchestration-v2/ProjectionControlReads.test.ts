@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   EventId,
   MessageId,
   NodeId,
@@ -492,5 +494,81 @@ it.effect("controls and replies read only their exact durable targets", () =>
         ),
       ),
     );
+
+    const basePt = events.find((event) => event.type === "provider-thread.updated")!;
+    const ownerNodeId = NodeId.make("node:owner-control-reads");
+    const nodeOwnedPt = ProviderThreadId.make("provider-thread:node-owned");
+    const subagentPt = ProviderThreadId.make("provider-thread:subagent");
+    const foreignPt = ProviderThreadId.make("provider-thread:foreign");
+    const otherThreadId = ThreadId.make("thread:other");
+    for (const [id, evThread, appThreadId, owner] of [
+      [nodeOwnedPt, threadId, null, ownerNodeId],
+      [subagentPt, threadId, null, null],
+      [foreignPt, otherThreadId, otherThreadId, null],
+    ] as const) {
+      yield* store.apply({
+        ...basePt,
+        id: EventId.make(`control:${id}`),
+        threadId: evThread,
+        payload: { ...basePt.payload, id, appThreadId, ownerNodeId: owner },
+      });
+    }
+    yield* sql`INSERT INTO orchestration_v2_projection_nodes
+      (node_id, thread_id, root_node_id, kind, status, payload_json)
+      VALUES (${ownerNodeId}, ${threadId}, ${nodeId}, 'subagent', 'running', '{}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_subagents
+      (subagent_id, thread_id, parent_node_id, provider, provider_thread_id, origin, status, updated_at, payload_json)
+      VALUES ('sub:control-reads', ${threadId}, ${nodeId}, 'codex', ${subagentPt}, 'app_owned', 'completed', ${DateTime.formatIso(now)}, '{}')`;
+    tracedStatements.length = 0;
+    const scopeId = CheckpointScopeId.make("scope:control-reads");
+    const checkpointId = CheckpointId.make("checkpoint:control-reads");
+    yield* Effect.gen(function* () {
+      for (const [ptId, expected] of [
+        [providerThreadId, providerThreadId],
+        [nodeOwnedPt, nodeOwnedPt],
+        [subagentPt, subagentPt],
+        [foreignPt, undefined],
+      ] as const) {
+        const res = yield* store.getProviderControlContext(threadId, {
+          providerThreadId: ptId,
+          providerTurnId,
+        });
+        assert.equal(res.providerThread?.id, expected);
+      }
+      const capture = yield* store.getCheckpointCaptureContext(threadId, { runId, scopeId });
+      assert.equal(capture.providerThread?.id, providerThreadId);
+      for (const [ptId, expected] of [
+        [subagentPt, subagentPt],
+        [foreignPt, undefined],
+      ] as const) {
+        const rb = yield* store.getCheckpointRollbackContext(threadId, {
+          providerThreadId: ptId,
+          checkpointId,
+          scopeId,
+        });
+        assert.equal(rb.providerThread?.id, expected);
+      }
+    }).pipe(Effect.withTracer(sqlTracer));
+    const ownershipQueries = tracedStatements.filter(
+      (q) =>
+        q.includes("FROM orchestration_v2_projection_provider_threads") &&
+        q.includes("orchestration_v2_projection_subagents"),
+    );
+    assert.lengthOf(ownershipQueries, 7);
+    for (const analyze of [false, true]) {
+      if (analyze) yield* sql.unsafe("ANALYZE");
+      for (const stmt of new Set(ownershipQueries)) {
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${stmt}`,
+        )).map((row) => row.detail);
+        assert.isFalse(plan.some((d) => d.includes("LIST SUBQUERY") || d.includes("BLOOM FILTER")));
+        for (const seek of [
+          "sqlite_autoindex_orchestration_v2_projection_nodes_1 (node_id=?)",
+          "orchestration_v2_projection_subagents_provider_thread_idx (provider_thread_id=?)",
+        ]) {
+          assert.isTrue(plan.some((d) => d.includes(seek)));
+        }
+      }
+    }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
 );
