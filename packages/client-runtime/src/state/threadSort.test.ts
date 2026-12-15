@@ -2,6 +2,7 @@ import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeSortKeys,
   activeThreadSortKey,
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
@@ -200,111 +201,39 @@ describe("sortActiveThreadsByOrderKey", () => {
     ).toEqual(["brand-new", "newer", "arranged", "older", "saved"]);
   });
 
-  it("keeps an active group in place when its oldest reopened member settles", () => {
-    const scheduled = { id: "scheduled", name: "Scheduled" };
-    const other = { id: "other", name: "Other" };
-    const first = {
-      id: "first",
-      createdAt: "2026-10-24T12:00:00.000Z",
-      unsettledAt: "2026-12-14T05:17:00.000Z",
-      group: scheduled,
+  it("keeps moves inside a group when the group's first member settles", () => {
+    const group = { id: "g", name: "G" };
+    const at = (day: number) => `2026-06-0${day}T09:00:00.000Z`;
+    const a = { id: "a", createdAt: at(1), group };
+    const b = { id: "b", createdAt: at(2), group };
+    const c = { id: "c", createdAt: at(3), group };
+    const d = { id: "d", createdAt: at(4), group };
+    const listed = activeSortKeys([a, b, c, d]);
+    const movedB = {
+      ...b,
+      activeOrderKey: pinOrderKeyBetween(null, listed.get(a)!)!,
+      activeOrderAt: at(8),
     };
-    const second = {
-      id: "second",
-      createdAt: "2026-11-01T19:00:00.000Z",
-      unsettledAt: "2026-12-14T06:00:00.000Z",
-      group: scheduled,
+    const movedD = {
+      ...d,
+      activeOrderKey: pinOrderKeyBetween(movedB.activeOrderKey, listed.get(a)!)!,
+      activeOrderAt: at(8),
     };
-    const third = {
-      id: "third",
-      createdAt: "2026-12-13T08:00:00.000Z",
-      unsettledAt: null,
-      group: scheduled,
-    };
-    const middle = {
-      id: "middle",
-      createdAt: "2026-12-12T18:00:00.000Z",
-      unsettledAt: null,
-      group: other,
-    };
+    expect(sortActiveThreadsByOrderKey([a, movedB, c, movedD]).map((thread) => thread.id)).toEqual([
+      "b",
+      "d",
+      "a",
+      "c",
+    ]);
 
-    // Before settling: Scheduled sits above Other via first.unsettledAt.
+    const settledA = { ...a, settledOverride: "settled" as const };
     expect(
-      sortActiveThreadsByOrderKey([first, second, third, middle]).map((thread) => thread.id),
-    ).toEqual(["first", "second", "third", "middle"]);
-
-    const settledPreserved = { ...first, settledOverride: "settled" as const };
-    expect(
-      sortActiveThreadsByOrderKey([second, third, middle], undefined, [
-        settledPreserved,
-        second,
-        third,
-        middle,
+      sortActiveThreadsByOrderKey([movedB, c, movedD], undefined, [
+        settledA,
+        movedB,
+        c,
+        movedD,
       ]).map((thread) => thread.id),
-    ).toEqual(["second", "third", "middle"]);
-  });
-
-  it("keeps a dragged-up group's floor when its oldest member settles without breaking internal reorders", () => {
-    const groupA = { id: "a", name: "A" };
-    const groupB = { id: "b", name: "B" };
-    const newer = { id: "newer", createdAt: "2026-06-05T10:00:00.000Z", group: groupB };
-    const topKey = pinOrderKeyBetween(null, activeThreadSortKey(newer))!;
-    const secondKey = pinOrderKeyBetween(topKey, activeThreadSortKey(newer))!;
-    const settledFirst = {
-      id: "first",
-      createdAt: "2026-06-01T09:00:00.000Z",
-      settledOverride: "settled" as const,
-      activeOrderKey: null,
-      activeOrderAt: null,
-      group: groupA,
-    };
-    const draggedSecond = {
-      id: "second",
-      createdAt: "2026-06-02T09:00:00.000Z",
-      activeOrderKey: secondKey,
-      activeOrderAt: "2026-06-06T09:00:00.000Z",
-      group: groupA,
-    };
-    const addedThird = {
-      id: "third",
-      createdAt: "2026-06-07T09:00:00.000Z",
-      activeOrderKey: null,
-      activeOrderAt: null,
-      group: groupA,
-    };
-
-    // Dragged-up group keeps new unkeyed members above `newer` even after `first` settles.
-    expect(
-      sortActiveThreadsByOrderKey([draggedSecond, addedThird, newer], undefined, [
-        settledFirst,
-        draggedSecond,
-        addedThird,
-        newer,
-      ]).map((thread) => thread.id),
-    ).toEqual(["second", "third", "newer"]);
-
-    // An internal move-down (second moved below third) stays below third after `first` settles.
-    const movedDownKey = pinOrderKeyBetween(activeThreadSortKey(settledFirst), null)!;
-    const movedSecond = {
-      id: "second",
-      createdAt: "2026-06-02T09:00:00.000Z",
-      activeOrderKey: movedDownKey,
-      activeOrderAt: "2026-06-04T09:00:00.000Z",
-      group: groupA,
-    };
-    const unmovedThird = {
-      id: "third",
-      createdAt: "2026-06-03T09:00:00.000Z",
-      activeOrderKey: null,
-      activeOrderAt: null,
-      group: groupA,
-    };
-    expect(
-      sortActiveThreadsByOrderKey([movedSecond, unmovedThird], undefined, [
-        settledFirst,
-        movedSecond,
-        unmovedThird,
-      ]).map((thread) => thread.id),
-    ).toEqual(["third", "second"]);
+    ).toEqual(["b", "d", "c"]);
   });
 });

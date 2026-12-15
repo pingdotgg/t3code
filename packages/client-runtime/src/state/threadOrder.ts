@@ -60,7 +60,7 @@ export type OrderRow = Pick<
   | "pinnedAt"
 > &
   // A group member's move is dated, so it does not drag members created before it.
-  Partial<Pick<EnvironmentThreadShell, "activeOrderAt" | "settledOverride">> &
+  Partial<Pick<EnvironmentThreadShell, "activeOrderAt">> &
   Partial<Pick<EnvironmentThreadShell, "group">>;
 
 /**

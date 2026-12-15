@@ -319,7 +319,6 @@ interface GroupedOrderRow {
   readonly createdAt: string;
   readonly archivedAt?: string | null | undefined;
   readonly group?: { readonly id: string } | null | undefined;
-  readonly settledOverride?: "settled" | "active" | null | undefined;
 }
 
 /**
@@ -369,17 +368,9 @@ function groupMemberKeys<T extends GroupedOrderRow>(
       return key === null ? [] : [{ thread, key, at: ownKeyAt(thread) }];
     });
     const firstPlace = firstKey(first, formedAt);
-    // Settling clears the first member's manual order key; keep an arranged floor held by the
-    // earliest remaining non-settled member when it sits above the stale fallback.
-    const anchor =
-      first.settledOverride === "settled"
-        ? (members.find((thread) => thread.settledOverride !== "settled") ?? first)
-        : first;
-    const anchorOwn = own.find((row) => row.thread === anchor);
-    let floor =
-      anchorOwn && (anchor === first || firstPlace === null || anchorOwn.key < firstPlace)
-        ? own.reduce((min, row) => (row.key < min ? row.key : min), anchorOwn.key)
-        : firstPlace;
+    let floor = own.some((row) => row.thread === first)
+      ? own.reduce((min, row) => (row.key < min ? row.key : min), firstPlace!)
+      : firstPlace;
     for (const thread of members) {
       let key = thread === first ? firstPlace : ownKey(thread);
       // A first member with no place of its own lists like the rest: below the keyed members.
