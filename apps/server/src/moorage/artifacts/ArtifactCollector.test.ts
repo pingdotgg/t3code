@@ -249,6 +249,12 @@ describe("ArtifactCollector", () => {
               name: "photo.png",
               mimeType: "image/png",
               sizeBytes: 5,
+              source: {
+                kind: "snap-shot",
+                capturedAt: "2026-11-01T10:00:00.000Z",
+                appName: "Firefox",
+                windowTitle: "Pricing - Acme",
+              },
             },
           ],
         }),
@@ -295,7 +301,7 @@ describe("ArtifactCollector", () => {
           assert.deepStrictEqual(
             artifacts.map(({ kind, title, madeBy }) => [kind, title, madeBy]),
             [
-              ["picture", "photo.png", { type: "person" }],
+              ["snap", "photo.png", { type: "person" }],
               ["data", "answer.csv", { type: "person" }],
               ["document", "Report.pdf", agent],
               ["picture", "after.png", agent],
@@ -312,6 +318,11 @@ describe("ArtifactCollector", () => {
             thread: { id: threadId, title: "Pricing", exists: true },
           });
           assert.strictEqual(yield* contentOf(artifacts[3]!.number), "shown");
+          const store = yield* ArtifactStore.ArtifactStore;
+          assert.deepStrictEqual((yield* store.get(artifacts[0]!.number)).facts, [
+            ["Taken from", "Firefox"],
+            ["Window", "Pricing - Acme"],
+          ]);
 
           // The same item again, as after a restart that read it twice.
           yield* write(itemEvent(pageItem(fileIds.page), ":again"));

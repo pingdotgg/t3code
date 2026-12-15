@@ -24,7 +24,7 @@ import { type ArtifactSource, attachmentKey, screenshotKey } from "./ArtifactSou
 
 type MadeFile = Pick<
   ArtifactSource,
-  "key" | "file" | "kind" | "title" | "fileName" | "mimeType" | "madeBy"
+  "key" | "file" | "kind" | "title" | "fileName" | "mimeType" | "madeBy" | "facts"
 >;
 
 /** T3 Code's own folders: a reply that shows a file in one of them shows something known. */
@@ -40,20 +40,28 @@ function ofAttachment(
   const { id, name, mimeType, type } = attachment;
   // A newer client's kind of attachment, whose file this server can't find.
   if (type !== "image" && type !== "file") return [];
-  const isSnap =
+  const snap =
     "source" in attachment &&
     attachment.source !== undefined &&
     "kind" in attachment.source &&
-    attachment.source.kind === "snap-shot";
+    attachment.source.kind === "snap-shot"
+      ? attachment.source
+      : undefined;
   return [
     {
       key: attachmentKey(id),
       file: { type: "attachment", attachmentId: id },
-      kind: isSnap ? "snap" : artifactKindOfFile({ name, mimeType }),
+      kind: snap ? "snap" : artifactKindOfFile({ name, mimeType }),
       title: cutTitle(name, "File"),
       fileName: name,
       mimeType,
       madeBy,
+      ...(snap && {
+        facts: [
+          ["Taken from", snap.appName],
+          ...(snap.windowTitle ? [["Window", snap.windowTitle] as const] : []),
+        ],
+      }),
     },
   ];
 }

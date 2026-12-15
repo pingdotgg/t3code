@@ -34,6 +34,7 @@ import {
   type Kind,
 } from "./kinds";
 import { useNoteDraft } from "./noteDraft";
+import { SnapFixedButton } from "./SnapState";
 import { useMakerName } from "./useMakerName";
 
 // T3 Code's viewers, its drawing tools and its editor load only when something is opened.
@@ -175,6 +176,8 @@ export function ArtifactView({
   const next = index < 0 ? undefined : list[index + 1];
   const name = `${labelOf(artifact)} ${number}`;
   const writable = kind === "note" && !inBin && mayChange;
+  // Undefined for anything but a Snap, and on a server from before Snaps could be fixed.
+  const fixed = kind === "snap" ? artifact.fixed : undefined;
 
   return (
     <article aria-label={name} className="@container/item h-full min-h-0 bg-background">
@@ -217,18 +220,27 @@ export function ArtifactView({
           >
             <div className="min-w-0 flex-[1_1_14rem]">
               <p className="text-sm font-semibold">
-                {inBin ? "It is in the bin" : (NOW[kind] ?? "Nothing for you to do")}
+                {inBin
+                  ? "It is in the bin"
+                  : fixed
+                    ? "It is fixed"
+                    : (NOW[kind] ?? "Nothing for you to do")}
               </p>
-              <p className="text-sm text-muted-foreground">
+              <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 {inBin
                   ? "Bring it back to change it or to use it."
-                  : isSendable(artifact)
-                    ? "An agent gets it when you send it to a thread."
-                    : "It runs on its own, apart from your sign-in and Moorage Next's data."}
+                  : fixed
+                    ? fixed.what || "Nobody said what fixed it."
+                    : isSendable(artifact)
+                      ? "An agent gets it when you send it to a thread."
+                      : "It runs on its own, apart from your sign-in and Moorage Next's data."}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
               <ArtifactShare environmentId={environmentId} artifact={artifact} />
+              {!inBin && mayChange && fixed !== undefined ? (
+                <SnapFixedButton environmentId={environmentId} artifact={artifact} fixed={fixed} />
+              ) : null}
               {!inBin ? (
                 isSendable(artifact) ? (
                   <Button size="sm" variant="outline" onClick={() => setSending(true)}>

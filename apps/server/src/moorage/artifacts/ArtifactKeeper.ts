@@ -133,6 +133,7 @@ const make = Effect.gen(function* () {
           : source.file.type === "shown"
             ? source.file.path
             : source.fileName,
+      ...(source.facts && { facts: source.facts }),
     } satisfies ArtifactStore.ArtifactDraft;
   });
 

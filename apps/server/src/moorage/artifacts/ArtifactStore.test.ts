@@ -123,6 +123,27 @@ describe("ArtifactStore", () => {
     }).pipe(Effect.provide(layerStoreMemory)),
   );
 
+  it.effect("marks a Snap fixed and opens it again, and lists the open ones", () =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStore.ArtifactStore;
+      const snap = yield* keepContent("snap", "s", { draft: { kind: "snap" } });
+      const picture = yield* keepContent("picture", "p");
+      const open = (fixed: boolean) => Effect.map(store.list({ fixed }), numbersOf);
+      assert.deepStrictEqual([yield* open(false), yield* open(true)], [[snap], []]);
+
+      yield* store.update(snap, 1, { fixed: { what: " Commit abc123 " } });
+      const fixed = yield* store.get(snap);
+      assert.strictEqual(fixed.fixed?.what, "Commit abc123");
+      assert.deepStrictEqual([yield* open(false), yield* open(true)], [[], [snap]]);
+
+      yield* store.update(snap, fixed.revision, { fixed: null });
+      assert.isNull((yield* store.get(snap)).fixed);
+      assert.deepStrictEqual(yield* open(false), [snap]);
+      const refused = yield* store.update(picture, 1, { fixed: { what: "" } }).pipe(Effect.flip);
+      assert.deepInclude(refused, { _tag: "MoorageArtifactRejectedError", reason: "not-a-snap" });
+    }).pipe(Effect.provide(layerStoreMemory)),
+  );
+
   it.effect("narrows by place, thread, kind and words, with counts of the other choices", () =>
     Effect.gen(function* () {
       const store = yield* ArtifactStore.ArtifactStore;

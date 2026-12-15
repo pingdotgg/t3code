@@ -1223,6 +1223,9 @@ importers:
       playwright-core:
         specifier: 1.64.1
         version: 1.64.1
+      pngjs:
+        specifier: 7.0.0
+        version: 7.0.0
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
@@ -1308,6 +1311,9 @@ importers:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
+      '@types/pngjs':
+        specifier: 6.0.5
+        version: 6.0.5
       '@types/proper-lockfile':
         specifier: ^4.1.4
         version: 4.1.4

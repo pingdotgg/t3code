@@ -63,6 +63,8 @@ export interface ArtifactDraft {
   readonly repositoryKey: string | null;
   readonly words?: string;
   readonly facts?: Facts;
+  /** Snaps only: kept already fixed, at `madeAt`. */
+  readonly fixed?: { readonly what: string };
   /**
    * What makes an agent's file the next version of an earlier one of its thread: its full path
    * where that is known. Its file name when left out; null joins it to nothing.
@@ -94,6 +96,8 @@ export interface ArtifactChanges {
   readonly words?: string;
   readonly facts?: Facts;
   readonly picture?: KeptFile;
+  /** Snaps only: what fixed it, or null to open it again. */
+  readonly fixed?: { readonly what: string } | null;
 }
 
 /** The records of kept artifacts, their bytes, and what is still waiting to be kept. */
@@ -247,6 +251,8 @@ interface SummaryRow {
   readonly repository_key: string | null;
   readonly revision: number;
   readonly removed_at: number | null;
+  readonly fixed_at: number | null;
+  readonly fixed_what: string | null;
 }
 
 const FactsJson = Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String])));
@@ -296,6 +302,7 @@ const summaryOf = (row: SummaryRow): MoorageArtifactSummary => ({
   repositoryKey: row.repository_key,
   revision: row.revision,
   removedAt: row.removed_at === null ? null : isoOf(row.removed_at),
+  fixed: row.fixed_at === null ? null : { at: isoOf(row.fixed_at), what: row.fixed_what ?? "" },
 });
 
 const unavailable = (operation: "read" | "write") => (cause: StoreError) =>
@@ -491,6 +498,9 @@ const make: Effect.Effect<
         project_id: draft.projectId,
         repository_key: draft.repositoryKey,
         series: seriesOf(draft, file?.name ?? null),
+        ...(draft.fixed === undefined
+          ? {}
+          : { fixed_at: draft.madeAt, fixed_what: draft.fixed.what }),
       })} RETURNING number
     `;
     return row!.number;
@@ -722,7 +732,8 @@ const make: Effect.Effect<
   const update: ArtifactStore["Service"]["update"] = Effect.fn("ArtifactStore.update")(
     function* (number, expectedRevision, changes) {
       const noteJson = changes.note === undefined ? undefined : yield* checkedNote(changes.note);
-      const { picture } = changes;
+      const { picture, fixed } = changes;
+      const at = yield* Clock.currentTimeMillis;
       const record = committing(
         Effect.gen(function* () {
           const row = yield* readForChange(number);
@@ -733,7 +744,10 @@ const make: Effect.Effect<
             return yield* new MoorageArtifactRejectedError({ reason: "not-a-note" });
           }
           const changesSnap =
-            changes.words !== undefined || changes.facts !== undefined || picture !== undefined;
+            changes.words !== undefined ||
+            changes.facts !== undefined ||
+            picture !== undefined ||
+            fixed !== undefined;
           if (changesSnap && row.kind !== "snap") {
             return yield* new MoorageArtifactRejectedError({ reason: "not-a-snap" });
           }
@@ -760,6 +774,11 @@ const make: Effect.Effect<
                 : { note_word_count: noteWordCount(changes.note) }),
               ...(changes.words === undefined ? {} : { words: changes.words }),
               ...(changes.facts === undefined ? {} : { facts_json: encodeFacts(changes.facts) }),
+              ...(fixed === undefined
+                ? {}
+                : fixed === null
+                  ? { fixed_at: null, fixed_what: null }
+                  : { fixed_at: at, fixed_what: fixed.what.trim() }),
               ...(picture === undefined
                 ? {}
                 : {
@@ -849,7 +868,7 @@ const make: Effect.Effect<
     a.number, a.kind, a.title, a.file_name, a.mime_type, a.size_bytes, a.note_word_count,
     a.made_by, a.provider_instance_id, a.made_at, a.thread_id, t.title AS thread_title,
     t.is_deleted AS thread_deleted, a.run_id, a.message_id, a.attachment_id, a.project_id,
-    a.repository_key, a.revision, a.removed_at
+    a.repository_key, a.revision, a.removed_at, a.fixed_at, a.fixed_what
   `);
 
   const narrowing = (input: MoorageArtifactsListInput) => {
@@ -857,6 +876,13 @@ const make: Effect.Effect<
       input.inBin === true ? sql`a.removed_at IS NOT NULL` : sql`a.removed_at IS NULL`,
     ];
     if (input.threadId !== undefined) conditions.push(sql`a.thread_id = ${input.threadId}`);
+    if (input.fixed !== undefined) {
+      conditions.push(
+        input.fixed
+          ? sql`a.kind = 'snap' AND a.fixed_at IS NOT NULL`
+          : sql`a.kind = 'snap' AND a.fixed_at IS NULL`,
+      );
+    }
     // In the bin too, an artifact stands once: as its newest version there.
     if (input.newest === true) {
       conditions.push(sql`NOT EXISTS (

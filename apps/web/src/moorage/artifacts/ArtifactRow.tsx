@@ -7,6 +7,7 @@ import { cn } from "~/lib/utils";
 import { ArtifactAge } from "./ArtifactAge";
 import { ArtifactPicture } from "./ArtifactPicture";
 import { lookOf, madeIn, sizeOf, type Artifact } from "./kinds";
+import { SnapState } from "./SnapState";
 import { useMakerName } from "./useMakerName";
 
 const LINE = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
@@ -45,6 +46,7 @@ export function ArtifactRow({
   selected = false,
   onOpen,
   onBringBack,
+  showsSnapState = false,
   ...drag
 }: {
   readonly environmentId: EnvironmentId;
@@ -53,6 +55,8 @@ export function ArtifactRow({
   readonly onOpen: (artifact: Artifact) => void;
   /** Only for one in the bin, by somebody who may bring it back. */
   readonly onBringBack?: ((artifact: Artifact) => void) | undefined;
+  /** Whether a Snap says that it is open or fixed. */
+  readonly showsSnapState?: boolean;
 } & Pick<React.ComponentProps<"button">, "draggable" | "onDragStart">) {
   const { icon: Icon, label } = lookOf(artifact);
   const by = useMakerName(environmentId, artifact);
@@ -82,6 +86,7 @@ export function ArtifactRow({
         <SharedTooltipTrigger render={<span className="min-w-0 truncate" />} label={artifact.title}>
           {artifact.title}
         </SharedTooltipTrigger>
+        {showsSnapState ? <SnapState artifact={artifact} /> : null}
       </span>
       <span className={cn(COLUMN.kind, "flex items-center gap-1.5 @max-lg/row:hidden")}>
         <Icon aria-hidden className="size-4 shrink-0" />

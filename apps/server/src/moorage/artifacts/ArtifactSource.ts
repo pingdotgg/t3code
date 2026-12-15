@@ -33,6 +33,8 @@ export const ArtifactSource = Schema.Struct({
   makerThreadId: Schema.NullOr(ThreadId),
   runId: Schema.NullOr(RunId),
   messageId: Schema.NullOr(MessageId),
+  /** Where a Snap was taken, as its maker's app reported it. */
+  facts: Schema.optionalKey(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
   /** False for a file whose name was made up, which says nothing about which file it is. */
   joinsVersions: Schema.optionalKey(Schema.Boolean),
 });

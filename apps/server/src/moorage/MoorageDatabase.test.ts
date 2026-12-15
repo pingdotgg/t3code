@@ -35,3 +35,32 @@ it.effect("refuses storage whose step has another name under the same number", (
     });
   }).pipe(Effect.provide(layerPlatform)),
 );
+
+it.effect("takes storage left at step 4 on to step 5", () =>
+  Effect.gen(function* () {
+    yield* opened((sql) =>
+      Effect.gen(function* () {
+        yield* sql`ALTER TABLE artifacts DROP COLUMN fixed_at`;
+        yield* sql`ALTER TABLE artifacts DROP COLUMN fixed_what`;
+        yield* sql`DELETE FROM moorage_migrations WHERE migration_id = 5`;
+      }),
+    );
+    const steps = yield* opened(
+      (sql) =>
+        sql<{ readonly step: string }>`
+          SELECT migration_id || '_' || name AS step FROM moorage_migrations ORDER BY migration_id
+        `,
+    );
+    assert.deepStrictEqual(
+      steps.map(({ step }) => step),
+      [
+        "1_Artifacts",
+        "2_ArtifactSites",
+        "3_ArtifactVersionsCommentsShares",
+        "4_ArtifactSeriesSpotWidth",
+        "5_SnapFixed",
+      ],
+    );
+    yield* opened((sql) => sql`SELECT fixed_at, fixed_what FROM artifacts`);
+  }).pipe(Effect.provide(layerPlatform)),
+);
