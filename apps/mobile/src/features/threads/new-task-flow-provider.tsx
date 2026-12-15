@@ -795,16 +795,16 @@ export function NewTaskFlowProvider(
     latestSwitchRef.current = null;
     setSwitchingToEnvironmentId(null);
     Dialog.alert(
-      m(msg("Could not switch machine")),
+      messages(msg("Could not switch machine")),
       targetEnvironment?.connectionState !== "connected"
-        ? m(
+        ? messages(
             msg(
               "The saved environment is offline. Check the URL or start the environment, then retry.",
             ),
           )
         : isTriage
-          ? m(msg("The server could not prepare triage."))
-          : m(msg("The connected environment did not report any projects.")),
+          ? messages(msg("The server could not prepare triage."))
+          : messages(msg("The connected environment did not report any projects.")),
     );
     return false;
   };
