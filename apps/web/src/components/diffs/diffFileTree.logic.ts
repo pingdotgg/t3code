@@ -76,11 +76,8 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>) {
 export function collectDirectoryPaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
   const directories = new Set<string>();
   for (const path of paths) {
-    const segments = path.split("/");
-    let directory = "";
-    for (const segment of segments.slice(0, -1)) {
-      directory += `${segment}/`;
-      directories.add(directory);
+    for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+      directories.add(path.slice(0, slash + 1));
     }
   }
   return [...directories];

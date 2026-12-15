@@ -165,6 +165,10 @@ describe("appendTerminalOutput under adversarial output", () => {
     expect(feed(["abcdef", "\rX"], 3).text).toBe(feed(["abcdef\rX"], 3).text);
     expect(feed(["a\r\u0301", "a"]).text).toBe("\u0301a");
   });
+
+  it("keeps a combining mark that ends exactly where an overwrite starts", () => {
+    expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
+  });
 });
 
 describe("terminalOutputResumeText", () => {

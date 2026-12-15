@@ -166,17 +166,21 @@ interface HarnessOptions {
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
 
-const layerBaseSupport = McpToolkitSupport.makeMcpTestBaseLayer({
-  prefix: "t3-mcp-prs-",
-  name: "mcp-pull-requests",
-  environmentDescriptor: {
-    environmentId: EnvironmentId.make("environment-1"),
-    label: "Test",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "0.0.0",
-    capabilities: { repositoryIdentity: false },
-  },
-});
+const layerBaseSupport = WorkspaceFolders.layer.pipe(
+  Layer.provideMerge(
+    McpToolkitSupport.makeMcpTestBaseLayer({
+      prefix: "t3-mcp-prs-",
+      name: "mcp-pull-requests",
+      environmentDescriptor: {
+        environmentId: EnvironmentId.make("environment-1"),
+        label: "Test",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "0.0.0",
+        capabilities: { repositoryIdentity: false },
+      },
+    }),
+  ),
+);
 
 const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   options: HarnessOptions = {},
@@ -277,7 +281,6 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
         }),
       ...options.git,
     }),
-    WorkspaceFolders.layer,
     ServerSettings.layerTest({}, options.managedPolicy),
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
@@ -563,6 +566,11 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           number: 5,
           wasLinked: true,
         });
+        expect(
+          yield* harness
+            .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
       }),
     );
 
