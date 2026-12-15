@@ -31,6 +31,7 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
+import { textDirection } from "~/textDirection";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { ScrollArea } from "~/components/ui/scroll-area";
@@ -456,7 +457,11 @@ export function AttachmentFilePreview(props: {
             {props.origin ?? gt("Attachment")}
           </span>
           <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
-          <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
+          <span
+            aria-current="page"
+            dir={textDirection(props.name)}
+            className="min-w-0 truncate px-0.5 font-medium text-foreground"
+          >
             {props.name}
           </span>
           {props.sizeBytes > 0 ? (
