@@ -137,6 +137,15 @@ index 3cafa6bcf0..f832e39558 100644
 +    clearSearchHighlight: clearSearchHighlight
    };
  
+@@ -1151,6 +1185,6 @@ export function initVim(CM) {
+     try {
+       var vim = maybeInitVimState(cm);
+-      var keyRe = /<(?:[CSMA]-)*\w+>|./gi;
++      var keyRe = /<(?:[CSMA]-)*\w+>|./giu;
+-
++
+       var match;
+       // Pull off one command key, which is either a single character
 @@ -1393,4 +1427,5 @@ export function initVim(CM) {
        this.linewise = !!linewise;
        this.blockwise = !!blockwise;

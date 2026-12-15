@@ -62,6 +62,7 @@ export interface ComposerVimController {
   handleTextInput(text: string): boolean;
   /** Updates vim mode when the editor transitions between disabled and editable. */
   onEditableChange(editable: boolean): void;
+  saveHistory(state: EditorState): void;
   /** Resets vim state when the editor swaps to another draft without recreating the view. */
   reset(): void;
   destroy(): void;
@@ -70,6 +71,7 @@ export interface ComposerVimController {
 export interface ComposerVimOptions {
   /** Where the engine shows its `/` and `:` prompts and messages. */
   readonly panel: HTMLElement | null;
+  readonly pasteTooLarge: string;
   readonly richText: boolean;
   readonly literalText?: boolean;
   /** Parses prompt Markdown into blocks, the way a paste does. */
@@ -103,6 +105,16 @@ export function composerVimClaimsMapping(event: KeyboardEvent): boolean {
   return !!editor && controllers.get(editor)?.claimsMapping(event) === true;
 }
 
+export function isEscapeKey(event: KeyboardEvent) {
+  return (
+    event.key === "Escape" ||
+    (event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      (event.key === "[" || event.code === "BracketLeft"))
+  );
+}
+
 export function handleComposerVimKeyDown(
   view: EditorView,
   event: KeyboardEvent,
@@ -112,8 +124,9 @@ export function handleComposerVimKeyDown(
   if (controller) return controller.handleKeyDown(event, hooks);
   const pending = loading.get(view);
   if (!pending || !view.editable || event.isComposing) return false;
-  if (pending.escape) return !event.ctrlKey && !event.metaKey && !event.altKey;
-  if (event.key !== "Escape") return false;
+  if (pending.escape)
+    return isEscapeKey(event) || (!event.ctrlKey && !event.metaKey && !event.altKey);
+  if (!isEscapeKey(event)) return false;
   if (!hooks.dismiss(event)) pending.escape = true;
   return true;
 }
@@ -134,19 +147,26 @@ export function enableComposerVim(editor: Editor, options: ComposerVimOptions): 
   const view = editor.view;
   const dom = view.dom;
   const pending = { escape: false };
+  const onFocusOut = () => {
+    pending.escape = false;
+  };
+  dom.addEventListener("focusout", onFocusOut);
   loading.set(view, pending);
   void import("./composer-vim-controller")
     .then(({ createComposerVimController }) => {
       if (cancelled || editor.isDestroyed) return;
+      dom.removeEventListener("focusout", onFocusOut);
       loading.delete(view);
       controllers.set(dom, createComposerVimController(editor, options, pending.escape));
     })
     .catch((error) => {
+      dom.removeEventListener("focusout", onFocusOut);
       if (!cancelled) loading.delete(view);
       console.error("Failed to load composer vim mode", error);
     });
   return () => {
     cancelled = true;
+    dom.removeEventListener("focusout", onFocusOut);
     loading.delete(view);
     controllers.get(dom)?.destroy();
     controllers.delete(dom);

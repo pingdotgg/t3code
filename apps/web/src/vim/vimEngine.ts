@@ -741,8 +741,13 @@ function previousCodePointWidth(text: string, offset: number): number {
   return splitsSurrogatePair(text, offset - 1) ? 2 : 1;
 }
 
-function moveCursor(host: VimHost, by: number) {
-  const target = Math.max(0, Math.min(host.buffer.text.length, host.buffer.selection.head + by));
+function moveCursor(host: VimHost, by: -1 | 1) {
+  const {
+    text,
+    selection: { head },
+  } = host.buffer;
+  const width = by < 0 ? previousCodePointWidth(text, head) : codePointWidthAt(text, head);
+  const target = Math.max(0, Math.min(text.length, head + by * width));
   host.buffer.setSelection(target, target);
 }
 

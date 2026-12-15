@@ -2194,12 +2194,15 @@ function ComposerPromptEditorTiptapInner(
     });
   };
   const onClipboardPasteCaptureStable = useStableCallback(onClipboardPasteCapture);
+  const gt = useGT();
+  const pasteTooLarge = vimModeEnabled ? gt`Pasted text is too large for this message` : "";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the lazily loaded vim engine to the imperative Tiptap editor, and detaches it so typing works again
   useEffect(() => {
     if (!vimModeEnabled || !editor) return;
     return enableComposerVim(editor, {
       panel: vimPanelRef.current,
+      pasteTooLarge,
       richText,
       literalText,
       parseMarkdown: (markdown) =>
@@ -2216,6 +2219,7 @@ function ComposerPromptEditorTiptapInner(
     });
   }, [
     vimModeEnabled,
+    pasteTooLarge,
     editor,
     richText,
     literalText,
@@ -2415,6 +2419,7 @@ function ComposerPromptEditorTiptapInner(
         previousDraftKey,
         isPersistentDraftKey(previousDraftKey) || keepsLocalSetAside ? "state" : "none",
       );
+      composerVimController(editor.view)?.saveHistory(outgoingState);
       if (isPersistentDraftKey(previousDraftKey)) {
         saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
       } else if (keepsLocalSetAside) {
@@ -2537,6 +2542,7 @@ function ComposerPromptEditorTiptapInner(
       isPersistentDraftKey(outgoingKey) ? "state" : "none",
     );
     if (isPersistentDraftKey(outgoingKey)) {
+      composerVimController(current.view)?.saveHistory(outgoingState);
       saveComposerDraftEditorState(outgoingKey, outgoingState, editorMode);
     }
   });
