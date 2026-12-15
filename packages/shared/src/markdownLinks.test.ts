@@ -57,6 +57,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
+    ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
