@@ -33,7 +33,7 @@ export function CoordinatorRolloverControls(props: {
   const [triggering, setTriggering] = useState(false);
 
   const status = statusQuery.data;
-  if (status == null) return null;
+  if (status == null || !status.isCoordinator) return null;
 
   const isArmed = status.pendingManualRollover;
   const usedLabel =

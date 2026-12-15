@@ -63,10 +63,13 @@ export interface CoordinatorTurnPair {
 }
 
 export function isCoordinatorThread(
-  thread: Pick<OrchestrationV2ThreadProjection["thread"], "title" | "modelSelection" | "lineage">,
+  thread: Pick<
+    OrchestrationV2ThreadProjection["thread"],
+    "title" | "modelSelection" | "lineage" | "delegatedFrom"
+  >,
   providerDisplayName?: string | null,
 ): boolean {
-  if (thread.lineage.parentThreadId !== null) return false;
+  if (thread.lineage.parentThreadId !== null || thread.delegatedFrom != null) return false;
   return (
     thread.title.trim().toLowerCase().startsWith(COORDINATOR_TITLE_PREFIX) ||
     /coordinator/i.test(thread.modelSelection.instanceId) ||

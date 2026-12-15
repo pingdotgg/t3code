@@ -1,6 +1,7 @@
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   IsoDateTime,
   MessageId,
   NodeId,
@@ -15,6 +16,7 @@ import {
   ThreadId,
   TurnItemId,
   type CoordinatorRollingSummary,
+  type OrchestrationV2DelegatedFrom,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
@@ -47,6 +49,7 @@ import {
   buildCoordinatorRolloverSeed,
   deduplicateMemoryCandidates,
   evaluateCoordinatorContextStatus,
+  isCoordinatorThread,
   isRollingSummaryInvalidatedByRollback,
   selectCheapestSummaryModel,
   shouldAutoRefreshRollingSummary,
@@ -72,6 +75,7 @@ function makeRecords(overrides?: {
   readonly title?: string;
   readonly driver?: "antigravity" | "claudeAgent" | "codex";
   readonly instanceId?: string;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | null;
   readonly completedAt?: DateTime.Utc;
   readonly contextUsage?: OrchestrationV2ProviderThread["contextUsage"];
   readonly tokenUsage?: OrchestrationV2ProviderTurn["tokenUsage"];
@@ -143,6 +147,7 @@ function makeRecords(overrides?: {
       providerInstanceId: instanceId,
       activeProviderThreadId: providerThreadId,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      ...(overrides?.delegatedFrom === undefined ? {} : { delegatedFrom: overrides.delegatedFrom }),
       archivedAt: null,
       deletedAt: null,
       createdAt: t0,
@@ -195,6 +200,40 @@ describe("CoordinatorRollover", () => {
     });
     expect(cold.cacheState).toBe("cold");
     expect(cold.rolloverReason).toBe("cold_cache_threshold");
+  });
+
+  it("excludes remotely delegated workers even when they inherit a Coordinator title or provider", () => {
+    const delegatedFrom: OrchestrationV2DelegatedFrom = {
+      environmentId: EnvironmentId.make("env-coordinator-host"),
+      threadId: ThreadId.make("thread-parent-coordinator"),
+      title: "[Coordinator] Demo",
+      projectId,
+    };
+    const remoteWorker = makeRecords({
+      title: "[Coordinator] Demo",
+      driver: "codex",
+      instanceId: "codex-coordinator",
+      delegatedFrom,
+      contextUsage: { usedTokens: 350_000, maxTokens: 400_000 },
+    });
+
+    expect(isCoordinatorThread(remoteWorker.thread, "Codex Coordinator")).toBe(false);
+    const status = evaluateCoordinatorContextStatus({
+      records: remoteWorker,
+      settings: DEFAULT_SERVER_SETTINGS,
+      rollingSummary: null,
+      nowMs: DateTime.toEpochMillis(t0) + 60 * 60_000,
+    });
+    expect(status.isCoordinator).toBe(false);
+    expect(status.rolloverRecommended).toBe(false);
+    expect(status.rolloverReason).toBeNull();
+
+    // Runtime null delegatedFrom on non-delegated root threads remains eligible.
+    const mcpRoot = makeRecords({
+      title: "[Coordinator] Demo",
+      delegatedFrom: null,
+    });
+    expect(isCoordinatorThread(mcpRoot.thread)).toBe(true);
   });
 
   it("gates background rolling summary refreshes until near threshold and batches subsequent updates", () => {
@@ -2621,5 +2660,112 @@ describe("CoordinatorRollover", () => {
         }),
       ).pipe(Effect.provide(serviceLayer));
     }).pipe(Effect.runPromise);
+  });
+
+  it("ignores summary generation, manual arming, and dispatch rollover for remotely delegated workers", async () => {
+    const delegatedRecords = makeRecords({
+      title: "[Coordinator] Demo",
+      driver: "codex",
+      instanceId: "codex",
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("env-remote-host"),
+        threadId: ThreadId.make("thread-remote-coordinator"),
+        title: "[Coordinator] Demo",
+        projectId,
+      },
+      contextUsage: { usedTokens: 360_000, maxTokens: 400_000 },
+      turnItems: [
+        {
+          id: TurnItemId.make("item-u1"),
+          threadId,
+          runId,
+          ordinal: 1,
+          type: "user_message",
+          text: "Execute remote worker task",
+          createdAt: t0,
+          updatedAt: t0,
+        },
+        {
+          id: TurnItemId.make("item-a1"),
+          threadId,
+          runId,
+          ordinal: 2,
+          type: "assistant_message",
+          text: "Completed remote worker task.",
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      ] as unknown as ReadonlyArray<OrchestrationV2TurnItem>,
+    });
+
+    let summarizeCalls = 0;
+    const sqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+    const serviceLayer = CoordinatorRolloverService.layer.pipe(
+      Layer.provideMerge(sqliteLayer),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            streamDomainEvents: Stream.empty,
+          } as unknown as Orchestrator.OrchestratorV2["Service"]),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            getThreadRecords: (_requestedThreadId: ThreadId, fields: ReadonlyArray<string>) =>
+              Effect.succeed(
+                Object.fromEntries([
+                  ["thread", delegatedRecords.thread],
+                  ...fields.map((field) => [
+                    field,
+                    delegatedRecords[field as keyof typeof delegatedRecords],
+                  ]),
+                ]) as never,
+              ),
+          } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+          ServerSettings.layerTest({
+            providerInstances: {
+              [ProviderInstanceId.make("codex")]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                config: {},
+              },
+            },
+          }),
+          Layer.succeed(ProviderRegistry.ProviderRegistry, {
+            getProviders: Effect.succeed([]),
+          } as unknown as ProviderRegistry.ProviderRegistry["Service"]),
+          Layer.succeed(TextGeneration.TextGeneration, {
+            summarizeCoordinatorHistory: () => {
+              summarizeCalls += 1;
+              return Effect.die("remotely delegated worker must not run Coordinator summarization");
+            },
+          } as unknown as TextGeneration.TextGeneration["Service"]),
+        ),
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const rollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+
+      const refreshed = yield* rollover.refreshSummary(threadId);
+      expect(refreshed).toEqual({ summary: null, refreshed: false });
+
+      const armed = yield* rollover.triggerRollover({
+        threadId,
+        armed: true,
+        refreshSummary: true,
+      });
+      expect(armed.summaryRefreshed).toBe(false);
+      expect(armed.status.isCoordinator).toBe(false);
+      expect(armed.status.pendingManualRollover).toBe(false);
+
+      const prepared = yield* rollover.prepareDispatchRollover({
+        threadId,
+        messageId: MessageId.make("msg-remote-worker-followup"),
+        text: "Follow up on worker output",
+        createdBy: "user",
+      });
+      expect(prepared).toBeNull();
+      expect(summarizeCalls).toBe(0);
+    }).pipe(Effect.provide(serviceLayer), Effect.runPromise);
   });
 });

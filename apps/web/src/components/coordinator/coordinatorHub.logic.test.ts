@@ -15,6 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   backgroundTasksForBanner,
+  coordinatorAttachTitleUpdate,
   coordinatorRowRuntime,
   buildCoordinatorThreadTitle,
   classifyWorkerKanbanColumn,
@@ -22,12 +23,14 @@ import {
   groupWorkerCardsByColumn,
   isCoordinatorProviderEntry,
   isHardReadOnlyCoordinatorProvider,
+  isServerEligibleCoordinatorThread,
   resolveCoordinatorBindingForEntry,
   resolveCoordinatorHubRouteForThread,
   resolveCoordinatorLibraryFilePreviewTarget,
   resolveCoordinatorProviderCandidate,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
+  selectAttachableCoordinatorRootThreads,
   sidebarCoordinators,
   stripCoordinatorTitlePrefix,
 } from "./coordinatorHub.logic";
@@ -1320,5 +1323,121 @@ describe("resolveCoordinatorLibraryFilePreviewTarget", () => {
         coordinatorRef: coordRef,
       }),
     ).toBeNull();
+  });
+});
+
+describe("Coordinator attachment server eligibility", () => {
+  it("requires a persisted [Coordinator] title when attaching an ordinary root thread, and skips renaming already-eligible threads", () => {
+    const ordinary = makeShell({ id: "t-ordinary", title: "Refactor auth" });
+    const titled = makeShell({ id: "t-titled", title: "[Coordinator] Demo" });
+    const providerNamed = makeShell({
+      id: "t-provider",
+      title: "Architecture",
+      modelSelection: { instanceId: ProviderInstanceId.make("lead"), model: "model" },
+    });
+    const instanceNamed = makeShell({
+      id: "t-instance",
+      title: "Architecture",
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity-coordinator"),
+        model: "model",
+      },
+    });
+    const remoteDelegated = makeShell({
+      id: "t-remote-worker",
+      title: "[Coordinator] Demo",
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("env-remote"),
+        threadId: ThreadId.make("t-parent"),
+        title: "[Coordinator] Demo",
+        projectId: PROJ,
+      },
+    });
+
+    const leadEntry = {
+      instanceId: ProviderInstanceId.make("lead"),
+      displayName: "Antigravity Coordinator",
+    };
+
+    expect(isServerEligibleCoordinatorThread(ordinary, undefined)).toBe(false);
+    expect(coordinatorAttachTitleUpdate(ordinary, undefined)).toBe("[Coordinator] Refactor auth");
+
+    expect(isServerEligibleCoordinatorThread(titled, undefined)).toBe(true);
+    expect(coordinatorAttachTitleUpdate(titled, undefined)).toBeNull();
+
+    expect(isServerEligibleCoordinatorThread(providerNamed, leadEntry)).toBe(true);
+    expect(coordinatorAttachTitleUpdate(providerNamed, leadEntry)).toBeNull();
+
+    expect(isServerEligibleCoordinatorThread(instanceNamed, undefined)).toBe(true);
+    expect(coordinatorAttachTitleUpdate(instanceNamed, undefined)).toBeNull();
+
+    expect(isServerEligibleCoordinatorThread(remoteDelegated, undefined)).toBe(false);
+  });
+
+  it("hides non-eligible threads on read-only environments and sorts server-eligible Coordinators first", () => {
+    const READONLY_ENV = EnvironmentId.make("env-readonly");
+    const ordinaryOperable = makeShell({
+      id: "t-ordinary-operable",
+      title: "Feature work",
+      updatedAt: "2026-12-15T12:00:00.000Z",
+    });
+    const ordinaryReadonly = makeShell({
+      id: "t-ordinary-readonly",
+      environmentId: READONLY_ENV,
+      title: "Readonly ordinary",
+      updatedAt: "2026-12-15T13:00:00.000Z",
+    });
+    const eligibleReadonly = makeShell({
+      id: "t-eligible-readonly",
+      environmentId: READONLY_ENV,
+      title: "[Coordinator] Remote",
+      updatedAt: "2026-12-15T10:00:00.000Z",
+    });
+    const eligibleProvider = makeShell({
+      id: "t-eligible-provider",
+      title: "Lead desk",
+      modelSelection: { instanceId: ProviderInstanceId.make("lead"), model: "model" },
+      updatedAt: "2026-12-15T11:00:00.000Z",
+    });
+    const delegatedWorker = makeShell({
+      id: "t-delegated",
+      title: "[Coordinator] Inherited",
+      delegatedFrom: {
+        environmentId: READONLY_ENV,
+        threadId: ThreadId.make("t-parent"),
+        title: "[Coordinator] Inherited",
+        projectId: PROJ,
+      },
+      updatedAt: "2026-12-15T14:00:00.000Z",
+    });
+    const providerEntriesByEnvironment = new Map([
+      [
+        ENV,
+        new Map([
+          [
+            ProviderInstanceId.make("lead"),
+            { instanceId: ProviderInstanceId.make("lead"), displayName: "Claude Coordinator" },
+          ],
+        ]),
+      ],
+    ]);
+
+    const result = selectAttachableCoordinatorRootThreads({
+      projectThreads: [
+        ordinaryOperable,
+        ordinaryReadonly,
+        eligibleReadonly,
+        eligibleProvider,
+        delegatedWorker,
+      ],
+      providerEntriesByEnvironment,
+      operableEnvironmentIds: new Set([ENV]),
+    });
+
+    expect(result.map((thread) => thread.id)).toEqual([
+      eligibleProvider.id,
+      eligibleReadonly.id,
+      ordinaryOperable.id,
+    ]);
   });
 });

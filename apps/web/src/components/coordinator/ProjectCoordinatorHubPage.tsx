@@ -3,7 +3,10 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
@@ -67,6 +70,7 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { textDirection } from "~/textDirection";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import ChatView from "../ChatView";
@@ -102,16 +106,17 @@ import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import {
+  coordinatorAttachTitleUpdate,
   decodeProjectKeyParam,
   deriveProjectWorkerCards,
   groupWorkerCardsByColumn,
-  isCoordinatorThreadTitle,
   isHardReadOnlyCoordinatorProvider,
   isThreadInProjectMembers,
   resolveCoordinatorLibraryFilePreviewTarget,
   resolveCoordinatorProviderCandidate,
   resolveDelegatedCoordinatorDestination,
   resolveProjectCoordinatorThread,
+  selectAttachableCoordinatorRootThreads,
   stripCoordinatorTitlePrefix,
   type CoordinatorFilePreviewTarget,
   type CoordinatorWorkerCardModel,
@@ -305,6 +310,7 @@ export function ProjectCoordinatorHubPage(props: {
     });
   };
   const creatingCoordinator = useCreatingCoordinator(projectGroup?.projectKey);
+  const [attachingThreadKey, setAttachingThreadKey] = useState<string | null>(null);
   const [stoppingCardId, setStoppingCardId] = useState<string | null>(null);
   const [setupChoice, setSetupChoice] = useState<{ projectKey: string; instanceId: string } | null>(
     null,
@@ -457,24 +463,18 @@ export function ProjectCoordinatorHubPage(props: {
   const visibleGroups = groupWorkerCardsByColumn(visibleCards);
 
   const createCoordinator = useCreateCoordinator();
+  const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const interruptTurnCommand = useAtomCommand(threadEnvironment.interruptTurn, {
     reportFailure: false,
   });
 
-  const selectableProjectRootThreads = projectThreads
-    .filter(
-      (thread) =>
-        thread.deletedAt === null &&
-        thread.archivedAt === null &&
-        thread.lineage.parentThreadId === null &&
-        thread.delegatedFrom == null,
-    )
-    .toSorted((left, right) => {
-      const leftCoord = isCoordinatorThreadTitle(left.title) ? 0 : 1;
-      const rightCoord = isCoordinatorThreadTitle(right.title) ? 0 : 1;
-      if (leftCoord !== rightCoord) return leftCoord - rightCoord;
-      return right.updatedAt.localeCompare(left.updatedAt);
-    });
+  const selectableProjectRootThreads = selectAttachableCoordinatorRootThreads({
+    projectThreads,
+    providerEntriesByEnvironment,
+    operableEnvironmentIds,
+  });
 
   const openThreadInMainView = (threadRef: ScopedThreadRef) => {
     const viaEnvironmentId = coordinatorRef?.environmentId ?? targetEnvironmentId;
@@ -758,20 +758,41 @@ export function ProjectCoordinatorHubPage(props: {
     }
   };
 
-  const handleBindExistingThread = (threadKeyValue: string | null) => {
-    if (!projectGroup || !threadKeyValue) return;
+  const handleBindExistingThread = async (threadKeyValue: string | null) => {
+    if (!projectGroup || !threadKeyValue || attachingThreadKey !== null) return;
     const matched = selectableProjectRootThreads.find(
       (thread) =>
         scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === threadKeyValue,
     );
     if (!matched) return;
+    const entry = providerEntriesByEnvironment
+      .get(matched.environmentId)
+      ?.get(matched.modelSelection.instanceId);
+    const nextTitle = coordinatorAttachTitleUpdate(matched, entry);
+    const targetProjectKey = projectGroup.projectKey;
+    const matchedRef = scopeThreadRef(matched.environmentId, matched.id);
+    if (nextTitle !== null) {
+      if (!operableEnvironmentIds.has(matched.environmentId)) return;
+      setAttachingThreadKey(threadKeyValue);
+      const result = await updateThreadMetadata({
+        environmentId: matched.environmentId,
+        input: { threadId: matched.id, title: nextTitle },
+      });
+      setAttachingThreadKey(null);
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) {
+          const error = squashAtomCommandFailure(result);
+          toastManager.add({
+            type: "error",
+            title: gt`Failed to rename thread`,
+            ...(error instanceof Error ? { description: error.message } : {}),
+          });
+        }
+        return;
+      }
+    }
     setSetupChoice(null);
-    useCoordinatorHubStore
-      .getState()
-      .setProjectCoordinator(
-        projectGroup.projectKey,
-        scopeThreadRef(matched.environmentId, matched.id),
-      );
+    useCoordinatorHubStore.getState().setProjectCoordinator(targetProjectKey, matchedRef);
     setRightPaneMode({ kind: "board" });
   };
 
@@ -979,7 +1000,11 @@ export function ProjectCoordinatorHubPage(props: {
                                   .get(thread.environmentId)
                                   ?.get(thread.modelSelection.instanceId);
                                 return (
-                                  <MenuItem key={key} onClick={() => handleBindExistingThread(key)}>
+                                  <MenuItem
+                                    key={key}
+                                    disabled={attachingThreadKey !== null}
+                                    onClick={() => void handleBindExistingThread(key)}
+                                  >
                                     <ProviderBadgeIcon entry={entry} />
                                     <span
                                       className="min-w-0 flex-1 truncate"
@@ -1355,7 +1380,11 @@ export function ProjectCoordinatorHubPage(props: {
                         <T>Recent project threads</T>
                       </h2>
                       {selectableProjectRootThreads.length > recentAttachThreads.length ? (
-                        <Select value={null} onValueChange={handleBindExistingThread}>
+                        <Select
+                          value={null}
+                          disabled={attachingThreadKey !== null}
+                          onValueChange={(value) => void handleBindExistingThread(value)}
+                        >
                           <SelectTrigger size="xs" variant="ghost" className="w-auto">
                             <SelectValue>
                               {gt`Browse all (${{ count: selectableProjectRootThreads.length }})`}
@@ -1388,8 +1417,9 @@ export function ProjectCoordinatorHubPage(props: {
                           <button
                             key={key}
                             type="button"
-                            onClick={() => handleBindExistingThread(key)}
-                            className="group flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50"
+                            disabled={attachingThreadKey !== null}
+                            onClick={() => void handleBindExistingThread(key)}
+                            className="group flex w-full cursor-pointer items-center gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/50 disabled:pointer-events-none disabled:opacity-50"
                           >
                             <ProviderBadgeIcon entry={entry} />
                             <span

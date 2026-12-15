@@ -765,6 +765,14 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const records = yield* loadRecords(input.threadId);
     const armed = input.armed ?? true;
+    const currentSettings = yield* readSettings(input.threadId);
+    const providerDisplayName =
+      currentSettings.providerInstances[records.thread.modelSelection.instanceId]?.displayName;
+    if (armed && !isCoordinatorThread(records.thread, providerDisplayName)) {
+      const { summary } = yield* reconcileSummaryForRuns(input.threadId, records.runs);
+      const status = yield* computeStatusForRecords(records, summary, currentSettings);
+      return { status, summaryRefreshed: false };
+    }
     const shouldRefresh = armed && (input.refreshSummary ?? true);
     let summaryRefreshed = false;
     if (shouldRefresh) {
@@ -777,7 +785,7 @@ const make = Effect.gen(function* () {
       armed,
       records.runs,
     );
-    const status = yield* computeStatusForRecords(records, updatedSummary);
+    const status = yield* computeStatusForRecords(records, updatedSummary, currentSettings);
     return { status, summaryRefreshed };
   });
 

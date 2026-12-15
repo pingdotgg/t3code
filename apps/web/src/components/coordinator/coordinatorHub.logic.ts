@@ -248,6 +248,85 @@ type CoordinatorProviders = ReadonlyMap<
   ReadonlyMap<string, Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "enabled">>
 >;
 
+type CoordinatorProviderLookup = ReadonlyMap<
+  string,
+  ReadonlyMap<string, Pick<ProviderInstanceEntry, "instanceId" | "displayName">>
+>;
+
+export function isServerEligibleCoordinatorThread(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "title" | "modelSelection" | "lineage" | "delegatedFrom" | "deletedAt" | "archivedAt"
+  >,
+  providerEntry: Pick<ProviderInstanceEntry, "instanceId" | "displayName"> | undefined,
+): boolean {
+  if (
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
+    thread.lineage.parentThreadId !== null ||
+    thread.delegatedFrom != null
+  ) {
+    return false;
+  }
+  return (
+    isCoordinatorThreadTitle(thread.title) ||
+    /coordinator/i.test(thread.modelSelection.instanceId) ||
+    (providerEntry !== undefined && isCoordinatorProviderEntry(providerEntry))
+  );
+}
+
+export function coordinatorAttachTitleUpdate(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "title" | "modelSelection" | "lineage" | "delegatedFrom" | "deletedAt" | "archivedAt"
+  >,
+  providerEntry: Pick<ProviderInstanceEntry, "instanceId" | "displayName"> | undefined,
+): string | null {
+  if (isServerEligibleCoordinatorThread(thread, providerEntry)) return null;
+  return buildCoordinatorThreadTitle(thread.title);
+}
+
+export function selectAttachableCoordinatorRootThreads<
+  T extends Pick<
+    EnvironmentThreadShell,
+    | "environmentId"
+    | "title"
+    | "modelSelection"
+    | "lineage"
+    | "delegatedFrom"
+    | "deletedAt"
+    | "archivedAt"
+    | "updatedAt"
+  >,
+>(input: {
+  readonly projectThreads: ReadonlyArray<T>;
+  readonly providerEntriesByEnvironment: CoordinatorProviderLookup;
+  readonly operableEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): ReadonlyArray<T> {
+  const isEligible = (thread: T) =>
+    isServerEligibleCoordinatorThread(
+      thread,
+      input.providerEntriesByEnvironment
+        .get(thread.environmentId)
+        ?.get(thread.modelSelection.instanceId),
+    );
+  return input.projectThreads
+    .filter(
+      (thread) =>
+        thread.deletedAt === null &&
+        thread.archivedAt === null &&
+        thread.lineage.parentThreadId === null &&
+        thread.delegatedFrom == null &&
+        (isEligible(thread) || input.operableEnvironmentIds.has(thread.environmentId)),
+    )
+    .toSorted((left, right) => {
+      const leftCoord = isEligible(left) ? 0 : 1;
+      const rightCoord = isEligible(right) ? 0 : 1;
+      if (leftCoord !== rightCoord) return leftCoord - rightCoord;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+}
+
 function isCoordinatorRoot(
   thread: EnvironmentThreadShell,
   binding: StoredCoordinatorBinding | null | undefined,
@@ -263,8 +342,7 @@ function isCoordinatorRoot(
   const entry = providers.get(thread.environmentId)?.get(thread.modelSelection.instanceId);
   return (
     (binding?.environmentId === thread.environmentId && binding.threadId === thread.id) ||
-    isCoordinatorThreadTitle(thread.title) ||
-    (entry !== undefined && isCoordinatorProviderEntry(entry))
+    isServerEligibleCoordinatorThread(thread, entry)
   );
 }
 
