@@ -5,7 +5,6 @@ import {
   parseHyperlinkLocation,
   rangeRect,
   safeExternalHyperlink,
-  selectionAt,
   selectionKeyReducer,
   type CellAddr,
   type CellRange,
@@ -523,7 +522,8 @@ function mountGrid(
   parent.append(root);
   const context = canvas.getContext("2d");
 
-  let selection: Selection = initialSelection ?? selectionAt(initialCell ?? { row: 0, col: 0 });
+  const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
+  let selection = initialCell ? at(initialCell) : (initialSelection ?? at({ row: 0, col: 0 }));
   let painted: Painted | undefined;
   let grid: GridMeta | undefined;
   let drawn = { x: 0, y: 0 };
@@ -1068,10 +1068,7 @@ function mountGrid(
   window.addEventListener("resize", schedule);
   resizeArea();
   root.scrollTo({ left, top });
-  if (initialCell) {
-    selection = selectCell(initialCell, layout.merges, layout.hidden);
-    reveal();
-  }
+  if (initialCell) reveal();
   read();
   schedule();
   return {
