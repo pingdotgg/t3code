@@ -900,7 +900,12 @@ const make = Effect.gen(function* () {
             Effect.retry(followRetry),
           ),
         ),
-        Effect.andThen(() => syncQuestions(parentThreadId, taskId, questions, [])),
+        Effect.andThen(() =>
+          syncQuestions(parentThreadId, taskId, questions, []).pipe(
+            failOnDefect,
+            Effect.retry(followRetry),
+          ),
+        ),
         Effect.ignoreCause({ log: true }),
       );
     });
