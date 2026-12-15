@@ -5261,6 +5261,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
+    const deferredArchive =
+      command.type === "thread.archive" &&
+      origin === "direct" &&
+      command.expectedLatestRunId !== undefined;
+    // A steer starts with a completed item. Check delivery first so a transition to pending stays visible.
+    const deliveringSteer =
+      deferredArchive &&
+      (yield* effectOutbox
+        .listUnsettledSteerEffectIds(command.threadId)
+        .pipe(mapDispatchError(command))).length > 0;
     const archive =
       command.type === "thread.archive"
         ? yield* loadProjectionForCommand(
@@ -5274,17 +5284,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 "command_execution",
                 "approval_request",
                 "user_input_request",
-                ...(command.expectedLatestRunId === undefined ? [] : ["user_message" as const]),
+                ...(deferredArchive ? ["user_message" as const] : []),
               ],
               turnItemStatuses: ["pending", "running", "waiting"],
             },
           )
         : undefined;
-    if (
-      command.type === "thread.archive" &&
-      origin === "direct" &&
-      command.expectedLatestRunId !== undefined
-    ) {
+    if (deferredArchive) {
       const latest = archive?.runs.reduce<OrchestrationV2Run | undefined>(
         (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
         undefined,
@@ -5292,6 +5298,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         latest?.id !== command.expectedLatestRunId ||
         latestExecutedRun(archive?.runs ?? [])?.status !== "completed" ||
+        deliveringSteer ||
         archive?.turnItems.some(isUnreadSteer) ||
         archive?.runs.some((run) => isActiveRun(run) || run.status === "queued")
       ) {

@@ -3912,37 +3912,65 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
         const initial = projection.turnItems.find((item) => item.type === "user_message");
         if (initial?.type !== "user_message") return yield* Effect.die(new Error("Input missing."));
-        yield* eventSink.write({
-          commandId: CommandId.make("buffer-steer"),
-          events: [
-            {
-              id: EventId.make("steer-unread"),
-              type: "turn-item.updated",
-              threadId,
-              runId: run.id,
-              occurredAt: now,
-              payload: {
-                ...initial,
-                id: TurnItemId.make("pending-steer"),
-                ordinal: initial.ordinal + 1,
-                messageId: MessageId.make("archive-steer"),
-                inputIntent: "promoted_queued_to_steer",
-                status: "pending",
-                completedAt: null,
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const messageId = MessageId.make("archive-steer");
+        for (const phase of ["in-flight", "buffered"] as const) {
+          const commandId = CommandId.make(`steer-${phase}`);
+          const buffered = phase === "buffered";
+          yield* eventSink.writeWithEffects({
+            commandId,
+            events: [
+              {
+                id: EventId.make(`steer-${phase}`),
+                type: "turn-item.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  ...initial,
+                  id: TurnItemId.make("pending-steer"),
+                  ordinal: initial.ordinal + 1,
+                  messageId,
+                  inputIntent: "promoted_queued_to_steer",
+                  status: buffered ? "pending" : "completed",
+                  completedAt: buffered ? null : now,
+                },
               },
-            },
-          ],
-        });
-        const rejected = yield* orchestrator
-          .dispatch({
-            type: "thread.archive",
-            commandId: CommandId.make("archive-with-unread-steer"),
-            threadId,
-            expectedLatestRunId: projection.runs[1]!.id,
-          })
-          .pipe(Effect.flip);
-        assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
-        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+            ],
+            effects: buffered
+              ? []
+              : [
+                  {
+                    id: "archive-steer-delivery",
+                    commandId,
+                    threadId,
+                    request: {
+                      type: "provider-turn.steer",
+                      providerSessionId: ProviderSessionId.make("archive-session"),
+                      providerThreadId: ProviderThreadId.make("archive-thread"),
+                      providerTurnId: ProviderTurnId.make("archive-turn"),
+                      messageId,
+                    },
+                  },
+                ],
+          });
+          if (buffered)
+            yield* outbox.cancelUnsettled({
+              threadId,
+              effectTypes: ["provider-turn.steer"],
+              reason: "Provider buffered the steer",
+            });
+          const rejected = yield* orchestrator
+            .dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make(`archive-with-${phase}-steer`),
+              threadId,
+              expectedLatestRunId: projection.runs[1]!.id,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+          assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+        }
       } else assert.equal(projection.thread.settledOverride, "settled");
     }),
   );
