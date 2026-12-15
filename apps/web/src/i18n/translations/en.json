@@ -6086,10 +6086,6 @@
     ["appearance"],
     "\"."
   ],
-  "353b3edce762f5cc": "Off",
-  "6218c3fb8624cbcd": "Notifications only",
-  "763ad513af5fa9d2": "Sound only",
-  "9dd3469b2a5a9163": "Notifications with sound",
   "19b2e495ea84d16a": "Loading messages...",
   "4998b32b94fbd13b": "Syncing messages...",
   "b93a0fc300745519": "Could not sync messages",
@@ -13386,7 +13382,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15059,7 +15065,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15091,10 +15104,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -17603,11 +17630,9 @@
       "c": "More info"
     }
   ],
-  "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
-  "492e983fffbd2d95": "Thread notifications",
   "6fecb28c9edcca49": ["The license manifest request failed with status ", ["status"], "."],
   "3da7bd7eaf07f4f9": "The license manifest could not load.",
   "fde6363e9a175991": "The license manifest took too long to load.",
@@ -18671,19 +18696,9 @@
   "ee817488b5716bc0": "Enter the 1Password account.",
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
-  "a6163bffd6001d73": "Add a 1Password provider",
   "bb3d45845cb2f870": "Personal",
   "bfea440b9c1f4c9d": "Save changes",
-  "8fce5b783b71ed3f": [
-    "Provider variables on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can read values from it by name. Values are read with the op CLI on that server when a provider starts."
-  ],
   "daf8daec701f0863": "Account",
-  "c3d6c8494c7d4b8f": "The account shorthand, sign-in address without https://, or ID that op account list shows.",
   "455cb08bf8dff9c6": "Value",
   "d80eb0fbe8db13df": [["label"], " source"],
   "d9f3b43b0caae8f3": "Could not reach the server",
@@ -18697,7 +18712,6 @@
   "7b4a7b001b62dc5e": ["Check ", ["label"]],
   "5207923ffaa3ba45": ["Voice · ", ["provider"]],
   "f4c41486b4a774b1": "No secret providers configured.",
-  "64f4418aeb64d5dc": "Add a 1Password account, then pick it as the source of a provider variable.",
   "89f807b5e63060fe": "Toggle account visibility",
   "c65abbd37077ac5b": ["Unsupported provider (", ["kind"], ")"],
   "4894cdf29cd39a41": [
@@ -20984,7 +20998,6 @@
   "6aa85bf2d9d5f5e1": "enter return command ctrl multiline prompt new line composer",
   "f4746c09bca05263": "queue steer running turn send default behavior composer",
   "638e14382e89a758": "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
-  "dc537c6650e2c7b3": "installed cli versions newer available codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "resume running active interrupted work restart reboot machine crash desktop update automatically",
   "613eaeb9848690c9": "caffeinate sleep prevent stay awake power laptop lid inhibit",
   "97da9f198299a802": "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
@@ -21023,7 +21036,6 @@
   "712489f7d888b1d7": "Capture sound",
   "6cd876a197a18762": "Capture flash",
   "5984818f07f6decd": "Capture animations",
-  "7d8c4fc69eb08bd8": "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
   "c7d523a8080278d1": "Usage providers",
   "5adabd515ad931c3": "usage sources CLIProxyAPI CLI proxy hub quota subscription limits management key add remove",
   "9064800223f7e641": "Text generators",
@@ -21089,9 +21101,7 @@
   "71d313d6073a3f20": "automatic machine environment resources cpu memory capacity preference weight shared projects",
   "27c0cd860622936f": "Pull request sharing",
   "f820aa6f07a35735": "Secret providers",
-  "59dec694d3e79544": "1password vault credentials api key",
   "1530004d22f67c92": "Add secret provider",
-  "f1d6eafab620f7a8": "new 1password vault op cli account",
   "3ef2f40a87c9dfca": "Archived threads",
   "bdf0ae3b21ae39bf": "restore reopen deleted history projects",
   "848e3a957d60d93d": "Give the host a label.",
@@ -21152,7 +21162,6 @@
   "5d79960ab601b701": "Choose shortcut",
   "2fbd421139ce3c29": "Go back",
   "c4828c33d09ed09c": "Go forward",
-  "18600b36873c0a35": "T3 Code home",
   "aba2fe3ecdb4e1ed": [
     [
       "count",

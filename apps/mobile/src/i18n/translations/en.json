@@ -7913,7 +7913,13 @@
   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
   "1bd9dfcadea4c554": ["Running ", ["groups"]],
   "5caab9cd43475707": ["Waiting on you · ", ["kind"]],
-  "ece450a743ee54dc": ["Waiting on you · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Waiting on you · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Needs you",
   "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
   "d0a56145cb89b208": "Waiting on a subagent",
@@ -12821,7 +12827,6 @@
   "8657b4fbc05cc08e": "Verify Google account",
   "5bc8a1e94c73fec7": [["preview"], ", tool call failed"],
   "8c619cae0c6c6a08": [["preview"], ", signed in"],
-  "366f45c9a43941f7": "Opens this agent's thread. Long press to copy.",
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
   "cb17ac36a6e97019": "Double tap to show full details. Long press to copy.",
@@ -13397,7 +13402,14 @@
   "9f93cd2411723c4a": "Long-press a thread. Choose More → Add to group, or More → Group if already grouped. Forks and agent-started threads join automatically. Subagents stay separate.",
   "3842b7c563d94e76": "Long-press a thread. Under More (then Organize if shown), choose Add to group or Move to group. Forks and agent-started threads join automatically. Subagents stay separate.",
   "47cd1f3aafc890ef": [
-    ["count", "plural", { "one": [["shown"], " thread"], "other": [["shown"], " threads"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["shown"], " thread"],
+        "other": [["shown"], " threads"]
+      }
+    ]
   ],
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "3e9a8eef15d24479": "Shows the group's threads.",
@@ -14076,8 +14088,6 @@
   "ad98da0d53396743": "Could not open project conversation",
   "6da4c0fb29a06033": "Open project conversation",
   "a471e52012f00986": "Project instructions",
-  "f5180693829ae420": ["Hide output of ", ["label"]],
-  "2a43c48cf359191c": ["Show output of ", ["label"]],
   "6e49986465759e12": "Opens this thread. Long press to copy.",
   "9c207ae914d96cd1": ["No activity for ", ["ago"]],
   "3d9895104ee369d2": ["Last activity ", ["ago"], " ago"],

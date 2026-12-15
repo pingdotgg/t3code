@@ -8812,7 +8812,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -14089,7 +14095,6 @@
   "8657b4fbc05cc08e": "Zweryfikuj konto Google",
   "5bc8a1e94c73fec7": [["preview"], ", wywołanie narzędzia nie powiodło się"],
   "8c619cae0c6c6a08": [["preview"], ", zalogowano"],
-  "366f45c9a43941f7": "Otwiera wątek tego agenta. Przytrzymaj, aby skopiować.",
   "ab6c733017464571": "Otwiera logowanie. Przytrzymaj, aby skopiować.",
   "27846e85774afe71": "Dotknij dwukrotnie, aby ukryć pełne szczegóły. Przytrzymaj, aby skopiować.",
   "cb17ac36a6e97019": "Dotknij dwukrotnie, aby pokazać pełne szczegóły. Przytrzymaj, aby skopiować.",
@@ -15422,8 +15427,6 @@
   "ad98da0d53396743": "Nie udało się otworzyć rozmowy projektu",
   "6da4c0fb29a06033": "Otwórz rozmowę projektu",
   "a471e52012f00986": "Instrukcje projektu",
-  "f5180693829ae420": ["Ukryj dane wyjściowe ", ["label"]],
-  "2a43c48cf359191c": ["Pokaż dane wyjściowe ", ["label"]],
   "6e49986465759e12": "Otwiera ten wątek. Przytrzymaj, aby skopiować.",
   "9c207ae914d96cd1": ["Brak aktywności od ", ["ago"]],
   "3d9895104ee369d2": ["Ostatnia aktywność ", ["ago"], " temu"],
