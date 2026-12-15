@@ -547,13 +547,20 @@ const linkShadowEntries = Effect.fn("CodexHomeLayout.linkShadowEntries")(functio
       const shadowPath = path.join(effectiveHomePath, entryName);
       const sharedPath = path.join(layout.sharedHomePath, entryName);
       const state = yield* readLinkState({ ...context, entryName, linkPath: shadowPath });
-      if (
-        state._tag !== "NotSymlink" ||
-        (yield* fileSystem.exists(sharedPath).pipe(Effect.orElseSucceed(() => true)))
-      ) {
-        continue;
-      }
-      yield* fileSystem.rename(shadowPath, sharedPath).pipe(
+      if (state._tag !== "NotSymlink") continue;
+      // Another shadow's setup may already have reserved an empty shared directory.
+      const shared = yield* fileSystem.readDirectory(sharedPath).pipe(
+        Effect.map((names) => (names.length === 0 ? "empty" : "taken")),
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.succeed(cause.reason._tag === "NotFound" ? "missing" : "taken"),
+        }),
+      );
+      if (shared === "taken") continue;
+      yield* (
+        shared === "empty" ? fileSystem.remove(sharedPath, { recursive: true }) : Effect.void
+      ).pipe(
+        Effect.andThen(fileSystem.rename(shadowPath, sharedPath)),
         Effect.catchTags({
           PlatformError: (cause) =>
             Effect.logWarning("Codex could not move a shadow plugin entry to the shared home.", {
