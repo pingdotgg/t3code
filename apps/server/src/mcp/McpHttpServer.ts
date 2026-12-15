@@ -126,8 +126,9 @@ import * as ComputerControlService from "../computer/ComputerControlService.ts";
 import * as ExternalBrowserGateway from "../preview/ExternalBrowserGateway.ts";
 import * as ComputerHandlers from "./toolkits/computer/handlers.ts";
 import {
+  ComputerActTool,
+  ComputerImageToolkit,
   ComputerSnapshotTool,
-  ComputerSnapshotToolkit,
   ComputerStandardToolkit,
 } from "./toolkits/computer/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
@@ -1076,34 +1077,43 @@ const isOrchestratorMcpFailure = Schema.is(OrchestratorMcpFailure);
 const isDeviceToolError = Schema.is(DeviceToolError);
 const isComputerControlError = Schema.is(ComputerControlError);
 
-const registerComputerSnapshot = Effect.fn("McpHttpServer.registerComputerSnapshot")(function* () {
-  const computer = yield* ComputerControlService.ComputerControlService;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const externalBrowser = yield* ExternalBrowserGateway.ExternalBrowserGateway;
-  const built = yield* decodeAsAdvertised(ComputerSnapshotToolkit);
-  yield* registerImageTool(
-    ComputerSnapshotTool,
-    (payload) =>
-      built
-        .handle("computer_snapshot", payload)
-        .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-    (effect) =>
+const registerComputerImageTools = Effect.fn("McpHttpServer.registerComputerImageTools")(
+  function* () {
+    const computer = yield* ComputerControlService.ComputerControlService;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const externalBrowser = yield* ExternalBrowserGateway.ExternalBrowserGateway;
+    const built = yield* decodeAsAdvertised(ComputerImageToolkit);
+    const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       effect.pipe(
         Effect.provideService(ComputerControlService.ComputerControlService, computer),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
         Effect.provideService(ServerSettings.ServerSettingsService, settings),
         Effect.provideService(ExternalBrowserGateway.ExternalBrowserGateway, externalBrowser),
-      ),
-    "snapshot",
-    (error) => {
+      );
+    const failureText = (fallback: string) => (error: unknown) => {
       if (isComputerControlError(error)) return error.message;
       return isOrchestratorMcpFailure(error)
         ? error.message
-        : (parameterValidationMessage(error) ?? "Computer snapshot failed.");
-    },
-  );
-});
+        : (parameterValidationMessage(error) ?? fallback);
+    };
+    for (const [tool, operation, fallback] of [
+      [ComputerSnapshotTool, "snapshot", "Computer snapshot failed."],
+      [ComputerActTool, "act", "Computer action failed."],
+    ] as const) {
+      yield* registerImageTool(
+        tool,
+        (payload) =>
+          built
+            .handle(tool.name, payload)
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+        provide,
+        operation,
+        failureText(fallback),
+      );
+    }
+  },
+);
 
 const registerHtmlPreview = Effect.fn("McpHttpServer.registerHtmlPreview")(function* () {
   const htmlRender = yield* HtmlRender.HtmlRender;
@@ -1688,14 +1698,14 @@ const layerComputerStandardToolkitRegistration = toolkitRegistration(
   ComputerHandlers.layerStandard,
 );
 
-const layerComputerSnapshotRegistration = imageToolRegistration(
-  registerComputerSnapshot(),
-  ComputerHandlers.layerSnapshot,
+const layerComputerImageRegistration = imageToolRegistration(
+  registerComputerImageTools(),
+  ComputerHandlers.layerImage,
 );
 
 const layerComputerToolkit = Layer.mergeAll(
   layerComputerStandardToolkitRegistration,
-  layerComputerSnapshotRegistration,
+  layerComputerImageRegistration,
 );
 
 /**

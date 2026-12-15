@@ -251,6 +251,7 @@ export const filterUserFacingApps = (
 
   const out: CuaApplication[] = [];
   const seen = new Set<string>();
+  const seenPids = new Set<number>();
 
   for (const app of apps) {
     const trimmed = app.name.trim();
@@ -271,6 +272,8 @@ export const filterUserFacingApps = (
     const dedupeKey = (app.bundleId ?? app.launchPath ?? trimmed).toLowerCase();
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
+    seen.add(trimmed.toLowerCase());
+    if (app.pid !== undefined) seenPids.add(app.pid);
     out.push({
       ...app,
       running: app.running ?? app.pid !== undefined,
@@ -278,10 +281,19 @@ export const filterUserFacingApps = (
     });
   }
 
+  // Windows rarely carry a bundle id, so the listed app is also matched by name and pid.
   for (const win of windows) {
     const key = (win.bundleId ?? win.appName).toLowerCase();
-    if (seen.has(key)) continue;
+    if (
+      seen.has(key) ||
+      seen.has(win.appName.toLowerCase()) ||
+      (win.pid !== undefined && seenPids.has(win.pid))
+    ) {
+      continue;
+    }
     seen.add(key);
+    seen.add(win.appName.toLowerCase());
+    if (win.pid !== undefined) seenPids.add(win.pid);
     out.push({
       name: win.appName,
       ...(win.bundleId !== undefined ? { bundleId: win.bundleId } : {}),

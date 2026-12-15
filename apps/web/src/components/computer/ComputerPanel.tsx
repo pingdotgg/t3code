@@ -1,5 +1,4 @@
 import {
-  connectSurfaceMediaStream,
   openSurfaceMediaInputChannel,
   type SurfaceMediaInputChannel,
 } from "@t3tools/client-runtime/surface/surfaceMediaStream";
@@ -10,8 +9,6 @@ import {
   formatCleanAppName,
   type PreviewAnnotationPayload,
   type ScopedThreadRef,
-  type SurfaceMediaConfig,
-  type SurfaceMediaStatus,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -21,6 +18,7 @@ import {
   CrosshairIcon,
   HandIcon,
   MonitorIcon,
+  PictureInPicture2,
   PlayIcon,
   SendHorizontalIcon,
   SettingsIcon,
@@ -41,17 +39,15 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { readComposerImageBytes } from "~/components/chat/composerAttachmentFiles";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
 import { randomUUID } from "~/lib/utils";
+import { COMPUTER_MINI_PLAYER_SOURCE, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
+import { useRightPanelStore } from "~/rightPanelStore";
 import { computerEnvironment, useComputerSnapshot } from "~/state/computer";
 import { useEnvironmentScope } from "~/state/session";
 import {
   buildSurfaceMediaInputUrl,
-  buildSurfaceMediaStreamUrl,
   clearSurfaceAuthRetryTimer,
   createSurfaceAuthRetryState,
-  drawSurfaceFrameToCanvas,
   scheduleSurfaceAuthRefresh,
-  useDocumentVisible,
-  useSurfaceMediaAccess,
 } from "~/state/surfaceMedia";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -60,19 +56,12 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { toastManager } from "../ui/toast";
+import { COMPUTER_STREAM_ID, useComputerMediaStream } from "./useComputerMediaStream";
 
-const COMPUTER_STREAM_ID = "computer:local";
 const POINTER_MOVE_THROTTLE_MS = 16;
 const TEXT_COALESCE_MS = 24;
 
 const MODIFIER_ONLY_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Dead"]);
-
-const sameMediaStatus = (a: SurfaceMediaStatus | null, b: SurfaceMediaStatus): boolean =>
-  a !== null &&
-  a.state === b.state &&
-  a.detail === b.detail &&
-  a.activeApp === b.activeApp &&
-  a.activeWindowTitle === b.activeWindowTitle;
 
 interface AnnotationBox {
   readonly xPct: number;
@@ -101,14 +90,11 @@ export function ComputerPanel({
 }) {
   const gt = useGT();
   const snapshot = useComputerSnapshot(environmentId);
-  const mediaAccess = useSurfaceMediaAccess(environmentId, { retry: visible });
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const docVisible = useDocumentVisible();
 
   const controlComputer = useAtomCommand(computerEnvironment.control, { reportFailure: false });
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
   const inputChannelRef = useRef<SurfaceMediaInputChannel | null>(null);
   const pendingWheelRef = useRef<{ x: number; y: number; deltaX: number; deltaY: number } | null>(
     null,
@@ -117,20 +103,9 @@ export function ComputerPanel({
   const pendingTextRef = useRef("");
   const textFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const optimisticControlRef = useRef(false);
-  const lastFrameEnvRef = useRef<EnvironmentId | null>(null);
   const pointerHeldButtonRef = useRef<"left" | "right" | "middle" | null>(null);
   const lastDragMoveAtRef = useRef(0);
-  const streamAuthRetryRef = useRef(createSurfaceAuthRetryState());
   const inputAuthRetryRef = useRef(createSurfaceAuthRetryState());
-  const [mediaConfigEntry, setMediaConfigEntry] = useState<{
-    readonly envId: EnvironmentId;
-    readonly value: SurfaceMediaConfig;
-  } | null>(null);
-  const [mediaStatusEntry, setMediaStatusEntry] = useState<{
-    readonly envId: EnvironmentId;
-    readonly value: SurfaceMediaStatus;
-  } | null>(null);
-  const [frameEnvId, setFrameEnvId] = useState<EnvironmentId | null>(null);
   const [showJournal, setShowJournal] = useState(false);
   const [busyControl, setBusyControl] = useState(false);
   const [annotating, setAnnotating] = useState(false);
@@ -143,10 +118,6 @@ export function ComputerPanel({
   const [annotationBox, setAnnotationBox] = useState<AnnotationBox | null>(null);
   const [annotationNote, setAnnotationNote] = useState("");
   const [attachingAnnotation, setAttachingAnnotation] = useState(false);
-
-  const mediaConfig = mediaConfigEntry?.envId === environmentId ? mediaConfigEntry.value : null;
-  const mediaStatus = mediaStatusEntry?.envId === environmentId ? mediaStatusEntry.value : null;
-  const hasFrame = frameEnvId === environmentId;
 
   const enabled = snapshot?.enabled === true;
   const host = snapshot?.host;
@@ -163,66 +134,11 @@ export function ComputerPanel({
     !hasActiveTarget;
 
   // Connect to dedicated binary `/api/surface-media/stream` ONLY when visible and an app is actively targeted.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronizes the browser fetch stream and canvas sink with visibility, active target, and auth access.
-  useEffect(() => {
-    if (!visible || !docVisible || !enabled || !hasActiveTarget || !mediaAccess) {
-      return;
-    }
-    if (streamAuthRetryRef.current.key !== environmentId) {
-      streamAuthRetryRef.current.key = environmentId;
-      streamAuthRetryRef.current.count = 0;
-    }
-    const streamUrl = buildSurfaceMediaStreamUrl(mediaAccess, COMPUTER_STREAM_ID);
-    const disconnect = connectSurfaceMediaStream(
-      streamUrl,
-      {
-        onConfig: (config) => {
-          streamAuthRetryRef.current.count = 0;
-          setMediaConfigEntry({ envId: environmentId, value: config });
-        },
-        onFrame: (frame) => {
-          streamAuthRetryRef.current.count = 0;
-          if (drawSurfaceFrameToCanvas(canvasRef.current, ctxRef, frame)) {
-            if (lastFrameEnvRef.current !== environmentId) {
-              lastFrameEnvRef.current = environmentId;
-              setFrameEnvId(environmentId);
-            }
-          }
-        },
-        onStatus: (status) => {
-          setMediaStatusEntry((prev) =>
-            prev?.envId === environmentId && sameMediaStatus(prev.value, status)
-              ? prev
-              : { envId: environmentId, value: status },
-          );
-        },
-        onEnd: (detail) => {
-          if (lastFrameEnvRef.current === environmentId) lastFrameEnvRef.current = null;
-          setFrameEnvId((prev) => (prev === environmentId ? null : prev));
-          setMediaStatusEntry({
-            envId: environmentId,
-            value: { state: "unavailable", detail },
-          });
-        },
-        onUnauthorized: () => scheduleSurfaceAuthRefresh(streamAuthRetryRef.current, environmentId),
-        onError: (err) => {
-          if (lastFrameEnvRef.current === environmentId) lastFrameEnvRef.current = null;
-          setFrameEnvId((prev) => (prev === environmentId ? null : prev));
-          setMediaStatusEntry({
-            envId: environmentId,
-            value: { state: "unavailable", detail: err.message },
-          });
-        },
-      },
-      { credentials: mediaAccess.credentials ? "include" : "omit" },
-    );
-    return () => {
-      clearSurfaceAuthRetryTimer(streamAuthRetryRef.current);
-      disconnect();
-      if (lastFrameEnvRef.current === environmentId) lastFrameEnvRef.current = null;
-      setFrameEnvId((prev) => (prev === environmentId ? null : prev));
-    };
-  }, [docVisible, enabled, environmentId, hasActiveTarget, mediaAccess, visible]);
+  const { mediaAccess, docVisible, mediaConfig, mediaStatus, hasFrame } = useComputerMediaStream(
+    environmentId,
+    canvasRef,
+    visible && enabled && hasActiveTarget,
+  );
 
   // Keep the interactive input WebSocket warm whenever an active app is visible so clicking
   // "Take control" or clicking directly on the canvas delivers input with zero dropped events.
@@ -851,6 +767,20 @@ export function ComputerPanel({
               aria-label={gt`Close live app view`}
             >
               <XIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {hasActiveTarget && threadRef ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                usePreviewMiniPlayerStore.getState().open(threadRef, COMPUTER_MINI_PLAYER_SOURCE);
+                useRightPanelStore.getState().close(threadRef);
+              }}
+              aria-label={gt`Float computer over chat`}
+              title={gt`Float computer over chat`}
+            >
+              <PictureInPicture2 className="size-3.5" />
             </Button>
           ) : null}
           <Button

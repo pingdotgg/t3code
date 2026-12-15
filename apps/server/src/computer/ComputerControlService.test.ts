@@ -575,6 +575,17 @@ describe("ComputerControlService helpers", () => {
     expect(filtered[0]?.windowCount).toBe(1);
   });
 
+  it("lists an app once when its window carries no bundle id", () => {
+    const filtered = filterUserFacingApps(
+      [{ name: "Helium", bundleId: "net.imput.helium", pid: 7, running: true }],
+      [{ windowId: "1", title: "New Tab", appName: "Helium", pid: 7 }],
+      "darwin",
+    );
+    expect(filtered).toEqual([
+      { name: "Helium", bundleId: "net.imput.helium", pid: 7, running: true, windowCount: 1 },
+    ]);
+  });
+
   it("detects 100% solid-black PNGs accurately across all 5 PNG filter types and parses IHDR dimensions", () => {
     const blackNone = makeFilteredRgbPng(32, 24, 0, () => [0, 0, 0]);
     const blackAvg = makeFilteredRgbPng(32, 24, 3, () => [0, 0, 0]);

@@ -42,6 +42,13 @@ export const ComputerStatusResult = Schema.Struct({
   hint: Schema.optionalKey(Schema.String),
 });
 
+const ImageScreenshot = Schema.Struct({
+  data: Schema.String,
+  mimeType: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number,
+});
+
 export const ComputerSnapshotToolResult = Schema.Struct({
   target: Schema.String,
   appName: Schema.optionalKey(Schema.String),
@@ -55,14 +62,7 @@ export const ComputerSnapshotToolResult = Schema.Struct({
   treeMarkdown: Schema.optionalKey(Schema.String),
   captureDiagnostic: ComputerCaptureDiagnostic,
   diagnosticHint: Schema.optionalKey(Schema.String),
-  screenshot: Schema.optionalKey(
-    Schema.Struct({
-      data: Schema.String,
-      mimeType: Schema.String,
-      width: Schema.Number,
-      height: Schema.Number,
-    }),
-  ),
+  screenshot: Schema.optionalKey(ImageScreenshot),
   capturedAt: Schema.String,
   hint: Schema.optionalKey(Schema.String),
 });
@@ -75,6 +75,23 @@ export const ComputerActToolResult = Schema.Struct({
   generation: Schema.Number,
   replayedFromBatchId: Schema.optionalKey(Schema.Boolean),
   hint: Schema.optionalKey(Schema.String),
+  /** The window after the actions, when `snapshot` was set. Its refs replace earlier ones. */
+  snapshot: Schema.optionalKey(
+    Schema.Struct({
+      windowId: Schema.optionalKey(Schema.String),
+      windowTitle: Schema.optionalKey(Schema.String),
+      generation: Schema.Number,
+      width: Schema.Number,
+      height: Schema.Number,
+      scaleFactor: Schema.Number,
+      elements: Schema.Array(ComputerElement),
+      captureDiagnostic: ComputerCaptureDiagnostic,
+      diagnosticHint: Schema.optionalKey(Schema.String),
+      capturedAt: Schema.String,
+    }),
+  ),
+  snapshotError: Schema.optionalKey(Schema.String),
+  screenshot: Schema.optionalKey(ImageScreenshot),
 });
 
 export const ComputerAppToolResult = Schema.Struct({
@@ -125,9 +142,9 @@ export const ComputerSnapshotTool = Tool.make("computer_snapshot", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.computerToolsEnabled);
 
-const ComputerActTool = Tool.make("computer_act", {
+export const ComputerActTool = Tool.make("computer_act", {
   description:
-    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries.",
+    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries. Set snapshot:true to see the window after the actions.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     actions: Schema.Array(ComputerActionItem),
@@ -135,6 +152,7 @@ const ComputerActTool = Tool.make("computer_act", {
     windowId: Schema.optional(Schema.String),
     dispatch: Schema.optional(Schema.Literals(["background", "foreground"])),
     batchId: Schema.optional(Schema.String),
+    snapshot: Schema.optional(Schema.Boolean),
   }),
   success: ComputerActToolResult,
   failure: ComputerToolFailure,
@@ -219,10 +237,10 @@ const ComputerRecordTool = Tool.make("computer_record", {
 
 export const ComputerStandardToolkit = Toolkit.make(
   ComputerStatusTool,
-  ComputerActTool,
   ComputerAppTool,
   ComputerHandoffTool,
   ComputerRecordTool,
 );
 
-export const ComputerSnapshotToolkit = Toolkit.make(ComputerSnapshotTool);
+/** Tools whose result can carry a screenshot, which McpHttpServer returns as image content. */
+export const ComputerImageToolkit = Toolkit.make(ComputerSnapshotTool, ComputerActTool);

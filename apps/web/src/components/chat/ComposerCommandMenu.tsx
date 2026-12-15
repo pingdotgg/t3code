@@ -5,6 +5,7 @@ import {
   type ProviderSkillSourceKind,
 } from "@t3tools/client-runtime/providerSkills";
 import {
+  type CuaApplication,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ProjectEntry,
@@ -40,6 +41,7 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { NativeAppIcon } from "../NativeAppChip";
 
 export type ComposerCommandItem =
   | {
@@ -111,8 +113,8 @@ export type ComposerCommandItem =
   | {
       id: string;
       type: "app";
-      appName: string;
-      bundleId?: string | undefined;
+      application: CuaApplication;
+      environmentId: EnvironmentId;
       isBrowser: boolean;
       label: string;
       description: string;
@@ -370,11 +372,17 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       {props.item.type === "app" ? (
-        props.item.isBrowser ? (
-          <GlobeIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
-        ) : (
-          <MonitorIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
-        )
+        <NativeAppIcon
+          app={props.item.application}
+          environmentId={props.item.environmentId}
+          fallback={
+            props.item.isBrowser ? (
+              <GlobeIcon className="size-4 text-secondary-label" />
+            ) : (
+              <MonitorIcon className="size-4 text-secondary-label" />
+            )
+          }
+        />
       ) : null}
       {props.item.type === "model" ? (
         <ProviderInstanceIcon

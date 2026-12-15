@@ -2,6 +2,7 @@ import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
+import { formatNativeAppMention } from "@t3tools/shared/nativeAppMentions";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
@@ -2654,7 +2655,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (item.type === "app") {
       if (trigger.kind !== "path") return;
-      const mention = /\s/u.test(item.appName) ? `@"${item.appName}" ` : `@${item.appName} `;
+      const mention = `${formatNativeAppMention(item.application, item.environmentId)} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,

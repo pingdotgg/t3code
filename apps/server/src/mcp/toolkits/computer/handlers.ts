@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 
 import * as ComputerControlService from "../../../computer/ComputerControlService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -15,7 +16,7 @@ import type { SurfaceProvenance } from "../../../surface/SurfacePolicy.ts";
 import * as SurfaceProofRecorder from "../../../surface/SurfaceProofRecorder.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { ComputerSnapshotToolkit, ComputerStandardToolkit } from "./tools.ts";
+import { ComputerImageToolkit, ComputerStandardToolkit } from "./tools.ts";
 
 const isInteractiveRun = Effect.fn("ComputerToolkit.isInteractiveRun")(
   function* (threadId: ThreadId, runId: RunId) {
@@ -210,6 +211,31 @@ const statusHandler = McpToolAccess.operatesComputer(() =>
   }),
 );
 
+const snapshotFields = (result: ComputerControlService.ComputerSnapshotOutput) => ({
+  ...(result.windowId !== undefined ? { windowId: result.windowId } : {}),
+  ...(result.windowTitle !== undefined ? { windowTitle: result.windowTitle } : {}),
+  generation: result.generation,
+  width: result.width,
+  height: result.height,
+  scaleFactor: result.scaleFactor,
+  elements: result.elements,
+  captureDiagnostic: result.captureDiagnostic,
+  ...(result.diagnosticHint !== undefined ? { diagnosticHint: result.diagnosticHint } : {}),
+  capturedAt: result.capturedAt,
+});
+
+const screenshotOf = (result: ComputerControlService.ComputerSnapshotOutput) =>
+  result.imageBase64 !== undefined
+    ? {
+        screenshot: {
+          data: result.imageBase64,
+          mimeType: result.mimeType ?? "image/png",
+          width: result.width,
+          height: result.height,
+        },
+      }
+    : {};
+
 const snapshotHandler = McpToolAccess.operatesComputer(
   (params: {
     readonly app?: string | undefined;
@@ -230,27 +256,9 @@ const snapshotHandler = McpToolAccess.operatesComputer(
       return {
         target: result.target,
         ...(result.appName !== undefined ? { appName: result.appName } : {}),
-        ...(result.windowId !== undefined ? { windowId: result.windowId } : {}),
-        ...(result.windowTitle !== undefined ? { windowTitle: result.windowTitle } : {}),
-        generation: result.generation,
-        width: result.width,
-        height: result.height,
-        scaleFactor: result.scaleFactor,
-        elements: result.elements,
+        ...snapshotFields(result),
         ...(result.treeMarkdown !== undefined ? { treeMarkdown: result.treeMarkdown } : {}),
-        captureDiagnostic: result.captureDiagnostic,
-        ...(result.diagnosticHint !== undefined ? { diagnosticHint: result.diagnosticHint } : {}),
-        ...(result.imageBase64 !== undefined
-          ? {
-              screenshot: {
-                data: result.imageBase64,
-                mimeType: result.mimeType ?? "image/png",
-                width: result.width,
-                height: result.height,
-              },
-            }
-          : {}),
-        capturedAt: result.capturedAt,
+        ...screenshotOf(result),
         ...(hint !== undefined ? { hint } : {}),
       };
     }),
@@ -267,6 +275,7 @@ const actHandler = McpToolAccess.operatesComputer(
     readonly windowId?: string | undefined;
     readonly dispatch?: "background" | "foreground" | undefined;
     readonly batchId?: string | undefined;
+    readonly snapshot?: boolean | undefined;
   }) =>
     Effect.gen(function* () {
       const computer = yield* ComputerControlService.ComputerControlService;
@@ -275,6 +284,18 @@ const actHandler = McpToolAccess.operatesComputer(
         computer.act(caller, params),
         browserRoutingHint(caller.provenance, params.app),
       ]);
+      // Image only: a tree costs tokens. The capture starts a new generation, so refs need computer_snapshot.
+      const after =
+        params.snapshot === true
+          ? yield* computer
+              .takeSnapshot(caller, {
+                app: params.app,
+                windowId: params.windowId,
+                includeImage: true,
+                includeTree: false,
+              })
+              .pipe(Effect.result)
+          : undefined;
       return {
         ok: result.ok,
         completedCount: result.completedCount,
@@ -285,6 +306,11 @@ const actHandler = McpToolAccess.operatesComputer(
           ? { replayedFromBatchId: result.replayedFromBatchId }
           : {}),
         ...(hint !== undefined ? { hint } : {}),
+        ...(after === undefined
+          ? {}
+          : Result.isSuccess(after)
+            ? { snapshot: snapshotFields(after.success), ...screenshotOf(after.success) }
+            : { snapshotError: after.failure.message }),
       };
     }),
 );
@@ -430,12 +456,12 @@ const recordHandler = McpToolAccess.actsAsCaller(
 
 export const layerStandard = McpToolAccess.toLayer(ComputerStandardToolkit, {
   computer_status: statusHandler,
-  computer_act: actHandler,
   computer_app: appHandler,
   computer_handoff: handoffHandler,
   computer_record: recordHandler,
 });
 
-export const layerSnapshot = McpToolAccess.toLayer(ComputerSnapshotToolkit, {
+export const layerImage = McpToolAccess.toLayer(ComputerImageToolkit, {
   computer_snapshot: snapshotHandler,
+  computer_act: actHandler,
 });

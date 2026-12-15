@@ -37,7 +37,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import { useProjects, useServerConfigs, useVisibleThreadShells } from "~/state/entities";
-import { useComputerSnapshot } from "~/state/computer";
+import { useComputerSnapshot, useComputerSnapshots } from "~/state/computer";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -147,6 +147,19 @@ export function useComposerMenuItems({
   const computerEnabled = serverConfigs.get(environmentId)?.settings.enableCua === true;
   // Read apps synchronously from the warm computer snapshot so the `@` menu never shifts in two steps.
   const computerSnapshot = useComputerSnapshot(computerEnabled ? environmentId : null);
+  // A linked machine's apps are listed only where its agent tools may drive them from here.
+  const linkedComputerSnapshots = useComputerSnapshots(
+    isPathTrigger
+      ? Array.from(linkedEnvironments.keys()).filter((linkedId) => {
+          const settings = serverConfigs.get(linkedId)?.settings;
+          return (
+            linkedId !== environmentId &&
+            settings?.enableCua === true &&
+            settings.allowRemoteComputerControl === true
+          );
+        })
+      : [],
+  );
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -237,16 +250,33 @@ export function useComposerMenuItems({
       const appPrefixMatch = COMPOSER_APP_PREFIX_RE.exec(rawAppQuery);
       const isAppBrowseMode = appPrefixMatch !== null;
       const appQuery = (appPrefixMatch ? appPrefixMatch[1]! : rawAppQuery).trim().toLowerCase();
-      const allApps = computerEnabled ? (computerSnapshot?.apps ?? []) : [];
+      const allApps = [
+        ...(computerEnabled ? (computerSnapshot?.apps ?? []) : []).map((app) => ({
+          app,
+          environmentId,
+          machine: null,
+        })),
+        ...linkedComputerSnapshots.flatMap(([linkedId, snapshot]) =>
+          snapshot?.enabled === true
+            ? snapshot.apps.map((app) => ({
+                app,
+                environmentId: linkedId,
+                machine: linkedEnvironments.get(linkedId) ?? null,
+              }))
+            : [],
+        ),
+      ];
       const rankedApps = allApps
-        .filter((app) => {
+        .filter(({ app }) => {
           if (appQuery.length === 0) return true;
           return (
             app.name.toLowerCase().includes(appQuery) ||
             (app.bundleId?.toLowerCase().includes(appQuery) ?? false)
           );
         })
-        .toSorted((a, b) => {
+        .toSorted((left, right) => {
+          const a = left.app;
+          const b = right.app;
           const aName = a.name.toLowerCase();
           const bName = b.name.toLowerCase();
           if (appQuery.length > 0) {
@@ -254,6 +284,8 @@ export function useComposerMenuItems({
             const bExact = bName === appQuery ? 2 : bName.startsWith(appQuery) ? 1 : 0;
             if (aExact !== bExact) return bExact - aExact;
           }
+          const aHere = left.environmentId === environmentId;
+          if (aHere !== (right.environmentId === environmentId)) return aHere ? -1 : 1;
           const aOpen = (a.windowCount ?? 0) > 0 ? 2 : a.running ? 1 : 0;
           const bOpen = (b.windowCount ?? 0) > 0 ? 2 : b.running ? 1 : 0;
           if (aOpen !== bOpen) return bOpen - aOpen;
@@ -264,24 +296,37 @@ export function useComposerMenuItems({
         : appQuery.length === 0
           ? COMPOSER_APP_IDLE_LIMIT
           : COMPOSER_APP_RESULT_LIMIT;
-      const matchedAppItems = rankedApps.slice(0, appLimit).map((app) => {
-        const isBrowser = KNOWN_BROWSER_APP_RE.test(app.name);
-        return {
-          id: `app:${app.bundleId ?? app.name}`,
-          type: "app" as const,
-          appName: app.name,
-          ...(app.bundleId !== undefined ? { bundleId: app.bundleId } : {}),
-          isBrowser,
-          label: app.name,
-          description: app.running ? gt`Running desktop app` : gt`Desktop app`,
-        };
-      });
+      const matchedAppItems = rankedApps
+        .slice(0, appLimit)
+        .map(({ app, environmentId: appEnvironmentId, machine }) => {
+          const isBrowser = KNOWN_BROWSER_APP_RE.test(app.name);
+          const appKey = app.bundleId ?? app.launchPath ?? app.name;
+          return {
+            id:
+              appEnvironmentId === environmentId
+                ? `app:${appKey}`
+                : `app:${appEnvironmentId}:${appKey}`,
+            type: "app" as const,
+            application: app,
+            environmentId: appEnvironmentId,
+            isBrowser,
+            label: app.name,
+            description:
+              machine === null
+                ? app.running
+                  ? gt`Running desktop app`
+                  : gt`Desktop app`
+                : app.running
+                  ? gt`Running desktop app on ${{ machine }}`
+                  : gt`Desktop app on ${{ machine }}`,
+          };
+        });
       if (isAppBrowseMode && matchedAppItems.length > 0) {
         return matchedAppItems;
       }
       const hasStrongAppMatch =
         appQuery.length > 0 &&
-        rankedApps.some((app) => app.name.toLowerCase().startsWith(appQuery));
+        rankedApps.some(({ app }) => app.name.toLowerCase().startsWith(appQuery));
       return [
         ...(hasStrongAppMatch ? matchedAppItems : []),
         ...matchComposerThreadItems(

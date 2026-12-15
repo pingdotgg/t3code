@@ -372,6 +372,10 @@
       "types": "./src/workflowRunLinks.ts",
       "import": "./src/workflowRunLinks.ts"
     },
+    "./nativeAppMentions": {
+      "types": "./src/nativeAppMentions.ts",
+      "import": "./src/nativeAppMentions.ts"
+    },
     "./composerContextReferences": {
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"

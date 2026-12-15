@@ -72,9 +72,11 @@ import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@
 import {
   classifyToolActivity,
   collectToolFilePaths,
+  describeComputerToolCall,
   isJavaScriptReplTool,
 } from "@t3tools/shared/toolActivity";
 import {
+  computerToolCallLabel,
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
@@ -342,6 +344,12 @@ export function workEntryRowLabel(
       : resolve(msg("Thought"));
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
+  const computerLabel = computerActivityLabel(
+    entry.structuredPayload,
+    entry.toolLifecycleStatus === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   if (entry.command?.trim()) return compactWorkEntryText(commandDisplayText(entry.command));
   const commandless = commandlessCommandLabel(
     entry,
@@ -511,6 +519,16 @@ function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
 
+function computerActivityLabel(
+  item: OrchestrationV2TurnItem | undefined,
+  running: boolean,
+  resolve: M,
+): string | undefined {
+  const call =
+    item?.type === "dynamic_tool" ? describeComputerToolCall(item.toolName, item.input) : undefined;
+  return call ? computerToolCallLabel(call, running, resolve) : undefined;
+}
+
 function capitalizePhrase(value: string): string {
   const trimmed = value.trim();
   return trimmed.length === 0 ? value : `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
@@ -648,7 +666,11 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "assistant_message":
       return "message";
     case "dynamic_tool":
-      return isJavaScriptReplTool(item.toolName) ? "code" : "wrench";
+      return isJavaScriptReplTool(item.toolName)
+        ? "code"
+        : describeComputerToolCall(item.toolName, item.input)
+          ? "computer"
+          : "wrench";
     case "subagent":
       return "hammer";
     case "system_notice":
@@ -703,6 +725,12 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
+  const computerLabel = computerActivityLabel(
+    item,
+    itemLifecycleStatus(item) === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -3107,6 +3135,12 @@ function liveToolActivitySummary(
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
   }
+  const computerLabel = computerActivityLabel(
+    activity.workEntry.structuredPayload,
+    status === "inProgress",
+    resolve,
+  );
+  if (computerLabel) return computerLabel;
   const presentation = resolveWorkEntryToolPresentation(
     { ...activity.workEntry, toolLifecycleStatus: status },
     undefined,

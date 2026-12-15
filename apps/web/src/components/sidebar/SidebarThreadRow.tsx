@@ -136,6 +136,7 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
+import { useComputerApprovalPending } from "../../state/computer";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -1035,7 +1036,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const rowStatus = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  // Only a working thread can be waiting on a computer approval; idle rows skip the subscription.
+  const computerApprovalPending = useComputerApprovalPending(
+    rowStatus === "working" ? thread.environmentId : null,
+    thread.id,
+  );
+  const status = computerApprovalPending ? "approval" : rowStatus;
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =

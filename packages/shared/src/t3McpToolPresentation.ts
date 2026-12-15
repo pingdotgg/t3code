@@ -544,6 +544,27 @@ export function resolveT3McpToolId(toolName: string | null | undefined): string 
   return name !== null && isKnownT3McpToolId(name) ? name : null;
 }
 
+const T3_COMPUTER_TOOL_IDS = [
+  "computer_status",
+  "computer_snapshot",
+  "computer_act",
+  "computer_app",
+  "computer_handoff",
+] as const;
+export type T3ComputerToolId = (typeof T3_COMPUTER_TOOL_IDS)[number];
+
+/** Computer tools keep their full output, so they stay out of the known-tool table. */
+export function resolveT3ComputerToolId(
+  toolName: string | null | undefined,
+): T3ComputerToolId | null {
+  if (toolName == null) return null;
+  const name = resolveT3McpToolName(toolName) ?? normalizeT3McpToolLabel(toolName);
+  const exact = T3_COMPUTER_TOOL_IDS.find((id) => id === name);
+  if (exact) return exact;
+  if (!/^t3[-_ ]?code/i.test(name)) return null;
+  return T3_COMPUTER_TOOL_IDS.find((id) => name.endsWith(`_${id}`)) ?? null;
+}
+
 type SummaryInput = Readonly<Record<string, unknown>>;
 
 const asSummaryInput = (input: unknown): SummaryInput | undefined =>

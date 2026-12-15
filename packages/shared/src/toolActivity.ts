@@ -1,4 +1,10 @@
-import type { OrchestrationV2Notification, ToolLifecycleItemType } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Notification,
+  ToolActivityNativeAppReference,
+  ToolLifecycleItemType,
+} from "@t3tools/contracts";
+
+import { resolveT3ComputerToolId } from "./t3McpToolPresentation.ts";
 
 export function truncatedCommandNotificationPrefix(
   notification: Pick<OrchestrationV2Notification, "source" | "summary">,
@@ -52,6 +58,110 @@ export function dynamicToolSurface(toolName: string | null | undefined, input: u
     (/\bsky\s*\./u.test(code) || /["']@oai\/sky["']/u.test(code))
     ? ("computer" as const)
     : undefined;
+}
+
+export interface ComputerToolTarget {
+  readonly name: string;
+  readonly reference: ToolActivityNativeAppReference;
+}
+
+export type ComputerToolCall =
+  | { readonly kind: "status"; readonly app?: undefined }
+  | { readonly kind: "snapshot"; readonly app?: ComputerToolTarget }
+  | {
+      readonly kind: "act";
+      readonly action: "click" | "type" | "key" | "scroll" | "other";
+      readonly key?: string;
+      readonly app?: ComputerToolTarget;
+    }
+  | {
+      readonly kind: "app";
+      readonly action: "list" | "launch" | "focus" | "quit";
+      readonly app?: ComputerToolTarget;
+    }
+  | {
+      readonly kind: "handoff";
+      readonly action: "pause" | "resume" | "status";
+      readonly app?: undefined;
+    };
+
+const KEY_MODIFIER_LABELS: Readonly<Record<string, string>> = {
+  cmd: "⌘",
+  ctrl: "⌃",
+  alt: "⌥",
+  shift: "⇧",
+};
+
+function computerToolTarget(value: unknown): ComputerToolTarget | undefined {
+  const name = asTrimmedString(value);
+  if (!name || name.length > 160 || name.toLowerCase() === "desktop") return undefined;
+  return {
+    name,
+    reference:
+      name.includes(".") && /^[A-Za-z0-9._-]+$/u.test(name)
+        ? { _tag: "app-id", appId: name }
+        : { _tag: "display-name", displayName: name },
+  };
+}
+
+function computerKeyLabel(action: Record<string, unknown>): string | undefined {
+  const key = asTrimmedString(action.key);
+  if (!key || key.length > 32) return undefined;
+  const modifiers = Array.isArray(action.modifiers) ? action.modifiers : [];
+  const glyphs = modifiers.map((modifier) =>
+    typeof modifier === "string" ? (KEY_MODIFIER_LABELS[modifier] ?? "") : "",
+  );
+  return `${glyphs.join("")}${key.length === 1 ? key.toUpperCase() : key}`;
+}
+
+/** What a T3 `computer_*` call did and to which app, read from its input. */
+export function describeComputerToolCall(
+  toolName: string | null | undefined,
+  input: unknown,
+): ComputerToolCall | undefined {
+  const tool = resolveT3ComputerToolId(toolName);
+  if (tool === null) return undefined;
+  const record = asRecord(input);
+  const app = computerToolTarget(record?.app);
+  const withApp = app ? { app } : {};
+  switch (tool) {
+    case "computer_status":
+      return { kind: "status" };
+    case "computer_snapshot":
+      return { kind: "snapshot", ...withApp };
+    case "computer_act": {
+      const actions = (Array.isArray(record?.actions) ? record.actions : [])
+        .map(asRecord)
+        .filter((action) => action !== undefined && action.kind !== "move");
+      const kinds = new Set(actions.map((action) => action?.kind));
+      const only = kinds.size === 1 ? [...kinds][0] : undefined;
+      if (only === "key") {
+        const keys = actions.map((action) => computerKeyLabel(action!));
+        const key = keys.length === 1 ? keys[0] : undefined;
+        return key
+          ? { kind: "act", action: "key", key, ...withApp }
+          : { kind: "act", action: "other", ...withApp };
+      }
+      const action = only === "click" || only === "type" || only === "scroll" ? only : "other";
+      return { kind: "act", action, ...withApp };
+    }
+    case "computer_app": {
+      const action = record?.action;
+      return action === "launch" || action === "focus" || action === "quit"
+        ? { kind: "app", action, ...withApp }
+        : { kind: "app", action: "list" };
+    }
+    case "computer_handoff":
+      return {
+        kind: "handoff",
+        action:
+          record?.action === "pause"
+            ? "pause"
+            : record?.action === "request_resume"
+              ? "resume"
+              : "status",
+      };
+  }
 }
 
 export type DynamicToolTitle =
