@@ -2678,6 +2678,7 @@ describe("BotSweeper", () => {
         const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
         const settingsChanges = yield* Queue.unbounded<ServerSettingsType>();
         const syncLaneModelsRef = yield* Ref.make<ReadonlyArray<ThreadId | undefined>>([]);
+        const syncLaneModelsQueue = yield* Queue.unbounded<ThreadId | undefined>();
         const laneServiceLayer = makeLaneMock({
           bypassRef: yield* Ref.make(0),
           dispatchesRef: yield* Ref.make<
@@ -2691,6 +2692,7 @@ describe("BotSweeper", () => {
           >([]),
           botThreadId,
           syncLaneModelsRef,
+          syncLaneModelsQueue,
         });
         const layer = makeBotSweeperTestLayer({
           baseDir,
@@ -2706,9 +2708,18 @@ describe("BotSweeper", () => {
         yield* Effect.gen(function* () {
           const sweeper = yield* BotSweeper.BotSweeper;
           yield* sweeper.start();
-          yield* TestClock.adjust(0);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
           assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [undefined]);
 
+          // Offer the unrelated thread first so the sequential stream has already
+          // skipped it by the time the two Bot events below are observed.
+          yield* Queue.offer(domainEvents, {
+            id: EventId.make("event:other-thread"),
+            threadId: ThreadId.make("thread:other"),
+            type: "thread.provider-switched",
+            occurredAt: NOW_UTC,
+            payload: botShell,
+          } as OrchestrationV2DomainEvent);
           for (const type of [
             "thread.provider-switched",
             "thread.model-selection-updated",
@@ -2721,23 +2732,21 @@ describe("BotSweeper", () => {
               payload: botShell,
             } as OrchestrationV2DomainEvent);
           }
-          yield* Queue.offer(domainEvents, {
-            id: EventId.make("event:other-thread"),
-            threadId: ThreadId.make("thread:other"),
-            type: "thread.provider-switched",
-            occurredAt: NOW_UTC,
-            payload: botShell,
-          } as OrchestrationV2DomainEvent);
-          yield* TestClock.adjust(0);
-          assert.equal((yield* Ref.get(syncLaneModelsRef)).length, 3);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [undefined, undefined, undefined]);
 
           yield* Queue.offer(settingsChanges, {
             ...initialSettings,
             botModelSelection: { instanceId: CODEX_INSTANCE_ID, model: "gpt-5.4" },
           });
-          yield* TestClock.adjust(0);
-          yield* Effect.yieldNow;
-          assert.equal((yield* Ref.get(syncLaneModelsRef)).length, 4);
+          assert.equal(yield* Queue.take(syncLaneModelsQueue), undefined);
+          assert.deepEqual(yield* Ref.get(syncLaneModelsRef), [
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+          ]);
         }).pipe(Effect.provide(layer));
       }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -6723,6 +6732,7 @@ function makeLaneMock(input: {
   >;
   readonly botThreadId: ThreadId;
   readonly syncLaneModelsRef?: Ref.Ref<ReadonlyArray<ThreadId | undefined>> | undefined;
+  readonly syncLaneModelsQueue?: Queue.Queue<ThreadId | undefined> | undefined;
   /** Set to false to simulate a lane that cannot accept a dispatch. Defaults to delivering. */
   readonly dispatchSucceedsRef?: Ref.Ref<boolean> | undefined;
   readonly dispatchDiesRef?: Ref.Ref<boolean> | undefined;
@@ -6776,11 +6786,14 @@ function makeLaneMock(input: {
       Effect.die("executeIssueCreateProposal is not used by this mock"),
     actOnTriageProposal: () => Effect.die("actOnTriageProposal is not used by this mock"),
     syncLaneModels: (targetThreadId) =>
-      input.syncLaneModelsRef === undefined
-        ? Effect.void
-        : Ref.update(input.syncLaneModelsRef, (calls) => [...calls, targetThreadId]).pipe(
-            Effect.asVoid,
-          ),
+      Effect.gen(function* () {
+        if (input.syncLaneModelsRef !== undefined) {
+          yield* Ref.update(input.syncLaneModelsRef, (calls) => [...calls, targetThreadId]);
+        }
+        if (input.syncLaneModelsQueue !== undefined) {
+          yield* Queue.offer(input.syncLaneModelsQueue, targetThreadId);
+        }
+      }),
     getRouterOverview: () =>
       Effect.gen(function* () {
         const total = yield* Ref.get(input.bypassRef);
