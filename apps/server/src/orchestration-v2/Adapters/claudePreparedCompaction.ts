@@ -53,30 +53,123 @@ const blockIds = (entry: Entry, type: "tool_use" | "tool_result") => {
   });
 };
 
-/** Only a running writer can still complete an unfinished final line. */
-function parseTranscript(text: string, live = false): ReadonlyArray<Entry> | undefined {
-  const lines = text.split("\n");
+// Only the source tail needs full messages. The prefix needs chain and tool pairing data;
+// the fork needs provenance, ownership checks and the cost of any preserved attachments.
+function indexEntry(entry: Entry): Entry {
+  const message = field(entry, "message");
+  return {
+    type: field(entry, "type"),
+    uuid: uuidOf(entry),
+    parentUuid: field(entry, "parentUuid"),
+    isSidechain: field(entry, "isSidechain"),
+    subtype: field(entry, "subtype"),
+    isCompactSummary: field(entry, "isCompactSummary"),
+    compactMetadata: field(entry, "compactMetadata"),
+    customTitle: field(entry, "customTitle"),
+    forkedFrom: field(entry, "forkedFrom"),
+    message: {
+      id: field(message, "id"),
+      stop_reason: field(message, "stop_reason"),
+      content: [
+        ...blockIds(entry, "tool_use").map((id) => ({ type: "tool_use", id })),
+        ...blockIds(entry, "tool_result").map((id) => ({ type: "tool_result", tool_use_id: id })),
+      ],
+    },
+  };
+}
+
+export type ClaudeTranscriptRead =
+  | { readonly copy?: false; readonly cutPoint?: string; readonly live?: boolean }
+  | {
+      readonly copy: true;
+      readonly detachFrom?: string;
+      readonly onCopied?: (index: Entry, entry: Entry) => void;
+    };
+
+export function makeClaudeTranscriptReader(options: ClaudeTranscriptRead = {}) {
+  const detachFrom = options.copy ? options.detachFrom : undefined;
   const entries: Array<Entry> = [];
-  for (const [index, line] of lines.entries()) {
-    if (line.trim() === "") continue;
+  let afterCut = false;
+  let hasTasks = false;
+  let changed = false;
+  let invalid = false;
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let pending = "";
+  function record(line: string, final: boolean) {
+    if (invalid || line.trim() === "") return line;
     let entry: unknown;
     try {
       entry = JSON.parse(line);
     } catch {
-      if (live && index === lines.length - 1) break;
-      return undefined;
+      // Only a running writer can still complete an unfinished final line.
+      invalid = !(final && !options.copy && options.live);
+      return line;
     }
-    if (typeof entry !== "object" || entry === null) return undefined;
-    entries.push(entry);
+    if (typeof entry !== "object" || entry === null) {
+      invalid = true;
+      return line;
+    }
+    if (afterCut || (options.copy && field(entry, "forkedFrom") == null)) {
+      entries.push(entry);
+    } else {
+      const indexed = indexEntry(entry);
+      entries.push(indexed);
+      if (options.copy) options.onCopied?.(indexed, entry);
+      else if (options.cutPoint !== undefined && uuidOf(entry) === options.cutPoint)
+        afterCut = true;
+    }
+    const result = field(entry, "toolUseResult");
+    if (
+      typeof result === "object" &&
+      result !== null &&
+      typeof field(result, "backgroundTaskId") === "string"
+    ) {
+      hasTasks = true;
+      if (
+        detachFrom !== undefined &&
+        field(entry, "type") === "user" &&
+        field(field(entry, "forkedFrom"), "sessionId") === detachFrom
+      ) {
+        Reflect.deleteProperty(result, "backgroundTaskId");
+        changed = true;
+        return JSON.stringify(entry);
+      }
+    }
+    return line;
   }
-  return entries;
+  return {
+    push(chunk: Uint8Array) {
+      if (invalid) return "";
+      let lines: Array<string>;
+      try {
+        lines = decoder.decode(chunk, { stream: true }).split("\n");
+        lines[0] = pending + lines[0];
+      } catch {
+        invalid = true;
+        return "";
+      }
+      pending = lines.pop()!;
+      for (const [i, line] of lines.entries()) lines[i] = record(line, false);
+      return detachFrom !== undefined && lines.length ? lines.join("\n") + "\n" : "";
+    },
+    finish() {
+      try {
+        pending += decoder.decode();
+      } catch {
+        return undefined;
+      }
+      const lastLine = record(pending, true);
+      return invalid
+        ? undefined
+        : { entries, hasTasks, changed, lastLine, endsWithNewline: pending === "" };
+    },
+  };
 }
 
 // A fork can also be opened from Claude itself. Never append to or delete someone else's work.
-export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) {
-  const entries = parseTranscript(text);
-  const title = entries?.findLast((entry) => field(entry, "type") === "custom-title");
-  if (!entries || field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
+export function isUnusedClaudeCompaction(entries: ReadonlyArray<Entry>, interruptedCut?: string) {
+  const title = entries.findLast((entry) => field(entry, "type") === "custom-title");
+  if (field(title, "customTitle") !== CLAUDE_COMPACTION_TITLE) return false;
   return entries.every((entry, index) => {
     if (field(entry, "forkedFrom") != null || field(entry, "isSidechain") === true) return true;
     if (queuedCommand(entry)) return false;
@@ -118,32 +211,6 @@ export function isUnusedClaudeCompaction(text: string, interruptedCut?: string) 
       /^(<local-command-(caveat|stdout)>|<command-name>\/compact<\/command-name>)/.test(content)
     );
   });
-}
-
-// On resume Claude queues a notification for inherited background tasks. Its result can
-// arrive before /compact's boundary. Only the parent session owns those tasks.
-export function detachClaudeCompactionTasks(copy: string, sourceSessionId: string) {
-  if (!isUnusedClaudeCompaction(copy)) return undefined;
-  const lines = copy.split("\n");
-  for (const [index, line] of lines.entries()) {
-    if (!line.includes('"backgroundTaskId"')) continue;
-    const entry: unknown = JSON.parse(line);
-    if (
-      field(entry, "type") !== "user" ||
-      field(field(entry, "forkedFrom"), "sessionId") !== sourceSessionId
-    )
-      continue;
-    const result = field(entry, "toolUseResult");
-    if (
-      typeof result !== "object" ||
-      result === null ||
-      typeof field(result, "backgroundTaskId") !== "string"
-    )
-      continue;
-    Reflect.deleteProperty(result, "backgroundTaskId");
-    lines[index] = JSON.stringify(entry);
-  }
-  return lines.join("\n");
 }
 
 /** The active branch from its first entry to the newest one, following `parentUuid`. */
@@ -278,10 +345,9 @@ function tailWithParallelCalls(
 }
 
 /** The newest completed entry on the session's active branch, the point to copy it at. */
-export function claudeCompactionCutPoint(transcript: string): string | undefined {
-  const entries = parseTranscript(transcript, true);
-  const chain = entries === undefined ? undefined : activeChain(entries);
-  if (entries === undefined || chain === undefined) return undefined;
+export function claudeCompactionCutPoint(entries: ReadonlyArray<Entry>): string | undefined {
+  const chain = activeChain(entries);
+  if (chain === undefined) return undefined;
   // Every tool call up to the cut must have its result by then, or the tail would carry a result
   // whose call the summary replaced. A result on a sibling branch counts: the fork keeps it.
   const position = new Map(entries.map((entry, index) => [entry, index]));
@@ -328,19 +394,17 @@ export function claudeCompactionCutPoint(transcript: string): string | undefined
  * the source entry it came from, as Claude's own fork does.
  */
 export function claudePreparedCompactionTail(input: {
-  readonly source: string;
-  readonly sourceLive?: boolean;
+  readonly source: ReadonlyArray<Entry>;
   readonly settledCursor?: string | null | undefined;
-  readonly copy: string;
+  readonly copy: ReadonlyArray<Entry>;
   readonly sourceSessionId: string;
   readonly copySessionId: string;
   readonly cutPoint: string;
   readonly newUuid: () => string;
 }) {
-  const sourceEntries = parseTranscript(input.source, input.sourceLive);
-  const copyEntries = parseTranscript(input.copy);
-  const sourceChain = sourceEntries === undefined ? undefined : activeChain(sourceEntries);
-  if (sourceEntries === undefined || copyEntries === undefined || sourceChain === undefined) {
+  const { source: sourceEntries, copy: copyEntries } = input;
+  const sourceChain = activeChain(sourceEntries);
+  if (sourceChain === undefined) {
     return undefined;
   }
   const cutIndex = sourceChain.findIndex((entry) => uuidOf(entry) === input.cutPoint);
@@ -445,10 +509,9 @@ export function claudePreparedCompactionTail(input: {
  * neither is here; `sources` lists the sessions this one copied entries from.
  */
 export function claudeCursorInTranscript(
-  transcript: string,
+  entries: ReadonlyArray<Entry>,
   cursor: string,
 ): { readonly uuid: string | undefined; readonly sources: ReadonlyArray<string> } {
-  const entries = parseTranscript(transcript) ?? [];
   const sources = new Set<string>();
   let copied: string | undefined;
   for (const entry of entries) {
@@ -464,11 +527,11 @@ export function claudeCursorInTranscript(
 
 /** The entry copied from `sourceUuid` of `sourceSessionId`, when this transcript holds one. */
 export function claudeCopyOf(
-  transcript: string,
+  entries: ReadonlyArray<Entry>,
   sourceSessionId: string,
   sourceUuid: string,
 ): string | undefined {
-  for (const entry of parseTranscript(transcript) ?? []) {
+  for (const entry of entries) {
     const forkedFrom = field(entry, "forkedFrom");
     if (
       field(forkedFrom, "sessionId") === sourceSessionId &&

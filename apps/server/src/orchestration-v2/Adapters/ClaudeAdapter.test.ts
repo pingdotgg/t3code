@@ -112,6 +112,7 @@ import {
 import {
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
+  makeClaudeTranscriptReader,
 } from "./claudePreparedCompaction.ts";
 
 const layerAdapterTest = AdapterHarness.testLayer();
@@ -2948,47 +2949,54 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       line("r2", "r1", "user", [res("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    const cut = (lines: ReadonlyArray<string>) => {
+      const reader = makeClaudeTranscriptReader({ live: true });
+      reader.push(Buffer.from(lines.join("\n")));
+      return claudeCompactionCutPoint(reader.finish()!.entries);
+    };
+    assert.equal(cut(parallel), "a0");
+    assert.equal(cut(finished), "a2");
 
-    const copyAt = (cutPoint: string) =>
-      [
-        { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
-        {
-          type: "assistant",
-          uuid: "c1",
-          parentUuid: "c0",
-          sessionId: copySessionId,
-          forkedFrom: { sessionId, messageUuid: cutPoint },
-        },
-        {
-          type: "system",
-          subtype: "compact_boundary",
-          uuid: "c2",
-          parentUuid: null,
-          sessionId: copySessionId,
-        },
-        {
-          type: "user",
-          uuid: "c3",
-          parentUuid: "c2",
-          isCompactSummary: true,
-          sessionId: copySessionId,
-        },
-      ]
-        .map((entry) => encodeJsonString(entry))
-        .join("\n");
+    const copyAt = (cutPoint: string) => [
+      { type: "user", uuid: "c0", parentUuid: null, sessionId: copySessionId },
+      {
+        type: "assistant",
+        uuid: "c1",
+        parentUuid: "c0",
+        sessionId: copySessionId,
+        forkedFrom: { sessionId, messageUuid: cutPoint },
+      },
+      {
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "c2",
+        parentUuid: null,
+        sessionId: copySessionId,
+      },
+      {
+        type: "user",
+        uuid: "c3",
+        parentUuid: "c2",
+        isCompactSummary: true,
+        sessionId: copySessionId,
+      },
+    ];
     let next = 0;
-    const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
-      claudePreparedCompactionTail({
+    const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) => {
+      const reader = makeClaudeTranscriptReader({ cutPoint });
+      reader.push(Buffer.from(source.join("\n")));
+      const parsed = reader.finish();
+      if (!parsed) return undefined;
+      return claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
+        source: parsed.entries,
         copy: copyAt(cutPoint),
         sourceSessionId: sessionId,
         copySessionId,
         cutPoint,
         newUuid: () => `n${next++}`,
       })?.lines;
+    };
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
@@ -3023,12 +3031,9 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     assert.deepEqual(copied(branched), ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"]);
     const [rd, re, rc] = branched.slice(6, 9);
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc!].join("\n")), "a0");
-    assert.equal(
-      claudeCompactionCutPoint([...branched.slice(0, 6), rc!, rd!, re!].join("\n")),
-      "a0",
-    );
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(cut([...branched.slice(0, 6), rc!]), "a0");
+    assert.equal(cut([...branched.slice(0, 6), rc!, rd!, re!]), "a0");
+    assert.equal(cut(branched), "a3");
     assert.deepEqual(
       copied([
         ...parallel.slice(0, 3),
@@ -3101,12 +3106,13 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
             data: MINIMAL_PDF.toString("base64"),
           },
         };
+        const stdout = "🟢".repeat(100);
         const beforeCut = [
           entry(1, "user", [pdfBlock, { type: "text", text: "Run the steps" }]),
           entry(2, "assistant", toolUse("tool-1"), "tool_use"),
           entry(3, "user", toolResult("tool-1", "step one done"), undefined, {
             backgroundTaskId: "job-1",
-            stdout: "step one done",
+            stdout,
           }),
           entry(4, "assistant", toolUse("tool-2"), "tool_use"),
         ];
@@ -3141,6 +3147,15 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           '{"precomputeCompactionEnabled":false}',
         );
         const h = yield* makeClaudeHarness({
+          fileSystem: {
+            ...fileSystem,
+            // A large JSONL file can be streamed but cannot fit in a single V8 string.
+            readFileString: (file, encoding) =>
+              file.endsWith(".jsonl")
+                ? Effect.die(new RangeError("Invalid string length"))
+                : fileSystem.readFileString(file, encoding),
+            stream: (file, options) => fileSystem.stream(file, { ...options, chunkSize: 97 }),
+          },
           environment: { CLAUDE_CONFIG_DIR: configDir },
           backgroundCompaction: true,
           settings: {
@@ -3159,7 +3174,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
                 const rows = copied.map((line) => JSON.parse(line));
                 const head = rows.findLast((row) => row.forkedFrom)?.uuid;
                 const result = rows.find((row) => row.forkedFrom?.messageUuid === uuid(3));
-                assert.deepEqual(result.toolUseResult, { stdout: "step one done" });
+                assert.deepEqual(result.toolUseResult, { stdout });
                 assert.deepEqual(result.message.content, toolResult("tool-1", "step one done"));
                 yield* fileSystem.writeFileString(
                   copyPath,
