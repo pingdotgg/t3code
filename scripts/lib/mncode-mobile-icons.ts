@@ -9,7 +9,7 @@ export const MOBILE_ICON_CHANNELS = {
 export const MOBILE_ICON_COLORS = {
   development: "#1438AD",
   preview: "#080E2A",
-  production: "#101623",
+  production: "#191512",
 } as const;
 
 export const MOBILE_ICON_MARK = "./assets/mncode/mark.png";

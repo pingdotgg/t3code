@@ -1,12 +1,12 @@
 {
   "fill": {
-    "automatic-gradient": "display-p3:0.06200,0.08800,0.13800,1.00000"
+    "automatic-gradient": "display-p3:0.09800,0.08200,0.07100,1.00000"
   },
   "fill-specializations": [
     {
       "appearance": "dark",
       "value": {
-        "automatic-gradient": "display-p3:0.01800,0.02500,0.04400,1.00000"
+        "automatic-gradient": "display-p3:0.04500,0.03800,0.03400,1.00000"
       }
     }
   ],
