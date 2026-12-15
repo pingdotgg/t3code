@@ -199,4 +199,36 @@ describe("sortActiveThreadsByOrderKey", () => {
       ),
     ).toEqual(["brand-new", "newer", "arranged", "older", "saved"]);
   });
+
+  it("keeps a group in place when its returned first member settles", () => {
+    const alpha = { id: "alpha" };
+    const beta = { id: "beta" };
+    const first = {
+      id: "first",
+      createdAt: "2026-02-01T09:00:00.000Z",
+      unsettledAt: "2026-03-09T12:00:00.000Z",
+      group: alpha,
+    };
+    const second = {
+      id: "second",
+      createdAt: "2026-02-02T09:00:00.000Z",
+      unsettledAt: "2026-03-09T12:30:00.000Z",
+      group: alpha,
+    };
+    const b1 = { id: "b1", createdAt: "2026-03-01T09:00:00.000Z", group: beta };
+    const b2 = { id: "b2", createdAt: "2026-03-01T09:05:00.000Z", group: beta };
+    const ids = (threads: ReadonlyArray<{ readonly id: string }>) => threads.map((t) => t.id);
+    expect(ids(sortActiveThreadsByOrderKey([b1, b2, first, second]))).toEqual([
+      "first",
+      "second",
+      "b1",
+      "b2",
+    ]);
+
+    // Settling clears unsettledAt; the settled member stays in context as the group's first.
+    const settledFirst = { ...first, unsettledAt: null };
+    expect(
+      ids(sortActiveThreadsByOrderKey([b1, b2, second], undefined, [settledFirst, b1, b2, second])),
+    ).toEqual(["second", "b1", "b2"]);
+  });
 });
