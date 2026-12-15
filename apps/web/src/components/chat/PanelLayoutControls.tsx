@@ -123,7 +123,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!terminalAvailable}
           >
-            <PanelBottomIcon className="size-4" />
+            <PanelBottomIcon className="size-4">
+              {terminalOpen ? (
+                <path d="M3 15h18v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" />
+              ) : null}
+            </PanelBottomIcon>
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
@@ -163,7 +167,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!rightPanelAvailable}
           >
-            <PanelRightIcon className="size-4" />
+            <PanelRightIcon className="size-4">
+              {rightPanelOpen ? (
+                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4z" fill="currentColor" />
+              ) : null}
+            </PanelRightIcon>
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}
