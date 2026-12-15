@@ -552,7 +552,7 @@ function HostActorAvatar({
   );
 }
 
-function ActorAvatarImage({
+export function ActorAvatarImage({
   sources,
   login,
   className,
