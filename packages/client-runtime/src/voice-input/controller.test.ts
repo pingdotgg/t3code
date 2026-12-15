@@ -261,6 +261,9 @@ describe("resolveTranscriptCommit", () => {
     ["before an opening guillemet", "«bonjour»", 0, "puis", "auto", "puis «bonjour»"],
     ["after an opening Danish guillemet", "Han sagde »", 11, "hej", "da-DK", "Han sagde »hej"],
     ["before a closing German quote", "„Hallo “", 7, "Welt", "de-DE", "„Hallo Welt“"],
+    ["after a spaced French guillemet", "« oui »", 7, "puis", "fr-FR", "« oui » puis"],
+    ["before a no-break-spaced «", "«\u202Fsi\u202F»", 0, "et", "auto", "et «\u202Fsi\u202F»"],
+    ["before an opening German quote", "„Hallo“", 0, "Er sagte", "de-DE", "Er sagte „Hallo“"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
   ])(
     "inserts at a caret with the recorded language's word spacing: %s",
