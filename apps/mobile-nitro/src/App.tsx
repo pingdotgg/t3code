@@ -13,20 +13,16 @@ import pullRequestIcon from "./assets/pull-request.png";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
-import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
-import { ForgeListScreen } from "./features/forge/forgeList.tsx";
-import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAgentThreadRowLayout } from "./features/home/agentThreadRowLayout.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
-import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
-import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
+import { lazyScreen } from "./navigation/lazyScreen.ts";
 import {
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
@@ -54,6 +50,38 @@ import { t3Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
+
+declare function require(id: string): unknown;
+
+const getForgeListScreen = lazyScreen(
+  () =>
+    (require("./features/forge/forgeList.tsx") as typeof import("./features/forge/forgeList.tsx"))
+      .ForgeListScreen,
+);
+const getIssuesScreen = lazyScreen(
+  () =>
+    (
+      require("./features/issues/IssuesScreen.tsx") as typeof import("./features/issues/IssuesScreen.tsx")
+    ).IssuesScreen,
+);
+const getUsageScreen = lazyScreen(
+  () =>
+    (
+      require("./features/usage/UsageScreen.tsx") as typeof import("./features/usage/UsageScreen.tsx")
+    ).UsageScreen,
+);
+const getUsageAccountScreen = lazyScreen(
+  () =>
+    (
+      require("./features/usage/UsageAccountScreen.tsx") as typeof import("./features/usage/UsageAccountScreen.tsx")
+    ).UsageAccountScreen,
+);
+const getSettingsTab = lazyScreen(
+  () =>
+    (
+      require("./features/settings/SettingsTab.tsx") as typeof import("./features/settings/SettingsTab.tsx")
+    ).SettingsTab,
+);
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
@@ -97,7 +125,7 @@ function PullRequestsTab() {
     >
       <TabStack.Screen
         name="PullRequestList"
-        component={ForgeListScreen}
+        getComponent={getForgeListScreen}
         options={{ title: m(msg("Pull requests")) }}
       />
       {detailScreens(m)}
@@ -116,7 +144,7 @@ function IssuesTab() {
     >
       <TabStack.Screen
         name="IssueList"
-        component={IssuesScreen}
+        getComponent={getIssuesScreen}
         options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
       />
       {detailScreens(m)}
@@ -130,12 +158,12 @@ function UsageTab() {
     <UsageStack.Navigator initialRouteName="Usage">
       <UsageStack.Screen
         name="Usage"
-        component={UsageScreen}
+        getComponent={getUsageScreen}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
       />
       <UsageStack.Screen
         name="UsageAccount"
-        component={UsageAccountScreen}
+        getComponent={getUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
     </UsageStack.Navigator>
@@ -324,7 +352,7 @@ function TabsScreen() {
         <Tabs.Screen
           key="SettingsTab"
           name="SettingsTab"
-          component={SettingsTab}
+          getComponent={getSettingsTab}
           options={{
             title: m(msg("Settings")),
             tabBarIcon: Platform.select({

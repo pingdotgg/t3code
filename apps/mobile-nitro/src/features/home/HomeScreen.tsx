@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -72,14 +71,7 @@ import {
 } from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
-import {
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -96,6 +88,10 @@ import {
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import {
+  useAtomValueWhileVisible,
+  useSyncExternalStoreWhileVisible,
+} from "../../lib/useAtomValueWhileVisible.ts";
 import {
   markEnvironmentShellSubmitted,
   markFirstThreadRowsSubmitted,
@@ -512,12 +508,12 @@ const STATUS_SHOW_DELAY_MS = 800;
  * apps/mobile's WorkspaceConnectionStatusProvider: the connection status, once it has lasted
  * long enough that a brief reconnect does not flash it.
  */
-function useConnectionStatus() {
+function useConnectionStatus(visible: boolean) {
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
-  const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
+  const syncingRows = useAtomValueWhileVisible(syncingThreadsEnvironmentIdsAtom, visible).size > 0;
   const presentation = workspaceConnectionStatusPresentation(
-    useAtomValue(workspaceStateAtom),
+    useAtomValueWhileVisible(workspaceStateAtom, visible),
     m,
     syncingRows,
   );
@@ -528,6 +524,7 @@ function useConnectionStatus() {
   const effectiveSince = hasStatus ? since : null;
   const shown = useDeadlinePassed(
     effectiveSince === null ? null : effectiveSince + STATUS_SHOW_DELAY_MS,
+    visible,
   );
   return shown || presentation?.syncing === true ? presentation : null;
 }
@@ -543,7 +540,7 @@ export function HomeScreen() {
 
 function ChatsStartupTrace() {
   const focused = useIsFocused();
-  const threadShellSync = useAtomValue(threadShellSyncAtom);
+  const threadShellSync = useAtomValueWhileVisible(threadShellSyncAtom, focused);
   // This sibling's effect runs after ChatsContent submits its rows.
   useLayoutEffect(() => {
     if (!focused) return;
@@ -565,6 +562,8 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
+  // Phone HomeScreen stays mounted under a pushed ThreadScreen; iPad split sidebars stay live.
+  const visible = focused || inSidebar;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&
@@ -578,23 +577,24 @@ function ChatsContent() {
   const searchQuery = query.trim();
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
-  useThreadListOnScreen(focused && !searching);
-  const shells = useAtomValue(
+  useThreadListOnScreen(visible && !searching);
+  const shells = useAtomValueWhileVisible(
     searching
       ? environmentThreadShells.liveNavigationThreadShellsAtom
       : steadyNavigationThreadShellsAtom,
+    visible,
   );
-  const launching = useAtomValue(launchingChatsAtom);
+  const launching = useAtomValueWhileVisible(launchingChatsAtom, visible);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValue(pendingTasksAtom);
-  const pendingOrder = useAtomValue(pendingThreadOrderAtom);
-  const projects = useAtomValue(environmentProjects.projectsAtom);
-  const workspaceState = useAtomValue(workspaceStateAtom);
-  const environments = useAtomValue(workspaceConnections.environmentsAtom);
-  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
-  const operateScopes = useAtomValue(environmentOperateScopesAtom);
-  const preferences = useAtomValue(preferencesAtom);
-  const connectionStatus = useConnectionStatus();
+  const allPendingTasks = useAtomValueWhileVisible(pendingTasksAtom, visible);
+  const pendingOrder = useAtomValueWhileVisible(pendingThreadOrderAtom, visible);
+  const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, visible);
+  const workspaceState = useAtomValueWhileVisible(workspaceStateAtom, visible);
+  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, visible);
+  const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, visible);
+  const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, visible);
+  const preferences = useAtomValueWhileVisible(preferencesAtom, visible);
+  const connectionStatus = useConnectionStatus(visible);
   // The native field cannot be filled from here, so a recalled search shows as a chip instead.
   const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
   const changeQuery = useCallback((text: string, recalled = false) => {
@@ -799,7 +799,7 @@ function ChatsContent() {
     setSettledVisibleCount(THREAD_LIST_SETTLED_INITIAL_COUNT);
   }
 
-  const now = useThreadListNow(threads);
+  const now = useThreadListNow(threads, visible);
   const layoutTime = threadListLayoutTime({ threads, now, searchQuery: query });
   const workingShelfEnabled = preferences.workingShelfEnabled;
   const boringSidebarEnabled = preferences.boringSidebarEnabled;
@@ -831,9 +831,10 @@ function ChatsContent() {
     showAllFolderKeys,
   ]);
   // A thread can stop working when the threads change, or when its exit grace expires.
-  const inboxVersion = useSyncExternalStore(
+  const inboxVersion = useSyncExternalStoreWhileVisible(
     threadListInboxReturns.subscribe,
     threadListInboxReturns.getSnapshot,
+    visible,
   );
   const inbox = useMemo(
     () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
@@ -903,6 +904,7 @@ function ChatsContent() {
     expanded: settledShelfExpanded,
     // A search lists only matches, so the shelf would page forever; loaded pages stay.
     visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
+    visible,
   });
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
   const unloadedSettledCount = useMemo(
@@ -1173,7 +1175,7 @@ function ChatsContent() {
       ),
     [preferences.threadRowLayout],
   );
-  const syncingEnvironmentIds = useAtomValue(staleThreadRowEnvironmentIdsAtom);
+  const syncingEnvironmentIds = useAtomValueWhileVisible(staleThreadRowEnvironmentIdsAtom, visible);
   const contextFor = useCallback(
     (item: ThreadListThreadRow): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -1389,7 +1391,7 @@ function ChatsContent() {
   // hands rows known at mount to the list in the commit that mounts it; the list applies them in
   // a microtask, so they draw in the same frame instead of a scheduler turn later.
   useLayoutEffect(() => {
-    if (!focused || !hasAnyThreads) return;
+    if (!visible || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
     // A recalled search has no other visible sign, so its chip shows on Android too.
     const shownChips =
@@ -1550,7 +1552,7 @@ function ChatsContent() {
     rows.replaceData(next);
     if (includesThread) markFirstThreadRowsSubmitted();
   }, [
-    focused,
+    visible,
     hasAnyThreads,
     environmentCount,
     rowChipsKey,
@@ -1798,6 +1800,7 @@ function ChatsContent() {
         />
       ) : (
         <HostPressurePill
+          visible={visible}
           onClearanceChange={setNoticeClearance}
           onOpenThread={(target) =>
             selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {

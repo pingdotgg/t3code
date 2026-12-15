@@ -10,8 +10,9 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/composerDrafts.ts";
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
+
+declare function require(id: string): unknown;
 
 export function showPromptLinkNotice(notice: string): void {
   alert(m(msg("Prompt from a link")), notice);
@@ -20,6 +21,8 @@ export function showPromptLinkNotice(notice: string): void {
 function replaceDraftWithPrompt(ref: ScopedThreadRef, draftKey: string, text: string): void {
   clearDraftAttachments(draftKey, ref.environmentId);
   clearComposerDraft(draftKey);
+  const { queueComposerDraft } =
+    require("../thread/Composer.tsx") as typeof import("../thread/Composer.tsx");
   queueComposerDraft(ref, text);
 }
 

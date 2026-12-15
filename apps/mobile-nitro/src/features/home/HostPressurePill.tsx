@@ -21,11 +21,15 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import {
+  useAtomValueWhileVisible,
+  useSyncExternalStoreWhileVisible,
+} from "../../lib/useAtomValueWhileVisible.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import {
@@ -59,12 +63,16 @@ type Strained = {
 };
 
 const NO_THREAD = Atom.make(null);
+const hostPressureDismissalsAtom = Atom.map(
+  preferencesAtom,
+  (prefs) => prefs.hostPressureDismissals,
+).pipe(Atom.keepAlive);
 
-function useNowMinuteMs(): number {
-  const minute = useSyncExternalStore(
+function useNowMinuteMs(visible: boolean): number {
+  const minute = useSyncExternalStoreWhileVisible(
     minuteTick.subscribe,
     minuteTick.getSnapshot,
-    minuteTick.getSnapshot,
+    visible,
   );
   return Date.parse(`${minute}:00Z`);
 }
@@ -79,15 +87,20 @@ const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
 export function HostPressurePill(props: {
   readonly onOpenThread: OpenThread;
   readonly onClearanceChange?: (clearance: number) => void;
+  readonly visible?: boolean;
 }) {
+  const active = props.visible ?? true;
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const configs = useAtomValue(environmentServerConfigsAtom);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const loaded = useAtomValue(preferencesLoadedAtom);
-  const dismissals = useAtomValue(preferencesAtom, (prefs) => prefs.hostPressureDismissals);
-  const now = useNowMinuteMs();
+  const configs = useAtomValueWhileVisible(environmentServerConfigsAtom, active);
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    active,
+  );
+  const loaded = useAtomValueWhileVisible(preferencesLoadedAtom, active);
+  const dismissals = useAtomValueWhileVisible(hostPressureDismissalsAtom, active);
+  const now = useNowMinuteMs(active);
   const [expanded, setExpanded] = useState(false);
 
   const strained: Strained[] = [];

@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
@@ -11,6 +10,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useAtomValueWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { olderSettledThreads, threadFamilies } from "./threads.ts";
 
@@ -27,7 +27,10 @@ export function useOlderSettledShelf(input: {
   readonly expanded: boolean;
   /** Rows the shelf shows; pages are read until it lists that many. */
   readonly visibleCount: number;
+  /** Pauses shelf atom updates while the host screen is occluded. */
+  readonly visible?: boolean;
 }) {
+  const visible = input.visible ?? true;
   const scopes = useMemo(() => sortOlderSettledScopes(input.scopes), [input.scopes]);
   const scopeKey = JSON.stringify(scopes);
   const [requested, setRequested] = useState({ scopeKey, pages: NO_PAGES });
@@ -37,7 +40,7 @@ export function useOlderSettledShelf(input: {
     pages: pages.get(scope.environmentId) ?? 0,
   }));
   const shelfKey = JSON.stringify(shelfScopes);
-  const shelf = useAtomValue(olderSettledThreads.shelfAtom(shelfScopes));
+  const shelf = useAtomValueWhileVisible(olderSettledThreads.shelfAtom(shelfScopes), visible);
   // Mounts older settled thread pages into the shared thread registry while the shelf shows them.
   useEffect(() => {
     const releases = (JSON.parse(shelfKey) as typeof shelfScopes).flatMap(({ scope, pages }) =>

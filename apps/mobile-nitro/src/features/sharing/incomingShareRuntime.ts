@@ -15,13 +15,14 @@ import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
-import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
   mergeSharedText,
   parseIncomingSharePayloads,
   type ParsedIncomingShare,
 } from "./incomingShareModel.ts";
+
+declare function require(id: string): unknown;
 
 const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 
@@ -51,6 +52,8 @@ async function applyShareToTarget(
   globalVoiceSession.cancelPendingSend(key);
   if (share.text) {
     const merged = mergeSharedText(readComposerDraft(key).text, share.text);
+    const { queueComposerDraft } =
+      require("../thread/Composer.tsx") as typeof import("../thread/Composer.tsx");
     queueComposerDraft(target, merged, "append");
   }
   const { warnings } = await addSharedAttachmentFiles({

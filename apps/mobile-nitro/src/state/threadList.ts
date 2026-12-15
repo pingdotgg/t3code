@@ -28,9 +28,10 @@ import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/cont
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { normalizeThreadSearchQuery } from "@t3tools/shared/String";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { useSyncExternalStoreWhileVisible } from "../lib/useAtomValueWhileVisible.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { environmentSession, serverEnvironment, sessionHasScope } from "./server.ts";
 
@@ -221,14 +222,14 @@ export function useThreadSearch(
 }
 
 /** Re-renders once when `deadlineMs` (epoch ms) is reached; `null` never passes. */
-export function useDeadlinePassed(deadlineMs: number | null): boolean {
+export function useDeadlinePassed(deadlineMs: number | null, visible = true): boolean {
   const store = deadlineStore(deadlineMs);
-  return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  return useSyncExternalStoreWhileVisible(store.subscribe, store.getSnapshot, visible);
 }
 
 /** `Date.now()` captured at mount and re-read once `deadlineMs` passes. */
-export function useNowAfter(deadlineMs: number | null): number {
-  const passed = useDeadlinePassed(deadlineMs);
+export function useNowAfter(deadlineMs: number | null, visible = true): number {
+  const passed = useDeadlinePassed(deadlineMs, visible);
   const readNow = () => ({ deadlineMs, passed, nowMs: Date.now() });
   const [snapshot, setSnapshot] = useState(readNow);
   // Recycled cells switch between already-passed deadlines; only re-read when a deadline activates or passes.
@@ -248,12 +249,16 @@ export function useNowAfter(deadlineMs: number | null): number {
  */
 export function useThreadListNow(
   threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  visible = true,
 ): string {
   const minuteMs = Date.parse(
-    `${useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot, minuteTick.getSnapshot)}:00Z`,
+    `${useSyncExternalStoreWhileVisible(minuteTick.subscribe, minuteTick.getSnapshot, visible)}:00Z`,
   );
   const [latestMs, setLatestMs] = useState(minuteMs);
-  const afterWakeMs = useNowAfter(nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)));
+  const afterWakeMs = useNowAfter(
+    nextSnoozeWakeAfter(threads, Math.max(minuteMs, latestMs)),
+    visible,
+  );
   const nowMs = Math.max(minuteMs, afterWakeMs, latestMs);
   if (nowMs !== latestMs) setLatestMs(nowMs);
   return new Date(nowMs).toISOString();

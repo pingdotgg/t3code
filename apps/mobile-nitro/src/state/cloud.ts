@@ -48,6 +48,11 @@ export const cloudAccountAtom = Atom.make<CloudAccount | null>(null).pipe(
   Atom.withLabel("nitro:cloud-account"),
 );
 
+export const accountSheetOpenAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:t3-connect:account-sheet-open"),
+);
+
 export const relayEnvironmentDiscovery =
   createRelayEnvironmentDiscoveryAtoms(connectionAtomRuntime);
 
