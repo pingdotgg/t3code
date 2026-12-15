@@ -835,7 +835,11 @@ export const layer = Layer.effect(
           });
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
         if (response.status < 200 || response.status >= 300) {
-          const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+          // Diagnostics only: a stalled error body must not outlive the status-specific reason.
+          const body = yield* response.text.pipe(
+            Effect.timeout("2 seconds"),
+            Effect.orElseSucceed(() => ""),
+          );
           return yield* new CloudSpeechError({
             provider,
             cause: new Error(`HTTP ${response.status}: ${body.slice(0, 2000)}`),
