@@ -25,13 +25,16 @@ function decodedHeading(node: PhrasingContent, source: string): string {
     : original;
 }
 
+function isSelfContainedTitle(line: string): boolean {
+  return !line.includes("[") && Boolean(headingText(line));
+}
+
 function* planHeadings(lines: readonly string[]) {
   const first = lines[0] ?? "";
   // Only link references can need later definitions in an ATX title. The body
   // handles ATX summaries itself, but an underlined Summary needs the parser.
   const titleOnly =
-    headingText(first) &&
-    !first.includes("[") &&
+    isSelfContainedTitle(first) &&
     lines
       .find((line, index) => index > 0 && line.trim())
       ?.trim()
@@ -53,7 +56,10 @@ function* planHeadings(lines: readonly string[]) {
 }
 
 function firstPlanHeading(planMarkdown: string) {
-  const source = planMarkdown.replace(/^\uFEFF/, "").replace(/\r\n?|\n/g, "\n");
+  const markdown = planMarkdown.replace(/^\uFEFF/, "");
+  const end = markdown.search(/[\r\n]/);
+  const first = end < 0 ? markdown : markdown.slice(0, end);
+  const source = isSelfContainedTitle(first) ? first : markdown.replace(/\r\n?/g, "\n");
   const [title] = planHeadings(source.split("\n"));
   return title && { ...title, source };
 }
