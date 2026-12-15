@@ -758,7 +758,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
 type RunBaselineInput = Pick<
   RunExecutionServiceV2StartRootRunInput,
   "appThread" | "run" | "checkpointScope"
-> & { readonly sourceOrdinalWithinScope?: number | undefined };
+> &
+  Pick<CheckpointService.CaptureBaselineInput, "sourceOrdinalWithinScope" | "workspaceFolders">;
 
 export interface RunExecutionServiceV2Shape {
   readonly startRootRun: (
@@ -1219,6 +1220,7 @@ export const layer: Layer.Layer<
           ordinalWithinScope: Math.max(0, input.run.ordinal - 1),
           sourceOrdinalWithinScope: input.sourceOrdinalWithinScope,
           thread: input.appThread,
+          workspaceFolders: input.workspaceFolders,
         })
         .pipe(
           Effect.catchCause((cause) =>
