@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { EnvironmentId, MoorageArtifact } from "@t3tools/contracts";
-import { ImageIcon, PencilIcon } from "lucide-react";
+import { ImageIcon, MonitorIcon, PencilIcon } from "lucide-react";
 import { use, useEffect, useRef, useState } from "react";
 
 import {
@@ -22,19 +22,54 @@ import { Label } from "~/components/ui/label";
 import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { addSnap, changeSnap, reasonOf, type MadeFor } from "./change";
+import { canTakeFromScreen, takeFromScreen, type Taken } from "./takeFromScreen";
 
 const pictureIn = (data: DataTransfer | null) =>
   [...(data?.files ?? [])].find((file) => file.type.startsWith("image/"));
 
-function ChoosePicture({ onChoose }: { readonly onChoose: (file: File) => void }) {
+function ChoosePicture({
+  onChoose,
+  onTaken,
+}: {
+  readonly onChoose: (file: File) => void;
+  readonly onTaken: (taken: Taken) => void;
+}) {
   const picker = useRef<HTMLInputElement>(null);
+  const [taking, setTaking] = useState(false);
+  const take = async () => {
+    setTaking(true);
+    try {
+      const taken = await takeFromScreen();
+      if (taken) onTaken(taken);
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: "The picture was not taken",
+        description: reasonOf(error),
+      });
+    } finally {
+      setTaking(false);
+    }
+  };
   return (
     <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-12 text-center">
       <ImageIcon aria-hidden className="size-6 text-muted-foreground" />
-      <p className="text-sm">Paste a picture, drop one here, or choose a file.</p>
-      <Button size="sm" variant="outline" onClick={() => picker.current?.click()}>
-        Choose a picture
-      </Button>
+      <p className="text-sm">
+        {canTakeFromScreen
+          ? "Take a picture of a screen, window or tab, or paste one, drop one here, or choose a file."
+          : "Paste a picture, drop one here, or choose a file."}
+      </p>
+      <div className="flex flex-wrap justify-center gap-2">
+        {canTakeFromScreen ? (
+          <Button size="sm" variant="outline" disabled={taking} onClick={() => void take()}>
+            <MonitorIcon />
+            Take a screen, window or tab
+          </Button>
+        ) : null}
+        <Button size="sm" variant="outline" onClick={() => picker.current?.click()}>
+          Choose a picture
+        </Button>
+      </div>
       <input
         ref={picker}
         type="file"
@@ -142,6 +177,8 @@ export function SnapDialog({
   const given = use(from?.picture ?? NOTHING);
   const changing = from?.artifact.kind === "snap" ? from.artifact : undefined;
   const [picture, setPicture] = useState<File | null>(given);
+  // Where a picture taken here came from; a pasted or chosen one says nothing.
+  const [taken, setTaken] = useState<Taken["facts"]>([]);
   const [words, setWords] = useState(changing?.words ?? "");
   const [drawing, setDrawing] = useState(true);
   const [status, setStatus] = useState(NOT_DRAWN);
@@ -173,7 +210,7 @@ export function SnapDialog({
         file,
         title: said ? titled(said) : (source?.title ?? NO_WORDS),
         words: said,
-        facts: source ? [["Made from", `Picture ${source.number}`]] : [],
+        facts: source ? [["Made from", `Picture ${source.number}`]] : taken,
       },
       source
         ? {
@@ -259,7 +296,13 @@ export function SnapDialog({
               The picture could not be read. Close this and try again.
             </p>
           ) : (
-            <ChoosePicture onChoose={choose} />
+            <ChoosePicture
+              onChoose={choose}
+              onTaken={({ file, facts }) => {
+                setTaken(facts);
+                choose(file);
+              }}
+            />
           )}
           <div className={cn("flex flex-col gap-1.5", !picture && "hidden")}>
             <Label htmlFor="snap-words">What should people see here?</Label>
