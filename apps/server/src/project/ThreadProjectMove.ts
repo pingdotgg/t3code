@@ -167,21 +167,15 @@ const make = Effect.gen(function* () {
           () => new ThreadProjectMoveError({ reason: "Thread not found." }),
         ),
       );
-      if (thread.projectId === input.projectId) {
-        // A partial earlier move left the thread there; finish it without ending its sessions.
-        yield* scheduledTasks
-          .moveThreadTasks({ threadIds: [input.threadId], projectId: input.projectId })
-          .pipe(Effect.mapError(fail("Moved the thread, but not its scheduled tasks. Try again.")));
-      } else {
-        yield* workspaces
-          .moveWorkspace({
-            threadId: input.threadId,
-            target: { type: "project", projectId: input.projectId },
-          })
-          .pipe(
-            Effect.mapError((cause) => new ThreadProjectMoveError({ reason: cause.reason, cause })),
-          );
-      }
+      yield* workspaces
+        .moveWorkspace({
+          threadId: input.threadId,
+          target: { type: "project", projectId: input.projectId },
+          keepWorkspaceIfSameProject: true,
+        })
+        .pipe(
+          Effect.mapError((cause) => new ThreadProjectMoveError({ reason: cause.reason, cause })),
+        );
       return {
         notice: threadMoveNotice({
           projectTitle: target.title,

@@ -59,6 +59,8 @@ export class ThreadWorkspaceService extends Context.Service<
     readonly moveWorkspace: (input: {
       readonly threadId: ThreadId;
       readonly target: ThreadWorkspaceDestination;
+      /** Retrying a project move should repair tasks without detaching a new session. */
+      readonly keepWorkspaceIfSameProject?: boolean;
     }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
@@ -189,7 +191,7 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target }) {
+    function* ({ threadId, target, keepWorkspaceIfSameProject }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
@@ -361,20 +363,25 @@ const make = Effect.gen(function* () {
             Effect.mapError(fail("Could not create a No project folder.")),
           );
       }
-      const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
+      const retry =
+        keepWorkspaceIfSameProject && target.type === "project" && thread.projectId === projectId;
+      if (retry) worktreePath = thread.worktreePath;
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
-          yield* threads
-            .dispatch({
-              type: "thread.workspace.move",
-              commandId,
-              threadId,
-              projectId,
-              worktreePath,
-              expectedProjectId: thread.projectId,
-              expectedWorktreePath: thread.worktreePath,
-            })
-            .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
+          if (!retry) {
+            const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
+            yield* threads
+              .dispatch({
+                type: "thread.workspace.move",
+                commandId,
+                threadId,
+                projectId,
+                worktreePath,
+                expectedProjectId: thread.projectId,
+                expectedWorktreePath: thread.worktreePath,
+              })
+              .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
+          }
           yield* scheduledTasks
             .moveThreadTasks({ threadIds: [threadId], projectId })
             .pipe(
