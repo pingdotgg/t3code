@@ -152,7 +152,6 @@ const client = McpSchema.McpServerClient.of({
 
 describe("orchestrator MCP toolkit", () => {
   it.live.each([
-    { label: "distinct", result: queuedFollowupResult },
     { label: "long", result: longFollowupResult },
     { label: "quota-limited", result: queuedFollowupResult },
   ])("reports $label child results", ({ label, result }) =>

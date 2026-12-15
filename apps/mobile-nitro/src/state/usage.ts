@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import { useMemo } from "react";
 
 import { useMessages } from "../i18n/messages.ts";
@@ -48,7 +48,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           hasSessionError: sessionResult._tag === "Failure",
         },
         // English: useUsage resolves it, and this atom outlives a language switch.
-        mFallback,
+        mSource,
       );
       if (!access.canReadDiagnostics) {
         statuses.push({ environmentId, label, isConnected, ...access, summary: null });

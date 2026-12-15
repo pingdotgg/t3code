@@ -390,6 +390,28 @@ describe("Android delivery routing", () => {
     }).pipe(Effect.provide(h.layer));
   });
 
+  it.effect("queues nothing for a device with alerts and the card turned off", () => {
+    const h = harness();
+    const off = {
+      ...target,
+      preferences_json: encodeJson({
+        ...preferences,
+        notificationsEnabled: false,
+        liveActivitiesEnabled: false,
+      }),
+    };
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      expect(yield* delivery.enqueue({ target: off, state })).toBeNull();
+      yield* delivery.enqueue({ target: off, state: null, replay: true });
+      yield* delivery.enqueue({
+        target: { ...off, last_aggregate_json: encodeJson(aggregateFor([state])) },
+        state,
+      });
+      expect(h.queued).toHaveLength(2);
+    }).pipe(Effect.provide(h.layer));
+  });
+
   it.effect("drops jobs for rotated tokens, expired jobs, and revoked links", () => {
     const h = harness();
     return Effect.gen(function* () {
