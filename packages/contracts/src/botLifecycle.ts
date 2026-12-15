@@ -266,6 +266,8 @@ export const BotSecretRequest = Schema.Struct({
   expiresAt: IsoDateTime,
   singleUse: Schema.Boolean,
   state: BotSecretRequestState,
+  /** The bot chat that asked, where the card shows. Absent from older servers. */
+  threadId: Schema.optionalKey(ThreadId),
 });
 export type BotSecretRequest = typeof BotSecretRequest.Type;
 
