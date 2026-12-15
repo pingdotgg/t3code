@@ -1139,6 +1139,12 @@ describe("ChatMarkdown copy", () => {
       "child c",
       "> 2. child b\n> 3. child c",
     ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
+    ],
   ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
     setup();
     await using screen = await renderText(source);
