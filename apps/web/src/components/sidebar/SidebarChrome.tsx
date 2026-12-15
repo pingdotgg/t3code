@@ -235,7 +235,27 @@ function SidebarUtilityItem({
   );
 }
 
-const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+function PoopIcon() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    >
+      <path d="M6 21a4 4 0 0 1-1-7.87A3.5 3.5 0 0 1 8 8c3 0 4-3 3-6 4 1 6 3 6 6.15a3.5 3.5 0 0 1 2 4.98A4 4 0 0 1 18 21Z" />
+      <path strokeLinecap="round" d="M9 13v.5m6-.5v.5M10 17q2 1.5 4 0" />
+    </svg>
+  );
+}
+
+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
+  isElectron,
+}: {
+  isElectron: boolean;
+}) {
   const navigate = useNavigate();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
@@ -317,7 +337,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           />
           {feedbackTarget ? (
             <SidebarUtilityItem
-              icon={<MessageSquarePlusIcon />}
+              icon={isElectron ? <PoopIcon /> : <MessageSquarePlusIcon />}
               label={gt`Feedback`}
               onClick={() => {
                 closeMobileSidebar();
@@ -373,7 +393,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarUpdateArchitectureWarning />
       </div>
       <div className={cn(isElectron && "drag-region")}>
-        <SidebarUtilityMenu />
+        <SidebarUtilityMenu isElectron={isElectron} />
       </div>
     </SidebarFooter>
   );
