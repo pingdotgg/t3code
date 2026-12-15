@@ -26,6 +26,10 @@ export const SPLIT_DIVIDER =
   "h-4 w-px shrink-0 bg-transparent group-hover/details-split:bg-border/65 group-has-[[data-popup-open]]/details-split:bg-border/65";
 const META_BASE = `${CONTROL_BASE} gap-1 rounded-md border-transparent px-1.5 text-xs font-medium shadow-none`;
 export const META = `${META_BASE} h-6 text-muted-foreground bg-transparent ${HOVER}`;
+// apps/web's heading and checks parts: 20px rows whose inset focus ring stays clear of the labels.
+const COMPACT = "h-5 focus-visible:ring-1 focus-visible:ring-offset-0 pointer-coarse:h-8";
+export const HEADING_ROW = `${CONTROL_BASE} ${COMPACT} w-full min-w-0 justify-start gap-2.5 rounded-lg border-0 bg-transparent ps-2.5 pe-1.5 text-left text-[13px] font-medium text-foreground/80 shadow-none ${HOVER}`;
+export const CHECKS_ROW = `${CONTROL_BASE} ${COMPACT} ms-7 min-w-0 gap-1 rounded-md border-0 bg-transparent ps-2 pe-1.5 text-xs font-normal text-muted-foreground shadow-none ${HOVER}`;
 export const ICON_ACTION = `${CONTROL_BASE} size-6 justify-center rounded-md border-transparent bg-transparent p-0 shadow-none ${HOVER}`;
 /** apps/web THREAD_DETAILS_PANEL_LABEL_CLASS: trims the label box to its cap height. */
 export const LABEL = "[text-box:trim-both_cap_alphabetic] overflow-x-clip overflow-y-visible";

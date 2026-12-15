@@ -1,3 +1,4 @@
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -12,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { msg, plural, part as gtPart, select } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   ArrowUpRight,
@@ -40,13 +41,13 @@ import {
   ICON_ACTION,
   icon,
   LABEL,
-  META,
   ROW,
   SPLIT,
   SPLIT_DIVIDER,
   SPLIT_PRIMARY,
   SPLIT_SECONDARY,
-  TITLE_ROW,
+  HEADING_ROW,
+  CHECKS_ROW,
   TONE_DESTRUCTIVE,
   TONE_PRIMARY,
 } from "./detailsStyles.ts";
@@ -81,7 +82,7 @@ export const DetailsPullRequestProps = Schema.Struct({
 
 const Overlay = Schema.NullOr(Schema.Literals(["checks", "merge"]));
 
-const DetailsPullRequestMessage = UiSchema.TaggedEnum({
+export const DetailsPullRequestMessage = UiSchema.TaggedEnum({
   SucceededLoadDetail: { detail: PullRequestDetail },
   FailedLoadDetail: {},
   PressedOpen: { external: Schema.Boolean },
@@ -171,7 +172,7 @@ const reference = (props: typeof DetailsPullRequestProps.Type): PullRequestRef |
         ...(props.host === null ? {} : { host: props.host }),
       };
 
-class LoadDetail extends Command.Service<LoadDetail>()("t3/thread/details/LoadPullRequest", {
+export class LoadDetail extends Command.Service<LoadDetail>()("t3/thread/details/LoadPullRequest", {
   args: { environmentId: EnvironmentId, ref: PullRequestRef },
   success: DetailsPullRequestMessage,
 }) {
@@ -278,29 +279,6 @@ function checksRollup(checks: ReadonlyArray<PullRequestCheck>) {
 }
 
 /** apps/web pullRequestPresentation `pullRequestChecksCountLabel`. */
-function checksCountLabel(checks: ReadonlyArray<PullRequestCheck>, m: M) {
-  const count = (test: (check: PullRequestCheck) => boolean) => checks.filter(test).length;
-  const failed = count(failing);
-  if (failed > 0) {
-    return m(
-      msg`${plural({ count: failed }, { one: gtPart`${{ count: failed }} failed`, other: gtPart`${{ count: failed }} failed` })}`,
-    );
-  }
-  const awaiting = count((check) => check.status === "action-required");
-  if (awaiting > 0) {
-    return m(
-      msg`${plural({ count: awaiting }, { one: gtPart`${{ count: awaiting }} awaiting action`, other: gtPart`${{ count: awaiting }} awaiting action` })}`,
-    );
-  }
-  const running = count((check) => check.status === "pending");
-  if (running > 0) {
-    return m(
-      msg`${plural({ count: running }, { one: gtPart`${{ count: running }} running`, other: gtPart`${{ count: running }} running` })}`,
-    );
-  }
-  return null;
-}
-
 function checksIcon(h: H, state: "passing" | "failing" | "pending") {
   return state === "passing"
     ? LucideIcon(h, CircleCheck, { size: 14 }).attr("class", "size-3.5 text-success-foreground")
@@ -437,7 +415,7 @@ export const DetailsPullRequest = Html.component({
               key: "card",
               props: { environmentId: props.environmentId, reference: ref, detail },
             });
-      const openRow = (text: string, className: string, wrap: boolean) => {
+      const openRow = (text: string, className: string) => {
         const render = (trigger: Tooltip.TriggerPart) =>
           PlainButton(h, { element: trigger(h.button) })
             .on("click", ({ meta, ctrl, shift, alt }) =>
@@ -447,12 +425,38 @@ export const DetailsPullRequest = Html.component({
             .class(className)
             .children(
               stateGlyph,
+              h.span.class("min-w-0 flex-1 truncate text-left", LABEL).children(text),
+            );
+        return card === null
+          ? Tooltip.Trigger(h, { key: "open", label: openLabel, render })
+          : Tooltip.CardTrigger(h, {
+              key: "open",
+              card,
+              variant: "glass",
+              align: "start",
+              sideOffset: 4,
+              popupClass: "max-w-80 text-left whitespace-normal",
+              render,
+            });
+      };
+
+      // apps/web's heading part: "#number title" on one line above the checks summary.
+      const openHeading = (text: string, tall: boolean) => {
+        const render = (trigger: Tooltip.TriggerPart) =>
+          PlainButton(h, { element: trigger(h.button) })
+            .on("click", ({ meta, ctrl, shift, alt }) =>
+              DetailsPullRequestMessage.PressedOpen({ external: meta || ctrl || shift || alt }),
+            )
+            .attr("aria-label", openLabel)
+            .class(HEADING_ROW, tall && "min-h-8")
+            .children(
+              stateGlyph,
               h.span
-                .class(
-                  "min-w-0 flex-1 text-left",
-                  wrap ? "line-clamp-2 whitespace-normal leading-4.5" : `truncate ${LABEL}`,
-                )
-                .children(text),
+                .class("flex min-w-0 items-center gap-1")
+                .children(
+                  h.span.class("shrink-0 tabular-nums").children(`#${props.number}`),
+                  h.span.attr("dir", textDirection(text)).class("truncate").children(text),
+                ),
             );
         return card === null
           ? Tooltip.Trigger(h, { key: "open", label: openLabel, render })
@@ -497,62 +501,57 @@ export const DetailsPullRequest = Html.component({
       const chip = action === null ? null : chipFor(m, action, term, props.inThisThread);
       const body =
         detail !== null && (showChecks || chip !== null || watching)
-          ? h.div.class("pb-1.5").children(
-              openRow(detail.title, TITLE_ROW, true),
-              h.div
-                .class(
-                  "flex h-5 min-w-0 items-center gap-0.5 ps-9 pe-2.5 text-xs text-muted-foreground",
-                )
-                .children(
-                  h.span
-                    .attr("aria-hidden", "true")
-                    .class("me-1 shrink-0 tabular-nums")
-                    .children(`#${props.number}`),
-                  showChecks && rollup !== null
-                    ? checksPopover(
-                        h,
-                        m,
-                        model,
-                        detail.checks,
-                        rollup,
-                        checksSummary(detail.checks, m).summary,
-                      )
-                    : null,
-                  watching ? watchButton("icon") : null,
-                  h.span.class("flex-1"),
-                  chip === null
-                    ? null
-                    : Tooltip.Trigger(h, {
-                        key: "chip",
-                        label: chip.tooltip,
-                        render: (trigger) =>
-                          PlainButton(h, {
-                            element: trigger(h.button),
-                            props: { disabled: model.busy },
-                            onPress: DetailsPullRequestMessage.PressedChip(),
-                          })
-                            .class(chip.destructive ? TONE_DESTRUCTIVE : TONE_PRIMARY)
-                            .children(
-                              model.busy && action === "merge" ? m(msg("Merging...")) : chip.label,
-                              chip.external
-                                ? LucideIcon(h, ArrowUpRight, { size: 12 }).attr(
-                                    "class",
-                                    "size-3 shrink-0",
-                                  )
-                                : null,
-                            ),
-                      }),
-                ),
-            )
+          ? h.div
+              .class("flex min-h-9 min-w-0 flex-wrap items-center justify-end gap-x-2 pe-1")
+              .children(
+                h.div
+                  .class("flex min-w-0 grow basis-36 flex-col")
+                  .children(
+                    openHeading(detail.title, !showChecks),
+                    showChecks && rollup !== null
+                      ? checksPopover(
+                          h,
+                          m,
+                          model,
+                          detail.checks,
+                          rollup,
+                          checksSummary(detail.checks, m).summary,
+                        )
+                      : null,
+                  ),
+                watching ? watchButton("icon") : null,
+                chip === null
+                  ? null
+                  : Tooltip.Trigger(h, {
+                      key: "chip",
+                      label: chip.tooltip,
+                      render: (trigger) =>
+                        PlainButton(h, {
+                          element: trigger(h.button),
+                          props: { disabled: model.busy },
+                          onPress: DetailsPullRequestMessage.PressedChip(),
+                        })
+                          .class(chip.destructive ? TONE_DESTRUCTIVE : TONE_PRIMARY)
+                          .children(
+                            model.busy && action === "merge" ? m(msg("Merging...")) : chip.label,
+                            chip.external
+                              ? LucideIcon(h, ArrowUpRight, { size: 12 }).attr(
+                                  "class",
+                                  "size-3 shrink-0",
+                                )
+                              : null,
+                          ),
+                    }),
+              )
           : watching
             ? h.div
                 .class(SPLIT)
                 .children(
-                  openRow(label, SPLIT_PRIMARY, false),
+                  openRow(label, SPLIT_PRIMARY),
                   h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
                   watchButton("secondary"),
                 )
-            : openRow(label, ROW, false);
+            : openRow(label, ROW);
 
       return h.div
         .attr("data-thread-details-pr", String(props.number))
@@ -619,7 +618,6 @@ function checksPopover(
   state: "passing" | "failing" | "pending",
   summary: string,
 ) {
-  const count = checksCountLabel(checks, m);
   return Popover.Root(h, {
     key: "checks",
     props: { open: model.overlay === "checks", side: "bottom", align: "start" },
@@ -632,10 +630,10 @@ function checksPopover(
         popover
           .trigger({ element: h.button })
           .attr("aria-label", m(msg`Open checks: ${{ summary }}`))
-          .class(META, "min-w-0 shrink")
+          .class(CHECKS_ROW)
           .children(
             checksIcon(h, state),
-            count === null ? null : h.span.class("min-w-0 truncate tabular-nums").children(count),
+            h.span.class("min-w-0 truncate tabular-nums").children(summary),
           ),
         Popover.Content(h, popover, {
           children: [
