@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.16-pr.16076.63] - 2026-12-15
+
+- Merged `pingdotgg/t3code` (`upstream/main` `c6ee9f783c3`) and bumped workspace, server, desktop, and CLI release versions to `0.1.16-pr.16076.63` (mobile `2.6.2`).
+- Expanded the mncode MCP server with full workspace and project management tools (`mn_thread_move_workspace`, `mn_project_create_from_thread`, `mn_thread_inspect`, `mn_thread_diff`, `mn_environment_diagnostics`, `mn_preview_control_get`, plus project/environment configuration helpers) and aligned read-only pre-approvals across provider adapters.
+- Renamed the MCP server (`t3-code` -> `mncode` / `mncode-direct`) and MCP tools (`t3_*` -> `mn_*`) with backwards-compatible alias resolution for historical turns, and added `mncode` and `mn` CLI commands alongside the `t3` compatibility launcher.
+- Rebranded app icons (`assets/prod/app-icon.icon`), DMG/widget vector marks, and iOS light/dark splash and welcome-motion assets with the Conhecendo IA brand kit (`#191512` obsidian, `#BC172E` crimson accent, `#FCFAF7`/`#F8F6F2` warm ivory).
+
 ## [0.1.16-pr.16076.62] - 2026-12-14
 
 - Merged 297 upstream commits through `9516158934` and bumped workspace/desktop/CLI release versions to `0.1.16-pr.16076.62` (mobile `2.6.0`).
