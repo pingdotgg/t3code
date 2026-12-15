@@ -42,7 +42,8 @@ const RELATIVE_FILE_PATH_PATTERN = new RegExp(
 );
 
 // A bare dotfile (`.gitignore`, `.npmrc`) has no name before its only dot.
-const DOTFILE_NAME_PATTERN = /^\.[\p{L}\p{N}][\p{L}\p{N}_-]*$/u;
+const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{N}_-]*`;
+const DOTFILE_NAME_PATTERN = new RegExp(`^${DOTFILE_NAME}$`, "u");
 
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_WORD = String.raw`(?:[\p{L}\p{M}\p{N}._$+()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+`;
@@ -175,12 +176,9 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
 const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
-// A dotfile (`.env`) has no name before its dot, as in the shared parser's dotfile pattern.
-const INLINE_CODE_DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{N}_-]*`;
-
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${INLINE_CODE_DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${INLINE_CODE_DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
     "u",
   );
 
