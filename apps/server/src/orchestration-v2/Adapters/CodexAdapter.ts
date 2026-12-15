@@ -527,6 +527,15 @@ function isCodexThreadNotFoundError(error: unknown): boolean {
   );
 }
 
+// thread/archive looks the rollout up among unarchived sessions only.
+function isCodexRolloutNotFoundError(error: unknown): boolean {
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.code === -32600 &&
+    error.errorMessage.startsWith("no rollout found for thread id")
+  );
+}
+
 function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
   return seconds === null || seconds === undefined
     ? DateTime.nowUnsafe()
@@ -2443,6 +2452,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  // Threads T3 archived and has not loaded or unarchived since. A parent's idle cleanup asks for
+  // every delivered child again, in every session, and Codex fails a repeated archive.
+  const archivedThreads = new Set<string>();
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2738,11 +2750,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           { servers: ReadonlySet<string>; backgroundCompaction: boolean }
         >();
+        const unarchiveNativeThread = (threadId: string) =>
+          Effect.suspend(() => {
+            archivedThreads.delete(threadId);
+            return client.raw.request("thread/unarchive", { threadId });
+          });
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
         ) => {
+          // Another Codex client can unarchive a thread, so a resume succeeds without T3's unarchive.
+          archivedThreads.delete(id);
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
@@ -8791,9 +8810,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
                 if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
-                  return client.raw
-                    .request("thread/unarchive", { threadId })
-                    .pipe(Effect.andThen(resume));
+                  return unarchiveNativeThread(threadId).pipe(Effect.andThen(resume));
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
                   const closing = threadClosings.get(threadId);
@@ -9980,7 +9997,24 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
               if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
+                if (!archivedThreads.has(nativeThreadId)) {
+                  // Recorded before the request so a load that overtakes it is not forgotten.
+                  archivedThreads.add(nativeThreadId);
+                  yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+                    // An unloaded thread with no rollout to archive was archived earlier; a
+                    // loaded one still needs the caller's unsubscribe.
+                    Effect.catchIf(
+                      (cause) =>
+                        isCodexRolloutNotFoundError(cause) && !loadedConfig.has(nativeThreadId),
+                      () => Effect.void,
+                    ),
+                    Effect.onExit((exit) =>
+                      Effect.sync(() => {
+                        if (Exit.isFailure(exit)) archivedThreads.delete(nativeThreadId);
+                      }),
+                    ),
+                  );
+                }
                 loadedConfig.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
@@ -10938,9 +10972,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     Effect.catchTags({
                       CodexAppServerRequestError: (cause) =>
                         /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
-                          ? client.raw
-                              .request("thread/unarchive", { threadId })
-                              .pipe(Effect.andThen(fork))
+                          ? unarchiveNativeThread(threadId).pipe(Effect.andThen(fork))
                           : Effect.fail(cause),
                     }),
                   ),

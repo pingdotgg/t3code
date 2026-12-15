@@ -2892,6 +2892,70 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("archives a thread once until it is loaded again", () =>
+    Effect.gen(function* () {
+      // Archived by an earlier session of this server.
+      const archived = new Set(["fake-codex-thread-1"]);
+      const { adapter, harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-once",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const threadId = (params as { readonly threadId: string }).threadId;
+            if (method === "thread/archive") {
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            if (method === "thread/unarchive") archived.delete(threadId);
+            if (method === "thread/resume" && archived.has(threadId)) {
+              return Effect.fail(codexRpcError(method, -32600, `session ${threadId} is archived`));
+            }
+            return fallback();
+          },
+        },
+      });
+      const unload = (archive: boolean) =>
+        harness.session.unloadThread!({ providerThread: thread.currentProviderThread(), archive });
+      const archiveRequests = () =>
+        controller.requests().filter((request) => request.method === "thread/archive").length;
+
+      // Loaded with no rollout to archive: the caller still has to unsubscribe it.
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(unload(true))));
+      yield* unload(false);
+      yield* unload(true);
+      yield* unload(true);
+      assert.equal(archiveRequests(), 2);
+
+      yield* thread.resume();
+      yield* unload(true);
+      yield* unload(true);
+      assert.equal(archiveRequests(), 3);
+
+      // Another Codex client unarchived it, so the resume needs no thread/unarchive from T3.
+      archived.delete("fake-codex-thread-1");
+      yield* thread.resume();
+      yield* unload(true);
+      assert.equal(archiveRequests(), 4);
+
+      // A later session of the same provider instance is asked to archive the child again.
+      const reopened = yield* AdapterHarness.open(adapter, {
+        threadId: harness.defaultThreadId,
+        providerSessionId: ProviderSessionId.make("provider-session-codex-archive-reopened"),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* reopened.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      assert.equal(archiveRequests(), 4);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("reports a thread another Codex client is writing to as in use", () =>
     Effect.gen(function* () {
       const { thread, nativeThreadId } = yield* openCodexHarness({
