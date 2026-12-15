@@ -187,6 +187,24 @@ describe("linkableMachines", () => {
     ]);
   });
 
+  it("offers no plain http LAN address, which the linking server always refuses", () => {
+    // A desktop with Network access behind an https reverse proxy it cannot see:
+    // it reports only its interface addresses, and this client reaches it over loopback.
+    const machineA = presentation("environment-a", "Machine A", {
+      saved: ["http://localhost:3773"],
+      reported: ["http://192.168.1.20:3773/", "http://10.0.0.5:3773/"],
+    });
+    const [listed] = linkableMachines({
+      environments: [machineA],
+      threadEnvironmentId: null,
+      links: [],
+      connect: new Map(),
+    });
+    // Link back sends these urls to the other machine, whose server refuses every one as
+    // plain http, and the dialog hides its address field while any url is known.
+    expect(listed?.urls).toEqual([]);
+  });
+
   it("reaches a machine saved only over T3 Connect at its Connect address", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const box = presentation("environment-box", "Box");
