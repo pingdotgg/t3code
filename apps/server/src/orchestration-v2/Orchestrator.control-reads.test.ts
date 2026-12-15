@@ -343,6 +343,34 @@ it.effect(
           },
         });
       }
+      yield* projections.apply({
+        id: EventId.make("item:project-approval"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:project-approval"),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make("node:child"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          title: null,
+          status: "waiting",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "approval_request",
+          requestId: RuntimeRequestId.make("child"),
+          requestKind: "mcp-elicitation",
+          options: [
+            { decision: "acceptAlways", label: "Always allow in this project", scope: "project" },
+          ],
+        },
+      });
       const commandId = CommandId.make("respond:approval-feedback");
       const feedback = "Run it in a safer manner.";
       for (const [index, invalid] of [
@@ -362,6 +390,18 @@ it.effect(
         assert.isTrue(Result.isFailure(rejected));
         assert.deepEqual(yield* outbox.listByCommandId(rejectedId), []);
       }
+      const unauthorized = CommandId.make("respond:remember-without-settings-scope");
+      const rememberResult = yield* orchestrator
+        .dispatch({
+          type: "runtime-request.respond",
+          commandId: unauthorized,
+          threadId,
+          requestId: RuntimeRequestId.make("child"),
+          decision: "acceptAlways",
+        })
+        .pipe(Effect.result);
+      assert.isTrue(Result.isFailure(rememberResult));
+      assert.deepEqual(yield* outbox.listByCommandId(unauthorized), []);
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
         commandId,

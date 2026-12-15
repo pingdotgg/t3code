@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Delegated Completion Delivery", () => {
@@ -278,6 +280,101 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
       Story.emit(Provider.turnCompleted(parent)),
       Story.projection(parent, (p) => {
         assert.notEqual(p.subagents[0]?.status, "running");
+      }),
+    );
+  });
+
+  it.effect(
+    "stopping a delegated child with a queued message does not report the task ended until discarded",
+    () => {
+      const parent = Thread.ref("stop-race-parent");
+      const child = Thread.ref("stop-race-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        // User queues a follow-up in the child pane, then presses Stop there.
+        Story.when(
+          Thread.queue(child, "Actually, do it this way"),
+          Thread.interrupt(child, { holdQueue: true }),
+        ),
+        Story.turnInterrupts(child),
+        Story.runs(child, ["interrupted", "queued:held"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.notInclude(["completed", "failed", "cancelled", "interrupted"], task.status);
+          assert.isFalse(
+            p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+          );
+        }),
+
+        // Discarding the held message leaves the stopped run as the task's result.
+        Story.when(Thread.cancelQueued(child)),
+        Story.turnStarts(parent),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+        }),
+      );
+    },
+  );
+
+  it.effect("a delegated child that fails to start reaches its parent after a failed read", () => {
+    const parent = Thread.ref("terminal-retry-parent");
+    const child = Thread.ref("terminal-retry-child");
+    const childError = "Failed to initialize session: No space left on device";
+    let failNextRead = false;
+    const retryStory = Story.make({
+      name: "delegated-terminal-retry",
+      providers: { codex: { driver: "codex", scriptEnsureThread: true } },
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: Effect.fn("test.getThreadRecords")(function* (threadId, fields, filter) {
+          if (failNextRead && filter?.subagentChildThreadIds !== undefined) {
+            failNextRead = false;
+            return yield* new ProjectionStore.ProjectionStoreReadError({ threadId });
+          }
+          return yield* store.getThreadRecords(threadId, fields, filter);
+        }),
+      }),
+    });
+    return retryStory(
+      Story.when(Thread.create(parent), Thread.send(parent, "Delegate a review")),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(parent, "Delegate a review"),
+
+      Story.when(
+        Thread.delegate(parent, "Review the change", { as: child, completionWake: "always" }),
+      ),
+      Story.call(Provider.ensureThread, { threadId: child }),
+      Story.projection(parent, () => {
+        failNextRead = true;
+      }),
+      // Child startup attempts fail until retries exhaust, and the first parent lookup fails once.
+      Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
+      ...[1, 2, 4, 8].flatMap((seconds) => [
+        Story.advance(`${seconds} seconds`),
+        Story.call(Provider.ensureThread, { threadId: child }),
+        Story.fail(Provider.ensureThread, Provider.ensureThreadError(new Error(childError))),
+      ]),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("30 seconds"),
+
+      Story.turnStarts(parent),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.isFalse(failNextRead, "the injected read failed once");
+        const task = p.subagents[0];
+        assert.isDefined(task);
+        assert.equal(task.status, "failed");
+        assert.equal(task.result, childError);
+        assert.isTrue(
+          p.messages.some((message) => message.delegatedCompletion?.taskIds.includes(task.id)),
+        );
       }),
     );
   });

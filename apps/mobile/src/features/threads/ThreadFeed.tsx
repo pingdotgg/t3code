@@ -1,7 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
-import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { readAloudController } from "../read-aloud/playback";
@@ -131,6 +130,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
@@ -911,7 +911,7 @@ function MessageAttachmentFile(props: {
       if (controller.signal.aborted) return finish(null);
       if (result._tag === "Failure") {
         const error = squashAtomCommandFailure(result);
-        return finish(errorDisplayMessage(error, m) ?? gt`The attachment is unavailable.`);
+        return finish(errorDisplayMessage(error, messages) ?? gt`The attachment is unavailable.`);
       }
       const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (url === null) return finish(gt`The attachment could not be opened.`);
@@ -925,7 +925,7 @@ function MessageAttachmentFile(props: {
       );
       if (shared._tag === "Failure") {
         const error = squashAtomCommandFailure(shared);
-        return finish(errorDisplayMessage(error, m) ?? gt`The attachment is unavailable.`);
+        return finish(errorDisplayMessage(error, messages) ?? gt`The attachment is unavailable.`);
       }
       finish(null);
     })();
@@ -1471,6 +1471,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const liveMarkdown = useLiveThreadLinkLabels(
     props.markdown,
@@ -1526,7 +1527,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text);
+                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text, m);
                 if (selectors.length === 0) {
                   Dialog.alert(
                     gt`Unable to locate quote`,
@@ -1990,6 +1991,7 @@ function compactionLabel(
   title: string | undefined,
   item: OrchestrationV2ProjectedTurnItem["item"],
   m: ReturnType<typeof useMessages>,
+  locale: string,
 ) {
   const compacted =
     item.type === "compaction" &&
@@ -1997,7 +1999,7 @@ function compactionLabel(
     item.status !== "cancelled" &&
     item.status !== "interrupted" &&
     !isOrchestrationV2WorkActive(item.status);
-  const tokens = compacted ? contextCompactionTokenCounts(item) : null;
+  const tokens = compacted ? contextCompactionTokenCounts(item, locale) : null;
   const text =
     title === undefined || !compacted
       ? label
@@ -2158,6 +2160,7 @@ function renderFeedEntry(
     readonly terminalAssistantMessageIds: ReadonlySet<string>;
     readonly unsettledTurnId: RunId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
+    readonly locale: string;
     readonly failedRunIds: ReadonlySet<RunId>;
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
@@ -2465,7 +2468,7 @@ function renderFeedEntry(
             ? `${label} · ${failure}`
             : active && labels
               ? labels.compacting
-              : compactionLabel(label, labels?.title, item, m)
+              : compactionLabel(label, labels?.title, item, m, props.locale)
         }
         icon={
           item.status === "failed" ? "exclamationmark.circle" : "arrow.down.right.and.arrow.up.left"
@@ -3685,6 +3688,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     // A v1 link names no environment, so it falls back to this message's.
     return scopeThreadRef(props.environmentId, link.threadId);
   };
+  const readHomeDirectory = () =>
+    appAtomRegistry.get(serverEnvironment.configValueAtom(props.environmentId))?.homeDirectory;
   // Prefer the thread workspace before looking across projects or in agent directories.
   const findFileLinkTarget = async (
     linkPath: string,
@@ -3877,7 +3882,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
 
     const presentation = resolveMarkdownLinkPresentation(href);
     if (presentation.kind === "file") {
-      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path);
+      const path = resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory());
       if (path === null) return;
       void findFileLinkTarget(presentation.path, path, request.signal, reply).then((target) => {
         if (request.signal.aborted) return;
@@ -3964,7 +3969,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ],
         };
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       return target ? fileChipMenu(target, m, mediaLibraryKind) : undefined;
     },
     onFileContextMenuAction: (href, actionId, reply) => {
@@ -4001,7 +4006,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         }
         return;
       }
-      const target = resolveFileChipTarget(href, props.workspaceRoot);
+      const target = resolveFileChipTarget(href, props.workspaceRoot, readHomeDirectory());
       if (!target) return;
       switch (actionId) {
         case "copy-full-path":
@@ -4009,7 +4014,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           const presentation = resolveMarkdownLinkPresentation(href);
           const path =
             presentation.kind === "file"
-              ? resolveFileLinkPath(props.workspaceRoot, presentation.path)
+              ? resolveFileLinkPath(props.workspaceRoot, presentation.path, readHomeDirectory())
               : null;
           if (presentation.kind !== "file" || path === null) return;
           cancelPendingWorkRowCopy();
@@ -4052,6 +4057,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       }
     },
   };
+  // The image renderer is shared by every row; a size key names one host file, so merge them.
+  const storedMediaSizes = useMemo(() => {
+    const sizes: Record<string, { readonly width: number; readonly height: number }> = {};
+    for (const entry of props.feed) {
+      if (entry.type === "message" && entry.message.mediaSizes) {
+        Object.assign(sizes, entry.message.mediaSizes);
+      }
+    }
+    return sizes;
+  }, [props.feed]);
   const renderMarkdownImage: MarkdownImageRenderer = (image) => {
     const media = resolveMarkdownMediaPreview(image.href, {
       environmentId: props.environmentId,
@@ -4130,6 +4145,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         environmentId={media.source.environmentId}
         resource={media.source.resource}
         alt={image.alt}
+        storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
         srcFragment={media.source.srcFragment}
         actionsSource={media.source.actionsSource}
         onPressPreview={onPressPreview}
@@ -5099,6 +5115,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             terminalAssistantMessageIds,
             unsettledTurnId,
             compactionLabelsByEntryId,
+            locale,
             failedRunIds,
             onCancelPendingWorkRowCopy: cancelPendingWorkRowCopy,
             onCopyWorkRow,

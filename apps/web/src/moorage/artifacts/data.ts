@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 import { shallow } from "zustand/shallow";
+import { mSource } from "gt-react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -81,7 +82,8 @@ function readPages(
     const read = Option.getOrNull(AsyncResult.value(page));
     const artifacts = [...rows.values()];
     if (read === null) {
-      const error = page._tag === "Failure" ? formatEnvironmentQueryError(page.cause) : null;
+      const error =
+        page._tag === "Failure" ? formatEnvironmentQueryError(page.cause, mSource) : null;
       const state = { artifacts, counts, more: pages > 1, loading: error === null, error };
       return error === null ? state : { ...state, failed: input };
     }
