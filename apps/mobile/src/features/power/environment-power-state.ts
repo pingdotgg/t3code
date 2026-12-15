@@ -8,7 +8,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import type { EnvironmentPowerSettings } from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPowerSettingsAtom } from "../../state/environment-power-settings";

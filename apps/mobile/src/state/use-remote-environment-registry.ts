@@ -178,7 +178,8 @@ export function useRemoteConnectionStatus() {
 }
 
 // Outside the hook: React Compiler can't lower dynamic imports or a throw inside try/catch.
-function confirmRemovePhone(environmentLabel: string, forget: () => void) {
+async function confirmRemovePhone(environmentLabel: string, forget: () => void) {
+  const m = await getMessages();
   // Removing only the connection would leave the server running on the phone with a wake
   // lock and nothing in the app pointing at it, so a failed stop keeps everything.
   // Forgetting the connection would leave no way to reach a shared server's tunnel.
@@ -286,7 +287,7 @@ export function useRemoteConnections() {
     } as const;
     // First: a shared phone also has a relay route, and that mustn't skip stopping its share.
     if (appAtomRegistry.get(phoneServerSettingsAtom)?.environmentId === environmentId) {
-      confirmRemovePhone(environment.environmentLabel, () => {
+      void confirmRemovePhone(environment.environmentLabel, () => {
         setPhoneServerSettings(null);
         void controller.removeEnvironment(environmentId);
       });

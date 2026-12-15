@@ -19,7 +19,7 @@ import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
+import { mSource, msg, part, plural, type M, type Msg } from "gt-i18n";
 
 import { managedNightlyDeniedMessage, managedUpdatesDenial } from "./contractLabels.ts";
 import type { ServerUpdateState } from "./state/server.ts";
@@ -235,7 +235,7 @@ export function collectFleetReleaseChannels(
 export function planFleetUpdate(
   machines: ReadonlyArray<FleetUpdateMachine>,
   releases: FleetReleaseCheckState,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): FleetUpdatePlan {
   const serverTargets: FleetServerUpdateTarget[] = [];
   const providerMachines: FleetProviderMachineTargets[] = [];
@@ -492,7 +492,7 @@ function parseGithubReleaseFeed(feedXml: string): ReadonlyArray<{ readonly tag_n
 
 /** Looks up the newest T3 Code release on a channel using GitHub's public release pages first. */
 export const fetchLatestChannelRelease = Effect.fn("FleetUpdate.fetchLatestChannelRelease")(
-  function* (channel: CliReleaseChannel, resolve: M = mFallback) {
+  function* (channel: CliReleaseChannel, resolve: M = mSource) {
     const getChecked = (url: string, accept: string) =>
       HttpClient.get(url, { headers: { Accept: accept } }).pipe(
         Effect.filterOrFail(
@@ -678,7 +678,7 @@ export function fleetUpdateIndicator(run: FleetUpdateRun | null): FleetUpdateInd
   return "idle";
 }
 
-export function formatFleetUpdateElapsed(ms: number, resolve: M = mFallback): string {
+export function formatFleetUpdateElapsed(ms: number, resolve: M = mSource): string {
   const minutes = Math.floor(Math.max(0, ms) / 60_000);
   if (minutes < 1) return resolve(msg("<1m"));
   if (minutes < 60) return resolve(msg`${{ minutes }}m`);
@@ -687,7 +687,7 @@ export function formatFleetUpdateElapsed(ms: number, resolve: M = mFallback): st
 
 export function fleetRunningThreadsWarning(
   summary: FleetRunningThreadsSummary,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const { total, continuing, stopped } = summary;
   if (total <= 0) return null;

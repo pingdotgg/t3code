@@ -10,7 +10,8 @@ import type {
 } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { EnvironmentPowerSettings } from "../../persistence/mobile-preferences";
 
 /** How long a woken machine has to reconnect before it counts as asleep again. */

@@ -21,7 +21,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-react-native";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import {
   lastOutputLine,
   LIVE_PROBE_TIMEOUT_MS,

@@ -2,7 +2,7 @@ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { msg } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import { replacedPhoneEnvironments } from "./phone-server";
 
 /**

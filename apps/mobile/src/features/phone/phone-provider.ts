@@ -8,7 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { phoneServerSettingsAtom } from "../../state/phone-server-settings";
 import { serverEnvironment } from "../../state/server";

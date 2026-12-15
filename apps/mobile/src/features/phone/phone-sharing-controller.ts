@@ -1,7 +1,7 @@
 import type { EnvironmentId, EnvironmentSharingMode } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { m } from "../../i18n/forkMessages";
 import type { SavedRemoteConnection } from "../../lib/connection";
 import type { PhoneSharingRecord } from "../../persistence/mobile-preferences";
 import { PHONE_STILL_LISTED, type PhoneSharing, VIEW_ONLY_NEEDS_UPDATE } from "./phone-sharing";
