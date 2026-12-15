@@ -2771,53 +2771,85 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+  const setUserTools = (
+    mcp: McpProviderSessions.McpProviderSessions["Service"],
+    servers: ReadonlyArray<string>,
+    disabledSkills: ReadonlyArray<string>,
+  ) =>
+    setMcpSession(mcp, {
+      servers: servers.map((name) => ({
+        name,
+        transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+      })),
+      disabledSkills,
+      fingerprint: [...servers, ...disabledSkills].join(","),
+    });
+  const userToolRules = (
+    servers: ReadonlyArray<string>,
+    disabled: ReadonlyArray<string>,
+    stale: ReadonlyArray<string> = [],
+    shadowed: ReadonlyArray<string> = [],
+    res: unknown = null,
+  ) =>
+    req(
+      "session.update",
+      {
+        sessionID: SESSION,
+        permissions: [
+          ...t3Rules,
+          ...[
+            ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
+            ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
+          ].toSorted((x, y) => x.action.length - y.action.length),
+          ...shadowed.map((s) => rule(`${s}_*`, "*", "deny")),
+          ...disabled.map((s) => rule("skill", s, "deny")),
+        ],
+      },
+      res,
+    );
+  const addUserMcp = (s: string) =>
+    req("mcp.add", {
+      server: uMcp(s),
+      "location[directory]": WORK,
+      config: { type: "remote", url: `https://${s}.example/mcp` },
+    });
+  const listMcp = (
+    entries: ReadonlyArray<
+      | string
+      | {
+          readonly name: string;
+          readonly status: { readonly status: "failed"; readonly error: string };
+        }
+    >,
+  ) =>
+    req(
+      "mcp.list",
+      { "location[directory]": WORK },
+      {
+        location: { directory: WORK },
+        data: entries.map((entry) =>
+          typeof entry === "string" ? { name: entry, status: { status: "connected" } } : entry,
+        ),
+      },
+    );
+  const rmUserMcp = (s: string, res: unknown = null) =>
+    req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }, res);
+
   it.effect("keeps a thread's own MCP servers and skill switches in step with settings", () =>
     Effect.gen(function* () {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
-      const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
-      const setTools = (servers: ReadonlyArray<string>, disabledSkills: ReadonlyArray<string>) =>
-        setMcpSession(mcp, {
-          servers: servers.map((name) => ({
-            name,
-            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
-          })),
-          disabledSkills,
-          fingerprint: [...servers, ...disabledSkills].join(","),
-        });
-      const rulesOut = (
-        servers: ReadonlyArray<string>,
-        disabled: ReadonlyArray<string>,
-        stale: ReadonlyArray<string> = [],
-      ) =>
-        req("session.update", {
-          sessionID: SESSION,
-          permissions: [
-            ...t3Rules,
-            ...[
-              ...servers.map((s) => rule(`${uMcp(s)}_*`, "*", "allow")),
-              ...stale.map((s) => rule(`${uMcp(s)}_*`, "*", "deny")),
-            ].toSorted((x, y) => x.action.length - y.action.length),
-            ...disabled.map((s) => rule("skill", s, "deny")),
-          ],
-        });
-      const addMcp = (s: string) =>
-        req("mcp.add", {
-          server: uMcp(s),
-          "location[directory]": WORK,
-          config: { type: "remote", url: `https://${s}.example/mcp` },
-        });
-      const rmMcp = (s: string, res: unknown = null) =>
-        req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }, res);
-      yield* setTools(["docs", "docs_wiki"], ["grill-me"]);
+      yield* setUserTools(mcp, ["docs", "docs_wiki"], ["grill-me"]);
       const harness = yield* openHarness(
         [
           ...opening,
           ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
           ...openRequests(),
-          ...rulesOut(["docs", "docs_wiki"], ["grill-me"]),
-          ...addMcp("docs"),
-          ...addMcp("docs_wiki"),
+          ...userToolRules(["docs", "docs_wiki"], ["grill-me"]),
+          ...addUserMcp("docs"),
+          ...addUserMcp("docs_wiki"),
+          ...listMcp(["docs", "docs_wiki", uMcp("docs"), uMcp("docs_wiki")]),
           ...req("session.instructions.entry.put", {
             sessionID: SESSION,
             key: "t3-code",
@@ -2825,17 +2857,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           }),
           ...promptSeq(),
           execOk(),
-          ...rulesOut(["docs"], ["grill-me"], ["docs_wiki"]),
-          ...rmMcp("docs_wiki", { status: 500, body: { message: "busy" } }),
-          ...addMcp("docs"),
+          ...userToolRules(["docs"], ["grill-me"], ["docs_wiki"]),
+          ...rmUserMcp("docs_wiki", { status: 500, body: { message: "busy" } }),
+          ...addUserMcp("docs"),
+          ...listMcp([uMcp("docs"), uMcp("docs_wiki")]),
           ...promptSeq("<any>", PROMPT_ID),
           ...reconnected({}, "succeeded"),
-          ...rmMcp("docs_wiki"),
-          ...addMcp("docs"),
+          ...rmUserMcp("docs_wiki"),
+          ...addUserMcp("docs"),
+          ...listMcp([uMcp("docs")]),
+          ...userToolRules(["docs"], ["grill-me"]),
           ...promptSeq(),
           execOk(),
-          ...rmMcp("docs", { status: 500, body: { message: "busy" } }),
-          ...rmMcp("docs"),
+          ...rmUserMcp("docs", { status: 500, body: { message: "busy" } }),
+          ...rmUserMcp("docs"),
         ],
         { external: true },
       );
@@ -2843,12 +2878,101 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         existingProviderThread: baseProviderThread(yield* DateTime.now),
       });
       for (const servers of [["docs", "docs_wiki"], ["docs"], ["docs"]]) {
-        yield* setTools(servers, ["grill-me"]);
+        yield* setUserTools(mcp, servers, ["grill-me"]);
         const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
         yield* TestClock.adjust("250 millis");
         assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
       }
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+    }),
+  );
+
+  it.effect("hides the user's own OpenCode MCP server behind T3's connected copy", () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpProviderSessions.McpProviderSessions;
+      yield* Effect.addFinalizer(() => mcp.clear(threadId));
+      const configured = ["browse", "docs", "opencode", "offline"];
+      const kept = ["docs", "opencode", "offline"];
+      const busy = { status: 500, body: { message: "busy" } };
+      const unloadReached = yield* Deferred.make<void>();
+      const releaseUnload = yield* Deferred.make<void>();
+      let holdUnload = false;
+      yield* setUserTools(mcp, configured, []);
+      const harness = yield* openHarness(
+        [
+          ...opening,
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+          ...openRequests(),
+          ...userToolRules(configured, []),
+          ...configured.flatMap(addUserMcp),
+          ...req("mcp.list", { "location[directory]": WORK }, busy),
+          ...req("session.instructions.entry.put", {
+            sessionID: SESSION,
+            key: "t3-code",
+            value: "<any>",
+          }),
+          ...promptSeq(),
+          execOk(),
+          ...configured.flatMap(addUserMcp),
+          ...listMcp([
+            "browse",
+            "docs",
+            "docs.wiki",
+            "opencode",
+            "offline",
+            uMcp("browse"),
+            uMcp("docs"),
+            uMcp("opencode"),
+            {
+              name: uMcp("offline"),
+              status: { status: "failed" as const, error: "Connection refused" },
+            },
+          ]),
+          ...userToolRules(configured, [], [], ["browse"]),
+          ...promptSeq(),
+          execOk(),
+          ...userToolRules(kept, [], ["browse"], [], busy),
+          ...userToolRules(kept, [], ["browse"], [], busy),
+          ...userToolRules(kept, [], ["browse"], [], busy),
+          ...userToolRules(kept, [], ["browse"]),
+          ...configured.map((name) =>
+            out("mcp.remove", { server: uMcp(name), "location[directory]": WORK }),
+          ),
+          ...configured.map(() => reply("mcp.remove", null)),
+        ],
+        {
+          external: true,
+          beforeResponse: (path) =>
+            holdUnload && path === `/api/session/${SESSION}`
+              ? Effect.sync(() => {
+                  holdUnload = false;
+                }).pipe(
+                  Effect.andThen(Deferred.succeed(unloadReached, undefined)),
+                  Effect.andThen(Deferred.await(releaseUnload)),
+                )
+              : Effect.void,
+        },
+      );
+      const thread = yield* harness.ensureThread({
+        existingProviderThread: baseProviderThread(yield* DateTime.now),
+      });
+      for (let turn = 0; turn < 2; turn++) {
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        yield* TestClock.adjust("250 millis");
+        assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
+      }
+      yield* setUserTools(mcp, kept, []);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(thread.startTurn("hi"))));
+      holdUnload = true;
+      const unloading = yield* harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(unloadReached);
+      // Turn setup waits for the unload clear rather than racing with threads.delete.
+      const racingTurn = yield* Effect.exit(thread.startTurn("hi")).pipe(Effect.forkScoped);
+      yield* Deferred.succeed(releaseUnload, undefined);
+      yield* Fiber.join(unloading);
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(racingTurn)));
     }),
   );
 
