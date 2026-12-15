@@ -56,7 +56,7 @@ export function WorkRowView({
     KIND[row.kind],
     row.area,
     PRIORITY[row.priority],
-    row.size.toUpperCase(),
+    row.size?.toUpperCase(),
   ].filter(Boolean);
   return (
     <Pressable

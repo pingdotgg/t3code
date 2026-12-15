@@ -6,7 +6,7 @@ import { Alert, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../components/ui/AppBar";
-import { AppText as Text } from "../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../components/ui/AppText";
 import { Button } from "../components/ui/Button";
 import { ScreenContent } from "../components/ui/ScreenContent";
 import { useAdaptiveWorkspaceLayout } from "../features/layout/adaptive-workspace-context";
@@ -15,8 +15,89 @@ import { NativeScrollView } from "../native/NativeScrollViewMarker";
 import { useProducts } from "./products";
 import { StateDot, WorkRowView } from "./WorkRows";
 import { findProject } from "./work";
+import { addItemNote, decideItem, markItemDone, useMayChangeWork, useWholeRow } from "./workServer";
 
 const KIND = { story: "Story", bug: "Bug", feature: "Feature" };
+const DONE_FROM: ReadonlyArray<WorkRow["state"]> = ["landed", "on_dev", "released"];
+
+/** Shows what a change said when it was not kept. */
+const told = (problem: string | null) => {
+  if (problem !== null) Alert.alert("Not saved", problem);
+  return problem === null;
+};
+
+/** Accept needs the person's words; Reject may have them. */
+function Decide({ row }: { readonly row: WorkRow }) {
+  const [words, setWords] = useState("");
+  const [sending, setSending] = useState(false);
+  const decide = async (decision: "accept" | "reject") => {
+    if (decision === "accept" && words.trim() === "")
+      return Alert.alert("Accept", "Write in your words why you accept it.");
+    setSending(true);
+    if (told(await decideItem(row, decision, words))) setWords("");
+    setSending(false);
+  };
+  return (
+    <View className="gap-3">
+      <TextInput
+        accessibilityLabel="Your words"
+        placeholder="In your words, why yes or why not"
+        value={words}
+        onChangeText={setWords}
+        className="rounded-lg border border-border px-3 py-2 text-base text-foreground"
+      />
+      <View className="flex-row gap-3">
+        <View className="flex-1">
+          <Button
+            label="Accept"
+            tone="primary"
+            fullWidth
+            disabled={sending}
+            onPress={() => void decide("accept")}
+          />
+        </View>
+        <View className="flex-1">
+          <Button
+            label="Reject"
+            fullWidth
+            disabled={sending}
+            onPress={() => void decide("reject")}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function NoteSection({ row }: { readonly row: WorkRow }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  return (
+    <Section label="Add a note">
+      <TextInput
+        accessibilityLabel="A note"
+        placeholder="A note on its history"
+        multiline
+        value={text}
+        onChangeText={setText}
+        className="min-h-16 rounded-lg border border-border px-3 py-2 text-base text-foreground"
+      />
+      {text.trim() === "" ? null : (
+        <Button
+          label="Add note"
+          disabled={sending}
+          onPress={() => {
+            setSending(true);
+            void addItemNote(row, text).then((problem) => {
+              if (told(problem)) setText("");
+              setSending(false);
+            });
+          }}
+        />
+      )}
+    </Section>
+  );
+}
 const PRIORITY = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" };
 
 const notBuilt = (title: string) =>
@@ -115,26 +196,38 @@ export function WorkItemScreen({
 }>) {
   const { products, loading } = useProducts();
   const project = findProject(products, route.params.slug);
-  const row = project?.items.find((entry) => entry.number === Number(route.params.number));
+  const listed = project?.items.find((entry) => entry.number === Number(route.params.number));
+  const { row, loading: reading } = useWholeRow(listed);
+  const mayChange = useMayChangeWork();
   if (!project) return <Gone title={String(route.params.number)} loading={loading} />;
   if (!row)
     return (
       <Page title={String(route.params.number)} subtitle={project.name} action={null}>
-        <Text className="p-5 text-foreground-muted">This item isn't in the sample data.</Text>
+        {loading ? null : <Text className="p-5 text-foreground-muted">This item was removed.</Text>}
       </Page>
     );
   const detail = row.detail;
   const facts = [
-    ["Area", row.area],
+    ["Area", row.area || "None"],
     ["Priority", PRIORITY[row.priority]],
-    ["Size", row.size.toUpperCase()],
+    ["Size", row.size?.toUpperCase() ?? "None"],
   ] as const;
   return (
     <Page
       title={`${KIND[row.kind]} ${row.number}`}
       subtitle={`${project.product} / ${project.name}`}
       action={
-        row.kind === "feature" ? null : row.state === "accepted" ? (
+        !mayChange ? null : row.state === "proposed" ? (
+          <Decide row={row} />
+        ) : DONE_FROM.includes(row.state) ? (
+          <Button
+            label="Mark done"
+            icon="checkmark"
+            tone="primary"
+            fullWidth
+            onPress={() => void markItemDone(row).then(told)}
+          />
+        ) : row.kind === "feature" ? null : row.state === "accepted" ? (
           <Button
             label="Start"
             icon="play.fill"
@@ -142,20 +235,6 @@ export function WorkItemScreen({
             fullWidth
             onPress={() => notBuilt("Start")}
           />
-        ) : row.state === "proposed" ? (
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button label="Accept" fullWidth onPress={() => notBuilt("Accept")} />
-            </View>
-            <View className="flex-1">
-              <Button
-                label="Work on it"
-                tone="primary"
-                fullWidth
-                onPress={() => notBuilt("Work on it")}
-              />
-            </View>
-          </View>
         ) : null
       }
     >
@@ -192,11 +271,12 @@ export function WorkItemScreen({
       ) : null}
       <Lines label="Acceptance" lines={detail?.acceptance ?? []} />
       <Lines label="Requirements" lines={detail?.requirements ?? []} />
-      {detail ? null : (
+      {detail || reading ? null : (
         <Text className="px-5 pt-5 text-sm text-foreground-muted">
-          This sample item has no text.
+          Nothing is written about it yet.
         </Text>
       )}
+      {mayChange && row.item ? <NoteSection row={row} /> : null}
     </Page>
   );
 }

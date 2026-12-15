@@ -100,7 +100,9 @@ export interface WorkRecord {
     readonly number: number;
     readonly title: string;
     readonly state: "open" | "merged";
-    readonly checks: "passing" | "failing" | "pending";
+    /** Unknown until the server watches the pull request. */
+    readonly checks?: "passing" | "failing" | "pending";
+    readonly url?: string;
   }>;
   readonly events?: ReadonlyArray<WorkEvent>;
 }

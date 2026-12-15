@@ -1,21 +1,60 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { EllipsisIcon } from "lucide-react";
+import { useState } from "react";
+
+import { Button } from "~/components/ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import type { WorkRowView } from "../products/model";
+import { useProducts } from "../products/store";
 import { StatusBadge } from "../shared/WorkItemRow";
 import type { OpenMode } from "./openMode";
 import { PanelHeader } from "./PanelHeader";
 import { itemKey, itemName } from "./workItem";
 import { isBare, NothingWritten, WorkItemFolds, WorkItemMain } from "./WorkItemOverview";
 import { WorkItemStrip } from "./WorkItemStrip";
+import { DecideDialog, EditDialog, MilestoneDialog } from "./WorkDialogs";
+import { useMayChangeWork, useWholeRow } from "./workActions";
 import { usePlaces, WorkItemWhere, type WhereActions } from "./WorkItemWhere";
 
 const PRIORITY = { p0: "Urgent", p1: "High priority", p2: "Medium priority", p3: "Low priority" };
+
+type Opened = "edit" | "milestone" | "reject" | null;
+
+/** What changes the item beyond the next step the strip names. */
+function ItemMenu({
+  row,
+  onOpen,
+}: {
+  readonly row: WorkRowView;
+  readonly onOpen: (opened: Exclude<Opened, null>) => void;
+}) {
+  const finished = row.state === "done" || row.state === "rejected";
+  // A Proposed item's Reject is beside Accept.
+  const rejects = row.state === "accepted" || row.state === "in_progress";
+  return (
+    <Menu>
+      <MenuTrigger render={<Button size="icon-sm" variant="ghost" />} aria-label="Change the item">
+        <EllipsisIcon />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        <MenuItem disabled={finished || !row.item} onClick={() => onOpen("edit")}>
+          Edit…
+        </MenuItem>
+        <MenuItem disabled={finished} onClick={() => onOpen("milestone")}>
+          Milestone…
+        </MenuItem>
+        {rejects ? <MenuItem onClick={() => onOpen("reject")}>Reject…</MenuItem> : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
 
 /**
  * One Work Item, the same wherever it stands: beside a list, over it, in a window, or in a thread's
  * right panel. Its host decides what each size means there.
  */
 export function WorkItemView({
-  row,
+  row: listed,
   list,
   mode,
   covers = false,
@@ -35,6 +74,10 @@ export function WorkItemView({
   readonly onMove: (row: WorkRowView) => void;
   readonly onClose: () => void;
 }) {
+  const { row, loading } = useWholeRow(listed);
+  const [opened, setOpened] = useState<Opened>(null);
+  const mayChange = useMayChangeWork();
+  const areas = useProducts().find((product) => product.name === row.project.product)?.areas ?? [];
   const key = itemKey(row);
   const index = list.findIndex((entry) => itemKey(entry) === key);
   const previous = list[index - 1];
@@ -56,6 +99,19 @@ export function WorkItemView({
           covers={covers}
           onMode={onMode}
           onClose={onClose}
+          actions={mayChange ? <ItemMenu row={row} onOpen={setOpened} /> : null}
+        />
+        <EditDialog
+          row={row}
+          areas={areas}
+          open={opened === "edit"}
+          onClose={() => setOpened(null)}
+        />
+        <MilestoneDialog row={row} open={opened === "milestone"} onClose={() => setOpened(null)} />
+        <DecideDialog
+          row={row}
+          decision={opened === "reject" ? "reject" : null}
+          onClose={() => setOpened(null)}
         />
 
         <div key={key} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
@@ -66,14 +122,14 @@ export function WorkItemView({
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground sm:text-xs">
               <StatusBadge row={row} />
               <span>{PRIORITY[row.priority]}</span>
-              <span>Size {row.size.toUpperCase()}</span>
-              <span>{area.charAt(0).toUpperCase() + area.slice(1)}</span>
+              {row.size ? <span>Size {row.size.toUpperCase()}</span> : null}
+              {area ? <span>{area.charAt(0).toUpperCase() + area.slice(1)}</span> : null}
             </div>
           </header>
           <WorkItemStrip row={row} />
           <div className="flex-1 @3xl/item:grid @3xl/item:grid-cols-[minmax(0,1fr)_21rem] @3xl/item:grid-rows-[auto_1fr]">
             <div className="min-w-0">
-              {isBare(row) ? <NothingWritten row={row} /> : null}
+              {!loading && isBare(row) ? <NothingWritten row={row} /> : null}
               <WorkItemMain row={row} onOpen={where.onOpen} />
             </div>
             {places.length > 0 ? (

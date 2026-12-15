@@ -60,7 +60,7 @@ export const listed = (parts: ReadonlyArray<string | number>) =>
     ? parts.join("")
     : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
 
-export type Action = "accept" | "work" | "start" | "open-thread" | "mark-done";
+export type Action = "accept" | "reject" | "work" | "start" | "open-thread" | "mark-done";
 
 export interface NextStep {
   /** What is happening, or what the person is asked. */
@@ -136,16 +136,24 @@ function readyFeature(row: WorkRowView): NextStep {
 function proposed(row: WorkRowView): NextStep {
   const title = row.kind === "bug" ? "Do you want this fixed?" : "Do you want this built?";
   if (row.kind === "feature")
-    return { title, note: "Its Stories are built after you accept it", actions: ["accept"] };
+    return {
+      title,
+      note: "Its Stories are built after you accept it",
+      actions: ["accept", "reject"],
+    };
   if (projectItem(row.project, row.record.feature)?.state === "proposed")
-    return { title, note: "It is built after its Feature is accepted", actions: ["accept"] };
+    return {
+      title,
+      note: "It is built after its Feature is accepted",
+      actions: ["accept", "reject"],
+    };
   const { needsSpec } = row.record;
   return {
     title,
     note: needsSpec
       ? `Some questions come first, because it ${needsSpec}`
       : "Work on it also accepts it, and opens a thread for you",
-    actions: ["accept", "work"],
+    actions: ["accept", "work", "reject"],
   };
 }
 

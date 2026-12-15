@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { Navigate, useNavigate } from "@tanstack/react-router";
-import { BoxesIcon } from "lucide-react";
+import { BoxesIcon, PlusIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -25,6 +25,8 @@ import { milestoneRows } from "../panel/milestone";
 import { goalPage } from "../panel/MoorageSurfaceContent";
 import { pagePanelRef, registerPageOpener } from "../panel/pageItem";
 import { PageItemPanel } from "../panel/PageItemPanel";
+import { useMayChangeWork } from "../panel/workActions";
+import { NewItemDialog } from "../panel/WorkDialogs";
 import { useItemPlace } from "../panel/PagePanel";
 import { keyOfNumber } from "../panel/workItem";
 import { KIND_ICON } from "../shared/look";
@@ -122,6 +124,9 @@ function ProjectPageFor({
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<Pending | null>(null);
+  const [adding, setAdding] = useState(false);
+  const mayChange = useMayChangeWork();
+  const { workLoading } = useProductsState();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const folders = useProjects();
   const checkouts = checkoutsOf(projects, folders);
@@ -223,7 +228,20 @@ function ProjectPageFor({
           />
         )}
       </PageSidebar>
-      <PageTopBar scope={scope} view={view} onNewThread={newThread} />
+      <PageTopBar scope={scope} view={view} onNewThread={newThread}>
+        {view === "work" && mayChange && projects.length > 0 ? (
+          <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
+            <PlusIcon />
+            New item
+          </Button>
+        ) : null}
+      </PageTopBar>
+      <NewItemDialog
+        projects={projects}
+        open={adding}
+        onClose={() => setAdding(false)}
+        onMade={(_project, number) => show({ item: number })}
+      />
 
       <div className="relative flex min-h-0 flex-1">
         {/* Kept behind an item that covers it, so it comes back where it was left. */}
@@ -237,7 +255,13 @@ function ProjectPageFor({
           {projects.length === 0 ? (
             <NoProjects />
           ) : view === "work" ? (
-            <WorkMain {...choices} shown={shown} selected={openKey} onOpen={item.choose} />
+            <WorkMain
+              {...choices}
+              loading={workLoading}
+              shown={shown}
+              selected={openKey}
+              onOpen={item.choose}
+            />
           ) : view === "goals" &&
             goal === null &&
             address.goal !== undefined &&

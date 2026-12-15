@@ -1,12 +1,7 @@
-import type { EnvironmentId, MoorageProduct } from "@t3tools/contracts";
+import type { EnvironmentId, MoorageProduct, MoorageWorkList } from "@t3tools/contracts";
 
-import { repositoryKey } from "./moorageRepositories.ts";
-import {
-  type ProductEntry,
-  type ProjectEntry,
-  SAMPLE_PRODUCTS,
-  type SampleProduct,
-} from "./moorageSampleWork.ts";
+import type { ProductEntry, ProjectEntry } from "./moorageSampleWork.ts";
+import { workByPlace } from "./moorageWork.ts";
 
 function monogramOf(name: string): string {
   const words = name.trim().split(/\s+/);
@@ -14,49 +9,38 @@ function monogramOf(name: string): string {
   return letters.toUpperCase();
 }
 
-const sampleProjects = SAMPLE_PRODUCTS.flatMap((product) =>
-  product.projects.map((project) => ({ product, project, key: repositoryKey(project.repository) })),
-);
-
-const sampleOf = (repository: string) => {
-  const key = repositoryKey(repository);
-  return key === null ? undefined : sampleProjects.find((sample) => sample.key === key);
-};
+const NONE: ReadonlyArray<never> = [];
 
 /**
- * The server's Products as the app shows them. Only a dev version (`exampleWork`) gives a Project
- * the made-up Work of the sample Project with the same repository, and a Product the Goals of the
- * sample Products its Projects come from. Everywhere else Work, Milestones and Goals are empty.
+ * The server's Products as the app shows them, each Project with its Work Items and Milestones and
+ * each Product with its Goals, as the same server keeps them. `work` is null until it was read.
  */
 export function productEntriesOf(
   products: ReadonlyArray<MoorageProduct>,
-  exampleWork: boolean,
+  work: MoorageWorkList | null,
+  now: number,
 ): ReadonlyArray<ProductEntry> {
+  const kept = workByPlace(work, now);
   return products.map((product) => {
-    const samples = new Set<SampleProduct>();
-    const projects = product.projects.map((project): ProjectEntry => {
-      const sample = exampleWork ? sampleOf(project.repository) : undefined;
-      if (sample) samples.add(sample.product);
-      return {
-        slug: project.slug,
-        name: project.name,
-        monogram: monogramOf(project.name),
-        product: product.name,
-        repository: project.repository,
-        branch: project.branch,
-        setup: project.setup,
-        checks: project.checks,
-        items: sample?.project.items ?? [],
-        milestones: sample?.project.milestones ?? [],
-        revision: project.revision,
-      };
-    });
+    const projects = product.projects.map((project): ProjectEntry => ({
+      slug: project.slug,
+      name: project.name,
+      monogram: monogramOf(project.name),
+      product: product.name,
+      repository: project.repository,
+      branch: project.branch,
+      setup: project.setup,
+      checks: project.checks,
+      items: kept.items.get(project.slug) ?? NONE,
+      milestones: kept.milestones.get(project.slug) ?? NONE,
+      revision: project.revision,
+    }));
     return {
       slug: product.slug,
       name: product.name,
       areas: product.areas,
       projects,
-      goals: [...samples].flatMap((sample) => sample.goals),
+      goals: kept.goals.get(product.slug) ?? NONE,
       revision: product.revision,
     };
   });

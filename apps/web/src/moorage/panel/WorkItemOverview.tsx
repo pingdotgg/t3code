@@ -11,7 +11,6 @@ import type { WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { STATUS_LOOK, type StatusKey } from "../shared/look";
 import { WorkItemRow } from "../shared/WorkItemRow";
-import { pretend } from "./pretend";
 import {
   KIND_LABEL,
   findItem,
@@ -26,6 +25,8 @@ import {
   timeAgo,
 } from "./workItem";
 import { WorkItemHistory } from "./WorkItemHistory";
+import { useMayChangeWork } from "./workActions";
+import { NoteBox } from "./WorkDialogs";
 
 interface ItemProps {
   readonly row: WorkRowView;
@@ -130,9 +131,12 @@ function PromiseLine({
   text,
   proof,
   mark,
+  repository,
 }: {
   readonly text: string;
   readonly proof: Proof | undefined;
+  /** Where a commit or pull request opens, as `github.com/owner/name`. */
+  readonly repository?: string;
   /** Whether the line says that it is proved, not proved yet, or nothing at all. */
   readonly mark: "proved" | "not-yet" | "none" | null;
 }) {
@@ -165,7 +169,8 @@ function PromiseLine({
   if (!proof) return <li className="flex gap-2.5 py-1.5">{body}</li>;
   const see = () => {
     if (inPlace) return setShown(!shown);
-    pretend(proof.kind === "commit" ? `Commit ${proof.id}` : `Pull request ${proof.number}`);
+    const path = proof.kind === "commit" ? `commit/${proof.id}` : `pull/${proof.number}`;
+    if (repository) window.open(`https://${repository}/${path}`, "_blank", "noopener");
   };
   return (
     <li>
@@ -208,6 +213,7 @@ function FinishedWhen({ row }: { readonly row: WorkRowView }) {
               text={text}
               proof={proof}
               mark={proof ? "proved" : started ? "not-yet" : "none"}
+              repository={row.project.repository}
             />
           );
         })}
@@ -389,6 +395,7 @@ export function WorkItemMain({ row, onOpen }: ItemProps) {
 /** What is there when somebody wants to know more, each behind its own line. */
 export function WorkItemFolds({ row, onOpen }: ItemProps) {
   const products = useProducts();
+  const mayChange = useMayChangeWork();
   const { detail, record } = row;
   const spec = record.spec ?? [];
   // The strip shows what is still to agree to, beside Accept.
@@ -461,6 +468,7 @@ export function WorkItemFolds({ row, onOpen }: ItemProps) {
       ) : null}
       {(record.events?.length ?? 0) > 0 ? (
         <Fold title="History">
+          {mayChange && row.item ? <NoteBox row={row} /> : null}
           <WorkItemHistory row={row} />
         </Fold>
       ) : null}
