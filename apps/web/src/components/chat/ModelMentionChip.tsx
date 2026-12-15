@@ -105,6 +105,7 @@ export function ModelMentionChip(props: {
       accent={accent}
       icon={
         <ProviderInstanceIcon
+          instanceId={props.instanceId}
           driverKind={presentation.driverKind}
           displayName={presentation.providerDisplayName}
           acpRegistryAgentId={presentation.acpRegistryAgentId}

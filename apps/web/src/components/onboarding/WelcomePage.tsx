@@ -924,6 +924,7 @@ function AgentLogoStack({
       {providers.slice(0, 6).map((provider) => (
         <ProviderInstanceIcon
           key={provider.instanceId}
+          instanceId={provider.instanceId}
           driverKind={provider.driver}
           displayName={agentName(provider)}
           iconClassName="size-3.5"

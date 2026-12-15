@@ -166,6 +166,7 @@ function UsageAccessRows({
               {group.map(({ prompt, key, label, accentColor }) => (
                 <div key={key} className="flex items-center gap-3 px-3.5 py-3">
                   <ProviderInstanceIcon
+                    instanceId={prompt.instanceId}
                     driverKind={prompt.driver}
                     displayName={label}
                     accentColor={accentColor}

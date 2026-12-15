@@ -247,6 +247,7 @@ function isoOrNull(value: DateTime.Utc | null | undefined): string | null {
 }
 
 function SubagentAvatar({
+  instanceId,
   driver,
   displayName,
   iconUrl,
@@ -256,6 +257,7 @@ function SubagentAvatar({
   status,
   plain,
 }: {
+  instanceId: ProviderInstanceId;
   driver?: ProviderDriverKind | undefined;
   displayName?: string | undefined;
   iconUrl?: string | undefined;
@@ -275,6 +277,7 @@ function SubagentAvatar({
     >
       {driver ? (
         <ProviderInstanceIcon
+          instanceId={instanceId}
           driverKind={driver}
           displayName={displayName ?? driver}
           accentColor={accentColor}
@@ -353,6 +356,7 @@ export function EnvironmentSubagentAvatar({
   );
   return (
     <SubagentAvatar
+      instanceId={providerInstanceId}
       {...props}
       driver={providerDriver ?? (remote === undefined ? driver : undefined)}
       displayName={displayName}
@@ -884,6 +888,7 @@ function HandoffEndpoint(props: {
           className="inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <ProviderInstanceIcon
+            instanceId={props.instanceId}
             driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
             displayName={entry?.displayName ?? props.instanceId}
             accentColor={entry?.accentColor}

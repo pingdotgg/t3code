@@ -102,6 +102,7 @@ export function AgentRowLayout({
     <div className={cn("flex items-center gap-3", compact ? "min-h-9" : "min-h-10 py-1")}>
       <RowIcon>
         <ProviderInstanceIcon
+          instanceId={provider.instanceId}
           driverKind={provider.driver}
           displayName={name}
           iconClassName={compact ? "size-4" : "size-[18px]"}

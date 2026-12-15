@@ -2,6 +2,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-react";
 
+import grayboxIcon from "./assets/graybox.png";
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
 
@@ -37,7 +38,39 @@ export function threadNotificationTag(environmentId: EnvironmentId, threadId: Th
 }
 
 let originalFavicon: HTMLLinkElement | undefined;
-let badgeFavicon: HTMLLinkElement | undefined;
+let activeFavicon: HTMLLinkElement | undefined;
+let badgeImage: string | null = null;
+let projectImage: string | null = null;
+
+function updateFavicon() {
+  const image = badgeImage ?? projectImage;
+  if (image === null) {
+    if (!activeFavicon) return;
+    activeFavicon.remove();
+    activeFavicon = undefined;
+    if (originalFavicon) document.head.append(originalFavicon);
+    originalFavicon = undefined;
+    return;
+  }
+  if (!activeFavicon) {
+    originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
+    activeFavicon = document.createElement("link");
+    activeFavicon.rel = "icon";
+    activeFavicon.type = "image/png";
+    originalFavicon?.remove();
+    document.head.append(activeFavicon);
+  }
+  activeFavicon.sizes.value = badgeImage ? "64x64" : "192x192";
+  activeFavicon.href = image;
+}
+
+export function setProjectFavicon(faviconPath: string | null) {
+  if (window.desktopBridge) return;
+  const next = faviconPath?.split(/[/\\]/).at(-1) === "graphite-a1-192.png" ? grayboxIcon : null;
+  if (projectImage === next) return;
+  projectImage = next;
+  if (!badgeImage) updateFavicon();
+}
 
 export function setNotificationBadge(count: number) {
   const bridge = window.desktopBridge;
@@ -60,23 +93,8 @@ export function setNotificationBadge(count: number) {
     }
   }
   if (!bridge) {
-    if (image) {
-      if (!badgeFavicon) {
-        originalFavicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]') ?? undefined;
-        badgeFavicon = document.createElement("link");
-        badgeFavicon.rel = "icon";
-        badgeFavicon.type = "image/png";
-        badgeFavicon.sizes.value = "64x64";
-        originalFavicon?.remove();
-        document.head.append(badgeFavicon);
-      }
-      badgeFavicon.href = image;
-    } else if (badgeFavicon) {
-      badgeFavicon.remove();
-      badgeFavicon = undefined;
-      if (originalFavicon) document.head.append(originalFavicon);
-      originalFavicon = undefined;
-    }
+    badgeImage = image;
+    updateFavicon();
   }
   void bridge?.setNotificationBadge({ count, image }).catch(() => undefined);
 }

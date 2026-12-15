@@ -3,7 +3,6 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
@@ -60,6 +59,7 @@ import {
 } from "./lib/windowControlsOverlay";
 import { startProviderAuthDelivery } from "./providerAuthDelivery";
 import { getRouter, type AppRouter } from "./router";
+import { setProjectFavicon } from "./threadNotifications";
 import { useThreadPopoutStore } from "./threadPopoutStore";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { environmentProjects } from "./state/projects";
@@ -138,13 +138,16 @@ function startClientAppearance(): void {
   apply();
 }
 
-function readOpenThreadRef(router: AppRouter): ScopedThreadRef | null {
+function readOpenThread(router: AppRouter) {
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   const draft =
     target?.kind === "draft"
       ? useComposerDraftStore.getState().getDraftSession(target.draftId)
       : null;
-  return resolveActiveThreadRouteRef(target, draft);
+  return {
+    threadRef: resolveActiveThreadRouteRef(target, draft),
+    draftProject: draft ? scopeProjectRef(draft.environmentId, draft.projectId) : null,
+  };
 }
 
 function windowTitleThreadStatus(
@@ -159,23 +162,25 @@ function windowTitleThreadStatus(
  */
 function startDocumentTitle(router: AppRouter): void {
   const readOnGuestPage = () => router.state.matches.some((match) => match.routeId === "/guest");
-  let openThreadRef = readOpenThreadRef(router);
+  let { threadRef: openThreadRef, draftProject } = readOpenThread(router);
   let onGuestPage = readOnGuestPage();
   const write = () => {
     // GuestPage titles the tab after the shared thread.
-    if (onGuestPage) return;
+    if (onGuestPage) {
+      setProjectFavicon(null);
+      return;
+    }
     const thread =
       openThreadRef === null
         ? null
         : appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(openThreadRef));
-    const project =
-      thread === null
-        ? null
-        : appAtomRegistry.get(
-            environmentProjects.projectAtom(
-              scopeProjectRef(thread.environmentId, thread.projectId),
-            ),
-          );
+    const projectRef = thread
+      ? scopeProjectRef(thread.environmentId, thread.projectId)
+      : draftProject;
+    const project = projectRef
+      ? appAtomRegistry.get(environmentProjects.projectAtom(projectRef))
+      : null;
+    setProjectFavicon(project?.faviconPath ?? null);
     const title = resolveWindowTitle({
       appDisplayName: resolveServerBackedAppDisplayName({
         baseName: APP_BASE_NAME,
@@ -184,7 +189,11 @@ function startDocumentTitle(router: AppRouter): void {
         primaryServerVersion:
           appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
       }),
-      projectTitle: project?.isScratch ? m(msg("No project")) : (project?.title ?? null),
+      projectTitle: !thread
+        ? null
+        : project?.isScratch
+          ? m(msg("No project"))
+          : (project?.title ?? null),
       threadTitle: thread?.title ?? null,
       ...(getClientSettings().screenReaderWindowTitle && {
         screenReader: {
@@ -210,15 +219,18 @@ function startDocumentTitle(router: AppRouter): void {
   };
   // The draft store changes on every keystroke; only a new open thread matters here.
   const updateOpenThread = () => {
-    const next = readOpenThreadRef(router);
+    const { threadRef: next, draftProject: nextProject } = readOpenThread(router);
     const nextOnGuestPage = readOnGuestPage();
     if (
       nextOnGuestPage === onGuestPage &&
+      nextProject?.environmentId === draftProject?.environmentId &&
+      nextProject?.projectId === draftProject?.projectId &&
       (next && scopedThreadKey(next)) === (openThreadRef && scopedThreadKey(openThreadRef))
     ) {
       return;
     }
     openThreadRef = next;
+    draftProject = nextProject;
     onGuestPage = nextOnGuestPage;
     watchOpenThread();
     write();

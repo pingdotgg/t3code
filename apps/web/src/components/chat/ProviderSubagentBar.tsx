@@ -63,6 +63,7 @@ export function ProviderSubagentBar(props: {
       <ReadOnlyComposerLead>
         {props.provider ? (
           <ProviderInstanceIcon
+            instanceId={props.provider.instanceId}
             driverKind={props.provider.driverKind}
             displayName={props.provider.displayName}
             accentColor={props.provider.accentColor}
