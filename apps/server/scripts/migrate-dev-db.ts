@@ -210,6 +210,7 @@ const RECOVERY_KIND_SET = {
   "subagent-results": true,
   "delegated-completions": true,
   "unread-steers": true,
+  "pending-settlement": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
 const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,

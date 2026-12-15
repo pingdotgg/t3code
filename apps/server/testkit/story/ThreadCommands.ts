@@ -448,7 +448,7 @@ export const Thread = {
 
   settle: (
     threadId: ThreadId,
-    options: { readonly expectedLatestRunIndex?: number } = {},
+    options: { readonly expectedLatestRunIndex?: number; readonly commandId?: CommandId } = {},
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.settle",
@@ -457,10 +457,13 @@ export const Thread = {
       const expectedLatestRunId =
         options.expectedLatestRunIndex === undefined
           ? undefined
-          : (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id;
+          : yield* orFail(
+              (yield* projectionOf(ctx.orchestrator, tid)).runs[options.expectedLatestRunIndex]?.id,
+              `Thread.settle: ${tid} has no run at index ${options.expectedLatestRunIndex}`,
+            );
       return {
         type: "thread.settle" as const,
-        commandId: ctx.nextCommandId("settle"),
+        commandId: options.commandId ?? ctx.nextCommandId("settle"),
         threadId: tid,
         ...(expectedLatestRunId === undefined ? {} : { expectedLatestRunId }),
       };
@@ -477,6 +480,18 @@ export const Thread = {
         commandId: ctx.nextCommandId("unsettle"),
         threadId: tid,
         reason: "user",
+      }),
+  }),
+
+  pin: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.pin",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.pin",
+        commandId: ctx.nextCommandId("pin"),
+        threadId: tid,
       }),
   }),
 

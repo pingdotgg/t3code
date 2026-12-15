@@ -395,7 +395,34 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         delivery: { generation: 1, messageId: MessageId.make("message:delivery"), taskIds: [] },
       },
     });
+    const pendingSettlement = yield* createThread("pending-settlement", {
+      pendingSettlement: {
+        commandId: CommandId.make("command:recovery:pending-settlement"),
+        stoppingRunId: RunId.make("run:recovery:pending-settlement"),
+        expectedLatestRunId: RunId.make("run:recovery:pending-settlement"),
+      },
+    });
+    yield* createThread("pending-settlement-archived", {
+      archivedAt: now,
+      pendingSettlement: {
+        commandId: CommandId.make("command:recovery:pending-settlement-archived"),
+        stoppingRunId: RunId.make("run:recovery:pending-settlement-archived"),
+        expectedLatestRunId: RunId.make("run:recovery:pending-settlement-archived"),
+      },
+    });
+    yield* createThread("pending-settlement-deleted", {
+      deletedAt: now,
+      pendingSettlement: {
+        commandId: CommandId.make("command:recovery:pending-settlement-deleted"),
+        stoppingRunId: RunId.make("run:recovery:pending-settlement-deleted"),
+        expectedLatestRunId: RunId.make("run:recovery:pending-settlement-deleted"),
+      },
+    });
 
+    yield* sql`
+      UPDATE orchestration_v2_projection_threads SET payload_json = '{broken'
+      WHERE thread_id = ${ThreadId.make("thread:recovery:settled-599")}
+    `;
     yield* sql`
       UPDATE orchestration_v2_projection_runs SET payload_json = '{broken'
       WHERE thread_id = ${ThreadId.make("thread:recovery:settled-599")}
@@ -417,6 +444,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
       ["unread-steers", [], "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
+      ["pending-settlement", [pendingSettlement], "threads_pending_settlement_idx"],
       [
         "subagent-results",
         [],

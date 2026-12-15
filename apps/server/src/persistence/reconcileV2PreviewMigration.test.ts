@@ -126,6 +126,7 @@ describe("V2 preview upgrade", () => {
         [145, "SubagentResultTransferIndex"],
         [146, "EffectOutboxPruneIndex"],
         [147, "WorkflowStepThreadIndex"],
+        [148, "PendingSettlementRecoveryIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
