@@ -221,6 +221,36 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  it.effect("delivers a watching child's PR wake result to the parent as a new task", () => {
+    const parent = Thread.ref("pr-watch-parent");
+    const child = Thread.ref("pr-watch-child");
+    return story(
+      Story.runningTurn(parent, "delegate a fix PR"),
+      Story.when(Thread.delegate(parent, "open a fix PR and watch it", { as: child })),
+      Story.turnStarts(child, /open a fix PR/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // The child watches its PR, so its first result tells the parent more will follow.
+      Story.when(Thread.watchPr(child, 124)),
+      Story.emit(Provider.assistantMessage(child, "PR_OPENED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /PR_OPENED[\s\S]*this child still watches/),
+      Story.emit(Provider.turnCompleted(parent)),
+
+      // A PR wake turn on the child reaches the parent as a follow-up delegated task.
+      Story.when(Thread.prWatchWake(child, 124, "Update on pull request #124: lint failed.")),
+      Story.turnStarts(child, /lint failed/),
+      Story.emit(Provider.assistantMessage(child, "FIXED_LINT")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /FIXED_LINT/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents.length, 2);
+        assert.equal(p.subagents[1]?.status, "completed");
+      }),
+    );
+  });
 });
 
 /**

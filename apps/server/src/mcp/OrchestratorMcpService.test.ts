@@ -1008,6 +1008,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const taskId = NodeId.make("node:mcp-next-task");
       let finished = false;
       let firstRun = false;
+      let watching = false;
+      // The task's own result is published; a watching child's result is read from its run instead.
+      let resultPublished = true;
       let pendingRequest: "live" | "message" | null = null;
       const parentProjection = () =>
         makeThreadProjection(parentThreadId, {
@@ -1018,7 +1021,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
               childThreadId,
               model: "gpt-5.6-terra",
               status: finished ? "completed" : "running",
-              result: finished ? "done" : null,
+              result: finished && resultPublished ? "done" : null,
               completionDelivery: { state: "pending", observedByRunId: null },
             }),
           ],
@@ -1037,8 +1040,43 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           thread: {
             title: "Child task",
             forkedFrom: { type: "node", nodeId: taskId },
+            pullRequests: watching
+              ? [
+                  {
+                    host: "github.com",
+                    repository: "acme/app",
+                    number: 124,
+                    url: "https://github.com/acme/app/pull/124",
+                    source: "agent",
+                    linkedAt: "2026-01-01T00:00:00.000Z",
+                    snapshot: null,
+                    stack: null,
+                    watch: {
+                      startedAt: "2026-01-01T00:00:00.000Z",
+                      headSha: null,
+                      failedChecks: [],
+                      passed: false,
+                      passedChecks: [],
+                      remarksThrough: "2026-01-01T00:00:00.000Z",
+                      remarkIds: [],
+                      conflicting: false,
+                      wakes: 0,
+                    },
+                  },
+                ]
+              : [],
           },
           runs: [childRun()],
+          messages: finished
+            ? [
+                makeMessage({
+                  id: MessageId.make("message:mcp-next-result"),
+                  threadId: childThreadId,
+                  runId: childRun().id,
+                  text: "done",
+                }),
+              ]
+            : [],
           runtimeRequests:
             pendingRequest === null
               ? []
@@ -1103,9 +1141,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
         assert.notProperty(followUp, "next");
         firstRun = false;
 
+        resultPublished = false;
+        watching = true;
         const completed = yield* service.taskStatus(scope, taskId);
         assert.equal(completed.status, "completed");
         assert.notProperty(completed, "next");
+        assert.match(
+          completed.summary ?? "",
+          /^done\n\nT3 Code: this child still watches https:\/\/github\.com\/acme\/app\/pull\/124\. /,
+        );
+        watching = false;
+        const unwatched = yield* service.taskStatus(scope, taskId);
+        assert.equal(unwatched.summary, "done");
         const waited = yield* service.waitForThread(scope, { threadId: childThreadId });
         assert.equal(waited.status, "completed");
         assert.notProperty(waited, "next");
@@ -1119,6 +1166,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                   Effect.succeed(
                     threadId === parentThreadId ? parentProjection() : childProjection(),
                   ),
+                delegatedTaskResultPending: () => Effect.succeed(false),
                 getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
                 getProjectThreadRecords: () => Effect.succeed(childProjection()),
                 waitForThread: () =>
