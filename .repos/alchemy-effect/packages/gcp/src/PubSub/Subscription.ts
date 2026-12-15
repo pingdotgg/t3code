@@ -1,5 +1,5 @@
+import * as iam from "@distilled.cloud/gcp/iam_v1";
 import * as pubsub from "@distilled.cloud/gcp/pubsub_v1";
-import * as iam from "@distilled.cloud/gcp/unstable/iam_v1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -24,6 +24,7 @@ import {
   revokeIamMembership,
   updateIamMembership,
 } from "../IamPolicy.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -298,8 +299,27 @@ export type Subscription = Resource<
     iamGrants?: SubscriptionIamGrant[];
   },
   never,
-  Providers
+  Providers,
+  SubscriptionLookup
 >;
+
+/**
+ * Props for {@link Subscription.lookup}: find a subscription this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface SubscriptionLookup {
+  /**
+   * Subscription id (the `{subscription}` segment of
+   * `projects/{project}/subscriptions/{subscription}`).
+   */
+  subscriptionId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Cloud Pub/Sub subscription.
@@ -377,6 +397,19 @@ export type Subscription = Resource<
  *     // also a referenced account's email, or a literal one
  *     serviceAccountEmail: writer.email,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing subscription
+ * `Subscription.lookup` references a subscription Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * subscription.
+ *
+ * **Example:** Reference an existing subscription
+ * ```typescript
+ * const subscription = GCP.PubSub.Subscription.lookup({
+ *   subscriptionId: "my-subscription",
  * });
  * ```
  *
@@ -848,6 +881,14 @@ export const SubscriptionProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ subscriptionId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, subscriptionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return { ...toAttrs(existing, env.project), iamGrants: undefined };
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const subscriptionId = yield* toId(id, olds?.subscriptionId, output?.subscriptionId);
@@ -909,8 +950,8 @@ export const SubscriptionProvider = () =>
       if (current === undefined) {
         const created = yield* pubsub
           .createProjectsSubscriptions({
+            ...toCreateBody(topicName, news, desiredLabels, bigqueryConfig),
             name,
-            body: toCreateBody(topicName, news, desiredLabels, bigqueryConfig),
           })
           .pipe(
             retryWriterGrants(bigqueryConfig),
@@ -965,39 +1006,37 @@ export const SubscriptionProvider = () =>
       ) {
         current = yield* pubsub
           .patchProjectsSubscriptions({
-            name,
-            body: {
-              subscription: {
-                name,
-                topic: topicName,
-                labels: desiredLabels,
-                ackDeadlineSeconds: desiredAck,
-                retainAckedMessages: desiredRetain,
-                enableExactlyOnceDelivery: desiredExactlyOnce,
-                messageRetentionDuration:
-                  news.messageRetentionDuration ?? current.messageRetentionDuration,
-                expirationPolicy: news.expirationPolicy ?? current.expirationPolicy,
-                retryPolicy: news.retryPolicy ?? current.retryPolicy,
-                deadLetterPolicy: news.deadLetterPolicy ?? current.deadLetterPolicy,
-                pushConfig: news.pushConfig ?? current.pushConfig,
-                // Masked but omitted clears it: back to a pull subscription.
-                bigqueryConfig,
-              },
-              updateMask: [
-                labelsChanged ? "labels" : undefined,
-                ackChanged ? "ackDeadlineSeconds" : undefined,
-                retainChanged ? "retainAckedMessages" : undefined,
-                exactlyOnceChanged ? "enableExactlyOnceDelivery" : undefined,
-                retentionChanged ? "messageRetentionDuration" : undefined,
-                expChanged ? "expirationPolicy" : undefined,
-                retriesChanged ? "retryPolicy" : undefined,
-                deadLettersChanged ? "deadLetterPolicy" : undefined,
-                pushConfigChanged ? "pushConfig" : undefined,
-                bigqueryConfigChanged ? "bigqueryConfig" : undefined,
-              ]
-                .filter((field): field is string => field !== undefined)
-                .join(","),
+            subscription: {
+              name,
+              topic: topicName,
+              labels: desiredLabels,
+              ackDeadlineSeconds: desiredAck,
+              retainAckedMessages: desiredRetain,
+              enableExactlyOnceDelivery: desiredExactlyOnce,
+              messageRetentionDuration:
+                news.messageRetentionDuration ?? current.messageRetentionDuration,
+              expirationPolicy: news.expirationPolicy ?? current.expirationPolicy,
+              retryPolicy: news.retryPolicy ?? current.retryPolicy,
+              deadLetterPolicy: news.deadLetterPolicy ?? current.deadLetterPolicy,
+              pushConfig: news.pushConfig ?? current.pushConfig,
+              // Masked but omitted clears it: back to a pull subscription.
+              bigqueryConfig,
             },
+            updateMask: [
+              labelsChanged ? "labels" : undefined,
+              ackChanged ? "ackDeadlineSeconds" : undefined,
+              retainChanged ? "retainAckedMessages" : undefined,
+              exactlyOnceChanged ? "enableExactlyOnceDelivery" : undefined,
+              retentionChanged ? "messageRetentionDuration" : undefined,
+              expChanged ? "expirationPolicy" : undefined,
+              retriesChanged ? "retryPolicy" : undefined,
+              deadLettersChanged ? "deadLetterPolicy" : undefined,
+              pushConfigChanged ? "pushConfig" : undefined,
+              bigqueryConfigChanged ? "bigqueryConfig" : undefined,
+            ]
+              .filter((field): field is string => field !== undefined)
+              .join(","),
+            name,
           })
           .pipe(
             Effect.retry({

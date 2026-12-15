@@ -4,8 +4,10 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudbuild from "@distilled.cloud/gcp/cloudbuild_v2";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -101,9 +103,9 @@ test.provider(
 
       const error = yield* Effect.flip(
         cloudbuild.createProjectsLocationsConnectionsRepositories({
+          remoteUri,
           parent: connection.name,
           repositoryId: "alchemy-probe-source",
-          body: { remoteUri },
         }),
       );
       expect(error._tag).toBe("BadRequest");
@@ -135,6 +137,14 @@ test.provider.skipIf(!runLifecycle)(
           });
         }),
       );
+      yield* expectFound(
+        GCP.CloudBuild.Repository.lookup({
+          repositoryId: created.repositoryId,
+          connection: created.connection,
+          location: created.location,
+        }),
+        created,
+      );
 
       expect(created.name).toContain("/repositories/");
       expect(created.repositoryId).toEqual(expect.any(String));
@@ -162,16 +172,24 @@ test.provider.skipIf(!runLifecycle)(
         repository: created.name,
         body: {},
       });
-      expect(readToken.token).toEqual(expect.any(String));
-      expect((readToken.token ?? "").length).toBeGreaterThan(0);
+      expect(
+        (Redacted.isRedacted(readToken.token)
+          ? Redacted.value(readToken.token)
+          : (readToken.token ?? "")
+        ).length,
+      ).toBeGreaterThan(0);
 
       const writeToken =
         yield* cloudbuild.accessReadWriteTokenProjectsLocationsConnectionsRepositories({
           repository: created.name,
           body: {},
         });
-      expect(writeToken.token).toEqual(expect.any(String));
-      expect((writeToken.token ?? "").length).toBeGreaterThan(0);
+      expect(
+        (Redacted.isRedacted(writeToken.token)
+          ? Redacted.value(writeToken.token)
+          : (writeToken.token ?? "")
+        ).length,
+      ).toBeGreaterThan(0);
 
       const refs = yield* cloudbuild.fetchGitRefsProjectsLocationsConnectionsRepositories({
         repository: created.name,

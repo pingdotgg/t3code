@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listLocations } from "./names.ts";
@@ -155,8 +156,31 @@ export type PersistentResource = Resource<
     startTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  PersistentResourceLookup
 >;
+
+/**
+ * Props for {@link PersistentResource.lookup}: find a persistent resource
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface PersistentResourceLookup {
+  /**
+   * Persistent resource id. Must match
+   * `/^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$/`.
+   */
+  persistentResourceId: string;
+  /**
+   * Vertex AI location.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Persistent Resource — dedicated node pools for custom
@@ -179,6 +203,19 @@ export type PersistentResource = Resource<
  *       machineSpec: { machineType: "n1-standard-4" },
  *     },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing persistent resource
+ * `PersistentResource.lookup` references a persistent resource Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared persistent resource.
+ *
+ * **Example:** Reference an existing persistent resource
+ * ```typescript
+ * const persistentResource = GCP.AIPlatform.PersistentResource.lookup({
+ *   persistentResourceId: "my-persistent-resource",
  * });
  * ```
  *
@@ -328,6 +365,15 @@ export const PersistentResourceProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ persistentResourceId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, persistentResourceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const resourceId = yield* toPhysicalId(
@@ -399,17 +445,15 @@ export const PersistentResourceProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsPersistentResources({
+            displayName,
+            labels: desiredLabels,
+            resourcePools,
+            network: news.network,
+            reservedIpRanges: news.reservedIpRanges,
+            encryptionSpec: news.encryptionSpec,
+            resourceRuntimeSpec,
             parent: locationParent(env.project, location),
             persistentResourceId: resourceId,
-            body: {
-              displayName,
-              labels: desiredLabels,
-              resourcePools,
-              network: news.network,
-              reservedIpRanges: news.reservedIpRanges,
-              encryptionSpec: news.encryptionSpec,
-              resourceRuntimeSpec,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -446,9 +490,9 @@ export const PersistentResourceProvider = () =>
       // Only Ray clusters accept updates; `diff` replaces other resources.
       if (poolsChanged && news.raySpec !== undefined) {
         const patched = yield* aiplatform.patchProjectsLocationsPersistentResources({
+          resourcePools,
           name: observedName,
           updateMask: "resource_pools.replica_count",
-          body: { name: observedName, resourcePools },
         });
         yield* waitForOperation(patched);
         current = yield* getByName(observedName);

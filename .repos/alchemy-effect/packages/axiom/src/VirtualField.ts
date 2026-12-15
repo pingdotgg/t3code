@@ -1,4 +1,5 @@
 import * as Axiom from "@distilled.cloud/axiom";
+import * as AxiomPreview from "@distilled.cloud/axiom/unstable/v2";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -12,8 +13,18 @@ export type VirtualField = Resource<
   VirtualFieldProps,
   Axiom.CreateVirtualFieldResponse,
   never,
-  Providers
+  Providers,
+  VirtualFieldLookup
 >;
+
+/**
+ * Props for {@link VirtualField.lookup}: find a virtual field this stack
+ * doesn't manage by its id.
+ */
+export interface VirtualFieldLookup {
+  /** Axiom virtual field id. */
+  id: string;
+}
 
 /**
  * An Axiom virtual field — a saved APL expression that appears as a derived
@@ -47,6 +58,16 @@ export type VirtualField = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing virtual field
+ * `VirtualField.lookup` references a virtual field Alchemy doesn't manage (created in
+ * the Axiom console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing virtual field
+ * ```typescript
+ * const ref = Axiom.VirtualField.lookup({ id: "vf_abc123" });
+ * ```
+ *
  * @resource
  * @product Dataset
  */
@@ -61,7 +82,7 @@ export const VirtualFieldProvider = () =>
       const get = yield* Axiom.getVirtualField;
       const del = yield* Axiom.deleteVirtualField;
       const listVirtualFields = yield* Axiom.getVirtualFields;
-      const listDatasets = yield* Axiom.getDatasets;
+      const listDatasets = yield* AxiomPreview.getDatasets;
 
       return {
         stables: ["id"],
@@ -112,6 +133,10 @@ export const VirtualFieldProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* del({ id: output.id }).pipe(Effect.catchTag("NotFound", () => Effect.void));
         }),
+        lookup: Effect.fn(function* ({ id }) {
+          return yield* get({ id }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+        }),
+
         read: Effect.fn(function* ({ output }) {
           if (!output?.id) return undefined;
           return yield* get({ id: output.id }).pipe(

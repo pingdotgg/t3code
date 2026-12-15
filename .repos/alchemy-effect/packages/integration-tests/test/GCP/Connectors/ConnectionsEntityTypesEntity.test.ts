@@ -6,6 +6,7 @@ import * as connectors from "@distilled.cloud/gcp/connectors_v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -62,8 +63,8 @@ test.provider(
 
       const error = yield* Effect.flip(
         connectors.createProjectsLocationsConnectionsEntityTypesEntities({
+          fields: { Name: "Alchemy Probe" },
           parent: missingParent(project),
-          body: { fields: { Name: "Alchemy Probe" } },
         }),
       );
       expect(error._tag).toEqual("EntitiesNotImplemented");
@@ -93,6 +94,13 @@ test.provider.skipIf(!connectorsParent)(
             fields: { Name: "Alchemy Test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.Connectors.ConnectionsEntityTypesEntity.lookup({
+          parent: created.parent,
+          entityId: created.entityId,
+        }),
+        created,
       );
 
       expect(created.entityId.length).toBeGreaterThan(0);

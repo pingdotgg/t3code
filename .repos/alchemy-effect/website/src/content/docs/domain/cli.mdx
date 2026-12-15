@@ -21,8 +21,10 @@ import { CustomerApi } from "@bank/domain/CustomerApi.api";
 
 const bank = toCli(CustomerApi, {
   name: "bank",
+  // Only these calls get a subcommand.
+  expose: ["DepositMoney", "WithdrawMoney", "AccountLedger", "AccountSummary.get", "Statement.list"],
   // The session middleware runs on the server; the CLI sends its token.
-  headers: Config.redacted("BANK_TOKEN").pipe(
+  headers: Config.Redacted("BANK_TOKEN").pipe(
     Effect.map((token) => ({ authorization: `Bearer ${Redacted.value(token)}` })),
   ),
 });
@@ -40,12 +42,35 @@ Command.run(bank, { version: "1.0.0" }).pipe(
 
 `toCli` is its own module, so an app that builds no CLI never loads `effect/cli`.
 
+## Describe its help
+
+Each subcommand's help is the `description` in the [annotations](/domain/annotations) of the declaration it calls. The root help is the Api's own description, unless you pass `toCli` a `description` of its own.
+
+```typescript title="packages/domain/src/CustomerApi.api.ts"
+export class CustomerApi extends Domain.Api(
+  "CustomerApi",
+  { model: Bank, commands: ["DepositMoney", "WithdrawMoney"], views: ["AccountSummary", "Statement"] },
+  { description: "The bank, as a customer reaches it." },
+) {}
+```
+
+```shellsession
+$ bank --help
+The bank, as a customer reaches it.
+  deposit-money    Put money into an account. The amount is in cents.
+  withdraw-money   Take money out of an account. The amount is in cents.
+  account-summary  An account's balance and owner.
+  statement        Read the Statement view.
+```
+
+A declaration without a description gets a generated sentence, like `statement` here.
+
 ## Send a command
 
 Each command is a subcommand in kebab-case, and its payload and input fields are flags. It prints the receipt as JSON:
 
 ```sh
-$ bank deposit-money --target a-1 --amount 1000
+$ bank deposit-money --account-id a-1 --amount 1000
 {
   "reply": { "balance": 1000 },
   "stream": "Account/a-1",
@@ -56,13 +81,13 @@ $ bank deposit-money --target a-1 --amount 1000
 `--json` takes the same fields as one object, and any flag you also give wins over it:
 
 ```sh
-$ bank deposit-money --json '{"target":"a-1","amount":1000}' --amount 50
+$ bank deposit-money --json '{"accountId":"a-1","amount":1000}' --amount 50
 ```
 
 It also takes the call's own wire payload, with the input nested, as the HTTP API and MCP tools take it:
 
 ```sh
-$ bank deposit-money --json '{"target":"a-1","input":{"amount":1000}}'
+$ bank deposit-money --json '{"input":{"accountId":"a-1","amount":1000}}'
 ```
 
 ## Read a view
@@ -77,6 +102,20 @@ $ bank statement list --key a-1 --order desc --take 20
 
 `watch` and `events` stream, so they aren't commands.
 
+## Ask a query
+
+A query is a subcommand, like a command. Its input fields are flags, next to `--after`, `--take` and `--at-least`:
+
+```sh
+$ bank account-ledger --account a-1 --take 20
+{
+  "entries": [{ "id": "…", "amount": 1000 }],
+  "cursor": null
+}
+```
+
+Pass the `cursor` back as `--after` for the next page.
+
 ## Pass structured values
 
 A string, a number, a boolean or a set of string literals takes a typed flag. Anything else, such as a struct, an array or a date, takes its JSON:
@@ -85,7 +124,7 @@ A string, a number, a boolean or a set of string literals takes a typed flag. An
 $ bank account-summary get --key a-1 --at-least '{"stream":"Account/a-1","version":1}'
 ```
 
-A command whose input has a field named like a payload field, such as its own `target`, takes its whole input as `--input` JSON instead.
+A command whose input has a field named like a payload field, such as its own `commandId`, takes its whole input as `--input` JSON instead.
 
 ## Read failures
 
@@ -93,13 +132,13 @@ The CLI decodes the input against the call's schema before it sends anything, so
 
 ```sh
 $ bank deposit-money --amount 1000   # exit code 1, nothing sent
-# stderr: Invalid input for deposit-money, naming the missing `target`
+# stderr: Invalid input for deposit-money, naming the missing `accountId`
 ```
 
 A rejection, or an error of the call's middleware, goes to stderr as its wire JSON, and the run fails with `CallRejected`, exiting with code 1:
 
 ```sh
-$ bank withdraw-money --target a-1 --amount 5000   # exit code 1
+$ bank withdraw-money --account-id a-1 --amount 5000   # exit code 1
 { "_tag": "InsufficientFunds", "balance": 1000, "requested": 5000 }
 ```
 
@@ -109,10 +148,9 @@ Every run dies with a `DefinitionError` when two things the Api serves get one c
 
 ```typescript
 class Reserved extends Domain.Command("Reserved", {
-  target: AccountId,
-  input: { json: Schema.String },
+  input: { accountId: AccountId, json: Schema.String },
 }) {}
 // bank reserved ... -> DefinitionError: field `json` would be the flag --json, which the CLI reserves
 ```
 
-To give a terminal fewer calls, give it its own Api, as in [Give each kind of client its own Api](/domain/api#give-each-kind-of-client-its-own-api).
+A call that `expose` leaves out has no subcommand.

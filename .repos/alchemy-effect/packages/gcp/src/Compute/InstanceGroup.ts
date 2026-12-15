@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitZoneOperation } from "./operations.ts";
@@ -85,8 +86,31 @@ export type InstanceGroup = Resource<
     creationTimestamp: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceGroupLookup
 >;
+
+/**
+ * Props for {@link InstanceGroup.lookup}: find an instance group this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface InstanceGroupLookup {
+  /**
+   * Name of the instance group. Must be 1–63 characters and comply with
+   * RFC1035.
+   */
+  instanceGroupName: string;
+  /**
+   * Zone of the instance group (e.g. `"us-central1-a"`).
+   */
+  zone?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A zonal unmanaged Compute Engine instance group.
@@ -113,6 +137,19 @@ export type InstanceGroup = Resource<
  *     { name: "http", port: 80 },
  *     { name: "https", port: 443 },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing instance group
+ * `InstanceGroup.lookup` references an instance group Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * instance group.
+ *
+ * **Example:** Reference an existing instance group
+ * ```typescript
+ * const instanceGroup = GCP.Compute.InstanceGroup.lookup({
+ *   instanceGroupName: "my-instance-group",
  * });
  * ```
  *
@@ -255,12 +292,7 @@ const getByName = (project: string, zone: string, instanceGroup: string) =>
 
 const listMembers = (project: string, zone: string, instanceGroup: string) =>
   compute.listInstancesInstanceGroups
-    .items({
-      project,
-      zone,
-      instanceGroup,
-      body: { instanceState: "ALL" },
-    })
+    .items({ instanceState: "ALL", project, zone, instanceGroup })
     .pipe(
       Stream.runCollect,
       Effect.map((chunk) =>
@@ -331,6 +363,14 @@ export const InstanceGroupProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ instanceGroupName, zone: lookupZone }) {
+      const env = yield* GcpEnvironment.current;
+      const zone = lastSegment(lookupZone ?? DEFAULT_ZONE);
+      const existing = yield* getByName(env.project, zone, instanceGroupName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const instanceGroupName = yield* toName(
@@ -383,14 +423,12 @@ export const InstanceGroupProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertInstanceGroups({
+            name: instanceGroupName,
+            description,
+            namedPorts: namedPorts.length > 0 ? namedPorts : undefined,
+            network,
             project: env.project,
             zone,
-            body: {
-              name: instanceGroupName,
-              description,
-              namedPorts: namedPorts.length > 0 ? namedPorts : undefined,
-              network,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -429,13 +467,11 @@ export const InstanceGroupProvider = () =>
           env.project,
           zone,
           compute.setNamedPortsInstanceGroups({
+            namedPorts,
+            fingerprint: current.fingerprint,
             project: env.project,
             zone,
             instanceGroup: instanceGroupName,
-            body: {
-              namedPorts,
-              fingerprint: current.fingerprint,
-            },
           }),
         ).pipe(
           Effect.retry({
@@ -461,12 +497,10 @@ export const InstanceGroupProvider = () =>
             env.project,
             zone,
             compute.addInstancesInstanceGroups({
+              instances: toAdd.map((instance) => ({ instance })),
               project: env.project,
               zone,
               instanceGroup: instanceGroupName,
-              body: {
-                instances: toAdd.map((instance) => ({ instance })),
-              },
             }),
           );
         }
@@ -475,12 +509,10 @@ export const InstanceGroupProvider = () =>
             env.project,
             zone,
             compute.removeInstancesInstanceGroups({
+              instances: toRemove.map((instance) => ({ instance })),
               project: env.project,
               zone,
               instanceGroup: instanceGroupName,
-              body: {
-                instances: toRemove.map((instance) => ({ instance })),
-              },
             }),
           );
         }

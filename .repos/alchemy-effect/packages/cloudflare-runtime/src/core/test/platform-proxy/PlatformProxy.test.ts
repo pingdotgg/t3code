@@ -25,6 +25,27 @@ export class Counter extends DurableObject {
     await this.ctx.storage.put("count", count);
     return count;
   }
+
+  read() {
+    return { ok: true, items: [1, 2] };
+  }
+
+  stream() {
+    return new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("rpc stream"));
+        controller.close();
+      },
+    });
+  }
+
+  fail(name) {
+    const error = new Error("Repository not found: " + name + ".");
+    error.name = "BindingError";
+    error.code = "NOT_FOUND";
+    Object.defineProperty(error, "numericCode", { value: 10200 });
+    throw error;
+  }
 }
 `;
 
@@ -142,6 +163,31 @@ layer(localRuntimeLayer, { excludeTestServices: true })("PlatformProxy", (it) =>
   );
 
   it.effect(
+    "preserves error codes and names thrown by RPC bindings",
+    () =>
+      Effect.gen(function* () {
+        const proxy = yield* openTestProxy;
+        yield* Effect.promise(async () => {
+          const DO = (proxy.env as Record<string, any>).DO;
+          const error = await DO.get(DO.idFromName("errors"))
+            .fail("missing")
+            .then(
+              () => undefined,
+              (caught: unknown) => caught,
+            );
+          expect(error).toBeInstanceOf(Error);
+          expect(error).toMatchObject({
+            name: "BindingError",
+            message: "Repository not found: missing.",
+            code: "NOT_FOUND",
+            numericCode: 10200,
+          });
+        });
+      }),
+    { timeout: 30_000 },
+  );
+
+  it.effect(
     "proxies Durable Object stubs: fetch passthrough and RPC method chains",
     () =>
       Effect.gen(function* () {
@@ -169,6 +215,24 @@ layer(localRuntimeLayer, { excludeTestServices: true })("PlatformProxy", (it) =>
           expect(await DO.get(materialised).increment()).toBe(4);
           // awaiting an intermediate stub fails with a descriptive error
           await expect(DO.get(DO.idFromName("proxy-test"))).rejects.toThrow(/cannot serialize/);
+        });
+      }),
+    { timeout: 30_000 },
+  );
+
+  it.effect(
+    "proxies object and stream RPC results from a Durable Object",
+    () =>
+      Effect.gen(function* () {
+        const proxy = yield* openTestProxy;
+        yield* Effect.promise(async () => {
+          const DO = (proxy.env as Record<string, any>).DO;
+          const stub = DO.get(DO.idFromName("result-lifetime"));
+
+          expect(await stub.read()).toEqual({ ok: true, items: [1, 2] });
+          const stream = await stub.stream();
+          expect(await new Response(stream).text()).toBe("rpc stream");
+          expect(await stub.read()).toEqual({ ok: true, items: [1, 2] });
         });
       }),
     { timeout: 30_000 },

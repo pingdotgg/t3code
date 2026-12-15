@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listProjectBuckets, waitForDeleteOperation, waitForOperation } from "./operations.ts";
@@ -78,8 +79,39 @@ export type BucketsLink = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BucketsLinkLookup
 >;
+
+/**
+ * Props for {@link BucketsLink.lookup}: find a buckets link this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface BucketsLinkLookup {
+  /**
+   * Link id (the `{link}` segment of `.../buckets/{bucket}/links/{link}`).
+   * Also used as the BigQuery dataset id, so it may contain only letters,
+   * digits, and underscores and must start with a letter.
+   */
+  linkId: string;
+  /**
+   * Bucket location used when `bucket` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent analytics-enabled log bucket. Full name
+   * `projects/{project}/locations/{location}/buckets/{bucket}` or the
+   * bucket id (combined with `location`). A bucket may have at most one
+   * link.
+   */
+  bucket: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Logging link that creates a BigQuery dataset over an
@@ -111,6 +143,20 @@ export type BucketsLink = Resource<
  *   bucket: bucket.name,
  *   linkId: "app_logs",
  *   description: "bigquery analytics",
+ * });
+ * ```
+ *
+ * ### Looking up an existing buckets link
+ * `BucketsLink.lookup` references a buckets link Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * buckets link.
+ *
+ * **Example:** Reference an existing buckets link
+ * ```typescript
+ * const bucketsLink = GCP.Logging.BucketsLink.lookup({
+ *   linkId: "my-link",
+ *   bucket: "my-bucket",
  * });
  * ```
  *
@@ -291,6 +337,16 @@ export const BucketsLinkProvider = () =>
       return { action: "replace" as const, deleteFirst: true };
     }),
 
+    lookup: Effect.fn(function* ({ linkId, location: lookupLocation, bucket }) {
+      const env = yield* GcpEnvironment.current;
+      const location = lookupLocation ?? DEFAULT_LOCATION;
+      const parent = parseBucket(bucket ?? "", env.project, location);
+      const name = resourceName(parent.project, parent.location, parent.bucketId, linkId);
+      const existing = yield* getByName(name);
+      if (isDeleted(existing)) return undefined;
+      return toAttrs(existing, parent.project, parent.location, parent.bucketId);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const location = olds?.location ?? output?.location ?? DEFAULT_LOCATION;
@@ -366,9 +422,9 @@ export const BucketsLinkProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createProjectsLocationsBucketsLinks({
+            description: desiredDescription,
             parent: parent.name,
             linkId,
-            body: { description: desiredDescription },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

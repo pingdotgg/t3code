@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -90,8 +91,31 @@ export type RegionInstantSnapshot = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionInstantSnapshotLookup
 >;
+
+/**
+ * Props for {@link RegionInstantSnapshot.lookup}: find a region instant
+ * snapshot this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface RegionInstantSnapshotLookup {
+  /**
+   * Instant snapshot name (RFC1035, 1-63 characters).
+   */
+  instantSnapshotName: string;
+  /**
+   * Region the instant snapshot lives in (e.g. `us-central1`).
+   * `US-CENTRAL1` is accepted and normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine instant snapshot.
@@ -111,6 +135,19 @@ export type RegionInstantSnapshot = Resource<
  * const snapshot = yield* GCP.Compute.RegionInstantSnapshot("checkpoint", {
  *   region: "us-central1",
  *   sourceDisk: disk.selfLink,
+ * });
+ * ```
+ *
+ * ### Looking up an existing region instant snapshot
+ * `RegionInstantSnapshot.lookup` references a region instant snapshot
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared region instant snapshot.
+ *
+ * **Example:** Reference an existing region instant snapshot
+ * ```typescript
+ * const regionInstantSnapshot = GCP.Compute.RegionInstantSnapshot.lookup({
+ *   instantSnapshotName: "my-instant-snapshot",
  * });
  * ```
  *
@@ -298,6 +335,14 @@ export const RegionInstantSnapshotProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ instantSnapshotName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, instantSnapshotName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const instantSnapshotName = yield* toName(
@@ -363,14 +408,12 @@ export const RegionInstantSnapshotProvider = () =>
           error instanceof OperationFailed && error.reason === "UNSUPPORTED_OPERATION";
         yield* compute
           .insertRegionInstantSnapshots({
+            name: instantSnapshotName,
+            sourceDisk: news.sourceDisk,
+            description: news.description,
+            labels: desiredLabels,
             project: env.project,
             region,
-            body: {
-              name: instantSnapshotName,
-              sourceDisk: news.sourceDisk,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.undefined),
@@ -412,13 +455,11 @@ export const RegionInstantSnapshotProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       if (upsert.length > 0 || removed.length > 0) {
         const labeled = yield* compute.setLabelsRegionInstantSnapshots({
+          labels: desiredLabels,
+          labelFingerprint: current.labelFingerprint,
           project: env.project,
           region,
           resource: instantSnapshotName,
-          body: {
-            labels: desiredLabels,
-            labelFingerprint: current.labelFingerprint,
-          },
         });
         yield* waitRegionOperation(env.project, region, labeled);
         current = yield* getByName(env.project, region, instantSnapshotName);

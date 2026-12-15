@@ -1,13 +1,17 @@
 import type * as cf from "@cloudflare/workers-types";
+import { framed, HOST } from "alchemy/CapabilityGraph";
 import type { Dependencies } from "alchemy/Dependencies";
 import type { HttpEffect } from "alchemy/Http";
 import type { Input } from "alchemy/Input";
 import * as Output from "alchemy/Output";
-import { ALCHEMY_PHASE } from "alchemy/Phase";
 import type { MainRpc, PlatformServices } from "alchemy/Platform";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import { effectClass, taggedFunction } from "alchemy/Util/effect";
 import { asEffect } from "alchemy/Util/types";
+import {
+  exportDurableObjectClass,
+  resolveDurableObjectNamespace,
+} from "alchemy/Workers/DurableObject";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { HttpServerError } from "effect/http/HttpServerError";
@@ -17,23 +21,13 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import type { Scope } from "effect/Scope";
 import type { Container } from "../Containers/Container.ts";
+import type { RetiringClass } from "./DurableObjectRetirement.ts";
 import { DurableObjectState, fromDurableObjectState } from "./DurableObjectState.ts";
 import { makeRpcStub, type RpcErrorClass } from "./Rpc.ts";
 import { type WebSocket } from "./WebSocket.ts";
 import { isWorker, Worker, WorkerEnvironment, type WorkerServices } from "./Worker.ts";
 
-export interface DurableObjectExport {
-  readonly kind: "durableObject";
-  readonly constructor: Effect.Effect<
-    Effect.Effect<DurableObjectShape, never, RuntimeContext>,
-    never,
-    DurableObjectState
-  >;
-  readonly services: Context.Context<never>;
-}
-
-export const isDurableObjectExport = (value: unknown): value is DurableObjectExport =>
-  typeof value === "object" && (value as any)?.kind === "durableObject";
+export { isDurableObjectExport, type DurableObjectExport } from "alchemy/Workers/DurableObject";
 
 export type DurableObjectId = cf.DurableObjectId;
 export type DurableObjectJurisdiction = cf.DurableObjectJurisdiction;
@@ -62,6 +56,8 @@ export interface DurableObjectLike<Shape = any> {
   scriptName?: Input<string>;
   /** @internal phantom */
   transferredFrom?: DurableObjectTransferSource | DurableObjectTransferSource[];
+  /** @internal phantom */
+  renamedFrom?: string;
   /** @internal phantom */
   storage?: "sqlite" | "legacy-kv";
   /** @internal Durable Object-managed Containers attached to the class. */
@@ -216,6 +212,35 @@ export const normalizeTransferredFrom = (
       ).map((source) => resolveTransferSourceRef(source));
 
 /**
+ * For a cross-script binding whose `scriptName` is another Worker's
+ * `workerName`, a reference to the namespace that Worker hosts for
+ * `className`.
+ *
+ * Cloudflare rejects a binding to a class the target script does not host
+ * yet, so the binding Worker must deploy after its host whenever the host
+ * adds the class. `workerName` alone can't say so: it is stable across
+ * updates, so planning resolves it to its value and nothing orders the two
+ * Workers. The host's `durableObjectNamespaces` is stable only while its
+ * set of classes is unchanged, so referencing it orders the deploys exactly
+ * when the host adds or removes a class (#3103). Alchemy-only: stripped
+ * before the script upload.
+ *
+ * @internal
+ */
+export const hostNamespaceOf = (
+  scriptName: Input<string> | undefined,
+  className: string,
+): Output.Output<string | undefined> | undefined =>
+  Output.isPropExpr(scriptName) &&
+  scriptName.identifier === "workerName" &&
+  Output.isResourceExpr(scriptName.expr) &&
+  isWorker(scriptName.expr.src)
+    ? (scriptName.expr as unknown as Worker).durableObjectNamespaces.pipe(
+        Output.map((namespaces) => namespaces?.[className]),
+      )
+    : undefined;
+
+/**
  * `ns` restricted to `jurisdiction`. Local workerd (`alchemy dev`) does not
  * implement jurisdictions and throws on `jurisdiction()`, so there the
  * unrestricted namespace is used, the same way a D1 database, R2 bucket or
@@ -241,7 +266,10 @@ const restrictToJurisdiction = (
 
 export interface DurableObjectProps {
   /**
-   * Name of the exported `DurableObject` class.
+   * Name of the exported `DurableObject` class. Set it when the class must
+   * keep a name that differs from the logical id (the binding's name in
+   * `env`). Changing it later ships a `renamed_classes` migration, which
+   * keeps the namespace and its stored objects.
    *
    * @default name
    */
@@ -274,6 +302,29 @@ export interface DurableObjectProps {
    * indefinitely.
    */
   transferredFrom?: DurableObjectTransferSource | DurableObjectTransferSource[] | undefined;
+  /**
+   * The class this one was called before, on the same Worker. When the
+   * Worker still hosts a class of that name and no binding of this deploy
+   * keeps it, the deploy renames it to this class with a `renamed_classes`
+   * migration: the namespace and every stored object carry over.
+   *
+   * Use it when a class gets a new name under a new binding. Changing
+   * `className` under the same binding renames the class without it.
+   *
+   * When the Worker doesn't host the old class (a fresh stage, or the
+   * rename already happened), it is inert, so it is safe to leave in place.
+   * Two classes can't take over one class: a deploy where both name a class
+   * the Worker still hosts fails with `DurableObjectRenameConflict` before
+   * anything is uploaded.
+   *
+   * ```typescript
+   * env: {
+   *   // was `Counter: Cloudflare.DurableObject("Counter")`
+   *   Meter: Cloudflare.DurableObject("Meter", { renamedFrom: "Counter" }),
+   * }
+   * ```
+   */
+  renamedFrom?: string | undefined;
   /**
    * Storage backend of the class, as Wrangler's `storage` declares it.
    * `"legacy-kv"` describes a class created before SQLite-backed Durable
@@ -335,7 +386,7 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
   <Self, Shape>(): {
     <Name extends string>(
       name: Name,
-      props?: Pick<DurableObjectProps, "transferredFrom" | "errors">,
+      props?: Pick<DurableObjectProps, "className" | "renamedFrom" | "transferredFrom" | "errors">,
     ): Effect.Effect<DurableObject<Self>, never, Worker | Self> & {
       new (_: never): Shape & {
         /** @internal */
@@ -372,7 +423,9 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
     ): Effect.Effect<
       DurableObject<Self>,
       never,
-      Worker | Extract<Req, Container.Application<any>>
+      // Only the Containers the object uses: what a Durable Object has
+      // anyway (its Worker among them) is left out before looking for them.
+      Worker | Extract<Exclude<Req, DurableObjectServices>, Container.Application<any>>
     > & {
       new (_: never): Shape;
     };
@@ -382,6 +435,40 @@ export interface DurableObjectClass extends Effect.Effect<DurableObject, never, 
     name: string,
     impl: Effect.Effect<Shape, never, DurableObjectServices | InitReq>,
   ): Effect.Effect<DurableObject<Shape>, never, Worker | Exclude<InitReq, DurableObjectServices>>;
+  <Shape, InitReq = never>(
+    name: string,
+    props: InlineDurableObjectProps,
+    impl: Effect.Effect<Shape, never, DurableObjectServices | InitReq>,
+  ): Effect.Effect<DurableObject<Shape>, never, Worker | Exclude<InitReq, DurableObjectServices>>;
+}
+
+/** Props of an inline Effect Durable Object, `Cloudflare.DurableObject(name, props, impl)`. */
+export type InlineDurableObjectProps = Pick<
+  DurableObjectProps,
+  "className" | "renamedFrom" | "transferredFrom" | "errors"
+>;
+
+/**
+ * How a host declares a class beyond its props: the fourth argument of the
+ * inline form, `DurableObject(name, props, impl, hosting)`, which only hosts
+ * pass (see `ObjectHost.declareHostClass`).
+ *
+ * @internal
+ */
+export interface DurableObjectHosting {
+  /**
+   * `false`: the class binds no row of its own. A class kept only while its
+   * objects move out is bound by the Worker deploy, and only while the Worker
+   * has it (see `DurableObjectRetirement`).
+   * @default true
+   */
+  readonly bind?: boolean;
+  /**
+   * The classes this class retires, on its binding (`retiringClasses`). The
+   * list is the caller's, read when the Worker deploys: it may still grow
+   * while the Worker is built.
+   */
+  readonly retiring?: Array<RetiringClass>;
 }
 
 export class DurableObjectScope extends Context.Service<DurableObjectScope, DurableObject>()(
@@ -519,6 +606,23 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  *     return HttpServerResponse.text(String(yield* counter.get()));
  *   }),
  * };
+ * ```
+ *
+ * ### Keeping an Existing Class Name
+ * The class form names the binding (`env.Counter`, the logical id that
+ * drives migrations) and, by default, the exported class. Pass
+ * `className` when the physical class must keep a different name, for
+ * example when converting a Worker whose classes were declared with the
+ * async form: the same logical id and the same class name mean no
+ * migration, so the namespace and its stored objects are kept in place.
+ *
+ * **Example:** Converting an async-form binding without a migration
+ * ```typescript
+ * // Before: env: { LENS_DO: Cloudflare.DurableObject("LENS_DO", { className: "LensServer" }) }
+ * export class LensDo extends Cloudflare.DurableObject<LensDo, LensShape>()(
+ *   "LENS_DO",
+ *   { className: "LensServer" },
+ * ) {}
  * ```
  *
  * ### Cross-Worker Binding
@@ -762,8 +866,8 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * ```
  *
  * ### Background Work & Scopes
- * Every RPC call and fetch into a Durable Object gets its own Effect
- * `Scope`. When the method finishes, the bridge closes that scope and
+ * Every RPC call, fetch, alarm and WebSocket event in a Durable Object gets
+ * its own Effect `Scope`. When the method finishes, the bridge closes that scope and
  * registers the close promise with workerd's `state.waitUntil` — so
  * finalizers added with `Effect.addFinalizer` inside a method run *after*
  * the result is returned to the caller, without blocking it, and the
@@ -771,7 +875,9 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  *
  * For ad-hoc background work, `state.waitUntil(effect)` forks an Effect
  * with the caller's full context and keeps the object alive until it
- * settles.
+ * settles. The call's scope stays open until then too, so the work can use
+ * what the method acquired on it, and its spans and logs are exported with
+ * the call's. What the work acquires itself is released when it finishes.
  *
  * Attach cleanup to method scopes, not the constructor (init) closure —
  * the constructor runs once per in-memory instance under
@@ -884,11 +990,11 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  * ```
  *
  * ### Durable Callbacks
- * Register `Alchemy.makeCallback` handlers in the inner, per-instance Effect.
- * Durable Objects supply callback registration on their instance RuntimeContext
- * using SQLite and native alarms. Scheduling participates in the current storage
- * transaction, and each job is acknowledged only after its handler succeeds.
- * No explicit `alarm` handler is needed.
+ * Provide `Cloudflare.DurableObjectCallbacks` to the inner, per-instance
+ * Effect, and register `Alchemy.makeCallback` handlers there. Jobs live in
+ * the object's SQLite and fire from its native alarm. Scheduling joins the
+ * current storage transaction, and each job is acknowledged only after its
+ * handler succeeds. No explicit `alarm` handler is needed.
  *
  * **Example:** Save state and schedule a typed callback atomically
  * ```typescript
@@ -897,7 +1003,7 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  *   const onArchive = yield* Alchemy.makeCallback(
  *     "archive",
  *     Effect.fn(function* (payload: { key: string; body: string }) {
- *       yield* archive.put(payload.key, payload.body);
+ *       yield* archive.put(payload.key, payload.body).pipe(Effect.orDie);
  *     }),
  *   );
  *   return {
@@ -913,47 +1019,24 @@ export class DurableObjectScope extends Context.Service<DurableObjectScope, Dura
  *       );
  *     }),
  *   };
- * });
+ * }).pipe(Effect.provide(Cloudflare.DurableObjectCallbacks));
  * ```
  *
  * Callbacks receive JSON-serializable payloads and deliver at least once, so
- * external writes must be idempotent. A recovery wake is persisted before each
- * attempt. Failures use exponential backoff with a 30-second initial delay and
- * park after eight attempts without progress, retaining work for hourly recovery.
- * Configure these with the third argument, `{ retry: { delay: "1 second",
- * maxAttempts: 8, parkedDelay: "1 hour" } }`. The retry floor is one second;
- * parked retries are at least one hour apart. Scheduling the same callback name
- * and ID replaces the pending job; `onArchive.cancel(id)` cancels it. Retain
- * handlers for old callback names while their jobs are pending. Each native
- * alarm processes up to 100 due jobs; direct `setAlarm`/`deleteAlarm` calls
- * bypass the scheduler's coordination.
+ * external writes must be idempotent. A handler can't fail: retry or handle
+ * typed errors inside it. A recovery wake is persisted before each attempt,
+ * so a handler that dies or an instance that is evicted is redelivered, from
+ * 2 seconds doubling and then hourly, never dropped. A job a handler
+ * schedules again without a higher `progress` keeps that backoff, so a
+ * handler can't spin by rescheduling itself. Scheduling the same
+ * callback name and ID replaces the pending job; `onArchive.cancel(id)`
+ * cancels it. Retain handlers for old callback names while their jobs are
+ * pending. Each native alarm processes up to 100 due jobs; direct
+ * `setAlarm`/`deleteAlarm` calls bypass the scheduler's coordination.
  * Leave native alarm retries enabled when aborting an instance. Passing
  * `{ retryAlarm: false }` removes the automatic-recovery guarantee: Cloudflare
  * can suppress a replacement wake even after its timestamp is persisted. Jobs
  * remain stored, but may need an explicitly rearmed native alarm.
- *
- * Self-rescheduling inherits the invocation's budget, even when cancelling or
- * changing IDs. Commit application state and an increasing `progress` cursor
- * in the same storage transaction to reset that budget. Replayed external
- * cursors cannot replace newer work; an external schedule without a cursor
- * explicitly starts a fresh budget. Detached fibers cannot mutate callbacks
- * after their invocation ends.
- *
- * **Example:** Inspect and recover a parked job from an incoming request
- * ```typescript
- * const status = yield* onArchive.getStatus("revision-42");
- * if (status?.parked) {
- *   yield* onArchive.schedule("revision-42", {
- *     after: 0,
- *     payload: { key: "42.txt", body: "hello" },
- *   });
- * }
- * ```
- *
- * Status includes the original `scheduledAt`, separate `retryAt`, attempt count,
- * parked flag, and latest progress cursor without decoding the payload. Parking
- * emits a warning without job identifiers or payloads. Status remains durable
- * across instance reconstruction.
  *
  * The scheduler migrates its unversioned and version-one SQLite schemas to
  * version two atomically, preserving existing events and callback deadlines.
@@ -1372,6 +1455,12 @@ export const DurableObject: DurableObjectClass = taggedFunction(
           // phantom argument
           isClassForm?: true,
         ]
+      | [
+          name: string,
+          props: InlineDurableObjectProps,
+          impl: Effect.Effect<Effect.Effect<DurableObject<any>, never, DurableObjectState>>,
+          hosting?: DurableObjectHosting,
+        ]
   ) {
     if (args.length === 0) {
       return (name: string, propsOrImpl?: any) =>
@@ -1380,8 +1469,29 @@ export const DurableObject: DurableObjectClass = taggedFunction(
     }
     const namespace = args[0];
     const isClassForm = args[2] === true;
-    const propsOrImpl = args[1];
+    // The inline Effect form takes its props before the implementation:
+    // `DurableObject(name, props, impl)`.
+    const inlineWithProps = Effect.isEffect(args[2]);
+    const propsOrImpl = inlineWithProps ? args[2] : args[1];
+    const hosting: DurableObjectHosting =
+      (inlineWithProps ? (args[3] as DurableObjectHosting | undefined) : undefined) ?? {};
     const tag = Context.Service(namespace);
+
+    // Class-form declarations (`DurableObject<Self>()("Name", props?)`) can
+    // carry `transferredFrom` so the host's local binding drives a
+    // data-preserving transfer migration, `errors` so stubs decode the
+    // declared RPC error classes, and `className` so the physical class
+    // keeps a name that differs from the logical id (the binding's name
+    // in `env`). Every place the physical name flows reads `className`:
+    // the binding, the namespace accessor, the export the generated entry
+    // turns into `export class <className>`, and the bridge's lookup of
+    // that export.
+    const classProps: InlineDurableObjectProps | undefined = inlineWithProps
+      ? (args[1] as InlineDurableObjectProps)
+      : isClassForm && !Effect.isEffect(propsOrImpl)
+        ? (propsOrImpl as InlineDurableObjectProps | undefined)
+        : undefined;
+    const className = classProps?.className ?? namespace;
 
     const binding = (
       scriptName?: Input<string>,
@@ -1391,34 +1501,28 @@ export const DurableObject: DurableObjectClass = taggedFunction(
       Effect.gen(function* () {
         const worker = yield* Worker;
 
-        yield* worker.bind`${namespace}`({
-          bindings: [
-            {
-              type: "durable_object_namespace",
-              name: namespace,
-              className: namespace,
-              scriptName,
-              transferredFrom: normalizeTransferredFrom(transferredFrom),
-            },
-          ],
-        });
+        // A retiring class is bound by the deploy, and only while the Worker has it.
+        if (hosting.bind !== false)
+          yield* worker.bind`${namespace}`({
+            bindings: [
+              {
+                type: "durable_object_namespace",
+                name: namespace,
+                className,
+                scriptName,
+                hostNamespace: hostNamespaceOf(scriptName, className),
+                transferredFrom: normalizeTransferredFrom(transferredFrom),
+                // A rename is of a class this Worker hosts: never of a foreign one.
+                ...(scriptName === undefined && classProps?.renamedFrom !== undefined
+                  ? { renamedFrom: classProps.renamedFrom }
+                  : {}),
+              },
+            ],
+            ...(hosting.retiring === undefined ? {} : { retiringClasses: hosting.retiring }),
+          });
 
-        const binding = yield* Effect.all([WorkerEnvironment, ALCHEMY_PHASE]).pipe(
-          Effect.flatMap(([env, phase]) => {
-            if (env === undefined || phase === "plan") {
-              // should be fine to return undefined here (it is only undefined at plantime)
-              return Effect.undefined;
-            }
-            const ns = env[namespace];
-            if (!ns) {
-              return Effect.die(new Error(`DurableObject '${namespace}' not found`));
-            } else if (typeof ns.getByName === "function") {
-              return Effect.succeed(ns);
-            } else {
-              return Effect.die(new Error(`DurableObject '${namespace}' is not a DurableObject`));
-            }
-          }),
-        );
+        // `undefined` at plan time — every method is only called at runtime.
+        const binding = yield* resolveDurableObjectNamespace<cf.DurableObjectNamespace>(namespace);
 
         // `undefined` at plan time; every method is only called at runtime.
         // A function because `jurisdiction` wraps the sub-namespace it returns.
@@ -1438,30 +1542,29 @@ export const DurableObject: DurableObjectClass = taggedFunction(
           Type: TypeId,
           LogicalId: namespace,
           name: namespace,
+          // The provider keys the namespace map by physical class name.
           namespaceId: worker.durableObjectNamespaces.pipe(
-            Output.map((durableObjectNamespaces) => durableObjectNamespaces?.[namespace]),
+            Output.map((durableObjectNamespaces) => durableObjectNamespaces?.[className]),
           ),
           getByName: (name: string, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.getByName(name, options), stubOptions),
+            makeRpcStub(ns!.getByName(name, options), {
+              ...stubOptions,
+              renew: () => ns!.getByName(name, options),
+            }),
           newUniqueId: () => ns!.newUniqueId(),
           idFromName: (name: string) => ns!.idFromName(name),
           idFromString: (id: string) => ns!.idFromString(id),
           get: (id: DurableObjectId, options?: DurableObjectGetDurableObjectOptions) =>
-            makeRpcStub(ns!.get(id, options), stubOptions),
+            makeRpcStub(ns!.get(id, options), {
+              ...stubOptions,
+              renew: () => ns!.get(id, options),
+            }),
           jurisdiction: (jurisdiction: DurableObjectJurisdiction) =>
             makeNamespace(restrictToJurisdiction(ns, jurisdiction)),
         });
 
         return makeNamespace(binding);
       });
-
-    // Class-form declarations (`DurableObject<Self>()("Name", props?)`) can
-    // carry `transferredFrom` so the host's local binding drives a
-    // data-preserving transfer migration.
-    const classProps =
-      isClassForm && !Effect.isEffect(propsOrImpl)
-        ? (propsOrImpl as Pick<DurableObjectProps, "transferredFrom" | "errors"> | undefined)
-        : undefined;
 
     const make = Effect.fn(function* (
       impl: Effect.Effect<Effect.Effect<DurableObjectShape>, never, DurableObjectState>,
@@ -1472,33 +1575,25 @@ export const DurableObject: DurableObjectClass = taggedFunction(
       // and also return it so a `Layer.effect(tag, make(impl))` Layer
       // resolves the tag to a concrete namespace value.
       const self = yield* binding(undefined, classProps?.transferredFrom, classProps?.errors);
-      const phase = yield* ALCHEMY_PHASE;
-      const constructor = impl.pipe(Effect.provideService(DurableObjectScope, self as any));
-      if (phase === "plan") {
-        // during plan time, we evaluate the constructor with a mock DurableObjectState
-        // to trigger discovery of bindings
-        yield* constructor.pipe(
-          Effect.provide(
-            Layer.succeed(
-              DurableObjectState,
-              // mock during plan time
-              fromDurableObjectState({ storage: {} } as any),
-            ),
-          ),
-          Effect.asVoid,
-        );
-      }
-      yield* (yield* Worker).export(namespace, {
-        kind: "durableObject",
-        // initialize the object's constructor (apply infra dependencies)
+      // Built as a host, so a plan lists what it runs (its processes) under it.
+      const constructor = framed(
+        HOST,
+        namespace,
+      )(impl).pipe(Effect.provideService(DurableObjectScope, self as any));
+      // Exports are keyed by physical class name: the generated entry emits
+      // `export class <key>` and the bridge resolves its export by that key.
+      yield* exportDurableObjectClass(
+        yield* Worker,
+        className,
         constructor,
-        // grab the object's infra dependencies so we can apply them when calling the instance's methods
-        services: yield* Effect.context<Effect.Services<typeof impl>>(),
-      } satisfies DurableObjectExport);
+        // during plan time, the constructor is evaluated with a mock
+        // DurableObjectState to trigger discovery of bindings
+        Context.make(DurableObjectState, fromDurableObjectState({ storage: {} } as any)),
+      );
       return self;
     });
 
-    if (!isClassForm && !Effect.isEffect(args[1])) {
+    if (!isClassForm && !inlineWithProps && !Effect.isEffect(args[1])) {
       // this is an in-line, async only DO (no implementation, props only)
       return {
         kind: TypeId,
@@ -1506,13 +1601,14 @@ export const DurableObject: DurableObjectClass = taggedFunction(
         className: (args[1] as DurableObjectProps)?.className || namespace,
         scriptName: (args[1] as DurableObjectProps)?.scriptName,
         transferredFrom: (args[1] as DurableObjectProps)?.transferredFrom,
+        renamedFrom: (args[1] as DurableObjectProps)?.renamedFrom,
         storage: (args[1] as DurableObjectProps)?.storage,
         containers: (args[1] as DurableObjectBindingProps)?.containers,
       };
     } else if (Effect.isEffect(propsOrImpl)) {
       // inline Effect DO
       return effectClass(
-        Effect.tap(binding(), () =>
+        Effect.tap(binding(undefined, classProps?.transferredFrom, classProps?.errors), () =>
           make(propsOrImpl as any).pipe(
             Effect.provideService(
               DurableObjectState,
@@ -1529,7 +1625,7 @@ export const DurableObject: DurableObjectClass = taggedFunction(
     } else {
       // Tagged Effect DO. Yielding the class resolves the `tag`, which
       // forces the `CounterLive` Layer (built by `Counter.make(impl)`) to
-      // run so `worker.export(namespace, …)` is invoked — without this,
+      // run so `worker.export(className, …)` is invoked — without this,
       // the class would never be registered with the Worker's exports
       // map and the deployed bundle would have no DO class for
       // Cloudflare to instantiate.

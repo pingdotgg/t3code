@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -254,8 +255,34 @@ export type AutonomousDatabase = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AutonomousDatabaseLookup
 >;
+
+/**
+ * Props for {@link AutonomousDatabase.lookup}: find an autonomous database
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface AutonomousDatabaseLookup {
+  /**
+   * Autonomous Database id (the `{autonomous_database}` segment of
+   * `projects
+   * /{project}/locations/{location}/autonomousDatabases/{autonomous_database
+   * }`).
+   */
+  autonomousDatabaseId: string;
+  /**
+   * Region (`us-central1`, `us-east4`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Oracle Autonomous Database on Google Cloud.
@@ -296,6 +323,19 @@ export type AutonomousDatabase = Resource<
  *     computeCount: 2,
  *     dataStorageSizeGb: 20,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing autonomous database
+ * `AutonomousDatabase.lookup` references an autonomous database Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared autonomous database.
+ *
+ * **Example:** Reference an existing autonomous database
+ * ```typescript
+ * const autonomousDatabase = GCP.OracleDatabase.AutonomousDatabase.lookup({
+ *   autonomousDatabaseId: "my-autonomous-database",
  * });
  * ```
  *
@@ -516,6 +556,15 @@ export const AutonomousDatabaseProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ autonomousDatabaseId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceNameOf(env.project, location, COLLECTION, autonomousDatabaseId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const autonomousDatabaseId = yield* toPhysicalId(
@@ -560,9 +609,9 @@ export const AutonomousDatabaseProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsAutonomousDatabases({
+            ...toCreateBody(news, desiredLabels, env.project),
             parent: parentOf(env.project, location),
             autonomousDatabaseId,
-            body: toCreateBody(news, desiredLabels, env.project),
           })
           .pipe(
             retryQuota,
@@ -642,24 +691,21 @@ export const AutonomousDatabaseProvider = () =>
 
         const operation = yield* retryQuota(
           oracle.patchProjectsLocationsAutonomousDatabases({
+            labels: desiredLabels,
+            properties: {
+              cpuCoreCount: props.cpuCoreCount,
+              computeCount: props.computeCount,
+              dataStorageSizeGb: props.dataStorageSizeGb,
+              dataStorageSizeTb: props.dataStorageSizeTb,
+              isAutoScalingEnabled: props.isAutoScalingEnabled,
+              isStorageAutoScalingEnabled: props.isStorageAutoScalingEnabled,
+              encryptionKey: props.encryptionKey,
+              localDataGuardEnabled: props.localDataGuardEnabled,
+              localAdgAutoFailoverMaxDataLossLimitDuration:
+                props.localAdgAutoFailoverMaxDataLossLimitDuration,
+            },
             name: ready.name ?? name,
             updateMask: mask.join(","),
-            body: {
-              name: ready.name ?? name,
-              labels: desiredLabels,
-              properties: {
-                cpuCoreCount: props.cpuCoreCount,
-                computeCount: props.computeCount,
-                dataStorageSizeGb: props.dataStorageSizeGb,
-                dataStorageSizeTb: props.dataStorageSizeTb,
-                isAutoScalingEnabled: props.isAutoScalingEnabled,
-                isStorageAutoScalingEnabled: props.isStorageAutoScalingEnabled,
-                encryptionKey: props.encryptionKey,
-                localDataGuardEnabled: props.localDataGuardEnabled,
-                localAdgAutoFailoverMaxDataLossLimitDuration:
-                  props.localAdgAutoFailoverMaxDataLossLimitDuration,
-              },
-            },
           }),
         );
         yield* waitForOperation(operation);

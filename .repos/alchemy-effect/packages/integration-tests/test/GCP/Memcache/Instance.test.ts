@@ -6,6 +6,7 @@ import * as memcache from "@distilled.cloud/gcp/memcache_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -64,12 +65,10 @@ test.provider.skipIf(privateServiceAccess)(
       yield* stack.destroy();
       const error = yield* Effect.flip(
         memcache.createProjectsLocationsInstances({
+          nodeCount: 1,
+          nodeConfig: { cpuCount: 1, memorySizeMb: 1024 },
           parent: `projects/${project}/locations/us-central1`,
           instanceId: "alchemy-memcache-psa-probe",
-          body: {
-            nodeCount: 1,
-            nodeConfig: { cpuCount: 1, memorySizeMb: 1024 },
-          },
         }),
       );
       expect(error._tag).toEqual("PrivateServiceAccessNotEnabled");
@@ -93,6 +92,13 @@ test.provider.skipIf(!runLifecycle)(
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.Memcache.Instance.lookup({
+          instanceId: created.instanceId,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.name).toContain("/instances/");

@@ -18,6 +18,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { ALCHEMY_LABEL_PREFIX, createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { runDatabaseMigrations, type MigrationsTransport } from "./Migrations.ts";
@@ -98,6 +99,13 @@ export type DatabaseProps = {
    * Bookkeeping lives in Alchemy's `__alchemy_migrations` table. A
    * database migrated earlier by drizzle-kit or Prisma is adopted by a
    * one-way conversion on first deploy.
+   *
+   * History is forward-only and linear. A new file must sort after every
+   * applied one, or the deploy fails with `NonLinearMigrationHistoryError`;
+   * an edited or deleted applied file fails with
+   * `RewrittenMigrationHistoryError`. Renaming an applied file without
+   * changing its contents keeps it applied. See
+   * [Migrations](https://alchemy.run/sql/effect-sql/migrations#change-migration-history-safely).
    */
   migrations?: MigrationsInput;
   /**
@@ -149,8 +157,33 @@ export type Database = Resource<
     migrationsHashes: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  DatabaseLookup
 >;
+
+/**
+ * Props for {@link Database.lookup}: find a database this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface DatabaseLookup {
+  /**
+   * Database name inside the instance. Must start with a letter and contain
+   * only letters, numbers, and underscores (1–60 characters).
+   */
+  databaseName: string;
+  /**
+   * Cloud SQL instance id (the `{instance}` segment of
+   * `projects/{project}/instances/{instance}`). Full resource names are
+   * accepted and reduced to the last path segment.
+   */
+  instance: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A logical database inside a Cloud SQL instance.
@@ -238,6 +271,19 @@ export type Database = Resource<
  *   migrations: schema,
  *   migrationsUser: user.userName,
  *   migrationsPassword: password.text,
+ * });
+ * ```
+ *
+ * ### Looking up an existing database
+ * `Database.lookup` references a database Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared database.
+ *
+ * **Example:** Reference an existing database
+ * ```typescript
+ * const database = GCP.SQL.Database.lookup({
+ *   databaseName: "my-database",
+ *   instance: "my-instance",
  * });
  * ```
  *
@@ -407,6 +453,15 @@ export const DatabaseProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ databaseName, instance: lookupInstance }) {
+      const env = yield* GcpEnvironment.current;
+      const instance = instanceIdOf(lookupInstance ?? "");
+      if (instance.length === 0) return undefined;
+      const existing = yield* getByName(env.project, instance, databaseName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, instance, undefined);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const instance = instanceIdOf(olds?.instance ?? output?.instance ?? "");
@@ -474,9 +529,9 @@ export const DatabaseProvider = () =>
       if (current === undefined) {
         yield* sqladmin
           .insertDatabases({
+            ...toBody(news, databaseName, instance, env.project),
             project: env.project,
             instance,
-            body: toBody(news, databaseName, instance, env.project),
           })
           .pipe(
             Effect.flatMap((operation) => waitForOperation(env.project, operation)),
@@ -507,10 +562,10 @@ export const DatabaseProvider = () =>
 
       if (charsetChanged || collationChanged || sqlServerChanged) {
         const patched = yield* sqladmin.patchDatabases({
+          ...toBody(news, databaseName, instance, env.project),
           project: env.project,
           instance,
           database: databaseName,
-          body: toBody(news, databaseName, instance, env.project),
         });
         yield* waitForOperation(env.project, patched);
         current = yield* waitUntilExists(env.project, instance, databaseName);

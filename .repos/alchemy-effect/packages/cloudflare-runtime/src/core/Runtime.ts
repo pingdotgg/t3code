@@ -2,7 +2,10 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -13,14 +16,16 @@ import {
   defaultDurableObjectUniqueKey,
   SERVICE_USER_WORKER,
   SOCKET_USER_ENTRY,
+  SOCKET_USER_ENTRY_UNIX,
   withDefaultFlags,
 } from "./internal/constants.ts";
 import { moduleToWorkerd } from "./internal/internal-modules.ts";
+import { withStartupLocks } from "./internal/StartupLock.ts";
 import type { BindingHook } from "./PluginContext.ts";
 import * as PluginContext from "./PluginContext.ts";
 import * as RegistryProxy from "./registry/RegistryProxy.ts";
 import { type RuntimeError, SystemError } from "./RuntimeError.shared.ts";
-import type { BindingHooks, RuntimeWorker } from "./RuntimeWorker.ts";
+import type { BindingHooks, RuntimeWorker, WorkerdEvent } from "./RuntimeWorker.ts";
 import type * as WorkerdConfig from "./workerd/Config.ts";
 import * as Workerd from "./workerd/Workerd.ts";
 
@@ -40,8 +45,10 @@ export const RuntimeLive = Layer.effect(
   Runtime,
   Effect.gen(function* () {
     const workerd = yield* Workerd.Workerd;
+    const fs = yield* FileSystem.FileSystem;
     const storage = yield* Storage.Storage;
     const docker = yield* Docker.Docker;
+    const path = yield* Path.Path;
     const plugins = yield* PluginContext.pickPluginsFromContext<Globals.Globals>();
 
     const preparePlugins = Effect.fnUntraced(function* (worker: RuntimeWorker) {
@@ -216,9 +223,55 @@ export const RuntimeLive = Layer.effect(
             address: "127.0.0.1:0",
             service: { name: config.entry ?? SERVICE_USER_WORKER },
           },
+          ...(worker.entrySocketPath === undefined
+            ? []
+            : [
+                {
+                  name: SOCKET_USER_ENTRY_UNIX,
+                  address: `unix:${worker.entrySocketPath}`,
+                  service: { name: config.entry ?? SERVICE_USER_WORKER },
+                },
+              ]),
           ...config.sockets,
         ];
+        // workerd never removes its socket file. Registered before the
+        // process scopes, this runs after they kill workerd.
+        const { entrySocketPath } = worker;
+        if (entrySocketPath !== undefined) {
+          // Best effort: the next start clears the path anyway.
+          yield* Effect.addFinalizer(() =>
+            fs.remove(entrySocketPath, { force: true }).pipe(Effect.ignore),
+          );
+        }
         const exits = yield* Queue.unbounded<Workerd.WorkerdExit>();
+        // Logs a failed callback outside any fiber, so a callback that never
+        // settles holds nothing open.
+        const services = yield* Effect.context<never>();
+        /**
+         * Reports an event to the host. Events are side effects: recovery
+         * never waits for the callback, and a callback that throws or
+         * rejects is logged instead of ending crash recovery.
+         */
+        const emit = (event: WorkerdEvent) => {
+          const failed = (cause: unknown) =>
+            Effect.logWarning(
+              `The onEvent callback for "${worker.name}" failed on ${event.type}.`,
+              cause,
+            );
+          return Effect.try(() => {
+            const result = worker.onEvent?.(event);
+            // Handle a rejection in the same tick the promise is returned:
+            // Node reports one nobody has handled by then as unhandled.
+            if (Predicate.isPromiseLike(result)) {
+              Promise.resolve(result).then(undefined, (cause: unknown) => {
+                Effect.runForkWith(services)(failed(cause));
+              });
+            }
+          }).pipe(Effect.catch((error) => failed(error.cause)));
+        };
+        // The PID of the process being started, reported with `Started` once
+        // its plugins are up too.
+        let pid = 0;
         /**
          * Serves the Worker. `pinned` reuses the ports of a previous process,
          * so a replacement is reachable through the same URL, proxy target
@@ -269,22 +322,50 @@ export const RuntimeLive = Layer.effect(
               bin: worker.workerd?.path,
               env: worker.workerd?.env,
               onOutput: worker.logging?.onOutput,
+              onStarted: (started) => {
+                pid = started;
+              },
               onExit: (exit) => {
                 Queue.offerUnsafe(exits, exit);
               },
             },
           );
         const parentScope = yield* Effect.scope;
-        let processScope = yield* Scope.fork(parentScope);
+        // Every process generation lives in this scope, forked before the
+        // recovery fiber below. Closing the runtime then interrupts recovery
+        // before it kills a replacement that is still starting, which would
+        // otherwise report as a failed restart.
+        const generations = yield* Scope.fork(parentScope);
+        let processScope = yield* Scope.fork(generations);
         const startProcess = (pinned?: Workerd.WorkerdPorts) =>
-          serveWorker(pinned).pipe(
-            Effect.tap((ports) => context.start(ports)),
+          Effect.gen(function* () {
+            // Forked before the process starts, so plugin resources (registry
+            // entries, loops) are released only after workerd has exited: a
+            // storage owner withdraws its candidacy once it no longer serves.
+            const pluginScope = yield* Scope.fork(processScope);
+            // Plugins start under the lock too, so a storage candidate is
+            // registered before the next runtime for the directory boots and
+            // elects an owner.
+            return yield* withStartupLocks(
+              config.startupLocks,
+              serveWorker(pinned).pipe(
+                Effect.tap((ports) =>
+                  context.start(ports, { pid }).pipe(Scope.provide(pluginScope)),
+                ),
+              ),
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fs),
+              Effect.provideService(Path.Path, path),
+            );
+          }).pipe(
             Scope.provide(processScope),
             Effect.onExit((exit) =>
               Exit.isFailure(exit) ? Scope.close(processScope, exit) : Effect.void,
             ),
           );
         const ports = yield* startProcess();
+        let generation = 0;
+        yield* emit({ type: "workerd.process.started", pid, generation });
         // A process that dies after startup (V8 aborting on heap exhaustion
         // is the common case) is replaced on the same ports. Without this
         // every request fails until the whole dev session is restarted.
@@ -292,6 +373,7 @@ export const RuntimeLive = Layer.effect(
           let restartTimes: Array<number> = [];
           while (true) {
             const exit = yield* Queue.take(exits);
+            yield* emit({ type: "workerd.process.exited", exit });
             // Release the old process, output listeners and plugin tasks before
             // starting another generation. Closing also detaches this child
             // scope from the parent, so repeated crashes do not retain it.
@@ -302,22 +384,34 @@ export const RuntimeLive = Layer.effect(
               yield* Effect.logError(
                 `The Workers runtime for "${worker.name}" stopped after 3 restarts within 60 seconds. Fix the crash and restart the dev session.`,
               );
+              yield* emit({ type: "workerd.recovery.stopped", reason: "restart-limit" });
               return;
             }
             restartTimes.push(now);
-            yield* Effect.sleep(250 * 2 ** (restartTimes.length - 1));
+            const delayMs = 250 * 2 ** (restartTimes.length - 1);
+            yield* emit({
+              type: "workerd.restart.scheduled",
+              attempt: restartTimes.length,
+              delayMs,
+            });
+            yield* Effect.sleep(delayMs);
             yield* Effect.logWarning(
               `The Workers runtime for "${worker.name}" exited unexpectedly (exit code ${exit.exitCode}, signal ${exit.signal}); starting a replacement on the same ports.${exit.stderr ? `\n${exit.stderr}` : ""}`,
             );
-            processScope = yield* Scope.fork(parentScope);
+            processScope = yield* Scope.fork(generations);
             const restarted = yield* startProcess(ports).pipe(Effect.result);
             if (Result.isFailure(restarted)) {
               yield* Effect.logError(
                 `The Workers runtime for "${worker.name}" could not be restarted: ${restarted.failure.message}`,
               );
+              yield* emit({
+                type: "workerd.recovery.stopped",
+                reason: "restart-failed",
+                error: restarted.failure,
+              });
               return;
             }
-            worker.onRestart?.(exit);
+            yield* emit({ type: "workerd.process.started", pid, generation: ++generation });
           }
         }).pipe(Effect.forkScoped);
         return new URL(`http://127.0.0.1:${ports[SOCKET_USER_ENTRY]}`);
@@ -331,6 +425,8 @@ const SOCKET_DEBUG_PORT = "debug-port";
 const pinSocket =
   (ports: Workerd.WorkerdPorts) =>
   (socket: WorkerdConfig.Socket): WorkerdConfig.Socket => {
+    // A Unix socket keeps its path; workerd reports it with port 0.
+    if (socket.address?.startsWith("unix:")) return socket;
     const port = socket.name === undefined ? undefined : ports[socket.name];
     return port === undefined ? socket : { ...socket, address: `127.0.0.1:${port}` };
   };

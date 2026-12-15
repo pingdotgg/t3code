@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -88,8 +89,32 @@ export type KmsConfig = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  KmsConfigLookup
 >;
+
+/**
+ * Props for {@link KmsConfig.lookup}: find a kms config this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface KmsConfigLookup {
+  /**
+   * KMS config id (the `{kmsConfig}` segment of
+   * `projects/{project}/locations/{location}/kmsConfigs/{kmsConfig}`).
+   */
+  kmsConfigId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud NetApp Volumes CMEK configuration that encrypts volumes with a
@@ -123,6 +148,19 @@ export type KmsConfig = Resource<
  *   cryptoKeyName: key.name,
  *   description: "volume encryption v2",
  *   labels: { env: "prod", team: "storage" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing kms config
+ * `KmsConfig.lookup` references a kms config Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * kms config.
+ *
+ * **Example:** Reference an existing kms config
+ * ```typescript
+ * const kmsConfig = GCP.NetApp.KmsConfig.lookup({
+ *   kmsConfigId: "my-kms-config",
  * });
  * ```
  *
@@ -190,6 +228,15 @@ export const KmsConfigProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ kmsConfigId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, kmsConfigId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const kmsConfigId = yield* toPhysicalId(
@@ -233,13 +280,11 @@ export const KmsConfigProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsKmsConfigs({
+            cryptoKeyName: news.cryptoKeyName,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             kmsConfigId,
-            body: {
-              cryptoKeyName: news.cryptoKeyName,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -268,13 +313,10 @@ export const KmsConfigProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsKmsConfigs({
+          labels: desiredLabels,
+          description: news.description,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

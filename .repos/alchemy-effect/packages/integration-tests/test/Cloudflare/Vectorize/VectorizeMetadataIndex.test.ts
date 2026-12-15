@@ -103,7 +103,14 @@ describe.skipIf(!!process.env.FAST)(
               return { index, category, price };
             }),
           );
-          const entries = yield* waitForMetadata(accountId, index.indexName, [category, price]);
+          // Vectorize applies a parent's metadata mutations one after
+          // another, so the second index can take twice as long to show.
+          const entries = yield* waitForMetadata(
+            accountId,
+            index.indexName,
+            [category, price],
+            300,
+          );
           expect(entries.find((e) => e.propertyName === "category")?.indexType?.toLowerCase()).toBe(
             "string",
           );
@@ -121,7 +128,7 @@ describe.skipIf(!!process.env.FAST)(
           Effect.ensuring(stack.destroy().pipe(Effect.orDie).pipe(Effect.ignore)),
           logLevel,
         ),
-      { timeout: 210_000 },
+      { timeout: 390_000 },
     );
 
     test.provider(
@@ -207,10 +214,17 @@ describe.skipIf(!!process.env.FAST)(
 
           const { accountId } = yield* yield* CloudflareEnvironment;
           yield* waitForMetadata(accountId, index.indexName, [meta]);
-          const all = yield* provider.list().pipe(Effect.timeout("20 seconds"));
-
-          const entry = all.find(
-            (x) => x.indexName === index.indexName && x.propertyName === "category",
+          // The account-wide index listing lags a direct read of the index.
+          const entry = yield* provider.list().pipe(
+            Effect.timeout("20 seconds"),
+            Effect.map((all) =>
+              all.find((x) => x.indexName === index.indexName && x.propertyName === "category"),
+            ),
+            Effect.repeat({
+              schedule: Schedule.spaced("3 seconds"),
+              until: (found) => found !== undefined,
+              times: 10,
+            }),
           );
           expect(entry?.indexType).toBe("string");
           expect(entry?.accountId).toBeDefined();

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -89,8 +90,26 @@ export type BackendBucket = Resource<
     id: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BackendBucketLookup
 >;
+
+/**
+ * Props for {@link BackendBucket.lookup}: find a backend bucket this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface BackendBucketLookup {
+  /**
+   * Name of the backend bucket.
+   */
+  name: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine backend bucket that fronts a Cloud Storage
@@ -122,6 +141,17 @@ export type BackendBucket = Resource<
  *   compressionMode: "AUTOMATIC",
  *   customResponseHeaders: ["X-Frame-Options: DENY"],
  * });
+ * ```
+ *
+ * ### Looking up an existing backend bucket
+ * `BackendBucket.lookup` references a backend bucket Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * backend bucket.
+ *
+ * **Example:** Reference an existing backend bucket
+ * ```typescript
+ * const backendBucket = GCP.Compute.BackendBucket.lookup({ name: "my-name" });
  * ```
  *
  * @resource
@@ -260,6 +290,13 @@ export const BackendBucketProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ name }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const name = yield* toName(id, olds?.name, output?.name);
@@ -296,17 +333,15 @@ export const BackendBucketProvider = () =>
       if (current === undefined) {
         const inserted = yield* compute
           .insertBackendBuckets({
+            name,
+            bucketName: news.bucketName,
+            description: desiredDescription,
+            enableCdn,
+            compressionMode: news.compressionMode,
+            customResponseHeaders: desiredHeaders.length > 0 ? desiredHeaders : undefined,
+            loadBalancingScheme: news.loadBalancingScheme,
+            cdnPolicy: news.cdnPolicy,
             project: env.project,
-            body: {
-              name,
-              bucketName: news.bucketName,
-              description: desiredDescription,
-              enableCdn,
-              compressionMode: news.compressionMode,
-              customResponseHeaders: desiredHeaders.length > 0 ? desiredHeaders : undefined,
-              loadBalancingScheme: news.loadBalancingScheme,
-              cdnPolicy: news.cdnPolicy,
-            },
           })
           .pipe(
             Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
@@ -344,16 +379,14 @@ export const BackendBucketProvider = () =>
       ) {
         yield* compute
           .patchBackendBuckets({
+            bucketName: news.bucketName,
+            description: desiredDescription,
+            enableCdn,
+            compressionMode: news.compressionMode,
+            customResponseHeaders: desiredHeaders,
+            cdnPolicy: news.cdnPolicy,
             project: env.project,
             backendBucket: name,
-            body: {
-              bucketName: news.bucketName,
-              description: desiredDescription,
-              enableCdn,
-              compressionMode: news.compressionMode,
-              customResponseHeaders: desiredHeaders,
-              cdnPolicy: news.cdnPolicy,
-            },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* awaitResource(env.project, name);

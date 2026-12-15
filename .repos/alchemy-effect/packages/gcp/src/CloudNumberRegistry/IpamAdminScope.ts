@@ -1,4 +1,4 @@
-import * as cnr from "@distilled.cloud/gcp/cloudnumberregistry_v1alpha";
+import * as cnr from "@distilled.cloud/gcp/unstable/cloudnumberregistry_v1alpha";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -91,8 +92,34 @@ export type IpamAdminScope = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  IpamAdminScopeLookup
 >;
+
+/**
+ * Props for {@link IpamAdminScope.lookup}: find an ipam admin scope this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface IpamAdminScopeLookup {
+  /**
+   * IPAM admin scope id (the `{ipamAdminScope}` segment of
+   * `projects/{projec
+   * t}/locations/{location}/ipamAdminScopes/{ipamAdminScope}`). Only one
+   * admin scope may exist per organization.
+   */
+  ipamAdminScopeId: string;
+  /**
+   * Location of the scope. Cloud Number Registry is global — `global` is
+   * the only supported value.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Number Registry IPAM admin scope — the organization-wide
@@ -119,6 +146,19 @@ export type IpamAdminScope = Resource<
  * const scope = yield* GCP.CloudNumberRegistry.IpamAdminScope("Org", {
  *   scopes: ["organizations/1234567890"],
  *   labels: { env: "prod", role: "ipam" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing ipam admin scope
+ * `IpamAdminScope.lookup` references an ipam admin scope Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * ipam admin scope.
+ *
+ * **Example:** Reference an existing ipam admin scope
+ * ```typescript
+ * const ipamAdminScope = GCP.CloudNumberRegistry.IpamAdminScope.lookup({
+ *   ipamAdminScopeId: "my-ipam-admin-scope",
  * });
  * ```
  *
@@ -183,6 +223,15 @@ export const IpamAdminScopeProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ ipamAdminScopeId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, COLLECTION, ipamAdminScopeId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const ipamAdminScopeId = yield* toPhysicalId(
@@ -229,13 +278,11 @@ export const IpamAdminScopeProvider = () =>
       if (current === undefined) {
         const created = yield* cnr
           .createProjectsLocationsIpamAdminScopes({
+            scopes,
+            enabledAddonPlatforms,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             ipamAdminScopeId,
-            body: {
-              scopes,
-              enabledAddonPlatforms,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -262,13 +309,10 @@ export const IpamAdminScopeProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* cnr.patchProjectsLocationsIpamAdminScopes({
+          labels: desiredLabels,
+          enabledAddonPlatforms,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            enabledAddonPlatforms,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);
@@ -279,10 +323,7 @@ export const IpamAdminScopeProvider = () =>
 
     delete: Effect.fn(function* ({ output }) {
       const disable = yield* cnr
-        .disableProjectsLocationsIpamAdminScopes({
-          name: output.name,
-          body: {},
-        })
+        .disableProjectsLocationsIpamAdminScopes({ name: output.name })
         .pipe(Effect.catchTag(["NotFound", "BadRequest", "Conflict"], () => Effect.undefined));
       if (disable !== undefined) {
         yield* waitForDeleteOperation(disable);

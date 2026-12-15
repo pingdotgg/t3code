@@ -58,7 +58,8 @@ test.provider(
         webhookId: webhook.webhookId,
       });
       expect(actual.name).toEqual(webhook.name);
-      expect(actual.url).toEqual(receiver.url);
+      // Cloudflare masks the URL in responses, keeping only its origin.
+      expect(actual.url).toEqual(`${new URL(receiver.url!).origin}/...`);
 
       // Phase 3: rename (mutable prop) — same id, new name.
       const renamed = yield* stack.deploy(
@@ -120,7 +121,8 @@ test.provider(
       const match = all.find((w) => w.webhookId === webhook.webhookId);
       expect(match).toBeDefined();
       expect(match!.name).toEqual(webhook.name);
-      expect(match!.url).toEqual(webhook.url);
+      // `list` has only Cloudflare's masked URL, which keeps the origin.
+      expect(match!.url).toEqual(`${new URL(webhook.url).origin}/...`);
 
       yield* stack.destroy();
 

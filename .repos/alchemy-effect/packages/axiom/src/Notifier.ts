@@ -1,18 +1,28 @@
-import * as Axiom from "@distilled.cloud/axiom";
+import * as AxiomPreview from "@distilled.cloud/axiom/unstable/v2";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { Providers } from "./Providers.ts";
 
-export type NotifierProps = Axiom.CreateNotifierRequest;
+export type NotifierProps = AxiomPreview.CreateNotifierRequest;
 
 export type Notifier = Resource<
   "Axiom.Notifier",
   NotifierProps,
-  Axiom.CreateNotifierResponse & { id: string },
+  AxiomPreview.CreateNotifierResponse & { id: string },
   never,
-  Providers
+  Providers,
+  NotifierLookup
 >;
+
+/**
+ * Props for {@link Notifier.lookup}: find a notifier this stack
+ * doesn't manage by its id.
+ */
+export interface NotifierLookup {
+  /** Axiom notifier id. */
+  id: string;
+}
 
 /**
  * An Axiom notifier — an alert destination (Slack, email, PagerDuty,
@@ -65,6 +75,16 @@ export type Notifier = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing notifier
+ * `Notifier.lookup` references a notifier Alchemy doesn't manage (created in
+ * the Axiom console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing notifier
+ * ```typescript
+ * const ref = Axiom.Notifier.lookup({ id: "n_abc123" });
+ * ```
+ *
  * @resource
  * @product Monitor
  */
@@ -74,11 +94,11 @@ export const NotifierProvider = () =>
   Provider.effect(
     Notifier,
     Effect.gen(function* () {
-      const create = yield* Axiom.createNotifier;
-      const update = yield* Axiom.updateNotifier;
-      const get = yield* Axiom.getNotifier;
-      const listNotifiers = yield* Axiom.getNotifiers;
-      const del = yield* Axiom.deleteNotifier;
+      const create = yield* AxiomPreview.createNotifier;
+      const update = yield* AxiomPreview.updateNotifier;
+      const get = yield* AxiomPreview.getNotifier;
+      const listNotifiers = yield* AxiomPreview.getNotifiers;
+      const del = yield* AxiomPreview.deleteNotifier;
 
       return {
         stables: ["id"],
@@ -121,6 +141,13 @@ export const NotifierProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* del({ id: output.id }).pipe(Effect.catchTag("NotFound", () => Effect.void));
         }),
+        lookup: Effect.fn(function* ({ id }) {
+          return yield* get({ id }).pipe(
+            Effect.map((current) => ({ ...current, id: current.id ?? id })),
+            Effect.catchTag("NotFound", () => Effect.undefined),
+          );
+        }),
+
         read: Effect.fn(function* ({ output }) {
           if (!output?.id) return undefined;
           return yield* get({ id: output.id }).pipe(

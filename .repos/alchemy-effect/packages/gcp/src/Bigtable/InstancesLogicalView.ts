@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   instanceIdOf,
@@ -70,8 +71,45 @@ export type InstancesLogicalView = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesLogicalViewLookup
 >;
+
+/**
+ * Props for {@link InstancesLogicalView.lookup}: find an instances logical
+ * view this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+/**
+ * Deletion was refused because the Bigtable logical view has deletion protection on, set
+ * through `deletionProtection` or outside the stack. Turn it off and deploy (or turn it
+ * off in the console) before deleting it.
+ */
+export class LogicalViewDeletionProtected extends Data.TaggedError(
+  "GCP.Bigtable.LogicalViewDeletionProtected",
+)<{
+  readonly resourceName: string;
+  readonly message: string;
+}> {}
+
+export interface InstancesLogicalViewLookup {
+  /**
+   * Logical view id (the `{logical_view}` segment of
+   * `.../instances/{instance}/logicalViews/{logical_view}`). Must be unique
+   * among table ids and view ids in the instance.
+   */
+  logicalViewId: string;
+  /**
+   * Parent instance. Full name `projects/{project}/instances/{instance}` or
+   * the instance id.
+   */
+  instance: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable logical view — a SQL SELECT over a table that can
@@ -95,6 +133,20 @@ export type InstancesLogicalView = Resource<
  * const view = yield* GCP.Bigtable.InstancesLogicalView("Active", {
  *   instance: instance.name,
  *   query: "SELECT _key FROM users",
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances logical view
+ * `InstancesLogicalView.lookup` references an instances logical view
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared instances logical view.
+ *
+ * **Example:** Reference an existing instances logical view
+ * ```typescript
+ * const instancesLogicalView = GCP.Bigtable.InstancesLogicalView.lookup({
+ *   logicalViewId: "my-logical-view",
+ *   instance: "my-instance",
  * });
  * ```
  *
@@ -171,9 +223,10 @@ const waitUntilGone = (name: string) =>
 const unprotect = (name: string, etag: string | undefined) =>
   Effect.gen(function* () {
     const patched = yield* bigtable.patchProjectsInstancesLogicalViews({
+      deletionProtection: false,
+      etag,
       name,
       updateMask: "deletion_protection",
-      body: { deletionProtection: false, etag },
     });
     yield* waitForOperation(patched);
   });
@@ -198,6 +251,17 @@ export const InstancesLogicalViewProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ logicalViewId, instance }) {
+      const env = yield* GcpEnvironment.current;
+      const name = instance
+        ? logicalViewName(env.project, instanceIdOf(instance), logicalViewId)
+        : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -250,12 +314,10 @@ export const InstancesLogicalViewProvider = () =>
       if (current === undefined) {
         const created = yield* bigtable
           .createProjectsInstancesLogicalViews({
+            query,
+            deletionProtection: desiredProtection,
             parent,
             logicalViewId,
-            body: {
-              query,
-              deletionProtection: desiredProtection,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -273,13 +335,11 @@ export const InstancesLogicalViewProvider = () =>
         ].filter((field): field is string => field !== undefined);
         const patched = yield* bigtable
           .patchProjectsInstancesLogicalViews({
+            query,
+            deletionProtection: desiredProtection,
+            etag: current.etag,
             name,
             updateMask: mask.join(","),
-            body: {
-              query,
-              deletionProtection: desiredProtection,
-              etag: current.etag,
-            },
           })
           .pipe(
             Effect.retry({
@@ -298,10 +358,18 @@ export const InstancesLogicalViewProvider = () =>
       return toAttrs(current, env.project);
     }),
 
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
       const current = yield* getByName(output.name);
       if (current === undefined) return;
+      // Deletion protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (current.deletionProtection === true) {
+        if (force !== true) {
+          return yield* new LogicalViewDeletionProtected({
+            resourceName: output.name,
+            message: `Bigtable logical view '${output.name}' has deletion protection on. Set \`deletionProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* unprotect(output.name, current.etag);
       }
       yield* bigtable

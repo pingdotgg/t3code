@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -143,8 +144,33 @@ export type Conversation = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConversationLookup
 >;
+
+/**
+ * Props for {@link Conversation.lookup}: find a conversation this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ConversationLookup {
+  /**
+   * Conversation id (the `{conversation}` segment of
+   * `projects/{project}/locations/{location}/conversations/{conversation}`).
+   * Must match `^[a-z0-9-]{4,64}$`.
+   */
+  conversationId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Contact Center AI Insights conversation (chat or phone call).
@@ -178,6 +204,19 @@ export type Conversation = Resource<
  *     },
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing conversation
+ * `Conversation.lookup` references a conversation Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * conversation.
+ *
+ * **Example:** Reference an existing conversation
+ * ```typescript
+ * const conversation = GCP.ContactCenterInsights.Conversation.lookup({
+ *   conversationId: "my-conversation",
+ * });
  * ```
  *
  * @resource
@@ -299,6 +338,15 @@ export const ConversationProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ conversationId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceName(env.project, location, conversationId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const conversationId = yield* toResourceId(id, olds?.conversationId, output?.conversationId);
@@ -335,21 +383,19 @@ export const ConversationProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsConversations({
+            medium,
+            labels: desiredLabels,
+            agentId: news.agentId,
+            languageCode: news.languageCode,
+            startTime: news.startTime,
+            expireTime: news.expireTime,
+            ttl: news.ttl,
+            dataSource: news.dataSource,
+            callMetadata: news.callMetadata,
+            metadataJson: news.metadataJson,
+            obfuscatedUserId: news.obfuscatedUserId,
             parent,
             conversationId,
-            body: {
-              medium,
-              labels: desiredLabels,
-              agentId: news.agentId,
-              languageCode: news.languageCode,
-              startTime: news.startTime,
-              expireTime: news.expireTime,
-              ttl: news.ttl,
-              dataSource: news.dataSource,
-              callMetadata: news.callMetadata,
-              metadataJson: news.metadataJson,
-              obfuscatedUserId: news.obfuscatedUserId,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -386,6 +432,12 @@ export const ConversationProvider = () =>
         callChanged
       ) {
         current = yield* cci.patchProjectsLocationsConversations({
+          labels: desiredLabels,
+          agentId: news.agentId,
+          languageCode: news.languageCode,
+          startTime: news.startTime,
+          expireTime: news.expireTime,
+          callMetadata: news.callMetadata,
           name: currentName,
           updateMask: updateMaskOf(
             labelsChanged ? "labels" : undefined,
@@ -395,15 +447,6 @@ export const ConversationProvider = () =>
             expireChanged ? "expire_time" : undefined,
             callChanged ? "call_metadata" : undefined,
           ),
-          body: {
-            name: currentName,
-            labels: desiredLabels,
-            agentId: news.agentId,
-            languageCode: news.languageCode,
-            startTime: news.startTime,
-            expireTime: news.expireTime,
-            callMetadata: news.callMetadata,
-          },
         });
       }
 

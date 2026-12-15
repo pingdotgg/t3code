@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -85,8 +86,26 @@ export type TargetTcpProxy = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  TargetTcpProxyLookup
 >;
+
+/**
+ * Props for {@link TargetTcpProxy.lookup}: find a target tcp proxy this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface TargetTcpProxyLookup {
+  /**
+   * TargetTcpProxy name (RFC1035, 1-63 characters).
+   */
+  targetTcpProxyName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine target TCP proxy.
@@ -132,6 +151,19 @@ export type TargetTcpProxy = Resource<
  *   targetTcpProxyName: "app-tcp",
  *   service: otherBackend.name,
  *   proxyHeader: "PROXY_V1",
+ * });
+ * ```
+ *
+ * ### Looking up an existing target tcp proxy
+ * `TargetTcpProxy.lookup` references a target tcp proxy Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * target tcp proxy.
+ *
+ * **Example:** Reference an existing target tcp proxy
+ * ```typescript
+ * const targetTcpProxy = GCP.Compute.TargetTcpProxy.lookup({
+ *   targetTcpProxyName: "my-target-tcp-proxy",
  * });
  * ```
  *
@@ -246,6 +278,13 @@ export const TargetTcpProxyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ targetTcpProxyName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, targetTcpProxyName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const targetTcpProxyName = yield* toName(
@@ -307,15 +346,10 @@ export const TargetTcpProxyProvider = () =>
         if (news.loadBalancingScheme !== undefined) {
           body.loadBalancingScheme = news.loadBalancingScheme;
         }
-        yield* compute
-          .insertTargetTcpProxies({
-            project: env.project,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertTargetTcpProxies({ ...body, project: env.project }).pipe(
+          Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* getByName(env.project, targetTcpProxyName);
       }
 
@@ -326,9 +360,9 @@ export const TargetTcpProxyProvider = () =>
       if (resourceTail(current.service) !== resourceTail(desiredService)) {
         yield* compute
           .setBackendServiceTargetTcpProxies({
+            service: desiredService,
             project: env.project,
             targetTcpProxy: targetTcpProxyName,
-            body: { service: desiredService },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetTcpProxyName);
@@ -342,9 +376,9 @@ export const TargetTcpProxyProvider = () =>
       if ((current.proxyHeader ?? DEFAULT_PROXY_HEADER) !== desiredProxyHeader) {
         yield* compute
           .setProxyHeaderTargetTcpProxies({
+            proxyHeader: desiredProxyHeader,
             project: env.project,
             targetTcpProxy: targetTcpProxyName,
-            body: { proxyHeader: desiredProxyHeader },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetTcpProxyName);

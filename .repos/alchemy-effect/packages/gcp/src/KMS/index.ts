@@ -6,4 +6,8 @@ export * from "./Encrypt.ts";
 export * from "./EncryptHttp.ts";
 export * from "./ImportJob.ts";
 export * from "./KeyRing.ts";
+export * from "./MacSign.ts";
+export * from "./MacSignHttp.ts";
+export * from "./MacVerify.ts";
+export * from "./MacVerifyHttp.ts";
 export * from "./SingleTenantHsmInstanceProposal.ts";

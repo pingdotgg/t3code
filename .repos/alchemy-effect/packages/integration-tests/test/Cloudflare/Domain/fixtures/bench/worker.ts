@@ -1,3 +1,4 @@
+import { WorkerEnvironment } from "@alchemy.run/cloudflare/Workers/WorkerRuntime";
 import * as Domain from "@alchemy.run/domain";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -78,25 +79,39 @@ export const benchWorker = (version: string, added?: BenchView) =>
     const total = added?.kind === "total" ? yield* added.view : undefined;
     // Idempotent: a retried seed request doesn't deposit twice.
     const deposit = (account: string, amount: number) =>
-      accounts.send(account, new Deposit({ amount }), { commandId: `seed-${account}-${amount}` });
+      accounts
+        .send(new Deposit({ id: account, amount }), {
+          commandId: `seed-${account}-${amount}`,
+        })
+        .pipe(Effect.orDie);
     return {
       fetch: Effect.gen(function* () {
         const request = yield* HttpServerRequest;
         const path = new URL(request.url, "http://localhost").pathname.split("/");
         if (path[1] === "version") return HttpServerResponse.text(version);
+        // `GET /move/<key>`: where the move of account `<key>` has got to (Domain version 1).
+        if (path[1] === "move") {
+          const env = (yield* WorkerEnvironment) as Record<string, any>;
+          const shared = env["Ledger.Domain"];
+          if (shared === undefined) return yield* HttpServerResponse.json(null);
+          const stub = shared.getByName(`Ledger.AccountAggregate/${path[2]!}`);
+          return yield* HttpServerResponse.json(
+            yield* Effect.promise(() => stub.domainMoveState() as Promise<unknown>),
+          );
+        }
         if (path[1] === "view") {
           const key = path[2]!;
           const state: unknown = deposits
-            ? Option.getOrNull(yield* deposits.query(Account.ref(key)))
+            ? Option.getOrNull(yield* deposits.get(Account.ref(key)))
             : summary
-              ? Option.getOrNull(yield* summary.query(Account.ref(key)))
+              ? Option.getOrNull(yield* summary.get(Account.ref(key)))
               : total
-                ? Option.getOrNull(yield* total.query(key))
+                ? Option.getOrNull(yield* total.get(key))
                 : null;
           return yield* HttpServerResponse.json(state);
         }
         if (path[1] === "account") {
-          return yield* HttpServerResponse.json(yield* accounts.state(path[2]!));
+          return yield* HttpServerResponse.json(yield* accounts.get(path[2]!));
         }
         if (path[1] === "history") {
           const history = deposits

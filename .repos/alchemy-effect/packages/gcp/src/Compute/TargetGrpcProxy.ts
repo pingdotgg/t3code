@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -70,8 +71,26 @@ export type TargetGrpcProxy = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  TargetGrpcProxyLookup
 >;
+
+/**
+ * Props for {@link TargetGrpcProxy.lookup}: find a target grpc proxy this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface TargetGrpcProxyLookup {
+  /**
+   * TargetGrpcProxy name (RFC1035, 1-63 characters).
+   */
+  targetGrpcProxyName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine target gRPC proxy.
@@ -105,6 +124,19 @@ export type TargetGrpcProxy = Resource<
  *   description: "traffic director frontend",
  *   urlMap: map.selfLink,
  *   validateForProxyless: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing target grpc proxy
+ * `TargetGrpcProxy.lookup` references a target grpc proxy Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * target grpc proxy.
+ *
+ * **Example:** Reference an existing target grpc proxy
+ * ```typescript
+ * const targetGrpcProxy = GCP.Compute.TargetGrpcProxy.lookup({
+ *   targetGrpcProxyName: "my-target-grpc-proxy",
  * });
  * ```
  *
@@ -227,6 +259,13 @@ export const TargetGrpcProxyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ targetGrpcProxyName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, targetGrpcProxyName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const targetGrpcProxyName = yield* toName(
@@ -282,15 +321,10 @@ export const TargetGrpcProxyProvider = () =>
         if (news.validateForProxyless !== undefined) {
           body.validateForProxyless = news.validateForProxyless;
         }
-        yield* compute
-          .insertTargetGrpcProxies({
-            project: env.project,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertTargetGrpcProxies({ ...body, project: env.project }).pipe(
+          Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* getByName(env.project, targetGrpcProxyName);
       }
 
@@ -315,9 +349,9 @@ export const TargetGrpcProxyProvider = () =>
         }
         yield* compute
           .patchTargetGrpcProxies({
+            ...body,
             project: env.project,
             targetGrpcProxy: targetGrpcProxyName,
-            body,
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetGrpcProxyName);

@@ -13,18 +13,36 @@ deploy plan: unchanged resources are no-ops, out-of-band edits show as
 **drifted**, and resources deleted behind alchemy's back show as
 **missing**.
 
-By default, `drift` only reports changes. Pass `--repair` to restore drifted
-and missing resources to the last deployed state. Alchemy shows the plan and
-asks for approval unless you pass `--yes`. It reads the cloud state again
-before applying the repair.
+By default, `drift` only reports changes. In a terminal it asks whether to
+repair them. Pass `--repair` (or `--yes`) to restore drifted and missing
+resources to the last deployed state without asking. Alchemy reads the cloud
+state again before applying the repair.
+
+A repair doesn't recompute the stack's outputs, because `drift` never runs
+the stack program. Run `alchemy deploy` afterwards to refresh them.
+
+## Exit codes
+
+| Code | Meaning                                                    |
+| ---- | ---------------------------------------------------------- |
+| `0`  | No drift, or the drift was repaired, and every resource was checked |
+| `1`  | The check failed, e.g. a resource couldn't be read         |
+| `2`  | Drift was found and not repaired                           |
+| `3`  | No drift left, but an interrupted deploy left a resource unchecked; run `alchemy deploy` to recover it |
+
+A scheduled job can alert on `2` and `3` without parsing the plan. A resource
+whose provider has no `read` (such as `Command.Build`) is listed as skipped
+but never fails the check. For per-resource detail, run with
+`--log-format json`: each skipped resource gets an `apply.resource.status`
+event with `status: "skipped"` and an `apply.resource.note` with the reason.
 
 ## Flags
 
 | Option              | Description                                                        |
 | ------------------- | ------------------------------------------------------------------ |
-| `--repair`          | Repair detected drift after showing and confirming the plan        |
+| `--repair`          | Repair detected drift without prompting                            |
 | `--stage <name>`    | Stage to check (defaults to `$ALCHEMY_STAGE` or `live_$USER`)       |
-| `--yes`             | Skip the repair confirmation prompt                                |
+| `--yes`             | Answer the repair prompt with yes (same as `--repair`)             |
 | `--profile <name>`  | Auth profile to use (defaults to `$ALCHEMY_PROFILE` or `default`) |
 | `--env-file <path>` | Load environment variables from a file                             |
 | `--config, -c <file>` | Stack file to check (defaults to `alchemy.run.ts`)               |
@@ -38,8 +56,11 @@ alchemy drift
 # Check production
 alchemy drift --stage prod
 
-# Repair drift without an interactive prompt (e.g. a scheduled job)
-alchemy drift --stage prod --repair --yes
+# Check prod from a scheduled job; exits 2 when it has drifted
+alchemy drift --stage prod
+
+# Repair drift without an interactive prompt
+alchemy drift --stage prod --repair
 ```
 
 ## Where next

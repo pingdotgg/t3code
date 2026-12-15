@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import type {
@@ -99,8 +100,31 @@ export type RegionNetworkFirewallPolicy = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionNetworkFirewallPolicyLookup
 >;
+
+/**
+ * Props for {@link RegionNetworkFirewallPolicy.lookup}: find a region
+ * network firewall policy this stack doesn't manage by its identifiers, in
+ * the ambient project unless `project` names another.
+ */
+export interface RegionNetworkFirewallPolicyLookup {
+  /**
+   * Policy name (RFC1035, 1-63 characters).
+   */
+  firewallPolicyName: string;
+  /**
+   * Region the policy lives in (e.g. `us-central1`). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional network firewall policy attached to a VPC network.
@@ -132,6 +156,19 @@ export type RegionNetworkFirewallPolicy = Resource<
  *       },
  *     },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing region network firewall policy
+ * `RegionNetworkFirewallPolicy.lookup` references a region network firewall
+ * policy Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared region network firewall policy.
+ *
+ * **Example:** Reference an existing region network firewall policy
+ * ```typescript
+ * const regionNetworkFirewallPolicy = GCP.Compute.RegionNetworkFirewallPolicy.lookup({
+ *   firewallPolicyName: "my-firewall-policy",
  * });
  * ```
  *
@@ -432,10 +469,10 @@ const syncRules = (
           region,
           firewallPolicyName,
           compute.addRuleRegionNetworkFirewallPolicies({
+            ...toRuleBody(rule),
             project,
             region,
             firewallPolicy: firewallPolicyName,
-            body: toRuleBody(rule),
           }),
           { ignoreAlreadyExists: true },
         );
@@ -447,11 +484,11 @@ const syncRules = (
           region,
           firewallPolicyName,
           compute.patchRuleRegionNetworkFirewallPolicies({
+            ...toRuleBody(rule),
             project,
             region,
             firewallPolicy: firewallPolicyName,
-            priority,
-            body: toRuleBody(rule),
+            rulePriority: priority,
           }),
         );
       }
@@ -516,6 +553,14 @@ export const RegionNetworkFirewallPolicyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ firewallPolicyName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, firewallPolicyName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const firewallPolicyName = yield* toName(
@@ -567,9 +612,9 @@ export const RegionNetworkFirewallPolicyProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertRegionNetworkFirewallPolicies({
+            ...insertBody(firewallPolicyName, news, desiredDescription),
             project: env.project,
             region,
-            body: insertBody(firewallPolicyName, news, desiredDescription),
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -595,13 +640,11 @@ export const RegionNetworkFirewallPolicyProvider = () =>
           region,
           firewallPolicyName,
           compute.patchRegionNetworkFirewallPolicies({
+            fingerprint: current.fingerprint,
+            description: desiredDescription,
             project: env.project,
             region,
             firewallPolicy: firewallPolicyName,
-            body: {
-              fingerprint: current.fingerprint,
-              description: desiredDescription,
-            },
           }),
         );
         current = (yield* getByName(env.project, region, firewallPolicyName)) ?? current;

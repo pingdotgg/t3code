@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -69,8 +70,27 @@ export type Target = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  TargetLookup
 >;
+
+/**
+ * Props for {@link Target.lookup}: find a target this stack doesn't manage
+ * by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface TargetLookup {
+  /**
+   * Target project id (the `{targetProject}` segment of
+   * `projects/{project}/locations/global/targetProjects/{targetProject}`).
+   */
+  targetProjectId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VM Migration target project: the Compute Engine project clones and
@@ -93,6 +113,18 @@ export type Target = Resource<
  * const target = yield* GCP.VMMigration.Target("Prod", {
  *   project: "prod-compute",
  *   description: "production landing zone",
+ * });
+ * ```
+ *
+ * ### Looking up an existing target
+ * `Target.lookup` references a target Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared target.
+ *
+ * **Example:** Reference an existing target
+ * ```typescript
+ * const target = GCP.VMMigration.Target.lookup({
+ *   targetProjectId: "my-target-project",
  * });
  * ```
  *
@@ -155,6 +187,14 @@ export const TargetProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ targetProjectId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, targetProjectId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const targetProjectId = yield* toPhysicalId(
@@ -195,12 +235,10 @@ export const TargetProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsTargetProjects({
+            project,
+            description,
             parent: globalParent(env.project),
             targetProjectId,
-            body: {
-              project,
-              description,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -224,13 +262,10 @@ export const TargetProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* vm.patchProjectsLocationsTargetProjects({
+          project,
+          description,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            project,
-            description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

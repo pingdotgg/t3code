@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -107,8 +108,34 @@ export type InterceptEndpointGroup = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InterceptEndpointGroupLookup
 >;
+
+/**
+ * Props for {@link InterceptEndpointGroup.lookup}: find an intercept
+ * endpoint group this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface InterceptEndpointGroupLookup {
+  /**
+   * Endpoint group id (the `{interceptEndpointGroup}` segment of
+   * `projects/{
+   * project}/locations/{location}/interceptEndpointGroups/{interceptEndpoint
+   * Group}`).
+   */
+  interceptEndpointGroupId: string;
+  /**
+   * Location of the group. Endpoint groups are global — always `"global"`.
+   * `GLOBAL` is accepted and normalized to `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Network Security Integration intercept endpoint group — the consumer
@@ -144,6 +171,19 @@ export type InterceptEndpointGroup = Resource<
  *   interceptDeploymentGroup: group.name,
  *   description: "prod intercept frontend v2",
  *   labels: { env: "prod", role: "nsi" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing intercept endpoint group
+ * `InterceptEndpointGroup.lookup` references an intercept endpoint group
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared intercept endpoint group.
+ *
+ * **Example:** Reference an existing intercept endpoint group
+ * ```typescript
+ * const interceptEndpointGroup = GCP.NetworkSecurity.InterceptEndpointGroup.lookup({
+ *   interceptEndpointGroupId: "my-intercept-endpoint-group",
  * });
  * ```
  *
@@ -304,6 +344,15 @@ export const InterceptEndpointGroupProvider = () =>
       return { action: "replace" as const };
     }),
 
+    lookup: Effect.fn(function* ({ interceptEndpointGroupId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, COLLECTION, interceptEndpointGroupId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const interceptEndpointGroupId = yield* toId(
@@ -348,13 +397,11 @@ export const InterceptEndpointGroupProvider = () =>
       if (current === undefined) {
         const created = yield* networksecurity
           .createProjectsLocationsInterceptEndpointGroups({
+            interceptDeploymentGroup,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             interceptEndpointGroupId,
-            body: {
-              interceptDeploymentGroup,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({
@@ -385,13 +432,10 @@ export const InterceptEndpointGroupProvider = () =>
           descriptionChanged ? "description" : undefined,
         ].filter((field): field is string => field !== undefined);
         const operation = yield* networksecurity.patchProjectsLocationsInterceptEndpointGroups({
+          labels: desiredLabels,
+          description: news.description,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(current.name ?? name);

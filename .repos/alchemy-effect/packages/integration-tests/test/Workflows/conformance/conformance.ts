@@ -26,6 +26,8 @@ export interface Engine {
    * is checked.
    */
   readonly recoveryWithinMillis?: number;
+  /** Each case's tags, including its kind: `"local"` or `"live"`. */
+  readonly tags: ReadonlyArray<string>;
   /** Each case's timeout. */
   readonly timeout: number;
   /**
@@ -43,7 +45,7 @@ export interface Engine {
  * serving `app` over `WorkflowsLive`.
  */
 export const conformance = (engine: Engine) => {
-  const { test, timeout } = engine;
+  const { test, tags, timeout } = engine;
 
   const request = <T>(path: string, method: "GET" | "POST" = "GET") =>
     Effect.gen(function* () {
@@ -116,7 +118,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "hello sam" });
       expect(yield* journal(id)).toEqual(["greet", "log"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -132,7 +134,67 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["greet", "log"]);
     }),
-    { timeout },
+    { tags, timeout },
+  );
+
+  test(
+    "starting again with a different payload keeps the first",
+    Effect.gen(function* () {
+      const id = yield* freshId("first");
+      const first = yield* start("Greet", id, "?name=sam");
+      yield* start("Greet", id, "?name=someone-else");
+      expect(yield* awaitResult(first.status)).toEqual({ _tag: "Completed", result: "hello sam" });
+      expect(yield* journal(id)).toEqual(["greet", "log"]);
+    }),
+    { tags, timeout },
+  );
+
+  test(
+    "starting a finished execution again changes nothing",
+    Effect.gen(function* () {
+      const id = yield* freshId("finished");
+      const run = yield* start("Greet", id);
+      expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "hello world" });
+      yield* start("Greet", id);
+      expect(yield* run.status).toEqual({ _tag: "Completed", result: "hello world" });
+      expect(yield* journal(id)).toEqual(["greet", "log"]);
+    }),
+    { tags, timeout },
+  );
+
+  test(
+    "starting a waiting execution again keeps it waiting",
+    Effect.gen(function* () {
+      const id = yield* freshId("waiting");
+      const run = yield* start("Approve", id);
+      yield* awaitJournal(id, 1);
+      yield* start("Approve", id);
+      expect(yield* run.status).toEqual({ _tag: "Running" });
+      yield* run.approve("agent");
+      expect(yield* awaitResult(run.status)).toEqual({
+        _tag: "Completed",
+        result: "approved by agent",
+      });
+      expect(yield* journal(id)).toEqual(["requested", "approved:agent"]);
+    }),
+    { tags, timeout },
+  );
+
+  test(
+    "starting a sleeping execution again neither wakes it early nor late",
+    Effect.gen(function* () {
+      const id = yield* freshId("sleeping");
+      const started = yield* Clock.currentTimeMillis;
+      const run = yield* start("Nap", id, "?seconds=4");
+      yield* awaitJournal(id, 1);
+      yield* start("Nap", id, "?seconds=4");
+      expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "rested" });
+      const elapsed = (yield* Clock.currentTimeMillis) - started;
+      expect(elapsed).toBeGreaterThanOrEqual(4_000);
+      expect(elapsed).toBeLessThan(engine.napsWithinMillis);
+      expect(yield* journal(id)).toEqual(["before", "after"]);
+    }),
+    { tags, timeout },
   );
 
   test(
@@ -143,7 +205,7 @@ export const conformance = (engine: Engine) => {
         _tag: "NotStarted",
       });
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -154,7 +216,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "rested" });
       expect(yield* journal(id)).toEqual(["before", "after"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -169,7 +231,7 @@ export const conformance = (engine: Engine) => {
       expect((yield* Clock.currentTimeMillis) - started).toBeLessThan(engine.napsWithinMillis);
       expect(yield* journal(id)).toEqual(["after"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -187,7 +249,7 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["requested", "approved:agent"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -202,7 +264,7 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["requested", "approved:early"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -221,7 +283,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* run.status).toEqual({ _tag: "Completed", result: "approved by first" });
       expect(yield* journal(id)).toEqual(["requested", "approved:first"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -235,7 +297,7 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["reserve", "declined", "release"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -246,7 +308,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "charged" });
       expect(yield* journal(id)).toEqual(["reserve", "charged"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -260,7 +322,7 @@ export const conformance = (engine: Engine) => {
       expect(JSON.stringify(status)).toContain("boom: request timed out");
       expect(yield* journal(id)).toEqual(["crash"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -278,7 +340,7 @@ export const conformance = (engine: Engine) => {
       }
       expect(yield* journal(id)).toEqual(["attempt", "attempt", "attempt", "after"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -291,7 +353,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Interrupted" });
       expect(yield* journal(id)).toEqual(["reserve", "release"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -303,7 +365,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Interrupted" });
       expect(yield* journal(id)).toEqual(["reserve", "release"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -316,7 +378,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Interrupted" });
       expect(yield* journal(id)).toEqual(["before"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -331,7 +393,7 @@ export const conformance = (engine: Engine) => {
       yield* run.interrupt;
       expect(yield* run.status).toEqual({ _tag: "Completed", result: "hello world" });
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -345,7 +407,7 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["reserve", "release"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -359,7 +421,7 @@ export const conformance = (engine: Engine) => {
       });
       expect(yield* journal(id)).toEqual(["attempt:1", "attempt:2", "attempt:3"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -370,7 +432,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "recovered" });
       expect(yield* journal(id)).toEqual(["fail", "recovered"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -386,7 +448,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "resumed" });
       expect(yield* journal(id)).toEqual(["reserve", "attempt", "attempt"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -404,7 +466,7 @@ export const conformance = (engine: Engine) => {
       expect(entries.filter((entry) => entry === "release")).toEqual(["release"]);
       expect(entries.at(-1)).toBe("release");
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -420,7 +482,7 @@ export const conformance = (engine: Engine) => {
       expect(at).toBeGreaterThanOrEqual(started + 2_000);
       expect(yield* journal(id)).toEqual(["woke", "decoded"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -443,7 +505,7 @@ export const conformance = (engine: Engine) => {
       expect(entries).not.toContain("caught");
       expect(entries).not.toContain("release");
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -464,7 +526,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: "fast" });
       expect(yield* journal(id)).toEqual(["raced:fast"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -483,7 +545,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* journal(`${id}-child`)).toEqual(["requested", "approved:agent"]);
       expect(yield* journal(id)).toEqual(["parent:approved by agent"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -494,7 +556,30 @@ export const conformance = (engine: Engine) => {
       expect(yield* awaitResult(run.status)).toEqual({ _tag: "Completed", result: 6 });
       expect([...(yield* journal(id))].sort()).toEqual(["part:1", "part:2", "part:3"]);
     }),
-    { timeout },
+    { tags, timeout },
+  );
+
+  test(
+    "concurrent branches of activities keep their own results across a replay",
+    Effect.gen(function* () {
+      const id = yield* freshId("branches");
+      const run = yield* start("Branches", id);
+      expect(yield* awaitResult(run.status)).toEqual({
+        _tag: "Completed",
+        result: "3:stored,2:stored,1:stored,0:stored",
+      });
+      expect([...(yield* journal(id))].sort()).toEqual([
+        "fetch:0",
+        "fetch:1",
+        "fetch:2",
+        "fetch:3",
+        "store:0",
+        "store:1",
+        "store:2",
+        "store:3",
+      ]);
+    }),
+    { tags, timeout },
   );
 
   test(
@@ -509,7 +594,7 @@ export const conformance = (engine: Engine) => {
       expect(yield* journal(`${id}-child`)).toEqual(["reserve", "declined", "release"]);
       expect(yield* journal(id)).toEqual(["parent:child card declined"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 
   test(
@@ -524,6 +609,6 @@ export const conformance = (engine: Engine) => {
       expect(yield* journal(`${id}-child`)).toEqual(["greet", "log"]);
       expect(yield* journal(id)).toEqual(["parent:hello child"]);
     }),
-    { timeout },
+    { tags, timeout },
   );
 };

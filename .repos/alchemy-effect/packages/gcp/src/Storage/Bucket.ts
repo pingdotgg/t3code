@@ -114,8 +114,21 @@ export type Bucket = Resource<
     website: BucketWebsite | undefined;
   },
   never,
-  Providers
+  Providers,
+  BucketLookup
 >;
+
+/**
+ * Props for {@link Bucket.lookup}: find a bucket this stack doesn't manage
+ * by its identifiers.
+ */
+export interface BucketLookup {
+  /**
+   * Globally-unique bucket name. Must be 3-63 characters, lowercase, and
+   * DNS compatible.
+   */
+  bucketName: string;
+}
 
 /**
  * A Google Cloud Storage bucket.
@@ -202,6 +215,16 @@ export type Bucket = Resource<
  * });
  * ```
  * `forceDestroy: true` deletes objects before the bucket. `alchemy destroy` waits until the bucket is gone.
+ *
+ * ### Looking up an existing bucket
+ * `Bucket.lookup` references a bucket Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared bucket.
+ *
+ * **Example:** Reference an existing bucket
+ * ```typescript
+ * const bucket = GCP.Storage.Bucket.lookup({ bucketName: "my-bucket" });
+ * ```
  *
  * @resource
  * @category Storage
@@ -367,6 +390,12 @@ export const BucketProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ bucketName }) {
+      const existing = yield* getByName(bucketName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const bucketName = yield* toName(id, olds?.bucketName, output?.bucketName);
       const existing = yield* getByName(bucketName);
@@ -409,24 +438,22 @@ export const BucketProvider = () =>
       if (current === undefined) {
         const created = yield* storage
           .insertBuckets({
+            name: bucketName,
+            location,
+            storageClass,
+            versioning: { enabled: versioning },
+            labels: desiredLabels,
+            hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
+            website: desiredWebsite,
+            iamConfiguration: configureIam
+              ? {
+                  uniformBucketLevelAccess: {
+                    enabled: uniformBucketLevelAccess,
+                  },
+                }
+              : undefined,
             project: env.project,
             projection: "full",
-            body: {
-              name: bucketName,
-              location,
-              storageClass,
-              versioning: { enabled: versioning },
-              labels: desiredLabels,
-              hierarchicalNamespace: hierarchicalNamespace ? { enabled: true } : undefined,
-              website: desiredWebsite,
-              iamConfiguration: configureIam
-                ? {
-                    uniformBucketLevelAccess: {
-                      enabled: uniformBucketLevelAccess,
-                    },
-                  }
-                : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(bucketName)));
         current = created ?? undefined;
@@ -462,30 +489,26 @@ export const BucketProvider = () =>
           nextLabels[key] = null;
         }
         current = yield* storage.patchBuckets({
+          storageClass,
+          versioning: { enabled: versioning },
+          labels: nextLabels as unknown as Record<string, string>,
+          iamConfiguration: ublChanged
+            ? {
+                uniformBucketLevelAccess: {
+                  enabled: uniformBucketLevelAccess,
+                },
+              }
+            : undefined,
+          website: websiteChanged
+            ? ((desiredWebsite === undefined
+                ? null
+                : {
+                    mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
+                    notFoundPage: desiredWebsite.notFoundPage ?? null,
+                  }) as unknown as storage.BucketWebsite)
+            : undefined,
           bucket: bucketName,
           projection: "full",
-          body: {
-            storageClass,
-            versioning: { enabled: versioning },
-            labels: nextLabels as unknown as Record<string, string>,
-            iamConfiguration: ublChanged
-              ? {
-                  uniformBucketLevelAccess: {
-                    enabled: uniformBucketLevelAccess,
-                  },
-                }
-              : undefined,
-            // PATCH merges nested objects and clears a field only when it
-            // is sent as JSON null.
-            website: websiteChanged
-              ? ((desiredWebsite === undefined
-                  ? null
-                  : {
-                      mainPageSuffix: desiredWebsite.mainPageSuffix ?? null,
-                      notFoundPage: desiredWebsite.notFoundPage ?? null,
-                    }) as unknown as storage.BucketWebsite)
-              : undefined,
-          },
         });
       }
 

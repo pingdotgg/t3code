@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   identityMappingStoreIdOf,
@@ -65,8 +66,31 @@ export type IdentityMappingStore = Resource<
     cmekConfigName: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  IdentityMappingStoreLookup
 >;
+
+/**
+ * Props for {@link IdentityMappingStore.lookup}: find an identity mapping
+ * store this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface IdentityMappingStoreLookup {
+  /**
+   * Identity Mapping Store id (the last path segment). Generated ids are
+   * prefixed with `alch` so `list` / nuke can find them.
+   */
+  identityMappingStoreId: string;
+  /**
+   * Location (`global`, `us`, `eu`).
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Search Identity Mapping Store.
@@ -89,6 +113,19 @@ export type IdentityMappingStore = Resource<
  *   identityMappingStoreId: "app-users",
  *   location: "global",
  *   disableCmek: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing identity mapping store
+ * `IdentityMappingStore.lookup` references an identity mapping store
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared identity mapping store.
+ *
+ * **Example:** Reference an existing identity mapping store
+ * ```typescript
+ * const identityMappingStore = GCP.DiscoveryEngine.IdentityMappingStore.lookup({
+ *   identityMappingStoreId: "my-identity-mapping-store",
  * });
  * ```
  *
@@ -184,6 +221,15 @@ export const IdentityMappingStoreProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ identityMappingStoreId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, identityMappingStoreId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const storeId = yield* toPhysical(
@@ -223,14 +269,12 @@ export const IdentityMappingStoreProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsIdentityMappingStores({
+            name,
+            kmsKeyName: news.kmsKeyName,
             parent: locationParent(env.project, location),
             identityMappingStoreId: storeId,
             cmekConfigName: news.cmekConfigName,
             disableCmek: news.disableCmek === true ? true : undefined,
-            body: {
-              name,
-              kmsKeyName: news.kmsKeyName,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

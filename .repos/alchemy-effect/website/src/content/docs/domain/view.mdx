@@ -7,7 +7,7 @@ import DAG from "../../../components/DAG.astro";
 
 A view answers a question: what's the balance of this account, what's on its statement, what does this customer hold across all their accounts. It reads events, folds them into state, and keeps that state current as new events arrive.
 
-Aggregates hold only what their rules need. Views hold everything people want to see, each shaped for one question. This chapter starts with why the two are kept apart and how to design a view from a screen, then builds views up from the simplest case.
+Aggregates hold only what their rules need. Views hold everything people want to see, each shaped for one question.
 
 ## Deciding and answering need different shapes
 
@@ -82,7 +82,7 @@ So a view is always correct, but it can be a moment behind. Most screens never n
 
 ```typescript title="packages/server/test/depositThenRead.ts"
 export const depositThenRead = Effect.fn(function* (bank: CustomerClient, accountId: AccountId) {
-  const receipt = yield* bank.DepositMoney(accountId, { amount: 500 });
+  const receipt = yield* bank.DepositMoney({ accountId, amount: 500 });
   const summary = yield* bank.AccountSummary.get(accountId, {
     atLeast: { stream: receipt.stream, version: receipt.version },
   });
@@ -90,7 +90,20 @@ export const depositThenRead = Effect.fn(function* (bank: CustomerClient, accoun
 });
 ```
 
-`atLeast` makes `get` wait until the summary has applied that version of the account's stream. If it hasn't within 10 seconds, the read fails with `ConsistencyTimeout`.
+`atLeast` makes `get` wait until the summary has applied that command's events for the key it reads. If it hasn't within 10 seconds, the read fails with `ConsistencyTimeout`. A command whose events never reach that key is not waited for.
+
+The command can do the waiting instead. Sent with [`consistency: "strong"`](/domain/command#choose-when-it-answers), it answers once the views have applied it, so a read after the answer includes it with no receipt.
+
+```typescript title="packages/server/test/depositStrongThenRead.ts"
+export const depositStrongThenRead = Effect.fn(function* (
+  bank: CustomerClient,
+  accountId: AccountId,
+) {
+  yield* bank.DepositMoney({ accountId, amount: 500 }, { consistency: "strong" });
+  const summary = yield* bank.AccountSummary.get(accountId);
+  return summary?.balance;
+});
+```
 
 A view added to a model that already has events receives them first, so a new screen starts from the whole history (see [Consumers added later receive the history](/domain/model#consumers-added-later-receive-the-history)).
 
@@ -196,6 +209,28 @@ emit: {
 
 One `TransferRequested` updates both accounts: the sender's as `out` and the recipient's as `in`.
 
+## Describe it
+
+A view's last argument is its [annotations](/domain/annotations). The read tools, CLI subcommand and OpenAPI operations an [Api](/domain/api) builds for the view show its `description` after the sentence that says what the call does.
+
+```typescript title="src/AccountSummary.view.ts"
+export class AccountSummary extends Domain.View(
+  "AccountSummary",
+  {
+    from: [Account],
+    key: Account,
+    state: Schema.Struct({ owner: Schema.NullOr(Schema.String), balance: Schema.Int }),
+    initial: { owner: null, balance: 0 },
+    evolve: {
+      AccountOpened: (v, e) => ({ ...v, owner: e.owner }),
+      MoneyDeposited: (v, e) => ({ ...v, balance: e.balanceAfter }),
+      MoneyWithdrawn: (v, e) => ({ ...v, balance: e.balanceAfter }),
+    },
+  },
+  { description: "An account's balance and owner." },
+) {}
+```
+
 ## Read it
 
 Through an [Api](/domain/api), a view offers these reads for one key. `get` returns its current state, or `null` if nothing has happened to that key yet. `list` returns a page of its emitted events. `watch` streams the state now and after every change, each with its cursor. `events` streams its emitted events: history first, then a `CaughtUp` frame, then new ones as they're recorded. `snapshot` returns the state with the cursor it is valid at.
@@ -223,7 +258,7 @@ yield* bank.Statement.events(accountId).pipe(
 
 `Stream.filter(Domain.Read.isEvent)` drops the frame when you don't need it.
 
-`watch` sends each state with its cursor, `{ state, cursor }`. Pass a cursor as `after` to `events` and the feed starts right after it: nothing arrives twice, and nothing is missed. That's how a screen that rendered a watched state follows the events from there, and how a dropped feed resumes from its last `CaughtUp`. Over `protocolWebSocket`, a read that reconnects sends `CaughtUp` again after the entries it missed.
+`watch` sends each state with its cursor, `{ state, cursor, position }`. Pass a cursor as `after` to `events` and the feed starts right after it: nothing arrives twice, and nothing is missed. That's how a screen that rendered a watched state follows the events from there, and how a dropped feed resumes from its last `CaughtUp`. Over `protocolWebSocket`, a read that reconnects sends `CaughtUp` again after the entries it missed.
 
 ### Render a snapshot, then follow it
 
@@ -246,17 +281,38 @@ export const followSummary = Effect.fn(function* (
 
 A server can read the snapshot while it renders a page and send it with the page, so the browser shows data at once and starts its feed from the cursor. `snapshot` and `list` take `atLeast`, like `get`: pass a command's `stream` and `version` to wait until the view has applied it.
 
-## Decide who may read it
+### Say which fact a snapshot reflects
 
-A view that's exposed through an Api declares `middleware` to identify the caller, and `validate` to judge each read against the view's state.
+`snapshot` also returns `position`: the `stream` and `seq` of the last event the key applied. Keep it with a record of what someone was shown, like a balance confirmation:
 
-```typescript title="packages/domain/src/Account/AccountSummary.view.ts"
-validate: Effect.fn(function* (_request, summary) {
-  yield* mustOwn(summary?.customerId ?? null);
-}),
+```typescript title="packages/server/test/confirmBalance.ts"
+export const confirmBalance = Effect.fn(function* (bank: CustomerClient, accountId: AccountId) {
+  const { state, position } = yield* bank.AccountSummary.snapshot(accountId);
+  return { accountId, balance: state?.balance ?? 0, asOf: position };
+});
 ```
 
-`validate` runs on every read, and again on every change while a client watches. If an account changes owner, the previous owner's watch ends with `NotOwner`. See [Views as security boundaries](/domain/view-security).
+An `asOf` of `{ stream: "Account/a-1", seq: 7 }` means the balance reflects the account up to its seventh event, the same address a command's receipt gives as `stream` and `version`. `position` is `null` until the key applies an event, and on a key last stored before positions were recorded.
+
+Every frame `watch` sends carries `position` too, read from the same stored state as the frame.
+
+`position` is the last fact applied, so on a view with several sources it can name another stream than your command's; to wait for your own write, pass the receipt as [`atLeast`](/domain/view#views-catch-up-after-the-commit).
+
+## Decide who may read it
+
+A view that's exposed through an Api declares `middleware` to identify the caller and the `rejects` a read may fail with. Its Layer's `validate` judges each read against the view's state.
+
+```typescript title="packages/domain/src/Account/AccountSummary.view.ts"
+export const AccountSummaryLive = AccountSummary.toLayer(
+  Effect.succeed(
+    Effect.fn(function* (_request, summary) {
+      yield* mustOwn(summary?.customerId ?? null);
+    }),
+  ),
+);
+```
+
+A view that declares either needs its Layer, provided with the model's handlers. `validate` runs on every read, and again on every change while a client watches. If an account changes owner, the previous owner's watch ends with `NotOwner`. See [Views as security boundaries](/domain/view-security).
 
 Every key keeps an input log: each delivery it applied, in order, kept for good. A view's state is a fold of that log.
 

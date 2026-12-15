@@ -8,6 +8,7 @@ import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "al
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface CustomVerificationEmailTemplateProps {
@@ -54,8 +55,18 @@ export interface CustomVerificationEmailTemplate extends Resource<
     templateName: string;
   },
   never,
-  Providers
+  Providers,
+  CustomVerificationEmailTemplateLookup
 > {}
+
+/**
+ * Props for {@link CustomVerificationEmailTemplate.lookup}: find a verification email template this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface CustomVerificationEmailTemplateLookup {
+  /** The name of the existing template. */
+  templateName: string;
+}
 
 /**
  * An Amazon SES v2 custom verification email template — the branded email SES
@@ -108,6 +119,16 @@ export interface CustomVerificationEmailTemplate extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing verification email template
+ * `CustomVerificationEmailTemplate.lookup` references a verification email template Alchemy doesn't manage (created in the
+ * console or by another stack), found by `templateName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing verification email template
+ * ```typescript
+ * const welcome = AWS.SES.CustomVerificationEmailTemplate.lookup({ templateName: "welcome" });
+ * ```
+ *
  * @resource
  */
 export const CustomVerificationEmailTemplate = Resource<CustomVerificationEmailTemplate>(
@@ -121,7 +142,7 @@ const toTagRecord = (
 // getCustomVerificationEmailTemplate returns no ARN, so the ARN
 // listTagsForResource needs is derived — verified live against SES.
 const templateArnOf = (region: string, accountId: string, name: string) =>
-  `arn:aws:ses:${region}:${accountId}:custom-verification-email-template/${name}`;
+  `arn:${partitionOf(region)}:ses:${region}:${accountId}:custom-verification-email-template/${name}`;
 
 export const CustomVerificationEmailTemplateProvider = () =>
   Provider.effect(
@@ -171,6 +192,10 @@ export const CustomVerificationEmailTemplateProvider = () =>
             .flatMap((meta) => (meta.TemplateName ? [{ templateName: meta.TemplateName }] : []));
         }),
 
+        lookup: Effect.fn(function* ({ templateName }) {
+          const found = yield* getTemplate(templateName);
+          return found ? { templateName } : undefined;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.templateName ?? (yield* createName(id, olds ?? {}));
           const found = yield* getTemplate(name);

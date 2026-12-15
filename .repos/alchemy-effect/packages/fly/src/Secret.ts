@@ -52,10 +52,28 @@ export type Secret = Resource<
     createdAt: string | undefined;
     /** RFC3339 last-update timestamp. */
     updatedAt: string | undefined;
+    /**
+     * The App's secrets version after this secret's last write. Pass it as
+     * a Machine's `minSecretsVersion` so the Machine is guaranteed to see the
+     * value, and restarts with a new one.
+     */
+    version: number | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecretLookup
 >;
+
+/**
+ * Props for {@link Secret.lookup}: find a secret this stack doesn't
+ * manage by its App and name.
+ */
+export interface SecretLookup {
+  /** Fly App name the secret belongs to. */
+  appName: string;
+  /** Secret name (case-sensitive). */
+  name: string;
+}
 
 const resolveSecretProps = (
   props: SecretProps | Effect.Effect<SecretProps, never, Providers>,
@@ -154,6 +172,26 @@ const SecretResource = Resource<Secret>("Fly.Secret");
  * });
  * ```
  *
+ * ### Wait for the value on Machines
+ * `version` is the App's secrets version after the secret's last write.
+ * A Machine whose `minSecretsVersion` is `version` is guaranteed to see the
+ * value, and restarts when a rotation raises it.
+ *
+ * **Example:** Machines that see the current token
+ * ```typescript
+ * const token = yield* Fly.Secret("ApiToken", {
+ *   app: Site,
+ *   name: "API_TOKEN",
+ *   value: Redacted.make("sk_live_…"),
+ * });
+ * const web = yield* Fly.Machine("Web", {
+ *   app: Site,
+ *   region: "iad",
+ *   image: "my-image:tag",
+ *   minSecretsVersion: token.version,
+ * });
+ * ```
+ *
  * ### Get a secret at runtime
  * {@link GetSecret} is bound to one Secret. Provide
  * {@link GetSecretHttp}. Fly only returns plaintext from a Machine in
@@ -196,6 +234,17 @@ const SecretResource = Resource<Secret>("Fly.Secret");
  * );
  * ```
  *
+ * ### Looking up an existing secret
+ * `Secret.lookup` references a secret Alchemy doesn't manage (set with
+ * `fly secrets set` or by another stack). It is read during plan/deploy,
+ * never set or unset. Its value is never read; `digest` changes when the
+ * value does.
+ *
+ * **Example:** Reference an existing secret
+ * ```typescript
+ * const token = Fly.Secret.lookup({ appName: "my-site", name: "API_TOKEN" });
+ * ```
+ *
  * @resource
  * @product Secret
  */
@@ -236,13 +285,19 @@ const toAttrs = (
   appName: string,
   secret: AppSecret,
   fallbackName: string,
+  version?: number,
 ): Secret["Attributes"] => ({
   appName,
   name: secret.name ?? fallbackName,
   digest: secret.digest,
   createdAt: secret.created_at,
   updatedAt: secret.updated_at,
+  version,
 });
+
+/** The secrets version a write reports, under its current or deprecated key. */
+const writtenVersion = (response: { version?: number; Version?: number }) =>
+  response.version ?? response.Version;
 
 const getByName = (appName: string, secretName: string) =>
   machines
@@ -295,13 +350,18 @@ export const SecretProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ appName, name }) {
+      const found = yield* getByName(appName, name);
+      return found === undefined ? undefined : toAttrs(appName, found, name);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const appName = output?.appName ?? (olds !== undefined ? appNameOf(olds.app) : undefined);
       if (appName === undefined) return undefined;
       const name = yield* resolveName(id, olds?.name, output?.name);
       const found = yield* getByName(appName, name);
       if (found === undefined) return undefined;
-      const attrs = toAttrs(appName, found, name);
+      const attrs = toAttrs(appName, found, name, output?.version);
       if (output !== undefined) return attrs;
       return matchesAlchemyPhysicalName(name) ? attrs : Unowned(attrs);
     }),
@@ -346,15 +406,22 @@ export const SecretProvider = () =>
         current = yield* getByName(appName, name);
       }
 
+      // A write reports the version that holds it; with no write, the one
+      // the last write reported still does.
+      let version =
+        output?.appName === appName && output.name === name ? output.version : undefined;
       let createdThisRun = false;
       if (current === undefined) {
-        yield* machines
+        version = yield* machines
           .createSecret({
             app_name: appName,
             secret_name: name,
             value: desiredPlain,
           })
-          .pipe(Effect.catchTag("Conflict", () => Effect.void));
+          .pipe(
+            Effect.map(writtenVersion),
+            Effect.catchTag("Conflict", () => Effect.succeed(version)),
+          );
         current = yield* getByName(appName, name);
         createdThisRun = true;
       }
@@ -372,17 +439,20 @@ export const SecretProvider = () =>
         const previousPlain = olds?.value !== undefined ? unwrapSecret(olds.value) : undefined;
         const valueChanged = previousPlain === undefined || previousPlain !== desiredPlain;
         if (!digestMatches && valueChanged) {
-          yield* machines
+          version = yield* machines
             .updateSecrets({
               app_name: appName,
               values: { [name]: desiredPlain },
             })
-            .pipe(Effect.catchTag("Conflict", () => Effect.void));
+            .pipe(
+              Effect.map(writtenVersion),
+              Effect.catchTag("Conflict", () => Effect.succeed(version)),
+            );
           current = (yield* getByName(appName, name)) ?? current;
         }
       }
 
-      return toAttrs(appName, current, name);
+      return toAttrs(appName, current, name, version);
     }),
 
     delete: Effect.fn(function* ({ output }) {

@@ -1,6 +1,6 @@
 ---
 title: References
-description: Read an already-deployed Resource or Stack at plan time — Resource.ref by Logical ID with optional stack/stage props, or import a Stack tag and depend on its outputs.
+description: Read an already-deployed Resource or Stack at plan time — Resource.ref by Logical ID with optional stack/stage props, Resource.lookup for resources Alchemy doesn't manage, or import a Stack tag and depend on its outputs.
 ---
 
 A reference reads something **already deployed** — a different
@@ -83,6 +83,47 @@ proxy of typed Outputs, so `(yield* Backend).url` is
 `Output<string>`. Full two-package walkthrough:
 [Multiple Stacks](/project-structure/monorepo-multi-stack).
 
+## Look up a resource Alchemy doesn't manage
+
+`Resource.lookup` finds a resource that no Alchemy stack deployed,
+such as a Worker deployed with Wrangler or from the dashboard. Each
+resource defines what it is found by. A Worker is found by its name:
+
+```typescript
+const worker = yield* Cloudflare.Worker("Api", {
+  main: "./src/api.ts",
+  env: {
+    AUTH: Cloudflare.Worker.lookup({ name: "auth-service" }),
+  },
+});
+```
+
+The lookup has the same type as a declared Worker, so `env.AUTH` is
+a service binding. The lookup runs on every plan and fails the
+deploy if nothing matches. Alchemy never creates, updates or deletes
+a looked-up resource, and `lookup` is a type error on resources that
+don't support it.
+
+Lookup props can be another resource's outputs. The lookup waits for
+that resource, the same way a declared resource would. A Hyperdrive
+configuration can take its local dev origin from a database the
+stack creates:
+
+```typescript
+const project = yield* Neon.Project("Db");
+const db = Cloudflare.Hyperdrive.Connection.lookup({
+  name: "shared-postgres",
+  dev: project.origin,
+});
+```
+
+A lookup is not a dependency, so don't use one for a resource your
+own stack declares: reference that resource directly. A lookup that
+finds one of the stack's own resources fails the deploy with
+`LookupOfManagedResourceError`. A resource another Alchemy stack
+manages is better found with `Resource.ref`, which reads that
+stack's state.
+
 ## Escape hatches
 
 When the Resource constructor isn't in scope, `Output.ref` is the
@@ -107,10 +148,45 @@ const backend = yield* Output.stackRef<{ url: string }>("Backend", {
 Prefer `Resource.ref` and `yield* MyStack` — same lookups, real
 type bindings.
 
+## Reference a resource declared in this stack
+
+A ref whose `{ stack, stage, id }` names another resource this
+program declares, in this stack and stage, binds to that declaration instead
+of reading state. It is ordered like a direct reference and resolves
+to the target's fresh attributes. It needs no earlier deploy.
+
+For two async Workers that bind each other, a ref breaks the cycle their
+props would otherwise form: the Worker provider moves a ref in `env`
+into a binding, so the pair deploys create-then-wire. Declare one
+normally, and reach it from the other by its id (its logical id,
+prefixed with its namespace path when it is declared inside one):
+
+```typescript
+const auth = yield* Cloudflare.Worker("Auth", {
+  main: "./src/auth.ts",
+  env: {
+    DISPATCHER: Cloudflare.WorkerEntrypoint(
+      yield* Cloudflare.Worker.ref("Dispatcher"),
+      "Dispatch",
+    ),
+  },
+});
+const dispatcher = yield* Cloudflare.Worker("Dispatcher", {
+  main: "./src/dispatcher.ts",
+  env: { AUTH: Cloudflare.WorkerEntrypoint(auth, "Verify") },
+});
+```
+
+Both Workers deploy together, on a fresh account, in one deploy.
+For other resources a ref is still a prop: a ref that closes a cycle
+through props fails with `RefCycleError`, and declarations whose props
+yield each other fail with `DeclarationCycleError`. Bind one of them
+instead ([Circular references](/infrastructure-as-code/resource#circular-references)).
+
 ## Deploy order
 
-The upstream must already be deployed to the exact
-`{ stack, stage }` the reference names, or the plan fails fast
+A reference to another stack or stage needs its upstream already
+deployed to the exact `{ stack, stage }` it names, or the plan fails fast
 with a typed `InvalidReferenceError` — there is no
 deploy-and-hope path:
 

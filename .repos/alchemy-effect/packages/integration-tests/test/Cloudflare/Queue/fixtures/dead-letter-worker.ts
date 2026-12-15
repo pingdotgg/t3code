@@ -5,13 +5,14 @@ import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Stream from "effect/Stream";
+import { stageHash } from "../../../stageHash.ts";
 
 /**
  * Name of the dead-letter queue. Explicit so the `"name"` source can pass it
  * as a plain string; derived from the stage so concurrent stages never share it.
  */
 export const deadLetterQueueName = (stage: string) =>
-  `alchemy-test-dead-letters-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}`;
+  `alchemy-test-dead-letters-${stageHash(stage)}`;
 
 /**
  * The dead-letter queue every source queue below dead-letters into. The

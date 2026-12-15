@@ -83,8 +83,28 @@ export type EnvironmentsReference = Resource<
     description: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  EnvironmentsReferenceLookup
 >;
+
+/**
+ * Props for {@link EnvironmentsReference.lookup}: find an environments
+ * reference this stack doesn't manage by its identifiers.
+ */
+export interface EnvironmentsReferenceLookup {
+  /**
+   * Reference id.
+   */
+  referenceId: string;
+  /**
+   * Apigee organization id or `organizations/{org}`.
+   */
+  organization?: string;
+  /**
+   * Environment id or `organizations/{org}/environments/{env}`.
+   */
+  environment: string;
+}
 
 /**
  * An Apigee environment reference to a keystore or truststore.
@@ -103,6 +123,20 @@ export type EnvironmentsReference = Resource<
  *   environment: "eval",
  *   refers: keystore.keystoreId,
  *   resourceType: "KeyStore",
+ * });
+ * ```
+ *
+ * ### Looking up an existing environments reference
+ * `EnvironmentsReference.lookup` references an environments reference
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared environments reference.
+ *
+ * **Example:** Reference an existing environments reference
+ * ```typescript
+ * const environmentsReference = GCP.Apigee.EnvironmentsReference.lookup({
+ *   referenceId: "my-reference",
+ *   environment: "my-environment",
  * });
  * ```
  *
@@ -171,6 +205,16 @@ export const EnvironmentsReferenceProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ referenceId, organization, environment }) {
+      const { project } = yield* GcpEnvironment.current;
+      const organizationId = organizationIdOf(organization, project);
+      const environmentId = environmentIdOf(environment ?? "");
+      const name = resourceName(organizationId, environmentId, referenceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, organizationId, environmentId);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const { project } = yield* GcpEnvironment.current;
       const organizationId = organizationIdOf(
@@ -226,13 +270,11 @@ export const EnvironmentsReferenceProvider = () =>
       if (current === undefined) {
         const created = yield* apigee
           .createOrganizationsEnvironmentsReferences({
+            name: referenceId,
+            refers: news.refers,
+            resourceType: desiredType,
+            description: desiredDescription,
             parent,
-            body: {
-              name: referenceId,
-              refers: news.refers,
-              resourceType: desiredType,
-              description: desiredDescription,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -248,13 +290,10 @@ export const EnvironmentsReferenceProvider = () =>
         !sameText(current.description, desiredDescription)
       ) {
         current = yield* apigee.updateOrganizationsEnvironmentsReferences({
+          refers: news.refers,
+          resourceType: desiredType,
+          description: desiredDescription,
           name,
-          body: {
-            name: referenceId,
-            refers: news.refers,
-            resourceType: desiredType,
-            description: desiredDescription,
-          },
         });
       }
 

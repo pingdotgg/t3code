@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/drizzle",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Drizzle ORM integration for Alchemy: schemas, migrations and Effect SQL clients.",
   "keywords": [
     "alchemy",

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   VmwareengineNotResolved,
@@ -149,8 +150,39 @@ export type NetworkPoliciesExternalAccessRule = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NetworkPoliciesExternalAccessRuleLookup
 >;
+
+/**
+ * Props for {@link NetworkPoliciesExternalAccessRule.lookup}: find a
+ * network policies external access rule this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface NetworkPoliciesExternalAccessRuleLookup {
+  /**
+   * Rule id (the `{externalAccessRule}` segment of
+   * `.../networkPolicies/{net
+   * workPolicy}/externalAccessRules/{externalAccessRule}`).
+   */
+  externalAccessRuleId: string;
+  /**
+   * Region of the parent policy. Inferred from `networkPolicy` when that
+   * value is a full resource name.
+   */
+  location?: string;
+  /**
+   * Parent NetworkPolicy resource name
+   * (`projects/{project}/locations/{locat
+   * ion}/networkPolicies/{networkPolicy}`) or the policy id.
+   */
+  networkPolicy: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An inbound firewall rule on a VMware Engine network policy that filters
@@ -178,6 +210,20 @@ export type NetworkPoliciesExternalAccessRule = Resource<
  *     description: "allow https",
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing network policies external access rule
+ * `NetworkPoliciesExternalAccessRule.lookup` references a network policies
+ * external access rule Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared network policies external access rule.
+ *
+ * **Example:** Reference an existing network policies external access rule
+ * ```typescript
+ * const networkPoliciesExternalAccessRule = GCP.VMwareEngine.NetworkPoliciesExternalAccessRule.lookup({
+ *   externalAccessRuleId: "my-external-access-rule",
+ *   networkPolicy: "my-network-policy",
+ * });
  * ```
  *
  * @resource
@@ -261,6 +307,23 @@ export const NetworkPoliciesExternalAccessRuleProvider = () =>
         nextParent: news.networkPolicy,
       });
     }),
+
+    lookup: Effect.fn(function* ({
+      externalAccessRuleId,
+      location: lookupLocation,
+      networkPolicy,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(
+        lookupLocation ?? (networkPolicy ? locationFromName(networkPolicy, env.region) : undefined),
+        env.region,
+      );
+      const parent = parentPolicyName(env.project, location, networkPolicy ?? "");
+      const name = resourceNameOf(parent, externalAccessRuleId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -348,18 +411,16 @@ export const NetworkPoliciesExternalAccessRuleProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsNetworkPoliciesExternalAccessRules({
+            priority,
+            action,
+            ipProtocol,
+            sourceIpRanges,
+            destinationIpRanges,
+            sourcePorts,
+            destinationPorts,
+            description: desiredDescription,
             parent,
             externalAccessRuleId: ruleId,
-            body: {
-              priority,
-              action,
-              ipProtocol,
-              sourceIpRanges,
-              destinationIpRanges,
-              sourcePorts,
-              destinationPorts,
-              description: desiredDescription,
-            },
           })
           .pipe(
             Effect.retry({
@@ -410,19 +471,16 @@ export const NetworkPoliciesExternalAccessRuleProvider = () =>
       if (updateMask.length > 0) {
         const operation =
           yield* vmwareengine.patchProjectsLocationsNetworkPoliciesExternalAccessRules({
+            description: desiredDescription,
+            priority,
+            action,
+            ipProtocol,
+            sourceIpRanges,
+            destinationIpRanges,
+            sourcePorts,
+            destinationPorts,
             name: current.name ?? name,
             updateMask: updateMask.join(","),
-            body: {
-              name: current.name ?? name,
-              description: desiredDescription,
-              priority,
-              action,
-              ipProtocol,
-              sourceIpRanges,
-              destinationIpRanges,
-              sourcePorts,
-              destinationPorts,
-            },
           });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

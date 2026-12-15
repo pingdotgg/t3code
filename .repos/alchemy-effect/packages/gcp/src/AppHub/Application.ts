@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -103,8 +104,34 @@ export type Application = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ApplicationLookup
 >;
+
+/**
+ * Props for {@link Application.lookup}: find an application this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ApplicationLookup {
+  /**
+   * Application id (the `{application}` segment of
+   * `projects/{project}/locations/{location}/applications/{application}`).
+   * Must be lowercase letters, numbers, or hyphens (RFC1035, 63 chars).
+   */
+  applicationId: string;
+  /**
+   * Region (`us-central1`, …) or `global`. `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`. Regional applications use `scope.type =
+   * REGIONAL`; global applications use `scope.type = GLOBAL`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An App Hub application — the governance boundary for services and
@@ -148,6 +175,19 @@ export type Application = Resource<
  *     criticality: { type: "MISSION_CRITICAL" },
  *     environment: { type: "PRODUCTION" },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing application
+ * `Application.lookup` references an application Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * application.
+ *
+ * **Example:** Reference an existing application
+ * ```typescript
+ * const application = GCP.AppHub.Application.lookup({
+ *   applicationId: "my-application",
  * });
  * ```
  *
@@ -220,6 +260,15 @@ export const ApplicationProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ applicationId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, applicationId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const applicationId = yield* toPhysicalId(
@@ -263,14 +312,12 @@ export const ApplicationProvider = () =>
       if (current === undefined) {
         const created = yield* apphub
           .createProjectsLocationsApplications({
+            displayName,
+            description,
+            attributes: news.attributes,
+            scope,
             parent: locationParent(env.project, location),
             applicationId,
-            body: {
-              displayName,
-              description,
-              attributes: news.attributes,
-              scope,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -299,13 +346,11 @@ export const ApplicationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* apphub.patchProjectsLocationsApplications({
+          displayName,
+          description,
+          attributes: news.attributes,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            displayName,
-            description,
-            attributes: news.attributes,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

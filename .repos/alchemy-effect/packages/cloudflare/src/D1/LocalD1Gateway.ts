@@ -1,5 +1,4 @@
 import { D1 } from "@alchemy.run/cloudflare-runtime/core/bindings";
-import { SERVICE_D1 } from "@alchemy.run/cloudflare-runtime/core/bindings/d1/D1Options";
 /**
  * Node-side query path into the local workerd D1 simulator, built on the
  * runtime's platform proxy (`PlatformProxy.open` — our `getPlatformProxy`).
@@ -22,10 +21,10 @@ import { SERVICE_D1 } from "@alchemy.run/cloudflare-runtime/core/bindings/d1/D1O
  * NOT exported from `index.ts` — provider-internal scaffolding.
  */
 import { open } from "@alchemy.run/cloudflare-runtime/core/platform-proxy";
-import type { BindingHook } from "@alchemy.run/cloudflare-runtime/core/PluginContext";
 import { splitSqliteStatements } from "@alchemy.run/sql/SqlFile";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 import { gatewayName, localGatewayRuntime } from "../LocalGateway.ts";
 import type { D1QueryResult, D1SqlExecutor } from "./ApplyMigrations.ts";
 
@@ -53,20 +52,6 @@ interface D1StatementResponse {
 }
 
 /**
- * A plain service binding onto the raw `d1` service for `databaseId` —
- * bypassing the `cloudflare-internal:d1-api` wrapper so the proxy's fetch
- * passthrough can POST the full D1 HTTP protocol.
- */
-const rawD1Binding = (databaseId: string): BindingHook =>
-  Effect.succeed({
-    name: "D1_RAW",
-    service: {
-      name: SERVICE_D1,
-      props: { json: JSON.stringify({ databaseId }) },
-    },
-  });
-
-/**
  * Boot a scoped platform proxy for `databaseId`, hand `use` a query
  * function that tunnels {@link D1QueryBody} requests into the local
  * simulator, and tear the instance down when `use` completes.
@@ -82,11 +67,10 @@ export const withLocalD1Query = <A, E, R>(
       const proxy = yield* open({
         name: gatewayName("alchemy-d1-gateway", databaseId),
         bindings: [
-          // The wrapped binding is unused by the gateway itself, but its
-          // hook registers the database with the D1 plugin so the `d1`
-          // service is emitted into this workerd config.
-          D1.local({ binding: "DB", id: databaseId }),
-          rawD1Binding(databaseId),
+          // A plain service binding onto the raw `d1` simulator, bypassing
+          // the `cloudflare-internal:d1-api` wrapper so the proxy's fetch
+          // passthrough can POST the full D1 HTTP protocol.
+          D1.raw({ binding: "D1_RAW", id: databaseId }),
         ],
       });
       const raw = (proxy.env as Record<string, unknown>).D1_RAW as {
@@ -136,6 +120,33 @@ export const withLocalD1Query = <A, E, R>(
         );
 
       return yield* use(query);
+    }),
+  );
+
+/**
+ * Whether the simulator holds no user tables for `databaseId` — its data
+ * was deleted (`.alchemy/local/d1` removed) or never written. Resource state
+ * can outlive the simulator's storage, so the local provider observes this
+ * instead of trusting the migration and import hashes it persisted.
+ * Simulator-internal (`_cf_*`) and SQLite tables don't count.
+ */
+export const localD1IsEmpty = (databaseId: string) =>
+  withLocalD1Query(databaseId, (query) =>
+    query({
+      sql:
+        "SELECT count(*) AS n FROM sqlite_schema WHERE type = 'table' " +
+        "AND substr(name, 1, 4) <> '_cf_' AND substr(name, 1, 7) <> 'sqlite_'",
+    }),
+  ).pipe(
+    // The gateway is a second workerd process over the same DO SQLite file
+    // as the dev Workers. A read-only transaction there can start on a
+    // snapshot another process has since written past, and the commit
+    // token lookup then fails with SQLITE_BUSY_SNAPSHOT. A fresh gateway
+    // reads the current snapshot.
+    Effect.retry({ times: 5, schedule: Schedule.spaced("100 millis") }),
+    Effect.map((response) => {
+      const rows = response.result[0]?.results as Array<{ n: number }> | undefined;
+      return (rows?.[0]?.n ?? 0) === 0;
     }),
   );
 

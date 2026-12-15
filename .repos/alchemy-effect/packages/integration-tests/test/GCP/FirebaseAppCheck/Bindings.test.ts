@@ -5,6 +5,7 @@ import * as Core from "@alchemy.run/test/Core";
 import * as resourcemanager from "@distilled.cloud/gcp/cloudresourcemanager_v3";
 import * as firebaseappcheck from "@distilled.cloud/gcp/firebaseappcheck_v1";
 import * as Effect from "effect/Effect";
+import * as Redacted from "effect/Redacted";
 import { expectProbe } from "../bindingHost.ts";
 import { currentProject, runLifecycle } from "./common.ts";
 import AppCheckBindingsHost, { Local } from "./fixtures/bindings-host.ts";
@@ -67,7 +68,9 @@ describe.skipIf(!runLifecycle)(
               "exchangeDebugToken",
             );
             expect(out.ttl).toEqual(expect.any(String));
-            const claims = jwtClaims(out.token ?? "");
+            const claims = jwtClaims(
+              Redacted.isRedacted(out.token) ? Redacted.value(out.token) : (out.token ?? ""),
+            );
             // `sub` is the app id: the last segment of `projects/p/apps/{id}`.
             expect(claims.sub).toEqual(appName.split("/").pop());
 
@@ -80,8 +83,8 @@ describe.skipIf(!runLifecycle)(
             // exchangeDebugToken is not IAM-gated: the binding grants nothing.
             const project = yield* currentProject;
             const policy = yield* resourcemanager.getIamPolicyProjects({
+              options: { requestedPolicyVersion: 3 },
               resource: `projects/${project}`,
-              body: { options: { requestedPolicyVersion: 3 } },
             });
             const roles = (policy.bindings ?? []).filter((binding) =>
               (binding.members ?? []).includes(`serviceAccount:${hostAccount}`),

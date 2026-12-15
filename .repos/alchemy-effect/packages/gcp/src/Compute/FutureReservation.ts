@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitZoneOperation } from "./operations.ts";
@@ -121,8 +122,30 @@ export type FutureReservation = Resource<
     creationTimestamp: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  FutureReservationLookup
 >;
+
+/**
+ * Props for {@link FutureReservation.lookup}: find a future reservation
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface FutureReservationLookup {
+  /**
+   * Future reservation name (RFC1035, 1-63 chars).
+   */
+  futureReservationName: string;
+  /**
+   * Zone of the reservation (e.g. `us-central1-a`).
+   */
+  zone?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A zonal Compute Engine future reservation.
@@ -149,6 +172,19 @@ export type FutureReservation = Resource<
  *     totalCount: "1",
  *     instanceProperties: { machineType: "n2-standard-2" },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing future reservation
+ * `FutureReservation.lookup` references a future reservation Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared future reservation.
+ *
+ * **Example:** Reference an existing future reservation
+ * ```typescript
+ * const futureReservation = GCP.Compute.FutureReservation.lookup({
+ *   futureReservationName: "my-future-reservation",
  * });
  * ```
  *
@@ -348,6 +384,14 @@ export const FutureReservationProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ futureReservationName, zone: lookupZone }) {
+      const env = yield* GcpEnvironment.current;
+      const zone = zoneOf(lookupZone);
+      const existing = yield* getByName(env.project, zone, futureReservationName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const futureReservationName = yield* toName(
@@ -399,20 +443,14 @@ export const FutureReservationProvider = () =>
       let current = yield* getByName(env.project, zone, futureReservationName);
 
       if (current === undefined) {
-        yield* compute
-          .insertFutureReservations({
-            project: env.project,
-            zone,
-            body: desired,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitZoneOperation(env.project, zone, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertFutureReservations({ ...desired, project: env.project, zone }).pipe(
+          Effect.flatMap((operation) =>
+            waitZoneOperation(env.project, zone, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
+            }),
+          ),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* awaitResource(env.project, zone, futureReservationName);
       }
 
@@ -426,10 +464,10 @@ export const FutureReservationProvider = () =>
       if (needsUpdate(current, desired)) {
         yield* compute
           .updateFutureReservations({
+            ...desired,
             project: env.project,
             zone,
             futureReservation: futureReservationName,
-            body: desired,
           })
           .pipe(Effect.flatMap((operation) => waitZoneOperation(env.project, zone, operation)));
         current = yield* getByName(env.project, zone, futureReservationName);

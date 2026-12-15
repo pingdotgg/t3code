@@ -1,7 +1,18 @@
 import { execFile } from "node:child_process";
+import * as Endpoint from "@alchemy.run/aws/Endpoint";
 import * as Floci from "@alchemy.run/aws/Local/Floci";
+import * as Region from "@alchemy.run/aws/Region";
 import { describe, expect, it } from "@alchemy.run/test";
+import { Credentials } from "@distilled.cloud/aws/Credentials";
+import * as ec2 from "@distilled.cloud/aws/ec2";
+import * as rds from "@distilled.cloud/aws/rds";
+import type { RegionName } from "@distilled.cloud/aws/Region";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 /**
  * Lifecycle tests for `ensureFloci`, the manager that owns the floci
  * emulator container.
@@ -57,6 +68,32 @@ const isolated = (name: string, port: number, overrides?: Floci.FlociConfig) =>
       ...overrides,
     } satisfies Floci.FlociConfig;
   });
+
+/** Run `effect` as if the environment held exactly `env`. */
+const withEnv =
+  (env: Record<string, string>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env }));
+
+/** Distilled SDK context pointed at an isolated emulator. */
+const sdkAt = (endpoint: string) =>
+  Layer.mergeAll(
+    Endpoint.of(endpoint),
+    Region.of("us-east-1"),
+    FetchHttpClient.layer,
+    Layer.succeed(
+      Credentials,
+      Effect.succeed({
+        accessKeyId: Redacted.make("test"),
+        secretAccessKey: Redacted.make("test"),
+        sessionToken: undefined,
+        region: "us-east-1" as RegionName,
+      }),
+    ),
+  );
+
+const containerEnv = (name: string) =>
+  docker(["inspect", "--format", "{{range .Config.Env}}{{println .}}{{end}}", name]);
 
 const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
@@ -227,6 +264,79 @@ describe.sequential("FlociLifecycle", { tags: ["provider:aws", "local"] }, () =>
           yield* docker(["inspect", "--format", "{{.Config.Image}}", config.containerName]),
         ).toBe(alias);
       }),
+    { timeout: 180_000 },
+  );
+
+  it.live(
+    "forwards FLOCI_* settings and recreates the container when they change",
+    () =>
+      Effect.gen(function* () {
+        // No Docker socket: only mock-mode EC2 and RDS can serve instances.
+        const config = yield* isolated("mock", 4599, { dockerSocket: false });
+        const mock = {
+          FLOCI_SERVICES_EC2_MOCK: "true",
+          FLOCI_SERVICES_RDS_MOCK: "true",
+        };
+        yield* Floci.ensureFloci(config).pipe(withEnv({}));
+        const plainId = yield* containerId(config.containerName);
+
+        yield* Floci.ensureFloci(config).pipe(withEnv(mock));
+
+        const mockId = yield* containerId(config.containerName);
+        expect(mockId).not.toBe(plainId);
+        const env = yield* containerEnv(config.containerName);
+        expect(env).toContain("FLOCI_SERVICES_EC2_MOCK=true");
+        expect(env).toContain("FLOCI_SERVICES_RDS_MOCK=true");
+
+        // Same settings, or a process that asks for none: reused as is.
+        yield* Floci.ensureFloci(config).pipe(withEnv(mock));
+        yield* Floci.ensureFloci(config).pipe(withEnv({}));
+        expect(yield* containerId(config.containerName)).toBe(mockId);
+
+        // Mock EC2: state transitions without a container behind them.
+        const run = yield* ec2.runInstances({
+          ImageId: "ami-12345678",
+          InstanceType: "t3.micro",
+          MinCount: 1,
+          MaxCount: 1,
+        });
+        const instanceId = run.Instances![0]!.InstanceId!;
+        const ec2State = ec2
+          .describeInstances({ InstanceIds: [instanceId] })
+          .pipe(Effect.map((res) => res.Reservations?.[0]?.Instances?.[0]?.State?.Name));
+        yield* ec2.stopInstances({ InstanceIds: [instanceId] });
+        expect(yield* ec2State).toBe("stopped");
+        yield* ec2.startInstances({ InstanceIds: [instanceId] });
+        expect(yield* ec2State).toBe("running");
+
+        // Mock RDS: an instance becomes available without a database engine,
+        // through the same short transitions AWS reports.
+        const dbId = "floci-lifecycle-mock";
+        yield* rds.createDBInstance({
+          DBInstanceIdentifier: dbId,
+          DBInstanceClass: "db.t3.micro",
+          Engine: "postgres",
+          MasterUsername: "postgres",
+          MasterUserPassword: "postgres-password",
+          AllocatedStorage: 20,
+        });
+        const dbState = rds
+          .describeDBInstances({ DBInstanceIdentifier: dbId })
+          .pipe(Effect.map((res) => res.DBInstances?.[0]?.DBInstanceStatus));
+        const dbStateBecomes = (status: string) =>
+          dbState.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              until: (state) => state === status,
+              times: 30,
+            }),
+          );
+        expect(yield* dbStateBecomes("available")).toBe("available");
+        yield* rds.stopDBInstance({ DBInstanceIdentifier: dbId });
+        expect(yield* dbStateBecomes("stopped")).toBe("stopped");
+        yield* rds.startDBInstance({ DBInstanceIdentifier: dbId });
+        expect(yield* dbStateBecomes("available")).toBe("available");
+      }).pipe(Effect.provide(sdkAt("http://localhost:4599"))),
     { timeout: 180_000 },
   );
 

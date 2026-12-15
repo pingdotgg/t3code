@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { ignoredCodes } from "./internal.ts";
@@ -71,8 +72,31 @@ export type NetworkEdgeSecurityService = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NetworkEdgeSecurityServiceLookup
 >;
+
+/**
+ * Props for {@link NetworkEdgeSecurityService.lookup}: find a network edge
+ * security service this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface NetworkEdgeSecurityServiceLookup {
+  /**
+   * Service name (RFC1035, 1-63 characters).
+   */
+  networkEdgeSecurityServiceName: string;
+  /**
+   * Region the service lives in. `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine network edge security service.
@@ -98,6 +122,19 @@ export type NetworkEdgeSecurityService = Resource<
  * const ness = yield* GCP.Compute.NetworkEdgeSecurityService("EdgeArmor", {
  *   networkEdgeSecurityServiceName: "app-ness",
  *   securityPolicy: policy.selfLink,
+ * });
+ * ```
+ *
+ * ### Looking up an existing network edge security service
+ * `NetworkEdgeSecurityService.lookup` references a network edge security
+ * service Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared network edge security service.
+ *
+ * **Example:** Reference an existing network edge security service
+ * ```typescript
+ * const networkEdgeSecurityService = GCP.Compute.NetworkEdgeSecurityService.lookup({
+ *   networkEdgeSecurityServiceName: "my-network-edge-security-service",
  * });
  * ```
  *
@@ -305,6 +342,14 @@ export const NetworkEdgeSecurityServiceProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ networkEdgeSecurityServiceName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, networkEdgeSecurityServiceName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const networkEdgeSecurityServiceName = yield* toName(
@@ -357,13 +402,11 @@ export const NetworkEdgeSecurityServiceProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertNetworkEdgeSecurityServices({
+            name: networkEdgeSecurityServiceName,
+            description: desiredDescription,
+            securityPolicy: news.securityPolicy,
             project: env.project,
             region,
-            body: {
-              name: networkEdgeSecurityServiceName,
-              description: desiredDescription,
-              securityPolicy: news.securityPolicy,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -389,14 +432,12 @@ export const NetworkEdgeSecurityServiceProvider = () =>
           region,
           networkEdgeSecurityServiceName,
           compute.patchNetworkEdgeSecurityServices({
+            fingerprint: latest.fingerprint,
+            description: desiredDescription,
+            securityPolicy: news.securityPolicy ?? current.securityPolicy,
             project: env.project,
             region,
             networkEdgeSecurityService: networkEdgeSecurityServiceName,
-            body: {
-              fingerprint: latest.fingerprint,
-              description: desiredDescription,
-              securityPolicy: news.securityPolicy ?? current.securityPolicy,
-            },
           }),
         );
         current =

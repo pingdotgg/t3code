@@ -1,9 +1,11 @@
-import * as Hetzner from "@distilled.cloud/hetzner";
+import * as ImageActions from "@distilled.cloud/hetzner/image_actions";
+import * as Images from "@distilled.cloud/hetzner/images";
 import type {
   GetImageResponseImage,
   ListImagesResponseImagesItem,
   UpdateImageResponseImage,
 } from "@distilled.cloud/hetzner/images";
+import * as ServerActions from "@distilled.cloud/hetzner/server_actions";
 import type { CreateServerImageResponseImage } from "@distilled.cloud/hetzner/server_actions";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -22,6 +24,7 @@ import {
   createInternalLabels,
   diffLabels,
   hasAlchemyLabels,
+  isReplacedGeneration,
   labelSelector,
   stripInternalLabels,
   toLabels,
@@ -60,6 +63,16 @@ type Ref<T> = T | Effect.Effect<T, never, Providers>;
 export type ImageServer = {
   readonly serverId: number;
 };
+
+/**
+ * Deletion was refused because the image has delete protection on, set
+ * through `deleteProtection` or outside the stack. Turn it off and deploy (or
+ * turn it off in the Hetzner Console) before deleting it.
+ */
+export class ImageDeleteProtected extends Data.TaggedError("Hetzner.ImageDeleteProtected")<{
+  readonly id: number;
+  readonly message: string;
+}> {}
 
 export interface ImageProps {
   /**
@@ -139,7 +152,7 @@ export type Image = Resource<
     rapidDeploy: boolean | undefined;
     /** Whether delete protection is enabled. */
     deleteProtection: boolean;
-    /** RFC3339 deprecation timestamp, or `null`. */
+    /** RFC3339 time Hetzner announced the deprecation, or `null`. */
     deprecated: string | null;
     /** CPU architecture compatible with the Image. */
     architecture: ImageArchitecture;
@@ -147,8 +160,18 @@ export type Image = Resource<
     labels: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ImageLookup
 >;
+
+/**
+ * Props for {@link Image.lookup}: find a snapshot or backup
+ * image this stack doesn't manage by its id.
+ */
+export interface ImageLookup {
+  /** Numeric image id. */
+  id: number;
+}
 
 /**
  * A Hetzner Cloud custom Image — a snapshot (or backup) of a Server's
@@ -193,6 +216,17 @@ export type Image = Resource<
  *   labels: { role: "golden", env: "prod" },
  *   deleteProtection: true,
  * });
+ * ```
+ *
+ * ### Looking up an existing image
+ * `Image.lookup` references a image Alchemy doesn't manage (created in
+ * the Hetzner Console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing snapshot
+ * ```typescript
+ * const snapshot = Hetzner.Image.lookup({ id: 123456 });
+ * const size = snapshot.diskSize;
  * ```
  *
  * @resource
@@ -271,7 +305,7 @@ const toAttrs = (image: CloudImage): Image["Attributes"] => ({
   osVersion: image.os_version,
   rapidDeploy: image.rapid_deploy,
   deleteProtection: image.protection.delete,
-  deprecated: image.deprecated,
+  deprecated: image.deprecation?.announced ?? null,
   architecture: asArchitecture(image.architecture),
   labels: userLabels(image.labels),
 });
@@ -300,19 +334,17 @@ const toDescription = (id: string, description: string | undefined, existing?: s
   });
 
 const getById = (id: number) =>
-  Hetzner.images.getImage({ id }).pipe(
+  Images.getImage({ id }).pipe(
     Effect.map(({ image }) => image),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 const getByLabels = (labels: Record<string, string>) =>
-  Hetzner.images
-    .listImages({
-      type: ["snapshot", "backup"],
-      label_selector: labelSelector(labels),
-      per_page: 50,
-    })
-    .pipe(Effect.map(({ images }) => images[0]));
+  Images.listImages({
+    type: ["snapshot", "backup"],
+    label_selector: labelSelector(labels),
+    per_page: 50,
+  }).pipe(Effect.map(({ images }) => images[0]));
 
 const observe = Effect.fn(function* ({ id, outputId }: { id: string; outputId?: number }) {
   if (outputId !== undefined) {
@@ -351,7 +383,7 @@ const waitUntilAvailable = (imageId: number) =>
   );
 
 const waitUntilGone = (imageId: number) =>
-  Hetzner.images.getImage({ id: imageId }).pipe(
+  Images.getImage({ id: imageId }).pipe(
     Effect.map(() => false),
     Effect.catchTag("NotFound", () => Effect.succeed(true)),
     Effect.repeat({
@@ -368,15 +400,15 @@ const serverIdOf = (value: unknown): number | undefined => {
 };
 
 const disableProtection = (id: number) =>
-  Hetzner.imageActions
-    .changeImageProtection({ id, delete: false })
-    .pipe(Effect.flatMap(({ action }) => waitForAction(action)));
+  ImageActions.changeImageProtection({ id, delete: false }).pipe(
+    Effect.flatMap(({ action }) => waitForAction(action)),
+  );
 
 export const ImageProvider = () =>
   Provider.succeed(Image, {
     stables: ["id", "created", "createdFromId", "architecture", "diskSize", "osFlavor"],
     list: Effect.fn(function* () {
-      const items = yield* Hetzner.images.listImages
+      const items = yield* Images.listImages
         .items({
           type: ["snapshot", "backup"],
           label_selector: alchemyStackSelector,
@@ -406,12 +438,22 @@ export const ImageProvider = () =>
       }
       return undefined;
     }),
-    read: Effect.fn(function* ({ id, output }) {
+    lookup: Effect.fn(function* ({ id }) {
+      const found = yield* getById(id);
+      return found === undefined ? undefined : toAttrs(found);
+    }),
+
+    read: Effect.fn(function* ({ id, output, previous }) {
       const found = yield* observe({
         id,
         outputId: output?.id,
       });
       if (found === undefined) return undefined;
+      // Images have no name: a label match during a replacement is always
+      // the generation being replaced.
+      if (isReplacedGeneration({ previousId: previous?.id, foundId: found.id })) {
+        return undefined;
+      }
       const attrs = toAttrs(found);
       const owned = yield* hasAlchemyLabels(id, tagRecord(found.labels));
       return owned ? attrs : Unowned(attrs);
@@ -436,7 +478,7 @@ export const ImageProvider = () =>
         if (desiredServerId === undefined) {
           return yield* new ImageServerRequired({ description });
         }
-        const created = yield* Hetzner.serverActions.createServerImage({
+        const created = yield* ServerActions.createServerImage({
           id: desiredServerId,
           description,
           type: desiredType,
@@ -465,7 +507,7 @@ export const ImageProvider = () =>
       const convertToSnapshot = current.type === "backup" && desiredType === "snapshot";
       const descriptionChanged = current.description !== description;
       if (descriptionChanged || labelsChanged || convertToSnapshot) {
-        const updated = yield* Hetzner.images.updateImage({
+        const updated = yield* Images.updateImage({
           id: current.id,
           description: descriptionChanged ? description : undefined,
           type: convertToSnapshot ? "snapshot" : undefined,
@@ -475,7 +517,7 @@ export const ImageProvider = () =>
       }
 
       if (current.protection.delete !== desiredProtection) {
-        const { action } = yield* Hetzner.imageActions.changeImageProtection({
+        const { action } = yield* ImageActions.changeImageProtection({
           id: current.id,
           delete: desiredProtection,
         });
@@ -485,15 +527,23 @@ export const ImageProvider = () =>
 
       return toAttrs(current);
     }),
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
       const current = yield* getById(output.id);
       if (current === undefined) return;
 
+      // Delete protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (current.protection.delete) {
+        if (force !== true) {
+          return yield* new ImageDeleteProtected({
+            id: current.id,
+            message: `Hetzner image '${current.id}' has delete protection on. Set \`deleteProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* disableProtection(current.id);
       }
 
-      yield* Hetzner.images.deleteImage({ id: current.id }).pipe(
+      yield* Images.deleteImage({ id: current.id }).pipe(
         Effect.catchTag("NotFound", () => Effect.void),
         Effect.retry({
           while: retryable,

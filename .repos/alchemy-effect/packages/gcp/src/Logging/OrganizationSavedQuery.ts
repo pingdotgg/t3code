@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -119,8 +120,36 @@ export type OrganizationSavedQuery = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  OrganizationSavedQueryLookup
 >;
+
+/**
+ * Props for {@link OrganizationSavedQuery.lookup}: find an organization
+ * saved query this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface OrganizationSavedQueryLookup {
+  /**
+   * Saved query id (the last segment of the resource name). Limited to 100
+   * characters: letters, digits, underscores, hyphens, periods; first
+   * character must be alphanumeric.
+   */
+  savedQueryId: string;
+  /**
+   * Parent organization (`organizations/{organization}` or the numeric id).
+   */
+  organization?: string;
+  /**
+   * Location of the saved query.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Logging saved query on an organization.
@@ -155,6 +184,19 @@ export type OrganizationSavedQuery = Resource<
  *   displayName: "org warnings",
  *   loggingQuery: { filter: "severity>=WARNING" },
  *   description: "warnings and errors",
+ * });
+ * ```
+ *
+ * ### Looking up an existing organization saved query
+ * `OrganizationSavedQuery.lookup` references an organization saved query
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared organization saved query.
+ *
+ * **Example:** Reference an existing organization saved query
+ * ```typescript
+ * const organizationSavedQuery = GCP.Logging.OrganizationSavedQuery.lookup({
+ *   savedQueryId: "my-saved-query",
  * });
  * ```
  *
@@ -297,6 +339,21 @@ export const OrganizationSavedQueryProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({
+      savedQueryId,
+      organization: lookupOrganization,
+      location: lookupLocation,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const organization = yield* resolveOrganization(lookupOrganization, undefined);
+      const location = lookupLocation ?? DEFAULT_LOCATION;
+      const name = resourceName(organization, location, savedQueryId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      const attrs = toAttrs(existing, organization, env.project, location);
+      return attrs;
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const organization = yield* resolveOrganization(
@@ -352,9 +409,9 @@ export const OrganizationSavedQueryProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createOrganizationsLocationsSavedQueries({
+            ...toCreateBody(news, savedQueryId, desiredDescription),
             parent: `${organization}/locations/${location}`,
             savedQueryId,
-            body: toCreateBody(news, savedQueryId, desiredDescription),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -381,16 +438,14 @@ export const OrganizationSavedQueryProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* logging.patchOrganizationsLocationsSavedQueries({
+          description: desiredDescription,
+          displayName: desiredDisplayName,
+          visibility: desiredVisibility,
+          loggingQuery: fromLoggingQuery(desiredLogging),
+          opsAnalyticsQuery:
+            news.sqlQueryText !== undefined ? { sqlQueryText: news.sqlQueryText } : undefined,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            description: desiredDescription,
-            displayName: desiredDisplayName,
-            visibility: desiredVisibility,
-            loggingQuery: fromLoggingQuery(desiredLogging),
-            opsAnalyticsQuery:
-              news.sqlQueryText !== undefined ? { sqlQueryText: news.sqlQueryText } : undefined,
-          },
         });
       }
 

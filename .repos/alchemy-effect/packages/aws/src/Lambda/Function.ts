@@ -16,23 +16,27 @@ import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import type { LogLine, LogsInput } from "alchemy/Provider";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceBinding } from "alchemy/Resource";
+import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
 import type { FunctionContext, FunctionListener } from "alchemy/Runtime/Function";
-import { packEnvValue, RuntimeContext, unpackEnvValue } from "alchemy/RuntimeContext";
+import {
+  envStrings,
+  packEnvValueKeepRedacted,
+  RuntimeContext,
+  unpackEnvValue,
+} from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
-import { Stage } from "alchemy/Stage";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { buildEventTelemetry } from "alchemy/Telemetry";
 import { sha256 } from "alchemy/Util/sha256";
 import { zipCode } from "alchemy/Util/zip";
 import type * as lambda from "aws-lambda";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -45,6 +49,7 @@ import { AWSEnvironment } from "../Environment.ts";
 import * as IAM from "../IAM/index.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
 import { syncLogGroupRetention, type LogRetentionConfig } from "../Logs/LogRetention.ts";
+import { managedPolicyArn, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   observeEventInvokeConfig,
@@ -75,6 +80,16 @@ import {
   toDurationMillis,
   withInvocationDeadline,
 } from "./InvocationDeadline.ts";
+import type { RuntimeAlias } from "./RuntimeAlias.ts";
+import {
+  deleteSecretEnv,
+  parameterArn,
+  SECRET_ENV,
+  secretEnvParameterName,
+  secretEnvStatement,
+  splitSecretEnv,
+  syncSecretEnv,
+} from "./SecretEnv.ts";
 
 export class LambdaFunctionInvalidProps extends Data.TaggedError("LambdaFunctionInvalidProps")<{
   readonly message: string;
@@ -102,6 +117,11 @@ class FunctionUpdatePending extends Data.TaggedError("FunctionUpdatePending")<{
     return `Lambda function ${this.functionName} is not ready: state=${this.state ?? "unknown"} (${this.stateReason ?? "no reason"}), update=${this.lastUpdateStatus ?? "unknown"} (${this.lastUpdateStatusReason ?? "no reason"})`;
   }
 }
+
+class FunctionTagsMismatch extends Data.TaggedError("FunctionTagsMismatch")<{
+  functionName: string;
+  message: string;
+}> {}
 
 class FunctionUpdateFailed extends Data.TaggedError("FunctionUpdateFailed")<{
   functionName: string;
@@ -174,6 +194,20 @@ export type AccessPointRef = string | { accessPointArn: string };
  * resource).
  */
 export type LayerRef = string | { layerVersionArn: string };
+
+/**
+ * A Lambda Managed Instances capacity provider: an
+ * `AWS.Lambda.CapacityProvider` resource, or a capacity provider ARN.
+ */
+export type CapacityProviderRef = string | { capacityProviderArn: string };
+
+export const capacityProviderArnOf = (ref: CapacityProviderRef | undefined): string | undefined =>
+  ref === undefined ? undefined : typeof ref === "string" ? ref : ref.capacityProviderArn;
+
+/**
+ * Accelerator (GPU) memory, in GB, for a GPU-accelerated function.
+ */
+export type AcceleratorMemorySize = 3 | 6 | 12 | 16 | 24 | 48;
 
 /** Resolve a {@link LayerRef} to its layer version ARN. */
 export const layerVersionArnOf = (layer: LayerRef): string =>
@@ -269,11 +303,71 @@ export interface FunctionCommonProps extends PlatformProps {
    */
   architecture?: FunctionArchitecture;
   /**
-   * Memory allocated to the function, in MB.
+   * Memory allocated to the function, in MB. Functions on a
+   * {@link capacityProvider} need at least 2048 MB.
    *
-   * @default 128
+   * @default 128, or 2048 with a `capacityProvider`
    */
   memorySize?: number;
+  /**
+   * Size of the function's `/tmp` directory, in MB (512-10240, or up to
+   * 32768 for GPU-accelerated functions).
+   *
+   * @default 512
+   */
+  ephemeralStorageSize?: number;
+  /**
+   * Run the function on Lambda Managed Instances: EC2 instances in your VPC
+   * that an `AWS.Lambda.CapacityProvider` manages. Pass the capacity
+   * provider resource or its ARN.
+   *
+   * Lambda only runs published versions on a capacity provider, so every
+   * deploy publishes the function to `$LATEST.PUBLISHED` (or to a numbered
+   * version behind {@link alias}) and waits for it to become `Active`, which
+   * launches the instances. Invoking the unqualified function runs
+   * `$LATEST.PUBLISHED`.
+   *
+   * Adding, removing or changing the capacity provider replaces the function.
+   */
+  capacityProvider?: CapacityProviderRef;
+  /**
+   * Maximum concurrent invocations in one execution environment on a
+   * {@link capacityProvider}.
+   *
+   * @default chosen by Lambda (4 for GPU-accelerated functions)
+   */
+  perExecutionEnvironmentMaxConcurrency?: number;
+  /**
+   * Memory (GiB) per vCPU of each execution environment on a
+   * {@link capacityProvider} (2-8). Python functions often need 4 or 8.
+   *
+   * @default 2
+   */
+  executionEnvironmentMemoryGiBPerVCpu?: number;
+  /**
+   * Minimum execution environments Lambda keeps running for the published
+   * version on a {@link capacityProvider} (0-15000). `0` scales the
+   * function to zero when idle: the first invocation after an idle period
+   * is throttled while an execution environment starts.
+   *
+   * Set it together with {@link maxExecutionEnvironments}; when both are
+   * omitted Lambda's defaults apply (3, or 1 for GPU-accelerated functions).
+   */
+  minExecutionEnvironments?: number;
+  /**
+   * Maximum execution environments for the published version on a
+   * {@link capacityProvider} (0-15000). `0` with a minimum of `0`
+   * deactivates the version without deleting it.
+   *
+   * @default no limit
+   */
+  maxExecutionEnvironments?: number;
+  /**
+   * Environment variables of the function. A `Redacted` value (here, or
+   * bound by a capability) is kept out of the function's configuration: it
+   * goes into an SSM SecureString parameter of the function's own, which
+   * the function reads into its environment as it starts.
+   */
   env?: Record<string, any>;
   /**
    * Attach the function to a VPC for private AWS connectivity such as Aurora.
@@ -375,8 +469,11 @@ export interface FunctionCommonProps extends PlatformProps {
    * Asynchronous invocation settings (retries, event age, destinations) for
    * the unqualified function. Omit to remove any existing config and fall
    * back to Lambda's defaults (2 retries, 6-hour max event age, no
-   * destinations). Use {@link AliasProps.eventInvokeConfig} to scope the
-   * config to an alias instead.
+   * destinations). The function's role is granted what it needs to send to
+   * each destination (`sqs:SendMessage`, `sns:Publish`,
+   * `lambda:InvokeFunction`, `events:PutEvents`, or `s3:PutObject`). Use
+   * {@link AliasProps.eventInvokeConfig} to scope the config to an alias
+   * instead.
    */
   eventInvokeConfig?: EventInvokeConfig;
   /**
@@ -409,14 +506,28 @@ export interface FunctionZipProps extends FunctionCommonProps {
   bundle?: false;
   image?: never;
   /**
+   * GPU-accelerated functions must be container images — see
+   * {@link FunctionImageProps.acceleratorMemorySize}.
+   */
+  acceleratorMemorySize?: never;
+  /**
    * Name of the export in `main` that Lambda invokes. Only applies to async
    * handlers (`main` exports a plain Lambda handler); Effect Functions are
    * wrapped in a generated entry and ignore it.
    * @default "default"
    */
   handler?: string;
+  /**
+   * The runtime the function runs on: a Lambda-managed Node.js runtime, or
+   * an {@link RuntimeAlias} of a customer-managed runtime. A customer-managed
+   * runtime runs the same bundle, so its image must provide Node.js and the
+   * Node.js runtime interface client (as `public.ecr.aws/lambda/nodejs`
+   * images do). The function's {@link architecture} must be one the alias
+   * supports.
+   * @default "nodejs24.x"
+   */
   // TODO(sam): use a Layer instead so we can manage Effect platform?
-  runtime?: "nodejs22.x" | "nodejs24.x";
+  runtime?: "nodejs22.x" | "nodejs24.x" | "nodejs26.x" | RuntimeAlias;
   /**
    * Lambda layers to attach — pass an `AWS.Lambda.LayerVersion` resource
    * directly, or a raw layer version ARN (e.g. an AWS-managed layer). Layers
@@ -459,6 +570,14 @@ export interface FunctionImageProps extends FunctionCommonProps {
    * repository with content-addressed tags.
    */
   image: FunctionImageSource;
+  /**
+   * Accelerator (GPU) memory, in GB, each execution environment needs. Makes
+   * this a GPU-accelerated function: it needs a {@link capacityProvider}
+   * whose `allowedInstanceTypes` include a GPU with at least this much
+   * memory (T4 16 GB, A10G/L4 24 GB, L40S 48 GB, fractional L4 3, 6 or
+   * 12 GB). Each execution environment gets exactly one GPU or GPU fraction.
+   */
+  acceleratorMemorySize?: AcceleratorMemorySize;
   handler?: never;
   runtime?: never;
   layers?: never;
@@ -472,8 +591,33 @@ export interface FunctionImageProps extends FunctionCommonProps {
 
 export type FunctionProps = FunctionZipProps | FunctionImageProps;
 
+/**
+ * The `Runtime` and `RuntimeConfig` fields for a ZIP function: a managed
+ * runtime by identifier, or `custom` plus the customer-managed runtime's
+ * ARN and alias.
+ */
+const runtimeRequestOf = (
+  runtime: FunctionZipProps["runtime"],
+): Pick<CreateFunctionRequest, "Runtime" | "RuntimeConfig"> => {
+  if (runtime === undefined || typeof runtime === "string") {
+    return { Runtime: runtime ?? "nodejs24.x" };
+  }
+  // Resolved by the engine to the alias's Attributes.
+  const alias = runtime as unknown as RuntimeAlias["Attributes"];
+  return {
+    Runtime: "custom",
+    RuntimeConfig: { RuntimeArn: alias.runtimeArn, RuntimeAlias: alias.aliasName },
+  };
+};
+
 const isFunctionImageProps = (props: FunctionProps): props is FunctionImageProps =>
   props.image !== undefined;
+
+/** The capacity provider ARN, or `undefined` when unset or not yet resolved. */
+const resolvedCapacityProviderArn = (props: FunctionProps): string | undefined => {
+  const arn = capacityProviderArnOf(props.capacityProvider);
+  return typeof arn === "string" ? arn : undefined;
+};
 
 interface FunctionPackageValidationProps {
   image?: unknown;
@@ -739,6 +883,25 @@ export interface Function extends Resource<
       executionTimeout?: number;
       retentionPeriodInDays?: number;
     };
+    /**
+     * Lambda Managed Instances settings, as observed on functions that run on
+     * a capacity provider. Lets `alchemy drift` detect out-of-band changes.
+     */
+    capacityProviderConfig?: {
+      capacityProviderArn: string;
+      perExecutionEnvironmentMaxConcurrency?: number;
+      executionEnvironmentMemoryGiBPerVCpu?: number;
+    };
+    /**
+     * Accelerator (GPU) memory in GB, as observed on GPU-accelerated
+     * functions. Lets `alchemy drift` detect out-of-band changes.
+     */
+    acceleratorMemorySize?: number;
+    /**
+     * Size of `/tmp` in MB, as observed on the deployed function. Lets
+     * `alchemy drift` detect out-of-band changes.
+     */
+    ephemeralStorageSize?: number;
   },
   {
     env?: Record<string, any>;
@@ -764,9 +927,38 @@ export interface Function extends Resource<
       /** Local mount path inside the function (must begin with `/mnt/`). */
       localMountPath: string;
     }[];
+    /**
+     * Async invocation settings a binding needs (e.g. a failure destination
+     * for the events it delivers). Merged with the Function's own
+     * `eventInvokeConfig` prop and other bindings' settings; two sources
+     * that set the same field differently fail the deploy, since Lambda
+     * keeps one config per function.
+     */
+    eventInvokeConfig?: EventInvokeConfig;
   },
-  Providers
+  Providers,
+  FunctionLookup
 > {}
+
+/**
+ * Props for {@link Function.lookup}: find a function this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface FunctionLookup {
+  /**
+   * The function's name, or its full or partial ARN.
+   */
+  functionName: string;
+}
+
+/** The CloudWatch Logs live-tail stream behind `alchemy logs --tail` broke. */
+export class LambdaLiveTailError extends Data.TaggedError("LambdaLiveTailError")<{
+  cause: Error;
+}> {
+  override get message() {
+    return `Lambda live tail failed: ${this.cause.message}`;
+  }
+}
 
 /**
  * Lambda refused to publish a version or create the alias for a Function
@@ -779,6 +971,71 @@ export class FunctionAliasPublishFailed extends Data.TaggedError("FunctionAliasP
   reason: "CodeStorageExceeded" | "VersionLimitExceeded" | "AliasLimitExceeded";
   message: string;
 }> {}
+
+/**
+ * Two sources (the `eventInvokeConfig` prop and a binding, or two bindings)
+ * set the same async invocation field to different values. Lambda keeps one
+ * config per function, so they can't both apply.
+ */
+export class ConflictingEventInvokeConfig extends Data.TaggedError("ConflictingEventInvokeConfig")<{
+  readonly field: string;
+  readonly message: string;
+}> {}
+
+/**
+ * Merge the `eventInvokeConfig` prop with the settings bindings request.
+ * Each field may be set by any number of sources as long as they agree.
+ */
+const mergeEventInvokeConfig = (
+  prop: EventInvokeConfig | undefined,
+  requested: ReadonlyArray<EventInvokeConfig>,
+) =>
+  Effect.gen(function* () {
+    const sources = [...(prop ? [prop] : []), ...requested];
+    if (sources.length === 0) return undefined;
+    const pick = <A>(
+      field: string,
+      read: (config: EventInvokeConfig) => A | undefined,
+      key: (a: A) => unknown = (a) => a,
+    ) =>
+      Effect.gen(function* () {
+        const values = sources.flatMap((config) => {
+          const value = read(config);
+          return value === undefined ? [] : [value];
+        });
+        const distinct = [...new Set(values.map(key))];
+        if (distinct.length > 1) {
+          return yield* new ConflictingEventInvokeConfig({
+            field,
+            message: `eventInvokeConfig.${field} is set to ${distinct.map(String).join(" and ")} by different sources. Lambda keeps one async invocation config per function; set it in one place.`,
+          });
+        }
+        return values[0];
+      });
+    const onSuccess = yield* pick(
+      "destinationConfig.OnSuccess",
+      (c) => c.destinationConfig?.OnSuccess?.Destination,
+    );
+    const onFailure = yield* pick(
+      "destinationConfig.OnFailure",
+      (c) => c.destinationConfig?.OnFailure?.Destination,
+    );
+    return {
+      maximumRetryAttempts: yield* pick("maximumRetryAttempts", (c) => c.maximumRetryAttempts),
+      maximumEventAge: yield* pick(
+        "maximumEventAge",
+        (c) => c.maximumEventAge,
+        (age) => Duration.toMillis(age),
+      ),
+      destinationConfig:
+        onSuccess || onFailure
+          ? {
+              OnSuccess: onSuccess ? { Destination: onSuccess } : undefined,
+              OnFailure: onFailure ? { Destination: onFailure } : undefined,
+            }
+          : undefined,
+    } satisfies EventInvokeConfig;
+  });
 
 /** An event source was used inside a Lambda Web Function. */
 export class EventSourceRequiresFunction extends Data.TaggedError("EventSourceRequiresFunction")<{
@@ -974,6 +1231,18 @@ export const normalizeFunctionUrl = (
  * FROM public.ecr.aws/lambda/java:21
  * COPY target/function.jar ${LAMBDA_TASK_ROOT}/lib/
  * CMD ["com.example.Handler::handleRequest"]
+ * ```
+ *
+ * #### Cache build layers
+ * Image builds reuse the local BuildKit cache of the machine they run on. Set
+ * `cache: true` to keep every stage's layers at the function repository's
+ * `:buildcache` tag, so a fresh builder (a new CI runner) skips unchanged
+ * steps:
+ *
+ * ```typescript
+ * const func = yield* AWS.Lambda.Function("JavaFunction", {
+ *   image: { context: "./lambda", dockerfile: "Dockerfile", cache: true },
+ * });
  * ```
  *
  * ### Effect Functions
@@ -1366,6 +1635,20 @@ export const normalizeFunctionUrl = (
  * );
  * ```
  *
+ * ### Looking up an existing function
+ * `Function.lookup` references a function Alchemy doesn't manage (deployed
+ * by another tool or stack), found by `functionName`. It is read during
+ * plan/deploy and never created, updated or deleted, and binds like a
+ * declared function.
+ *
+ * **Example:** Invoke an existing function
+ * ```typescript
+ * const resize = AWS.Lambda.Function.lookup({ functionName: "image-resize" });
+ *
+ * // init
+ * const invoke = yield* AWS.Lambda.InvokeFunction(resize);
+ * ```
+ *
  * @resource
  */
 export const Function: Platform<
@@ -1375,7 +1658,8 @@ export const Function: Platform<
   FunctionContext,
   {},
   FunctionZipProps
-> = Platform(FunctionTypeId, {
+> &
+  LookupMethod<Function> = Platform(FunctionTypeId, {
   // The custom-domain front door integrates the Function's own ARN, so it
   // composes AFTER the Function resource is declared.
   onCreate: (resource, props) =>
@@ -1391,16 +1675,20 @@ export const Function: Platform<
       set: (id: string, output: Output.Output) =>
         Effect.sync(() => {
           // Key is already canonical (see RuntimeContext.sanitizeKey); store it
-          // verbatim. `packEnvValue` marker-packs Redacted values so they
-          // survive the Output → Lambda env var round-trip.
+          // verbatim. The packed value carries a Redacted marker, so the
+          // runtime `get` rebuilds it.
           const key = id;
-          env[key] = output.pipe(Output.map(packEnvValue));
+          // `packEnvValueKeepRedacted` keeps a secret's `Redacted` on the
+          // outside, so the provider moves it to the function's secret
+          // parameter instead of its plain environment.
+          env[key] = output.pipe(Output.map(packEnvValueKeepRedacted));
           return key;
         }),
       get: <T>(key: string) =>
         // Key is already canonical (see RuntimeContext.sanitizeKey). Read
         // straight from `process.env` — see `unpackEnvValue` for why this
         // must never resolve through `Config.String`.
+        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
         Effect.sync(() => unpackEnvValue<T>(process.env[key])),
       serve: (handler: HttpEffect) =>
         ctx.listen(
@@ -1466,10 +1754,10 @@ export const Function: Platform<
                       Layer.effectContext(
                         buildEventTelemetry(services, scope, (ctx as FunctionContext).telemetry),
                       ),
-                    ).pipe(Layer.provideMerge(Layer.succeedContext(services))),
+                    ),
                   ),
                   Effect.tap(Effect.logDebug),
-                  Effect.runPromiseExit,
+                  Effect.runPromiseExitWith(services),
                 );
                 if (!isScopeEjected(scope)) {
                   // The HttpMiddleware tracer ends the request's root span
@@ -1482,7 +1770,7 @@ export const Function: Platform<
                       log: "Warn",
                       message: "Lambda invocation scope close failed",
                     }),
-                    Effect.runPromise,
+                    Effect.runPromiseWith(services),
                   );
                 }
                 if (deadline.fired) {
@@ -1510,6 +1798,32 @@ export const Function: Platform<
     return ctx;
   },
 });
+
+/**
+ * What the function's role needs to deliver async invocation records to a
+ * destination: Lambda sends them as the role, so without these a configured
+ * `OnFailure` queue silently receives nothing.
+ */
+const destinationStatements = (arn: string): IAM.PolicyStatement[] => {
+  const service = arn.split(":")[2];
+  switch (service) {
+    case "sqs":
+      return [{ Effect: "Allow", Action: ["sqs:SendMessage"], Resource: [arn] }];
+    case "sns":
+      return [{ Effect: "Allow", Action: ["sns:Publish"], Resource: [arn] }];
+    case "lambda":
+      return [{ Effect: "Allow", Action: ["lambda:InvokeFunction"], Resource: [arn] }];
+    case "events":
+      return [{ Effect: "Allow", Action: ["events:PutEvents"], Resource: [arn] }];
+    case "s3":
+      return [
+        { Effect: "Allow", Action: ["s3:ListBucket"], Resource: [arn] },
+        { Effect: "Allow", Action: ["s3:PutObject"], Resource: [`${arn}/*`] },
+      ];
+    default:
+      return [];
+  }
+};
 
 export const FunctionProvider = () =>
   Provider.effect(
@@ -1548,8 +1862,8 @@ export const FunctionProvider = () =>
             roleName,
             policyName,
             functionName: fn,
-            roleArn: `arn:aws:iam::${accountId}:role/${roleName}`,
-            functionArn: `arn:aws:lambda:${region}:${accountId}:function:${fn}`,
+            roleArn: `arn:${partitionOf(region)}:iam::${accountId}:role/${roleName}`,
+            functionArn: `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:${fn}`,
           };
         });
 
@@ -1557,28 +1871,57 @@ export const FunctionProvider = () =>
         roleName,
         policyName,
         // functionArn,
-        // functionName,
+        functionName,
         bindings,
+        destinations,
+        userEnv,
       }: {
         roleName: string;
         policyName: string;
         functionArn: string;
         functionName: string;
+        /** The `env` prop, which joins the bindings' env. */
+        userEnv: Record<string, unknown> | undefined;
         bindings: ResourceBinding<Function["Binding"]>[];
+        /** Async invocation destinations, which Lambda sends to as the function's role. */
+        destinations: ReadonlyArray<string>;
       }) {
         const activeBindings = bindings.filter(
           (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
             binding.action !== "delete",
         );
-        const env = activeBindings
-          .map((binding) => binding?.data?.env)
-          .reduce((acc, env) => ({ ...acc, ...env }), {});
+        const env: Record<string, unknown> = {
+          ...activeBindings
+            .map((binding) => binding?.data?.env)
+            .reduce((acc, env) => ({ ...acc, ...env }), {}),
+          ...userEnv,
+        };
         const policyStatements = activeBindings.flatMap(
           (binding) =>
             binding?.data?.policyStatements?.map((stmt: IAM.PolicyStatement) => ({
               ...stmt,
               Sid: stmt.Sid?.replace(/[^A-Za-z0-9]+/gi, ""),
             })) ?? [],
+        );
+        // A secret env value lives in the function's SSM parameter, which
+        // its role reads at start.
+        if (Object.values(env).some(Redacted.isRedacted)) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          policyStatements.push(
+            secretEnvStatement(
+              parameterArn(
+                partitionOf(region),
+                region,
+                accountId,
+                secretEnvParameterName(functionName),
+              ),
+            ),
+          );
+        }
+        policyStatements.push(
+          ...destinations
+            .flatMap(destinationStatements)
+            .map((stmt) => ({ ...stmt, Sid: undefined })),
         );
         // VPC attachments requested through the binding channel (DECISION
         // #5) — set-union across bindings; merged with the `vpc` prop in
@@ -1625,7 +1968,25 @@ export const FunctionProvider = () =>
         return { env, vpc, fileSystemConfigs };
       });
 
-      const xrayWriteAccessPolicyArn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess";
+      /**
+       * Move the env's secret values to the function's SSM parameter, and
+       * name it, version-pinned, in their place: a new secret is a new
+       * configuration, so new environments start with it.
+       */
+      const separateSecretEnv = Effect.fn(function* (
+        functionName: string,
+        env: Record<string, unknown>,
+      ) {
+        const { plain, secret } = splitSecretEnv(env);
+        const ref = yield* syncSecretEnv(
+          secretEnvParameterName(functionName),
+          secret,
+          `Secret environment of the Lambda function ${functionName}`,
+        );
+        return ref === undefined ? plain : { ...plain, [SECRET_ENV]: ref };
+      });
+
+      const xrayWriteAccessPolicyName = "AWSXRayDaemonWriteAccess";
 
       /**
        * Converge the X-Ray write managed policy on the execution role with
@@ -1643,6 +2004,8 @@ export const FunctionProvider = () =>
         tracing: FunctionProps["tracing"];
         mayHaveBeenActive: boolean;
       }) {
+        const { partition } = yield* AWSEnvironment.current;
+        const xrayWriteAccessPolicyArn = managedPolicyArn(partition, xrayWriteAccessPolicyName);
         if (tracing === "Active") {
           yield* iam.attachRolePolicy({
             RoleName: roleName,
@@ -1705,10 +2068,11 @@ export const FunctionProvider = () =>
         }
 
         yield* Effect.logDebug(`attaching policy ${id}`);
+        const { partition } = yield* AWSEnvironment.current;
         yield* iam
           .attachRolePolicy({
             RoleName: roleName,
-            PolicyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+            PolicyArn: managedPolicyArn(partition, "service-role/AWSLambdaBasicExecutionRole"),
           })
           .pipe(Effect.tapError(Effect.logDebug), Effect.tap(Effect.logDebug));
 
@@ -1716,7 +2080,10 @@ export const FunctionProvider = () =>
           yield* iam
             .attachRolePolicy({
               RoleName: roleName,
-              PolicyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+              PolicyArn: managedPolicyArn(
+                partition,
+                "service-role/AWSLambdaVPCAccessExecutionRole",
+              ),
             })
             .pipe(Effect.tapError(Effect.logDebug), Effect.tap(Effect.logDebug));
         }
@@ -1748,7 +2115,7 @@ export const FunctionProvider = () =>
             {
               Effect: "Deny",
               Action: "logs:CreateLogGroup",
-              Resource: `arn:aws:logs:${region}:${accountId}:log-group:/aws/lambda/${functionName}:*`,
+              Resource: `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:/aws/lambda/${functionName}:*`,
             },
           ],
         });
@@ -1852,7 +2219,9 @@ export const FunctionProvider = () =>
             });
           }
           if (
-            configuration?.State === "Active" &&
+            // `$LATEST` of a function on a capacity provider settles as
+            // ActiveNonInvocable: only its published versions run.
+            (configuration?.State === "Active" || configuration?.State === "ActiveNonInvocable") &&
             (configuration.LastUpdateStatus === undefined ||
               configuration.LastUpdateStatus === "Successful")
           ) {
@@ -1905,12 +2274,12 @@ export const FunctionProvider = () =>
       // AWS managed policies Alchemy attaches to the execution role. Other
       // attachments (e.g. an `IAM.RolePolicyAttachment` on `roleName`) are
       // not ours to observe.
-      const managedExecutionPolicyArns = new Set([
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-        "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
-        "arn:aws:iam::aws:policy/AmazonElasticFileSystemClientReadWriteAccess",
-        xrayWriteAccessPolicyArn,
-      ]);
+      const managedExecutionPolicyNames = [
+        "service-role/AWSLambdaBasicExecutionRole",
+        "service-role/AWSLambdaVPCAccessExecutionRole",
+        "AmazonElasticFileSystemClientReadWriteAccess",
+        xrayWriteAccessPolicyName,
+      ];
 
       /**
        * Project the configuration `alchemy drift` compares: every setting
@@ -1932,10 +2301,26 @@ export const FunctionProvider = () =>
       }) {
         const functionName = fn.FunctionName!;
         const policyName = yield* createPolicyName(id);
+        const { partition } = yield* AWSEnvironment.current;
+        const managedExecutionPolicyArns = new Set(
+          managedExecutionPolicyNames.map((name) => managedPolicyArn(partition, name)),
+        );
         const readInlinePolicy = (PolicyName: string) =>
           iam.getRolePolicy({ RoleName: roleName, PolicyName }).pipe(
             Effect.map((policy) => JSON.parse(decodeURIComponent(policy.PolicyDocument))),
             Effect.catchTag("NoSuchEntityException", () => Effect.undefined),
+          );
+        const readAttachedManagedPolicies = iam
+          .listAttachedRolePolicies({ RoleName: roleName })
+          .pipe(
+            Effect.map((result) =>
+              (result.AttachedPolicies ?? []).flatMap((policy) =>
+                policy.PolicyArn && managedExecutionPolicyArns.has(policy.PolicyArn)
+                  ? [policy.PolicyArn]
+                  : [],
+              ),
+            ),
+            Effect.catchTag("NoSuchEntityException", () => Effect.succeed([] as string[])),
           );
         const [urlConfig, logRetentionInDays, attached, bindingPolicy, guardPolicy, invokeConfig] =
           yield* Effect.all(
@@ -1953,16 +2338,7 @@ export const FunctionProvider = () =>
                           )?.retentionInDays,
                       ),
                     ),
-              iam.listAttachedRolePolicies({ RoleName: roleName }).pipe(
-                Effect.map((result) =>
-                  (result.AttachedPolicies ?? []).flatMap((policy) =>
-                    policy.PolicyArn && managedExecutionPolicyArns.has(policy.PolicyArn)
-                      ? [policy.PolicyArn]
-                      : [],
-                  ),
-                ),
-                Effect.catchTag("NoSuchEntityException", () => Effect.succeed([] as string[])),
-              ),
+              readAttachedManagedPolicies,
               readInlinePolicy(policyName),
               readInlinePolicy(logGroupGuardPolicyName),
               observeEventInvokeConfig(functionName, qualifier),
@@ -1986,6 +2362,8 @@ export const FunctionProvider = () =>
           .map((config) => ({ arn: config.Arn, localMountPath: config.LocalMountPath }))
           .sort((a, b) => a.localMountPath.localeCompare(b.localMountPath));
         const cors = urlConfig?.Cors;
+        const managedInstances =
+          fn.CapacityProviderConfig?.LambdaManagedInstancesCapacityProviderConfig;
         return {
           memorySize: fn.MemorySize,
           timeoutSeconds: fn.Timeout,
@@ -2030,6 +2408,17 @@ export const FunctionProvider = () =>
                 retentionPeriodInDays: fn.DurableConfig.RetentionPeriodInDays,
               }
             : undefined,
+          capacityProviderConfig: managedInstances
+            ? {
+                capacityProviderArn: managedInstances.CapacityProviderArn,
+                perExecutionEnvironmentMaxConcurrency:
+                  managedInstances.PerExecutionEnvironmentMaxConcurrency,
+                executionEnvironmentMemoryGiBPerVCpu:
+                  managedInstances.ExecutionEnvironmentMemoryGiBPerVCpu,
+              }
+            : undefined,
+          acceleratorMemorySize: fn.AcceleratorConfig?.AcceleratorMemorySize,
+          ephemeralStorageSize: fn.EphemeralStorage?.Size,
         } satisfies Partial<Function["Attributes"]>;
       });
 
@@ -2169,29 +2558,7 @@ export const FunctionProvider = () =>
         } satisfies PreparedFunctionCode;
       });
 
-      const createOrUpdateFunction: (input: {
-        id: string;
-        news: FunctionProps;
-        roleArn: string;
-        code: FunctionDeploymentCode;
-        env: Record<string, string> | undefined;
-        functionName: string;
-        preferUpdate?: boolean;
-        // Resolved EFS mounts. `undefined` leaves the function's existing
-        // config untouched (precreate stub); `[]` explicitly clears mounts.
-        fileSystemConfigs?: Lambda.FileSystemConfig[];
-        // Effective VPC attachment (prop ∪ binding-channel requests).
-        // Omitted for the precreate stub: `news` is UNRESOLVED at precreate
-        // (Output-valued subnet/security-group ids would fail to serialize),
-        // and the stub doesn't need connectivity — `reconcile` attaches the
-        // resolved VPC config afterwards.
-        vpc?: FunctionProps["vpc"];
-        session: { note: (note: string) => Effect.Effect<void> };
-      }) => Effect.Effect<
-        void,
-        any,
-        Credentials | Region | HttpClient | Stack | Stage | AWSEnvironment
-      > = Effect.fn(function* ({
+      const createOrUpdateFunction = Effect.fn(function* ({
         id,
         news,
         roleArn,
@@ -2210,12 +2577,19 @@ export const FunctionProvider = () =>
         env: Record<string, string> | undefined;
         functionName: string;
         preferUpdate?: boolean;
+        // Resolved EFS mounts. `undefined` leaves the function's existing
+        // config untouched (precreate stub); `[]` explicitly clears mounts.
         fileSystemConfigs?: Lambda.FileSystemConfig[];
+        // Effective VPC attachment (prop ∪ binding-channel requests).
+        // Omitted for the precreate stub: `news` is UNRESOLVED at precreate
+        // (Output-valued subnet/security-group ids would fail to serialize),
+        // and the stub doesn't need connectivity — `reconcile` attaches the
+        // resolved VPC config afterwards.
         vpc?: FunctionProps["vpc"];
         session: { note: (note: string) => Effect.Effect<void> };
       }) {
         yield* Effect.logDebug(`creating function ${id}`);
-        const waitStartedAt = Date.now();
+        const waitStartedAt = yield* Clock.currentTimeMillis;
 
         // A just-created role (or its freshly attached policies, KMS grant
         // principal, or security group) isn't visible to Lambda yet.
@@ -2233,8 +2607,12 @@ export const FunctionProvider = () =>
           e._tag === "SecurityGroupNotFound";
 
         const noteCreateDependencyWait = () =>
-          session.note(
-            `Waiting for Lambda creation dependencies to propagate: ${functionName} (${Math.ceil((Date.now() - waitStartedAt) / 1000)}s)`,
+          Clock.currentTimeMillis.pipe(
+            Effect.flatMap((now) =>
+              session.note(
+                `Waiting for Lambda creation dependencies to propagate: ${functionName} (${Math.ceil((now - waitStartedAt) / 1000)}s)`,
+              ),
+            ),
           );
 
         const tags = yield* createInternalTags(id);
@@ -2265,6 +2643,9 @@ export const FunctionProvider = () =>
           interrupt: interruptsAtTimeout(news),
         });
 
+        // Unresolved while precreating a stub inside a dependency cycle;
+        // reconcile attaches the capacity provider once it resolves.
+        const capacityProviderArn = resolvedCapacityProviderArn(news);
         const createFunctionRequest: CreateFunctionRequest = {
           FunctionName: functionName,
           Role: roleArn,
@@ -2282,14 +2663,34 @@ export const FunctionProvider = () =>
                 // deploys a Lambda that dies at init with
                 // Runtime.HandlerNotFound.
                 Handler: handlerStringOf(news),
-                Runtime: news.runtime ?? "nodejs24.x",
+                ...runtimeRequestOf(news.runtime),
                 PackageType: "Zip" as const,
               }),
           Architectures: [news.architecture ?? "x86_64"],
           // Defaults are explicit so removing the prop (or repairing drift on
           // a function that never set it) converges back to AWS's default;
           // `UpdateFunctionConfiguration` treats omitted fields as "leave as-is".
-          MemorySize: news.memorySize ?? 128,
+          // Managed instances need at least 2 GB.
+          MemorySize: news.memorySize ?? (capacityProviderArn !== undefined ? 2048 : 128),
+          EphemeralStorage: { Size: news.ephemeralStorageSize ?? 512 },
+          // Changing the capacity provider replaces the function (see
+          // `diff`), so on update this only carries the per-environment
+          // settings.
+          CapacityProviderConfig:
+            capacityProviderArn === undefined
+              ? undefined
+              : {
+                  LambdaManagedInstancesCapacityProviderConfig: {
+                    CapacityProviderArn: capacityProviderArn,
+                    PerExecutionEnvironmentMaxConcurrency:
+                      news.perExecutionEnvironmentMaxConcurrency,
+                    ExecutionEnvironmentMemoryGiBPerVCpu: news.executionEnvironmentMemoryGiBPerVCpu,
+                  },
+                },
+          AcceleratorConfig:
+            isFunctionImageProps(news) && news.acceleratorMemorySize !== undefined
+              ? { AcceleratorMemorySize: news.acceleratorMemorySize }
+              : undefined,
           // Always explicit: `UpdateFunctionConfiguration` treats an omitted
           // `Layers` as "leave as-is", so removing the prop would strand the
           // previously-attached layers.
@@ -2355,11 +2756,14 @@ export const FunctionProvider = () =>
             // RevisionId: "???"
             Role: createFunctionRequest.Role,
             Runtime: createFunctionRequest.Runtime,
+            RuntimeConfig: createFunctionRequest.RuntimeConfig,
             SnapStart: createFunctionRequest.SnapStart,
             Timeout: createFunctionRequest.Timeout,
             TracingConfig: createFunctionRequest.TracingConfig,
             VpcConfig: createFunctionRequest.VpcConfig,
             DurableConfig: createFunctionRequest.DurableConfig,
+            CapacityProviderConfig: createFunctionRequest.CapacityProviderConfig,
+            AcceleratorConfig: createFunctionRequest.AcceleratorConfig,
           }).pipe(
             Effect.tapError((e) =>
               isRolePropagationError(e) ? noteCreateDependencyWait() : Effect.void,
@@ -2378,7 +2782,7 @@ export const FunctionProvider = () =>
               yield* Lambda.tagResource({ Resource: configured.FunctionArn, Tags: tags });
             }
           }
-        }) as Effect.Effect<any, any, Credentials | Region | HttpClient>;
+        });
 
         const getAndUpdate = Lambda.getFunction({
           FunctionName: functionName,
@@ -2400,11 +2804,13 @@ export const FunctionProvider = () =>
           Effect.filterOrFail(
             (owned) => owned,
             () =>
-              // TODO(sam): add custom
-              new Error("Function tags do not match expected values"),
+              new FunctionTagsMismatch({
+                functionName,
+                message: "Function tags do not match expected values",
+              }),
           ),
           Effect.andThen(update),
-        ) as Effect.Effect<any, any, Credentials | Region | HttpClient>;
+        );
 
         const create = Lambda.createFunction(createFunctionRequest).pipe(
           Effect.tapError((e) => Effect.logDebug(e)),
@@ -2415,7 +2821,7 @@ export const FunctionProvider = () =>
           Effect.catchTags({
             ResourceConflictException: () => getAndUpdate,
           }),
-        ) as Effect.Effect<any, any, Credentials | Region | HttpClient>;
+        );
 
         if (preferUpdate) {
           // The engine has admitted this function (`read`/`observe`, or
@@ -2437,18 +2843,16 @@ export const FunctionProvider = () =>
         functionName: string,
         qualifier: string | undefined,
       ) {
+        const removePermission = (StatementId: string) =>
+          Lambda.removePermission({
+            FunctionName: functionName,
+            Qualifier: qualifier,
+            StatementId,
+          }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
         yield* Effect.all(
           [
-            Lambda.removePermission({
-              FunctionName: functionName,
-              Qualifier: qualifier,
-              StatementId: publicUrlAccessStatementId,
-            }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void)),
-            Lambda.removePermission({
-              FunctionName: functionName,
-              Qualifier: qualifier,
-              StatementId: publicUrlInvokeStatementId,
-            }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void)),
+            removePermission(publicUrlAccessStatementId),
+            removePermission(publicUrlInvokeStatementId),
           ],
           { concurrency: "unbounded" },
         );
@@ -2501,14 +2905,15 @@ export const FunctionProvider = () =>
         qualifier: string | undefined,
       ) {
         yield* Effect.logDebug(`deleting function url config ${functionName}`);
+        const deleteUrlConfig = Lambda.deleteFunctionUrlConfig({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+        }).pipe(
+          retryFunctionMutation,
+          Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+        );
         yield* Effect.all([
-          Lambda.deleteFunctionUrlConfig({
-            FunctionName: functionName,
-            Qualifier: qualifier,
-          }).pipe(
-            retryFunctionMutation,
-            Effect.catchTag("ResourceNotFoundException", () => Effect.void),
-          ),
+          deleteUrlConfig,
           removePublicFunctionUrlPermissions(functionName, qualifier),
         ]);
         yield* Effect.logDebug(`deleted function url config ${functionName}`);
@@ -2573,6 +2978,110 @@ export const FunctionProvider = () =>
           yield* deleteFunctionUrl(functionName, qualifier);
         }
         return undefined;
+      });
+
+      /**
+       * Publish the settled `$LATEST` to `$LATEST.PUBLISHED`, the version a
+       * function on a capacity provider serves when invoked unqualified.
+       */
+      const publishLatest = Effect.fn(function* (functionName: string) {
+        const published = yield* Lambda.publishVersion({
+          FunctionName: functionName,
+          PublishTo: "LATEST_PUBLISHED",
+        }).pipe(retryFunctionMutation);
+        return published.Version ?? "$LATEST.PUBLISHED";
+      });
+
+      /**
+       * Wait for a published version on a capacity provider to become
+       * `Active`: Lambda launches the instances, pulls the code and starts
+       * the minimum execution environments first, which can take minutes
+       * (longer for large GPU images).
+       */
+      const waitForVersionActive = Effect.fn(function* (
+        functionName: string,
+        qualifier: string,
+        session: { note: (note: string) => Effect.Effect<void> },
+      ) {
+        yield* Effect.gen(function* () {
+          const configuration = yield* Lambda.getFunctionConfiguration({
+            FunctionName: functionName,
+            Qualifier: qualifier,
+          });
+          if (configuration.State === "Failed" || configuration.LastUpdateStatus === "Failed") {
+            return yield* new FunctionUpdateFailed({
+              functionName,
+              reason: configuration.LastUpdateStatusReason ?? configuration.StateReason,
+              reasonCode:
+                configuration.LastUpdateStatus === "Failed"
+                  ? configuration.LastUpdateStatusReasonCode
+                  : configuration.StateReasonCode,
+            });
+          }
+          if (configuration.State === "Active" || configuration.State === "Inactive") {
+            return;
+          }
+          return yield* new FunctionUpdatePending({
+            functionName,
+            state: configuration.State,
+            stateReason: configuration.StateReason,
+            lastUpdateStatus: configuration.LastUpdateStatus,
+            lastUpdateStatusReason: configuration.LastUpdateStatusReason,
+          });
+        }).pipe(
+          Effect.retry({
+            while: (error) => error._tag === "FunctionUpdatePending",
+            schedule: Schedule.spaced("5 seconds").pipe(
+              Schedule.tap(({ attempt }) =>
+                session.note(
+                  `Waiting for ${functionName}:${qualifier} to start on its capacity provider (${attempt * 5}s)`,
+                ),
+              ),
+            ),
+            times: 240,
+          }),
+        );
+      });
+
+      /**
+       * Converge the version's execution-environment floor and ceiling. Both
+       * omitted leaves Lambda's defaults in place.
+       */
+      const syncFunctionScaling = Effect.fn(function* ({
+        functionName,
+        qualifier,
+        min,
+        max,
+      }: {
+        functionName: string;
+        qualifier: string;
+        min: number | undefined;
+        max: number | undefined;
+      }) {
+        if (min === undefined && max === undefined) return;
+        const observed = yield* Lambda.getFunctionScalingConfig({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+        }).pipe(
+          Effect.map((r) => r.RequestedFunctionScalingConfig),
+          Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+        );
+        if (
+          observed?.MinExecutionEnvironments === min &&
+          observed?.MaxExecutionEnvironments === max
+        ) {
+          return;
+        }
+        // Min and max are applied together; an omitted one resets to its
+        // default.
+        yield* Lambda.putFunctionScalingConfig({
+          FunctionName: functionName,
+          Qualifier: qualifier,
+          FunctionScalingConfig: {
+            MinExecutionEnvironments: min,
+            MaxExecutionEnvironments: max,
+          },
+        }).pipe(retryFunctionMutation);
       });
 
       /**
@@ -2763,6 +3272,20 @@ export const FunctionProvider = () =>
               deleteFirst: news.functionName !== undefined,
             };
           }
+          if (
+            capacityProviderArnOf(olds.capacityProvider) !==
+              capacityProviderArnOf(news.capacityProvider) ||
+            (olds.acceleratorMemorySize === undefined) !==
+              (news.acceleratorMemorySize === undefined)
+          ) {
+            // The compute type (Lambda or a managed-instances capacity
+            // provider) and GPU acceleration are fixed when the function is
+            // created.
+            return {
+              action: "replace",
+              deleteFirst: news.functionName !== undefined,
+            };
+          }
           if (olds.alias !== news.alias) {
             // Consumers move to (or off) the alias: its ARN is not known
             // until reconcile publishes and creates it.
@@ -2900,6 +3423,29 @@ export const FunctionProvider = () =>
           } satisfies Function["Attributes"];
           return (yield* hasAlchemyTags(id, tagsResult)) ? attrs : Unowned(attrs);
         }),
+        lookup: Effect.fn(function* ({ functionName }) {
+          const result = yield* Lambda.getFunction({ FunctionName: functionName }).pipe(
+            Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
+          );
+          const fn = result?.Configuration;
+          if (!fn?.FunctionArn || !fn.FunctionName || !fn.Role) return undefined;
+          const functionUrl = yield* readFunctionUrlConfig(fn.FunctionName, undefined).pipe(
+            Effect.map((config) => config?.FunctionUrl),
+          );
+          return {
+            functionArn: fn.FunctionArn,
+            functionName: fn.FunctionName,
+            qualifiedArn: fn.FunctionArn,
+            functionUrl,
+            roleArn: fn.Role,
+            roleName: fn.Role.split("/").pop()!,
+            code: { hash: fn.CodeSha256 ?? "" },
+            ...(fn.MemorySize === undefined ? {} : { memorySize: fn.MemorySize }),
+            ...(fn.Timeout === undefined ? {} : { timeoutSeconds: fn.Timeout }),
+            ...(fn.Runtime === undefined ? {} : { runtime: fn.Runtime }),
+            ...(fn.Handler === undefined ? {} : { handler: fn.Handler }),
+          } satisfies Function["Attributes"];
+        }),
         // Account/region collection: exhaustively paginate `listFunctions`
         // (its `Functions` items are `FunctionConfiguration`s, the same shape
         // `read` pulls from `getFunction().Configuration`), then hydrate each
@@ -3020,7 +3566,7 @@ export const FunctionProvider = () =>
             preferUpdate: true,
           });
 
-          const functionArn = `arn:aws:lambda:${region}:${accountId}:function:${functionName}`;
+          const functionArn = `arn:${partitionOf(region)}:lambda:${region}:${accountId}:function:${functionName}`;
           // Consumers in a cycle with this Function wire the alias before
           // reconcile runs, so the alias must already exist (serving the
           // stub until reconcile advances it).
@@ -3046,6 +3592,7 @@ export const FunctionProvider = () =>
           if (isFunctionImageProps(news)) {
             yield* decodeFunctionImageSource(id, news.image);
           }
+          const { partition } = yield* AWSEnvironment.current;
           const generated = yield* createNames(id, news.functionName);
           // Prefer the deployed identifiers: regenerating would target
           // different physical resources if the generator's output for this
@@ -3071,6 +3618,16 @@ export const FunctionProvider = () =>
           yield* syncLogGroupGuard({ roleName, functionName });
           yield* ensureLogGroup({ id, functionName, retention: news.logging?.retention });
 
+          // The prop and every binding's request converge on one config.
+          const invokeConfig = yield* mergeEventInvokeConfig(
+            news.eventInvokeConfig,
+            bindings.flatMap(
+              (binding: ResourceBinding<Function["Binding"]> & { action?: string }) =>
+                binding.action !== "delete" && binding.data?.eventInvokeConfig
+                  ? [binding.data.eventInvokeConfig]
+                  : [],
+            ),
+          );
           const {
             env,
             vpc: bindingVpc,
@@ -3081,6 +3638,11 @@ export const FunctionProvider = () =>
             functionArn,
             functionName,
             bindings,
+            userEnv: news.env,
+            destinations: [
+              invokeConfig?.destinationConfig?.OnSuccess?.Destination,
+              invokeConfig?.destinationConfig?.OnFailure?.Destination,
+            ].filter((arn): arn is string => typeof arn === "string"),
           });
 
           // Both VPC paths (the `vpc` prop and binding-channel requests)
@@ -3108,7 +3670,10 @@ export const FunctionProvider = () =>
           if (vpc) {
             yield* iam.attachRolePolicy({
               RoleName: roleName,
-              PolicyArn: "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+              PolicyArn: managedPolicyArn(
+                partition,
+                "service-role/AWSLambdaVPCAccessExecutionRole",
+              ),
             });
           }
 
@@ -3151,7 +3716,10 @@ export const FunctionProvider = () =>
           if (desiredFileSystemConfigs.length > 0) {
             yield* iam.attachRolePolicy({
               RoleName: roleName,
-              PolicyArn: "arn:aws:iam::aws:policy/AmazonElasticFileSystemClientReadWriteAccess",
+              PolicyArn: managedPolicyArn(
+                partition,
+                "AmazonElasticFileSystemClientReadWriteAccess",
+              ),
             });
           }
 
@@ -3161,21 +3729,23 @@ export const FunctionProvider = () =>
             previousImage: output?.code?.image,
             session,
           });
+          const capacityProviderArn = capacityProviderArnOf(news.capacityProvider);
 
           yield* createOrUpdateFunction({
             id,
             news,
             roleArn,
             code: prepared.deployment,
-            env: {
-              ...env,
-              ...news.env,
-            },
+            env: envStrings(yield* separateSecretEnv(functionName, env)),
             functionName,
             // On update an omitted VpcConfig means "leave as-is"; detach
-            // explicitly so a VPC attached out-of-band is removed.
+            // explicitly so a VPC attached out-of-band is removed. Managed
+            // instances take their VPC from the capacity provider instead.
             vpc:
-              vpc ?? (output !== undefined ? { subnetIds: [], securityGroupIds: [] } : undefined),
+              vpc ??
+              (output !== undefined && capacityProviderArn === undefined
+                ? { subnetIds: [], securityGroupIds: [] }
+                : undefined),
             preferUpdate: output !== undefined,
             // `[]` (when the prop/bindings were removed on a function that
             // previously had mounts) explicitly clears the file-system
@@ -3188,7 +3758,13 @@ export const FunctionProvider = () =>
                   : undefined,
             session,
           }).pipe(
-            Effect.andThen(waitForFunctionUpdate(functionName, session, vpc !== undefined)),
+            Effect.andThen(
+              waitForFunctionUpdate(
+                functionName,
+                session,
+                vpc !== undefined || capacityProviderArn !== undefined,
+              ),
+            ),
             // The create/update call can succeed while Lambda's ASYNC
             // provisioning (VPC ENIs, EFS mounts) still fails with
             // `InsufficientRolePermissions` — "The function's execution role
@@ -3237,10 +3813,34 @@ export const FunctionProvider = () =>
             : undefined;
           const previousAlias = output?.aliasName;
 
+          if (capacityProviderArn !== undefined) {
+            // Lambda runs only published versions on a capacity provider.
+            // Without an alias the settled code is published to
+            // `$LATEST.PUBLISHED`, which unqualified invocations run.
+            const qualifier = alias?.version ?? (yield* publishLatest(functionName));
+            yield* waitForVersionActive(functionName, qualifier, session);
+            yield* syncFunctionScaling({
+              functionName,
+              qualifier,
+              min: news.minExecutionEnvironments,
+              max: news.maxExecutionEnvironments,
+            });
+            // The alias moved on: stop paying for the instances that served
+            // the previous version. It stays published for rollbacks.
+            if (alias && output?.version && output.version !== alias.version) {
+              yield* syncFunctionScaling({
+                functionName,
+                qualifier: output.version,
+                min: 0,
+                max: 0,
+              });
+            }
+          }
+
           yield* syncEventInvokeConfig({
             functionName,
             qualifier: news.alias,
-            config: news.eventInvokeConfig,
+            config: invokeConfig,
           });
           if (news.alias) {
             // The config moved to the alias; `$LATEST` falls back to defaults.
@@ -3336,6 +3936,7 @@ export const FunctionProvider = () =>
           yield* Lambda.deleteFunction({
             FunctionName: output.functionName,
           }).pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.void));
+          yield* deleteSecretEnv(secretEnvParameterName(output.functionName));
 
           if (output.code.image?.ownsRepository) {
             // Lambda must release its image before the owned repository is
@@ -3376,7 +3977,7 @@ export const FunctionProvider = () =>
           const runTailSession = Effect.gen(function* () {
             const { accountId, region } = yield* AWSEnvironment.current;
 
-            const logGroupArn = `arn:aws:logs:${region}:${accountId}:log-group:/aws/lambda/${output.functionName}`;
+            const logGroupArn = `arn:${partitionOf(region)}:logs:${region}:${accountId}:log-group:/aws/lambda/${output.functionName}`;
             const response = yield* logs.startLiveTail({
               logGroupIdentifiers: [logGroupArn],
             });
@@ -3403,6 +4004,7 @@ export const FunctionProvider = () =>
                 }
                 return Stream.empty;
               }),
+              Stream.mapError((cause) => new LambdaLiveTailError({ cause })),
             );
           });
 

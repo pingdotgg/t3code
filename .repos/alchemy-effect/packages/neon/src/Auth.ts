@@ -1,4 +1,5 @@
 import * as Neon from "@distilled.cloud/neon";
+import * as NeonUnstable from "@distilled.cloud/neon/unstable/neon";
 import { OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import type { Input } from "alchemy/Input";
@@ -57,7 +58,28 @@ export interface AuthAttributes {
   name: string | undefined;
 }
 
-export interface Auth extends Resource<"Neon.Auth", AuthProps, AuthAttributes, never, Providers> {}
+export interface Auth extends Resource<
+  "Neon.Auth",
+  AuthProps,
+  AuthAttributes,
+  never,
+  Providers,
+  AuthLookup
+> {}
+
+/**
+ * Props for {@link Auth.lookup}: find a branch's Neon Auth this
+ * stack doesn't manage by its project and branch.
+ */
+export interface AuthLookup {
+  /** Neon project id. */
+  projectId: string;
+  /**
+   * Branch id.
+   * @default the project's default branch
+   */
+  branchId?: string;
+}
 
 /**
  * Own the managed Better Auth integration on one branch. This is distinct from
@@ -77,6 +99,17 @@ export interface Auth extends Resource<"Neon.Auth", AuthProps, AuthAttributes, n
  *   emailAndPassword: { enabled: true, require_email_verification: true },
  * });
  * yield* Neon.AuthTrustedDomain("SiteOrigin", { auth, domain: site.url });
+ * ```
+ *
+ * ### Looking up an existing Neon Auth
+ * `Auth.lookup` references a Neon Auth Alchemy doesn't manage (created in
+ * the Neon Console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing Neon Auth
+ * ```typescript
+ * const auth = Neon.Auth.lookup({ projectId: "plain-wave-12345678" });
+ * const jwks = auth.jwksUrl;
  * ```
  *
  * @resource
@@ -189,11 +222,13 @@ export const authSettingsMatch = (observed: object, desired: object) =>
   );
 
 const observeAuth = (scope: { projectId: string; branchId: string }) =>
-  Neon.getNeonAuth(authRequest(scope)).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+  NeonUnstable.getNeonAuth(authRequest(scope)).pipe(
+    Effect.catchTag("NotFound", () => Effect.undefined),
+  );
 
 const attributes = Effect.fn(function* (
   scope: { projectId: string; branchId: string },
-  observed: Neon.NeonAuthIntegration,
+  observed: NeonUnstable.NeonAuthIntegration,
 ) {
   if (observed.auth_provider !== "better_auth" || !observed.base_url) {
     return yield* new InvalidManagedAuth({
@@ -277,6 +312,14 @@ export const AuthProvider = () =>
       )
         return { action: "update" } as const;
     }),
+    lookup: Effect.fn(function* ({ projectId, branchId }) {
+      const scope = yield* resolveBranchScope(
+        branchId === undefined ? { project: { projectId } } : { branch: { projectId, branchId } },
+      );
+      const observed = yield* observeAuth(scope);
+      return observed === undefined ? undefined : yield* attributes(scope, observed);
+    }),
+
     read: Effect.fn(function* ({ olds, output, previous }) {
       if (
         !output &&
@@ -314,7 +357,7 @@ export const AuthProvider = () =>
         });
       }
       if (!observed) {
-        yield* Neon.createNeonAuth({
+        yield* NeonUnstable.createNeonAuth({
           ...request,
           auth_provider: "better_auth",
           database_name: database,
@@ -334,7 +377,7 @@ export const AuthProvider = () =>
             }),
           ),
         );
-        observed = yield* Neon.getNeonAuth(request);
+        observed = yield* NeonUnstable.getNeonAuth(request);
       }
       yield* attributes(scope, observed);
       if (news.database !== undefined && observed.db_name !== news.database) {
@@ -419,11 +462,11 @@ export const AuthProvider = () =>
           });
         }
       }
-      return yield* attributes(scope, yield* Neon.getNeonAuth(request));
+      return yield* attributes(scope, yield* NeonUnstable.getNeonAuth(request));
     }),
     delete: Effect.fn(function* ({ output }) {
       if (yield* observeAuth(output)) {
-        yield* Neon.disableNeonAuth(authRequest(output)).pipe(
+        yield* NeonUnstable.disableNeonAuth(authRequest(output)).pipe(
           Effect.catchTag("NotFound", () => Effect.void),
         );
       }

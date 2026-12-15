@@ -69,7 +69,7 @@ test.provider(
             description: "basic auth",
             credentialType: "USERNAME_AND_PASSWORD",
             decryptedCredential: credential,
-            visibility: "PRIVATE",
+            visibility: "CLIENT_VISIBLE",
           });
         }),
       );
@@ -96,7 +96,7 @@ test.provider(
             description: "updated auth",
             credentialType: "USERNAME_AND_PASSWORD",
             decryptedCredential: credential,
-            visibility: "PRIVATE",
+            visibility: "CLIENT_VISIBLE",
           });
         }),
       );

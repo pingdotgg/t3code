@@ -4,6 +4,7 @@ import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -22,6 +23,7 @@ import {
   isContainerStartPath,
   loopbackPortsFromEnv,
   mergeSidecarLoopbackHostConfig,
+  sidecarNameFromCreatePath,
 } from "./DockerLoopback.ts";
 import { makeDockerLoopbackForwarders } from "./internal/docker-loopback-forwarders.ts";
 import { makeDockerUpgradeRouter } from "./internal/docker-upgrade-router.ts";
@@ -88,6 +90,19 @@ const ContainerEgressInterceptorImage = Config.String("CONTAINER_EGRESS_INTERCEP
     ),
   ),
 );
+/**
+ * The platform local dev runs user images on. Defaults to `linux/amd64`, the
+ * architecture Cloudflare's container runtime executes. `host` leaves the
+ * platform to Docker, so images run on the daemon's own architecture (native
+ * on arm64 hosts). Deploys are unaffected.
+ */
+const LocalContainerPlatform = Config.Literals(
+  ["host", "linux/amd64"],
+  "ALCHEMY_LOCAL_CONTAINER_PLATFORM",
+).pipe(
+  Config.withDefault("linux/amd64" as const),
+  Config.map((value) => (value === "host" ? undefined : value)),
+);
 
 /**
  * The Docker privileges FUSE filesystems (s3fs, tigrisfs, …) need to mount
@@ -132,6 +147,19 @@ export const imageUnavailableHint = (imageUri: string) =>
   `\`docker build --platform linux/amd64 -t ${imageUri} .\` or \`docker load\`.`;
 
 /** Names the missing buildx plugin when docker's own stderr only names the flag. */
+/**
+ * The last non-empty lines of a command's output, joined for an error
+ * message. A failure whose cause sits only in `detail` never reaches a log
+ * or test report, so the message carries the lines that name it.
+ */
+export const outputTail = (text: string, lines = 5): string =>
+  text
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0)
+    .slice(-lines)
+    .join("\n");
+
 export const buildFailureHint = (stderr: string): string | undefined =>
   BUILDKIT_MISSING_MARKERS.some((marker) => stderr.includes(marker))
     ? "This docker CLI has no BuildKit (buildx) plugin, which building container images requires. Install it and retry — e.g. `pacman -S docker-buildx` (Arch/CachyOS), `apt install docker-buildx` (Debian/Ubuntu), or Docker Desktop, which bundles it."
@@ -206,14 +234,21 @@ export const DockerLive = Layer.effect(
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const runFork = yield* FiberSet.makeRuntime();
+    const random = yield* SecureRandom.SecureRandom;
 
     const bin = yield* DockerBin;
     const containerEgressInterceptorImage = yield* ContainerEgressInterceptorImage;
+    const platform = yield* LocalContainerPlatform;
     const registeredImages = new Map<string, { tag: string; env: Record<string, string> }>();
     // Every container created through the proxy carries this runtime's label.
     // Native containers can start from images nobody prepared (snapshots,
     // managed `cloudflare/*` images), so per-image cleanup cannot find them.
-    const runtimeLabels = { [RUNTIME_LABEL]: crypto.randomUUID() };
+    const runtimeLabels = { [RUNTIME_LABEL]: yield* random.uuidV4() };
+    // workerd names this runtime's containers and sidecars after the session
+    // and labels them, and the snapshot clone volumes, with
+    // `dev.workerd.session`. Other runtimes never adopt them, while a
+    // replacement workerd (crash restart) adopts the ones still running.
+    const sessionId = (yield* random.uuidV4()).replaceAll("-", "").slice(0, 16);
     // Set once workerd asks the proxy to create a container. A runtime that
     // never did has nothing to remove and must not wait on the daemon.
     let createdContainers = false;
@@ -270,10 +305,14 @@ export const DockerLive = Layer.effect(
       const forward = (
         req: NodeHttp.IncomingMessage,
         res: NodeHttp.ServerResponse,
-        options: { body?: string; afterStart?: Effect.Effect<void, SystemError> } = {},
+        options: {
+          body?: string;
+          path?: string;
+          afterStart?: Effect.Effect<void, SystemError>;
+        } = {},
       ) =>
         Effect.gen(function* () {
-          const upstream = yield* sendDockerRequest(socketPath, req, options.body);
+          const upstream = yield* sendDockerRequest(socketPath, req, options.body, options.path);
           const status = upstream.statusCode ?? 500;
           // Docker answers a repeated start with 304; attaching again repairs
           // forwarding when an earlier start succeeded but its helper failed.
@@ -302,11 +341,27 @@ export const DockerLive = Layer.effect(
             const image = registeredImages.get(original.Image);
             // A native `start({ image })` can name an image that was never
             // prepared (e.g. a managed `cloudflare/*` image): pull it on demand.
+            // Images registered with env were built or pulled for the
+            // platform already.
             const pulled = yield* Effect.exit(
-              Cache.get(ensuredImages, image?.tag ?? original.Image),
+              image ? Effect.void : Cache.get(ensuredImages, original.Image),
             );
             if (Exit.isFailure(pulled)) return sendError(res, 500, Cause.pretty(pulled.cause));
+            // workerd starts the sidecar before it creates this container, so
+            // the forwarder attached at sidecar start only has the ports from
+            // the registered image env. Env passed to `start({ env })` first
+            // appears in this request, so attach its loopback ports now,
+            // before the container can connect to them.
+            const sidecar = sidecarNameFromCreatePath(req.url);
+            if (sidecar !== undefined) {
+              const ports = [
+                ...new Set([...registeredLoopbackPorts(), ...loopbackPortsFromEnv(original.Env)]),
+              ];
+              ensureLoopbackUnixSockets(ports);
+              yield* forwarders.attach(sidecar, ports);
+            }
             return yield* forward(req, res, {
+              path: withCreatePlatform(req.url!, platform),
               body: JSON.stringify({
                 ...original,
                 Image: image?.tag ?? original.Image,
@@ -430,8 +485,8 @@ export const DockerLive = Layer.effect(
      * host-native variant. Forcing `linux/amd64` there runs it under
      * emulation on arm64 hosts, where its transparent-proxy setup dies at
      * startup with `Fatal error: setsockoptint: protocol not available`.
-     * Deployable user images pass `linux/amd64` explicitly, because that is
-     * the architecture Cloudflare's container runtime executes.
+     * User images pass the local container platform, `linux/amd64` unless
+     * `ALCHEMY_LOCAL_CONTAINER_PLATFORM` says otherwise.
      */
     const pull = ({ imageUri, platform }: ContainerImage.Pull & { readonly platform?: string }) =>
       run(["pull", toPullRef(imageUri), ...(platform ? ["--platform", platform] : [])]).pipe(
@@ -468,22 +523,64 @@ export const DockerLive = Layer.effect(
     const inspect = (tag: string, format: string) =>
       Effect.map(run(["image", "inspect", tag, "--format", format]), (result) => result.stdout);
 
+    // Whether an image is in the local Docker at all, and whether it has the
+    // variant containers are pinned to. Plain `inspect` cannot tell: the
+    // containerd image store keeps several variants under one tag and
+    // reports the host's. Docker before API 1.49 has no `--platform` here;
+    // its classic store holds one variant, so the reported one decides.
+    const localImage = (imageUri: string) =>
+      Effect.gen(function* () {
+        const inspectImage = (args: Array<string>) =>
+          run([
+            "image",
+            "inspect",
+            ...args,
+            imageUri,
+            "--format",
+            "{{.Os}}/{{.Architecture}}",
+          ]).pipe(Effect.orElseSucceed(() => ({ exitCode: 1, stdout: "", stderr: "" })));
+        const any = yield* inspectImage([]);
+        const present = any.exitCode === 0 && any.stdout.trim() !== "";
+        if (!present || !platform) return { present, fits: present };
+        const pinned = yield* inspectImage(["--platform", platform]);
+        const fits = /requires API version|unknown flag/.test(pinned.stderr)
+          ? any.stdout.trim() === platform
+          : pinned.exitCode === 0 && pinned.stdout.trim() !== "";
+        return { present, fits };
+      });
+
     // `docker image inspect` prints the image id when present and empty
     // stdout when absent, so only pull when the image is genuinely missing.
-    const pullIfMissing = (imageUri: string, platform?: string) =>
+    const pullIfMissing = (imageUri: string) =>
       inspect(imageUri, "{{.Id}}").pipe(
         Effect.orElseSucceed(() => undefined),
-        Effect.flatMap((id) =>
-          id?.trim() ? Effect.void : Effect.asVoid(pull({ imageUri, platform })),
-        ),
+        Effect.flatMap((id) => (id?.trim() ? Effect.void : Effect.asVoid(pull({ imageUri })))),
       );
+    // Without a platform Docker refuses an image published only for other
+    // architectures, so `host` falls back to `linux/amd64`, which Docker
+    // runs emulated, as every image runs by default.
+    const pullUserImage = (imageUri: string) =>
+      platform
+        ? pull({ imageUri, platform })
+        : pull({ imageUri }).pipe(
+            Effect.catchTag("SystemError", () => pull({ imageUri, platform: "linux/amd64" })),
+          );
     // workerd may create a container from an image nobody prepared, such as a
-    // managed `cloudflare/*` image. Failed pulls are forgotten and retried.
+    // managed `cloudflare/*` image. Pull it when it is missing, or when it is
+    // cached for another architecture than the one containers are pinned to
+    // (e.g. left by an earlier `host` session); if that pull fails, the
+    // cached image is used. Failed pulls are forgotten and retried, also
+    // when the cached image stood in for them.
     const ensuredImages = yield* Cache.makeWith(
-      (image: string) => pullIfMissing(image, "linux/amd64"),
+      (imageUri: string) =>
+        Effect.flatMap(localImage(imageUri), ({ present, fits }) => {
+          if (fits) return Effect.succeed(true);
+          const pulled = Effect.as(pullUserImage(imageUri), true);
+          return present ? Effect.orElseSucceed(pulled, () => false) : pulled;
+        }),
       {
         capacity: Number.MAX_SAFE_INTEGER,
-        timeToLive: (exit) => (Exit.isFailure(exit) ? 0 : Infinity),
+        timeToLive: (exit) => (Exit.isSuccess(exit) && exit.value ? Infinity : 0),
       },
     );
 
@@ -509,17 +606,49 @@ export const DockerLive = Layer.effect(
         ),
       );
 
-    const removeRuntimeContainers = run([
-      "ps",
-      "--all",
-      "--quiet",
-      "--filter",
-      `label=${RUNTIME_LABEL}=${runtimeLabels[RUNTIME_LABEL]}`,
-    ]).pipe(
-      Effect.flatMap(({ stdout }) => {
-        const ids = stdout.split("\n").filter((id) => id.trim() !== "");
-        return ids.length === 0 ? Effect.void : Effect.asVoid(run(["rm", "--force", ...ids]));
-      }),
+    const removeLabelled = (
+      kind: "container" | "volume",
+      label: string,
+      { sidecars = true }: { sidecars?: boolean } = {},
+    ) =>
+      run(
+        kind === "container"
+          ? ["ps", "--all", "--filter", `label=${label}`, "--format", "{{.ID}} {{.Names}}"]
+          : ["volume", "ls", "--quiet", "--filter", `label=${label}`],
+      ).pipe(
+        Effect.flatMap(({ stdout }) => {
+          const ids = stdout
+            .split("\n")
+            .map((line) => line.trim().split(" "))
+            .filter(([id, name]) => id && (sidecars || !name?.endsWith("-proxy")))
+            .map(([id]) => id!);
+          return ids.length === 0
+            ? Effect.void
+            : run(kind === "container" ? ["rm", "--force", ...ids] : ["volume", "rm", ...ids]).pipe(
+                Effect.flatMap(({ exitCode, stderr }) =>
+                  exitCode === 0
+                    ? Effect.void
+                    : Effect.logWarning(`docker: could not remove ${kind}s: ${stderr.trim()}`),
+                ),
+              );
+        }),
+      );
+    // Application containers first, then the `-proxy` sidecars whose network
+    // namespace they join, then the volumes containers mounted: Docker
+    // refuses to remove a volume in use, and Podman a joined sidecar.
+    const runtime = `${RUNTIME_LABEL}=${runtimeLabels[RUNTIME_LABEL]}`;
+    const session = `${SESSION_LABEL}=${sessionId}`;
+    const removePass = removeLabelled("container", runtime, { sidecars: false }).pipe(
+      Effect.andThen(removeLabelled("container", session, { sidecars: false })),
+      Effect.andThen(removeLabelled("container", runtime)),
+      Effect.andThen(removeLabelled("container", session)),
+      Effect.andThen(removeLabelled("volume", session)),
+    );
+    // Docker can finish a create it accepted just before workerd exited after
+    // the first listing, so a second pass catches it (as upstream does).
+    const removeRuntimeContainers = removePass.pipe(
+      Effect.andThen(Effect.sleep("250 millis")),
+      Effect.andThen(removePass),
       Effect.timeout("30 seconds"),
       Effect.withLogSpan("docker: remove runtime containers"),
       Effect.ignore,
@@ -532,7 +661,9 @@ export const DockerLive = Layer.effect(
     // Connect to the daemon on first use. Only Workers with containers ask for
     // the engine configuration, so every other runtime never touches Docker.
     // It runs in the layer's scope, so it outlives the caller that started it.
-    const context = yield* Effect.context<Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>();
+    const context = yield* Effect.context<
+      Scope.Scope | ChildProcessSpawner.ChildProcessSpawner | SecureRandom.SecureRandom
+    >();
     const startDocker = Effect.zipWith(
       DockerHost.pipe(
         Effect.catchTag("ConfigError", getSocketPathFromContext),
@@ -568,6 +699,7 @@ export const DockerLive = Layer.effect(
         localDocker: {
           socketPath,
           containerEgressInterceptorImage,
+          sessionId,
         },
       }),
       { concurrent: true },
@@ -615,8 +747,7 @@ export const DockerLive = Layer.effect(
             "--load",
             "-t",
             tag,
-            "--platform",
-            "linux/amd64",
+            ...(platform ? ["--platform", platform] : []),
             "--provenance=false",
             ...Object.entries(image.buildArgs ?? {}).flatMap(([name, value]) => [
               "--build-arg",
@@ -650,7 +781,9 @@ export const DockerLive = Layer.effect(
               ensureExitZero(result, ({ exitCode, stdout, stderr }) =>
                 SystemError.make({
                   subtag: "DockerBuildFailed",
-                  message: `Failed to build image "${tag}".`,
+                  message: `Failed to build image "${tag}" (exit ${exitCode}).${
+                    outputTail(stderr) ? `\n${outputTail(stderr)}` : ""
+                  }`,
                   hint: buildFailureHint(stderr),
                   detail: { bin, tag, exitCode, stdout, stderr },
                 }),
@@ -659,29 +792,41 @@ export const DockerLive = Layer.effect(
           );
         }),
       // Pull every time so a mutable tag picks up a newly pushed image and
-      // the `linux/amd64` variant replaces any native build under the tag.
+      // the local platform's variant is present under the tag (containers
+      // are created pinned to it, see `withCreatePlatform`).
       // An image that exists only locally (built on the machine or
       // `docker load`ed) has nothing to pull from, so when the pull fails
       // and the image is present, use the local copy.
       pull: (tag, image) =>
-        pull({ ...image, platform: "linux/amd64" }).pipe(
+        pullUserImage(image.imageUri).pipe(
           Effect.catchTag("SystemError", (error) =>
-            inspect(image.imageUri, "{{.Id}}").pipe(
-              Effect.orElseSucceed(() => ""),
-              Effect.flatMap((id) =>
-                id.trim()
-                  ? Effect.logDebug(
-                      `docker: pull ${image.imageUri} failed, using the local image ${id.trim()}`,
-                    )
-                  : Effect.fail(
+            localImage(image.imageUri).pipe(
+              Effect.flatMap(({ present, fits }) =>
+                // Containers are created pinned to the platform, which a
+                // local image built only for another one cannot provide.
+                present && !fits
+                  ? Effect.fail(
                       SystemError.make({
                         subtag: "DockerPullFailed",
-                        message: `Image "${image.imageUri}" could not be pulled and is not in the local Docker.`,
-                        hint: imageUnavailableHint(image.imageUri),
+                        message: `Image "${image.imageUri}" could not be pulled, and the local copy has no ${platform} variant.`,
+                        hint: `Build it with \`docker build --platform ${platform} -t ${image.imageUri} .\`, or run local containers on Docker's own architecture with ALCHEMY_LOCAL_CONTAINER_PLATFORM=host.`,
                         detail: error.detail,
                         cause: error,
                       }),
-                    ),
+                    )
+                  : present
+                    ? Effect.logDebug(
+                        `docker: pull ${image.imageUri} failed, using the local image`,
+                      )
+                    : Effect.fail(
+                        SystemError.make({
+                          subtag: "DockerPullFailed",
+                          message: `Image "${image.imageUri}" could not be pulled and is not in the local Docker.`,
+                          hint: imageUnavailableHint(image.imageUri),
+                          detail: error.detail,
+                          cause: error,
+                        }),
+                      ),
               ),
             ),
           ),
@@ -770,17 +915,34 @@ export const DockerLive = Layer.effect(
 /** Label identifying the runtime that created a container through the proxy. */
 export const RUNTIME_LABEL = "alchemy.runtime";
 
+/** Label workerd puts on the Docker resources of a container session. */
+export const SESSION_LABEL = "dev.workerd.session";
+
 const generateImageTag = (className: string, suffix?: string) =>
   `${DEV_CONTAINER_PREFIX}/${className.toLowerCase()}:${suffix ?? crypto.randomUUID().slice(0, 8)}`;
 
 const dockerProxyError = (subtag: string, message: string) => (cause: unknown) =>
   SystemError.make({ subtag, message, cause });
 
+/**
+ * Pin a user container's create request to the local platform. Docker's
+ * containerd image store keeps every pulled variant under one tag and
+ * otherwise picks the host's, so a `linux/amd64` pull alone does not decide
+ * what runs. `host` (no platform) leaves the choice to Docker.
+ */
+export const withCreatePlatform = (url: string, platform: string | undefined) => {
+  if (!platform) return url;
+  const parsed = new URL(url, "http://docker");
+  parsed.searchParams.set("platform", platform);
+  return `${parsed.pathname}${parsed.search}`;
+};
+
 /** Forward `req` to the Docker socket, replacing its body when one is given. */
 const sendDockerRequest = (
   socketPath: string,
   req: NodeHttp.IncomingMessage,
   body: string | undefined,
+  path: string = req.url!,
 ) =>
   Effect.callback<NodeHttp.IncomingMessage, SystemError>((resume) => {
     const headers: NodeHttp.OutgoingHttpHeaders = { ...req.headers };
@@ -798,7 +960,7 @@ const sendDockerRequest = (
     const upstream = NodeHttp.request(
       {
         socketPath: socketPath.replace(/^unix:/, ""),
-        path: req.url,
+        path,
         method: req.method,
         headers,
       },

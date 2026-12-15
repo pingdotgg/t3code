@@ -9,6 +9,7 @@ import { createInternalTags, createTagsList, diffTags, hasAlchemyTags } from "al
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import type { QueueArn } from "../SQS/Queue.ts";
@@ -16,7 +17,8 @@ import type { QueueArn } from "../SQS/Queue.ts";
 export type { IncludeDetail, Level, LogConfig } from "@distilled.cloud/aws/eventbridge";
 
 export type EventBusName = string;
-export type EventBusArn = `arn:aws:events:${RegionID}:${AccountID}:event-bus/${EventBusName}`;
+export type EventBusArn =
+  `arn:${Partition}:events:${RegionID}:${AccountID}:event-bus/${EventBusName}`;
 
 export interface EventBusDeadLetterConfig {
   /** ARN of the SQS queue used as the dead-letter queue. */
@@ -143,8 +145,31 @@ export interface EventBus extends Resource<
     description?: string;
   },
   never,
-  Providers
+  Providers,
+  EventBusLookup
 > {}
+
+/**
+ * Props for {@link EventBus.lookup}: find an event bus this stack doesn't
+ * manage, in the ambient account and region, by name.
+ */
+export interface EventBusLookup {
+  /** The name of the existing event bus. *
+   * ### Looking up an existing event bus
+   * `EventBus.lookup` references an event bus Alchemy doesn't manage (created in the
+   * console or by another stack), found by `eventBusName`. It is read during
+   * plan/deploy and never created, updated or deleted.
+   *
+   * **Example:** Publish to an existing event bus
+   * ```typescript
+   * const orders = AWS.EventBridge.EventBus.lookup({ eventBusName: "orders" });
+   *
+   * // init
+   * const putEvents = yield* AWS.EventBridge.PutEvents(orders);
+   * ```
+   */
+  eventBusName: string;
+}
 export const EventBus = Resource<EventBus>("AWS.EventBridge.EventBus");
 
 export const EventBusProvider = () =>
@@ -178,6 +203,17 @@ export const EventBusProvider = () =>
           if ((olds.region ?? region) !== (news.region ?? region)) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ eventBusName }) {
+          const described = yield* eventbridge
+            .describeEventBus({ Name: eventBusName })
+            .pipe(Effect.catchTag("ResourceNotFoundException", () => Effect.undefined));
+          if (!described?.Arn || !described.Name) return undefined;
+          return {
+            eventBusName: described.Name,
+            eventBusArn: described.Arn as EventBusArn,
+            description: described.Description,
+          };
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const eventBusName = output?.eventBusName ?? (yield* createEventBusName(id, olds ?? {}));
@@ -244,7 +280,7 @@ export const EventBusProvider = () =>
               const region = news.region ?? env.region;
               const eventBusName = output?.eventBusName ?? (yield* createEventBusName(id, news));
               const eventBusArn = (output?.eventBusArn ??
-                `arn:aws:events:${region}:${accountId}:event-bus/${eventBusName}`) as EventBusArn;
+                `arn:${partitionOf(region)}:events:${region}:${accountId}:event-bus/${eventBusName}`) as EventBusArn;
               const internalTags = yield* createInternalTags(id);
               const desiredTags = {
                 ...internalTags,

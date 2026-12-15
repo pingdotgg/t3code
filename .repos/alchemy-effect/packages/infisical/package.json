@@ -1,7 +1,7 @@
 {
   "name": "@alchemy.run/infisical",
-  "version": "2.0.0-beta.85",
-  "description": "Infisical secrets and auth for Alchemy.",
+  "version": "2.0.0-beta.88",
+  "description": "Infisical project identities, secrets, and auth for Alchemy.",
   "keywords": [
     "alchemy",
     "effect",

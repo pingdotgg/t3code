@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   readLexTags,
@@ -83,8 +84,23 @@ export interface Bot extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  BotLookup
 > {}
+
+/**
+ * Props for {@link Bot.lookup}: find a bot this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type BotLookup =
+  | {
+      /** The id of the existing bot. */
+      botId: string;
+    }
+  | {
+      /** The name of the existing bot. */
+      botName: string;
+    };
 
 /**
  * An Amazon Lex V2 conversational bot. The bot is the container for locales,
@@ -146,6 +162,17 @@ export interface Bot extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing bot
+ * `Bot.lookup` references a bot Alchemy doesn't manage (created in the
+ * console or by another stack), found by `botId` or `botName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing bot
+ * ```typescript
+ * const support = AWS.LexV2.Bot.lookup({ botName: "support" });
+ * const botId = support.botId;
+ * ```
+ *
  * @resource
  */
 export const Bot = Resource<Bot>("AWS.LexV2.Bot");
@@ -178,7 +205,7 @@ const findBotByName = Effect.fn(function* (botName: string) {
 
 const botArnOf = Effect.fn(function* (botId: string) {
   const { accountId, region } = yield* AWSEnvironment.current;
-  return `arn:aws:lex:${region}:${accountId}:bot/${botId}`;
+  return `arn:${partitionOf(region)}:lex:${region}:${accountId}:bot/${botId}`;
 });
 
 const attributesOf = Effect.fn(function* (bot: lexm.DescribeBotResponse) {
@@ -218,6 +245,13 @@ export const BotProvider = () =>
             return hydrated.filter(Predicate.isNotUndefined);
           }),
 
+        lookup: Effect.fn(function* (props) {
+          const observed =
+            "botId" in props
+              ? yield* describeBot(props.botId)
+              : yield* findBotByName(props.botName);
+          return observed === undefined ? undefined : yield* attributesOf(observed);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const observed =
             output?.botId !== undefined

@@ -3,6 +3,7 @@ import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as cloudchannel from "@distilled.cloud/gcp/cloudchannel_v1";
 import * as Effect from "effect/Effect";
+import { expectFound } from "../lookup.ts";
 import {
   logLevel,
   probeAccountName,
@@ -44,8 +45,8 @@ test.provider.skipIf(runLifecycle)(
 
       const error = yield* Effect.flip(
         cloudchannel.createAccountsChannelPartnerLinksCustomers({
+          ...probeCustomerBody,
           parent: probePartner,
-          body: probeCustomerBody,
         }),
       );
       expect(error._tag).toEqual("Forbidden");
@@ -73,6 +74,15 @@ test.provider.skipIf(!runLifecycle)(
             orgDisplayName: "Resold Corp",
           });
         }),
+      );
+      yield* expectFound(
+        GCP.CloudChannel.ChannelPartnerLinksCustomer.lookup({
+          domain: created.domain as string,
+          parent: created.parent,
+          account: created.account,
+          customerId: created.customerId,
+        }),
+        created,
       );
 
       expect(created.name).toContain("/customers/");

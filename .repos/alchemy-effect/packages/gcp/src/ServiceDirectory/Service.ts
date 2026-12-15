@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -75,8 +76,40 @@ export type Service = Resource<
     uid: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ServiceLookup
 >;
+
+/**
+ * Props for {@link Service.lookup}: find a service this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ServiceLookup {
+  /**
+   * Service id (the `{service}` segment of
+   * `projects/{project}/locations/{lo
+   * cation}/namespaces/{namespace}/services/{service}`). Must be 1-63
+   * characters and match `[a-z](?:[-a-z0-9]{0,61}[a-z0-9])?`.
+   */
+  serviceId: string;
+  /**
+   * Parent namespace. Full name
+   * `projects/{project}/locations/{location}/namespaces/{namespace}` or the
+   * namespace id (combined with `location`).
+   */
+  namespace: string;
+  /**
+   * Location of the service (e.g. `us-central1`). Used when `namespace` is
+   * a bare id. `US-CENTRAL1` is accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Service Directory service — a named registration that holds
@@ -110,6 +143,19 @@ export type Service = Resource<
  * ```typescript
  * const resolve = yield* GCP.ServiceDirectory.Resolve(api);
  * const { service } = yield* resolve();
+ * ```
+ *
+ * ### Looking up an existing service
+ * `Service.lookup` references a service Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared service.
+ *
+ * **Example:** Reference an existing service
+ * ```typescript
+ * const service = GCP.ServiceDirectory.Service.lookup({
+ *   serviceId: "my-service",
+ *   namespace: "my-namespace",
+ * });
  * ```
  *
  * @resource
@@ -290,6 +336,20 @@ export const ServiceProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ serviceId, namespace, location }) {
+      const env = yield* GcpEnvironment.current;
+      const name = namespace
+        ? resourceName(
+            resolveParent(env.project, namespace, location, env.region).parent,
+            serviceId,
+          )
+        : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const serviceId = yield* toId(id, olds?.serviceId, output?.serviceId);
@@ -384,11 +444,9 @@ export const ServiceProvider = () =>
       if (current === undefined) {
         const created = yield* servicedirectory
           .createProjectsLocationsNamespacesServices({
+            annotations: desiredAnnotations,
             parent: parent.parent,
             serviceId,
-            body: {
-              annotations: desiredAnnotations,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -402,12 +460,9 @@ export const ServiceProvider = () =>
       const { upsert, removed } = diffLabels(observedAnnotations, desiredAnnotations);
       if (upsert.length > 0 || removed.length > 0) {
         current = yield* servicedirectory.patchProjectsLocationsNamespacesServices({
+          annotations: desiredAnnotations,
           name,
           updateMask: "annotations",
-          body: {
-            name,
-            annotations: desiredAnnotations,
-          },
         });
       }
 

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { toPhysicalSnake } from "./helpers.ts";
@@ -97,8 +98,33 @@ export type FeaturestoresEntityTypesFeature = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  FeaturestoresEntityTypesFeatureLookup
 >;
+
+/**
+ * Props for {@link FeaturestoresEntityTypesFeature.lookup}: find a
+ * featurestores entity types feature this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface FeaturestoresEntityTypesFeatureLookup {
+  /**
+   * Feature id (the `{feature}` segment). Must match `[a-z0-9_]` and start
+   * with a letter.
+   */
+  featureId: string;
+  /**
+   * Parent EntityType resource name
+   * `projects/{project}/locations/{location}
+   * /featurestores/{featurestore}/entityTypes/{entityType}`.
+   */
+  entityType: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Feature Store (legacy) Feature under an EntityType.
@@ -118,6 +144,20 @@ export type FeaturestoresEntityTypesFeature = Resource<
  *     labels: { env: "prod" },
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing featurestores entity types feature
+ * `FeaturestoresEntityTypesFeature.lookup` references a featurestores
+ * entity types feature Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared featurestores entity types feature.
+ *
+ * **Example:** Reference an existing featurestores entity types feature
+ * ```typescript
+ * const featurestoresEntityTypesFeature = GCP.AIPlatform.FeaturestoresEntityTypesFeature.lookup({
+ *   featureId: "my-feature",
+ *   entityType: "my-entity-type",
+ * });
  * ```
  *
  * @resource
@@ -261,6 +301,15 @@ export const FeaturestoresEntityTypesFeatureProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ featureId, entityType }) {
+      const env = yield* GcpEnvironment.current;
+      const name = entityType !== undefined ? resourceName(entityType, featureId) : "";
+      if (name.length === 0) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const featureId = yield* toPhysicalSnake(id, olds?.featureId, output?.featureId, 64);
@@ -315,16 +364,14 @@ export const FeaturestoresEntityTypesFeatureProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsFeaturestoresEntityTypesFeatures({
+            valueType,
+            description: news.description,
+            labels: desiredLabels,
+            disableMonitoring,
+            pointOfContact: news.pointOfContact,
+            versionColumnName: news.versionColumnName,
             parent: entityType,
             featureId,
-            body: {
-              valueType,
-              description: news.description,
-              labels: desiredLabels,
-              disableMonitoring,
-              pointOfContact: news.pointOfContact,
-              versionColumnName: news.versionColumnName,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -346,6 +393,10 @@ export const FeaturestoresEntityTypesFeatureProvider = () =>
 
       if (descriptionChanged || labelsChanged || monitoringChanged || contactChanged) {
         current = yield* aiplatform.patchProjectsLocationsFeaturestoresEntityTypesFeatures({
+          description: news.description,
+          labels: desiredLabels,
+          disableMonitoring,
+          pointOfContact: news.pointOfContact,
           name,
           updateMask: [
             descriptionChanged ? "description" : undefined,
@@ -355,13 +406,6 @@ export const FeaturestoresEntityTypesFeatureProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            description: news.description,
-            labels: desiredLabels,
-            disableMonitoring,
-            pointOfContact: news.pointOfContact,
-          },
         });
       }
 

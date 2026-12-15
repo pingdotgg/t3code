@@ -1,9 +1,15 @@
 import * as Config from "effect/Config";
 import * as Data from "effect/Data";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
 import { pipe } from "effect/Function";
+import * as Option from "effect/Option";
 import type { Pipeable } from "effect/Pipeable";
+import type * as Redacted from "effect/Redacted";
 import { SingleShotGen } from "effect/Utils";
+import { ArtifactStore } from "./Artifacts.ts";
 import { getRefMetadata, isRef, type Ref } from "./Ref.ts";
 import { isResource, type Resource, type ResourceLike } from "./Resource.ts";
 import { RuntimeContext, sanitizeKey } from "./RuntimeContext.ts";
@@ -81,8 +87,9 @@ export type ToOutput<A, Req = never> =
   // via the brand intersection, so they must short-circuit to a plain Output
   // before the object check — otherwise they explode into an ObjectExpr
   // mapped over every String/Number method. Date is opaque for the same
-  // reason (mirrors AttrOutput in Resource.ts).
-  [A] extends [Primitive | Date]
+  // reason (mirrors AttrOutput in Resource.ts). Redacted is opaque because
+  // `evaluate` returns it by identity, as a leaf.
+  [A] extends [Primitive | Date | Redacted.Redacted<any>]
     ? Output<A, Req>
     : [Extract<A, object>] extends [never]
       ? Output<A, Req>
@@ -323,6 +330,96 @@ export class EffectExpr<A, B, Req = never, Req2 = never> extends BaseExpr<B, Req
   }
 }
 
+/**
+ * The runs of each `mapEffect` in one deploy, by the store the deploy owns:
+ * a later deploy has a store of its own, so it runs every effect again.
+ */
+const effectRuns = new WeakMap<
+  object,
+  WeakMap<object, { input: unknown; result: Effect.Effect<any> }[]>
+>();
+
+/**
+ * Run a `mapEffect`'s effect on `input`, once per deploy for each input.
+ * Every Output derived from it (two props of one resource, or two
+ * resources) resolves it on its own, in the plan and again in apply, and
+ * the plan resolves props at the same time: they all share one run. A
+ * changed input (an upstream updated by apply) runs it again. A failed run
+ * is not kept, so a later read retries it.
+ */
+export const runEffectExpr = <A, B, Req, Req2>(
+  expr: EffectExpr<A, B, Req, Req2>,
+  input: A,
+): Effect.Effect<B, never, Req2> =>
+  Effect.serviceOption(ArtifactStore).pipe(
+    Effect.flatMap((store) => {
+      if (Option.isNone(store)) return expr.f(input);
+      let byExpr = effectRuns.get(store.value);
+      if (byExpr === undefined) effectRuns.set(store.value, (byExpr = new WeakMap()));
+      let runs = byExpr.get(expr);
+      if (runs === undefined) byExpr.set(expr, (runs = []));
+      const known = runs.find((run) => Equal.equals(run.input, input));
+      if (known !== undefined) return known.result as Effect.Effect<B>;
+      const deferred = Deferred.makeUnsafe<B>();
+      const run = { input, result: Deferred.await(deferred) };
+      runs.push(run);
+      return expr.f(input).pipe(
+        Effect.onExit((exit) =>
+          Effect.suspend(() => {
+            if (Exit.isSuccess(exit)) run.result = Effect.succeed(exit.value);
+            else runs.splice(runs.indexOf(run), 1);
+            return Deferred.done(deferred, exit);
+          }),
+        ),
+      );
+    }),
+  );
+
+export const isLookupExpr = <A = any>(node: any): node is LookupExpr<A> =>
+  exprKind(node) === "EffectExpr" && (node?.[ExprSymbol] ?? node)?.lookupType !== undefined;
+
+/**
+ * The expression behind `Resource.lookup(props)`: an {@link EffectExpr} (so
+ * every resolver runs it like any plan-time effect) that also serves the
+ * target's `Type` and `LogicalId` as literals, like {@link RefExpr}, so
+ * duck-typing classifiers (Worker env bindings) treat it as the resource.
+ *
+ * Its upstream is the props themselves, so Outputs among them resolve first
+ * and become dependencies of whatever binds the lookup.
+ */
+export class LookupExpr<A> extends BaseExpr<A, never> {
+  readonly kind = "EffectExpr";
+  readonly expr: any;
+  readonly f: (props: any) => Effect.Effect<A>;
+  readonly lookupType: string;
+  readonly stables: { Type: string; LogicalId: string };
+  constructor(
+    type: string,
+    props: unknown,
+    logicalId: string,
+    lookup: (props: any) => Effect.Effect<A>,
+  ) {
+    super();
+    this.lookupType = type;
+    this.expr = props;
+    this.stables = { Type: type, LogicalId: logicalId };
+    // Every attribute read evaluates this expression; call the provider once.
+    let resolved: { value: A } | undefined;
+    this.f = (props) =>
+      resolved
+        ? Effect.succeed(resolved.value)
+        : Effect.tap(lookup(props), (value) =>
+            Effect.sync(() => {
+              resolved = { value };
+            }),
+          );
+    return proxy(this);
+  }
+  [inspect](): string {
+    return `${this.lookupType}.lookup(${this.stables.LogicalId})`;
+  }
+}
+
 export const isNamedExpr = <A = any, Req = any>(node: any): node is NamedExpr<A, Req> =>
   exprKind(node) === "NamedExpr";
 
@@ -356,7 +453,7 @@ export const all = <Outs extends (Output | Expr)[]>(...outs: Outs) =>
 
 export type All<Outs extends (Output | Expr)[]> = number extends Outs["length"]
   ? [Outs[number]] extends [Output<infer V, infer Req> | Expr<infer V, infer Req>]
-    ? Output<V, Req>
+    ? Output<V[], Req>
     : never
   : Tuple<Outs>;
 
@@ -565,7 +662,7 @@ function proxy(self: any): any {
           // resource/ref exprs) are visible to `in` checks so duck-typing
           // code paths (e.g. `"LogicalId" in arg`) treat them like real
           // properties, matching what `get` serves.
-          ((isResourceExpr(self) || isRefExpr(self)) &&
+          ((isResourceExpr(self) || isRefExpr(self) || isLookupExpr(self)) &&
             self.stables !== undefined &&
             prop in self.stables) ||
           prop in self,
@@ -601,13 +698,21 @@ function proxy(self: any): any {
           ? self
           : prop === inspect
             ? target[inspect]
-            : (isResourceExpr(self) || isRefExpr(self)) && self.stables && prop in self.stables
+            : (isResourceExpr(self) || isRefExpr(self) || isLookupExpr(self)) &&
+                self.stables &&
+                prop in self.stables
               ? self.stables[prop as keyof typeof self.stables]
-              : prop in self
-                ? typeof self[prop as keyof typeof self] === "function" && !("kind" in self)
-                  ? new PropExpr(proxy, prop as never)
-                  : self[prop as keyof typeof self]
-                : new PropExpr(proxy, prop as never),
+              : // A lookup stands in for the resource it found, so an
+                // attribute named `kind` (e.g. a Rules list's) must not
+                // resolve to the expression's own tag. The engine reads that
+                // tag through `ExprSymbol` (`exprKind`).
+                prop === "kind" && isLookupExpr(self)
+                ? new PropExpr(proxy, prop as never)
+                : prop in self
+                  ? typeof self[prop as keyof typeof self] === "function" && !("kind" in self)
+                    ? new PropExpr(proxy, prop as never)
+                    : self[prop as keyof typeof self]
+                  : new PropExpr(proxy, prop as never),
     apply: (_, thisArg, args) => {
       if (isPropExpr(self)) {
         // Method-style combinators on an Output proxy. `map`/`apply` and
@@ -686,8 +791,7 @@ export const evaluate: <A, Req = never>(
       } else if (isApplyExpr(expr)) {
         return expr.f(yield* evaluate(expr.expr, upstream));
       } else if (isEffectExpr(expr)) {
-        // TODO(sam): the same effect shoudl be memoized so that it's not run multiple times
-        return yield* expr.f(yield* evaluate(expr.expr, upstream));
+        return yield* runEffectExpr(expr, yield* evaluate(expr.expr, upstream));
       } else if (isFlatMapExpr(expr)) {
         // Resolve the source, hand it to `f` to produce a new Output, then
         // recursively evaluate that Output (flattening one level).

@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 
 const DEFAULT_PROTECTION: kms.ImportJobProtectionLevelEnum = "SOFTWARE";
@@ -91,8 +92,39 @@ export type ImportJob = Resource<
   ImportJobProps,
   ImportJobAttrs,
   never,
-  Providers
+  Providers,
+  ImportJobLookup
 >;
+
+/**
+ * Props for {@link ImportJob.lookup}: find an import job this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ImportJobLookup {
+  /**
+   * Import job id (the last path segment). Must match
+   * `[a-zA-Z0-9_-]{1,63}`.
+   */
+  importJobId: string;
+  /**
+   * Parent KeyRing. Full name
+   * `projects/{project}/locations/{location}/keyRings/{keyRing}` or the key
+   * ring id (combined with `location`).
+   */
+  keyRing: string;
+  /**
+   * Cloud KMS location (`us-central1`, `global`, `us`, …). Used when
+   * `keyRing` is a bare id. `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud KMS ImportJob — a wrapping-key job used to import pre-existing
@@ -123,6 +155,20 @@ export type ImportJob = Resource<
  *   importJobId: "wrap-keys",
  *   importMethod: "RSA_OAEP_4096_SHA256_AES_256",
  *   protectionLevel: "HSM",
+ * });
+ * ```
+ *
+ * ### Looking up an existing import job
+ * `ImportJob.lookup` references an import job Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * import job.
+ *
+ * **Example:** Reference an existing import job
+ * ```typescript
+ * const importJob = GCP.KMS.ImportJob.lookup({
+ *   importJobId: "my-import-job",
+ *   keyRing: "my-key-ring",
  * });
  * ```
  *
@@ -390,6 +436,20 @@ export const ImportJobProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({ importJobId, keyRing, location }) {
+      const env = yield* GcpEnvironment.current;
+      const name = keyRing
+        ? resourceName(
+            resolveParent(env.project, keyRing ?? "", location, env.region).parent,
+            importJobId,
+          )
+        : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const importJobId = yield* toId(id, olds?.importJobId, output?.importJobId);
@@ -460,13 +520,11 @@ export const ImportJobProvider = () =>
       if (current === undefined) {
         const created = yield* kms
           .createProjectsLocationsKeyRingsImportJobs({
+            importMethod,
+            protectionLevel,
+            cryptoKeyBackend: news.cryptoKeyBackend,
             parent: parent.parent,
             importJobId,
-            body: {
-              importMethod,
-              protectionLevel,
-              cryptoKeyBackend: news.cryptoKeyBackend,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;

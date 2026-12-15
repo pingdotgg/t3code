@@ -84,12 +84,12 @@ describe.sequential(
     afterAll(sharedStack.destroy(), { timeout: 240_000 });
 
     describe("binding registration", () => {
-      test.provider("all 6 capabilities initialize in the runtime", (_stack) =>
+      test.provider("all 8 capabilities initialize in the runtime", (_stack) =>
         Effect.gen(function* () {
           const response = yield* send(HttpClientRequest.get(`${baseUrl}/bindings`)).pipe(
             Effect.flatMap((r) => r.json),
           );
-          expect((response as any).bound).toHaveLength(6);
+          expect((response as any).bound).toHaveLength(8);
         }),
       );
     });
@@ -126,6 +126,30 @@ describe.sequential(
           expect(response.format).toBe("ICEBERG");
           expect(response.versionToken).toBeTruthy();
           expect(response.warehouseLocation).toMatch(/^s3:\/\//);
+        }),
+      );
+    });
+
+    // Before the commit below: a pointer that test commits is not a table PutRows can write to.
+    describe("PutRows", () => {
+      test.provider("writes rows into the table", (_stack) =>
+        Effect.gen(function* () {
+          const response = (yield* send(HttpClientRequest.post(`${baseUrl}/rows`)).pipe(
+            Effect.flatMap((r) => r.json),
+          )) as any;
+          expect(response.acceptedRows).toBe(2);
+        }),
+      );
+    });
+
+    describe("GetChannel", () => {
+      test.provider("reads the channel PutRows wrote through", (_stack) =>
+        Effect.gen(function* () {
+          const response = (yield* send(HttpClientRequest.get(`${baseUrl}/channel`)).pipe(
+            Effect.flatMap((r) => r.json),
+          )) as any;
+          expect(response.state).toBe("active");
+          expect(typeof response.buffered).toBe("number");
         }),
       );
     });

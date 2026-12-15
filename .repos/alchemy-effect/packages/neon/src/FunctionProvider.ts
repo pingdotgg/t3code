@@ -1,4 +1,5 @@
 import * as Neon from "@distilled.cloud/neon";
+import * as NeonUnstable from "@distilled.cloud/neon/unstable/neon";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as ProviderLayer from "alchemy/Local/ProviderLayer";
@@ -7,6 +8,7 @@ import { Stack } from "alchemy/Stack";
 import { Stage } from "alchemy/Stage";
 import { sha256Object } from "alchemy/Util/sha256";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
@@ -25,13 +27,19 @@ export class FunctionDeploymentFailed extends Data.TaggedError("FunctionDeployme
 export class FunctionDeploymentNotReady extends Data.TaggedError("FunctionDeploymentNotReady")<{
   slug: string;
   deploymentId: number;
-}> {}
+  /** What Neon reported last: the current and active deployments' ids and statuses. */
+  observed: string;
+}> {
+  override get message() {
+    return `Neon Function ${this.slug} deployment ${this.deploymentId} is not active yet (${this.observed})`;
+  }
+}
 
 export const observeFunction = Effect.fn(function* (scope: ResolvedBranchScope, slug: string) {
   let cursor: string | undefined;
   const seen = new Set<string>();
   do {
-    const page = yield* Neon.listProjectBranchFunctions({
+    const page = yield* NeonUnstable.listProjectBranchFunctions({
       project_id: scope.projectId,
       branch_id: scope.branchId,
       cursor,
@@ -53,7 +61,7 @@ export const observeFunction = Effect.fn(function* (scope: ResolvedBranchScope, 
 
 const attributes = (
   scope: ResolvedBranchScope,
-  fn: Neon.NeonFunction,
+  fn: NeonUnstable.NeonFunction,
   codeHash?: string,
   environmentHash?: string,
 ): FunctionAttributes => ({
@@ -76,7 +84,7 @@ export const waitForFunctionDeployment = (
   deploymentId: number,
 ) =>
   Effect.gen(function* () {
-    const { function: fn } = yield* Neon.getProjectBranchFunction({
+    const { function: fn } = yield* NeonUnstable.getProjectBranchFunction({
       project_id: scope.projectId,
       branch_id: scope.branchId,
       slug,
@@ -94,14 +102,19 @@ export const waitForFunctionDeployment = (
       fn.active_deployment.status !== "completed" ||
       !fn.invocation_url.startsWith("https://")
     ) {
-      return yield* new FunctionDeploymentNotReady({ slug, deploymentId });
+      return yield* new FunctionDeploymentNotReady({
+        slug,
+        deploymentId,
+        observed: `current ${fn.current_deployment?.id}:${fn.current_deployment?.status}, active ${fn.active_deployment?.id}:${fn.active_deployment?.status}, url ${fn.invocation_url || "none"}`,
+      });
     }
     return fn;
   }).pipe(
     Effect.retry({
       while: (error) => error._tag === "FunctionDeploymentNotReady",
+      // A large bundle (a Next.js server) can take over a minute to activate.
       schedule: Schedule.spaced("5 seconds"),
-      times: 9,
+      times: 18,
     }),
   );
 
@@ -118,21 +131,22 @@ export const FunctionLogs = Effect.fn(function* (
     return yield* new FunctionLogQueryError({ reason: "invalid-limit" });
   // https://neon.com/docs/introduction/monitor-logs documents this service identity.
   const service = `neon-function/${output.slug}`;
+  const endTime = DateTime.formatIso(yield* DateTime.now);
   const query = yield* Effect.sync(() => ({
     project_id: output.projectId,
     branch_id: output.branchId,
     source: "function" as const,
     service_name: service,
     ...(options.since ? { start_time: options.since.toISOString() } : { since: "1h" }),
-    end_time: new Date().toISOString(),
+    end_time: endTime,
     limit: Math.min(limit, 1000),
     sort_order: "desc" as const,
   }));
-  const records: Neon.ProjectBranchLogRecord[] = [];
+  const records: NeonUnstable.ProjectBranchLogRecord[] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 8; page++) {
-    const response = yield* Neon.queryProjectBranchLogs({ ...query, cursor });
+    const response = yield* NeonUnstable.queryProjectBranchLogs({ ...query, cursor });
     records.push(
       ...response.logs.filter(
         (line) => line.source === "function" && line.service_name === service,
@@ -172,7 +186,7 @@ export const FunctionProviderLive = () =>
           .items({ project_id: project.id })
           .pipe(Stream.runCollect)) {
           const scope = { projectId: project.id, branchId: branch.id };
-          for (const fn of yield* Neon.listProjectBranchFunctions
+          for (const fn of yield* NeonUnstable.listProjectBranchFunctions
             .items({ project_id: project.id, branch_id: branch.id })
             .pipe(Stream.runCollect))
             result.push(attributes(scope, fn));
@@ -194,6 +208,14 @@ export const FunctionProviderLive = () =>
       const artifact = yield* buildFunctionArtifact(news);
       if (artifact.codeHash !== output?.codeHash) return { action: "update" };
     }),
+    lookup: Effect.fn(function* ({ projectId, branchId, slug }) {
+      const scope = yield* resolveBranchScope(
+        branchId === undefined ? { project: { projectId } } : { branch: { projectId, branchId } },
+      );
+      const found = yield* observeFunction(scope, slug);
+      return found === undefined ? undefined : attributes(scope, found);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       if (
         !output &&
@@ -256,7 +278,7 @@ export const FunctionProviderLive = () =>
                   type: "application/zip",
                 }),
             );
-        const deployment = yield* Neon.createProjectBranchFunctionDeployment({
+        const deployment = yield* NeonUnstable.createProjectBranchFunctionDeployment({
           project_id: scope.projectId,
           branch_id: scope.branchId,
           slug,
@@ -267,7 +289,7 @@ export const FunctionProviderLive = () =>
         current = yield* waitForFunctionDeployment(scope, slug, deployment.deployment.id);
       }
       if (current.name !== (news.name ?? slug)) {
-        const updated = yield* Neon.updateProjectBranchFunction({
+        const updated = yield* NeonUnstable.updateProjectBranchFunction({
           project_id: scope.projectId,
           branch_id: scope.branchId,
           slug,
@@ -279,7 +301,7 @@ export const FunctionProviderLive = () =>
     }),
     delete: Effect.fn(function* ({ output }) {
       if (!(yield* observeFunction(output, output.slug))) return;
-      yield* Neon.deleteProjectBranchFunction({
+      yield* NeonUnstable.deleteProjectBranchFunction({
         project_id: output.projectId,
         branch_id: output.branchId,
         slug: output.slug,

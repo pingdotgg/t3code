@@ -16,7 +16,7 @@ repo="alchemy-run/alchemy"
 mkdir -p "$out"
 
 git fetch origin main -q
-release=$(git log origin/main --format='%H %s' | grep -m1 'chore(release)')
+release=$(git log origin/main -1 --format='%H %s' --grep='^chore(release)')
 sha=${release%% *}
 echo "$release" > "$out/range.txt"
 

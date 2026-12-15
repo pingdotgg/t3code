@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -271,8 +272,38 @@ export type NodePool = Resource<
     selfLink: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NodePoolLookup
 >;
+
+/**
+ * Props for {@link NodePool.lookup}: find a node pool this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface NodePoolLookup {
+  /**
+   * Node pool id (the `{nodePool}` segment of
+   * `.../clusters/{cluster}/nodePools/{nodePool}`). Must be 1-40 characters
+   * and match `[a-z]([a-z0-9-]*[a-z0-9])?`.
+   */
+  nodePoolId: string;
+  /**
+   * Zone or region of the parent cluster (`us-central1-a`, `us-central1`,
+   * …). Ignored when `cluster` is a full resource name.
+   */
+  location?: string;
+  /**
+   * Parent cluster id or full resource name
+   * (`projects/{project}/locations/{location}/clusters/{cluster}`).
+   */
+  cluster: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Kubernetes Engine node pool.
@@ -324,6 +355,19 @@ export type NodePool = Resource<
  * ```typescript
  * const getNodePool = yield* GCP.Container.GetNodePool(pool);
  * const live = yield* getNodePool();
+ * ```
+ *
+ * ### Looking up an existing node pool
+ * `NodePool.lookup` references a node pool Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared node pool.
+ *
+ * **Example:** Reference an existing node pool
+ * ```typescript
+ * const nodePool = GCP.Container.NodePool.lookup({
+ *   nodePoolId: "my-node-pool",
+ *   cluster: "my-cluster",
+ * });
  * ```
  *
  * @resource
@@ -807,6 +851,21 @@ export const NodePoolProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ nodePoolId, location, cluster }) {
+      const env = yield* GcpEnvironment.current;
+      const clusterRef = (typeof cluster === "string" ? cluster : undefined) ?? "";
+      // A pool whose cluster never resolved (e.g. the cluster create failed)
+      // was never created and cannot be looked up.
+      if (clusterRef.trim().length === 0) {
+        return undefined;
+      }
+      const ref = parseClusterRef(clusterRef, env.project, location);
+      const name = resourceName(ref.project, ref.location, ref.clusterId, nodePoolId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, ref.project, ref.location, ref.clusterId);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const nodePoolId = yield* toId(id, olds?.nodePoolId, output?.nodePoolId);
@@ -913,10 +972,8 @@ export const NodePoolProvider = () =>
         const created = yield* retryConflict(
           container
             .createProjectsLocationsClustersNodePools({
+              nodePool: toCreatePool(news, nodePoolId, desiredLabels, workloadIdentity),
               parent,
-              body: {
-                nodePool: toCreatePool(news, nodePoolId, desiredLabels, workloadIdentity),
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined)),
         );
@@ -1006,10 +1063,7 @@ export const NodePoolProvider = () =>
         }
         if (upgradeChanged) body.upgradeSettings = news.upgradeSettings;
         const updated = yield* retryConflict(
-          container.updateProjectsLocationsClustersNodePools({
-            name,
-            body,
-          }),
+          container.updateProjectsLocationsClustersNodePools({ ...body, name }),
         );
         live = yield* apply(updated);
       }
@@ -1019,12 +1073,10 @@ export const NodePoolProvider = () =>
         const nodeVersion = news.version ?? live.version;
         const relocated = yield* retryConflict(
           container.updateProjectsLocationsClustersNodePools({
+            locations: news.nodeLocations,
+            ...(imageType !== undefined ? { imageType } : {}),
+            ...(nodeVersion !== undefined ? { nodeVersion } : {}),
             name,
-            body: {
-              locations: news.nodeLocations,
-              ...(imageType !== undefined ? { imageType } : {}),
-              ...(nodeVersion !== undefined ? { nodeVersion } : {}),
-            },
           }),
         );
         live = yield* apply(relocated);
@@ -1036,8 +1088,8 @@ export const NodePoolProvider = () =>
       ) {
         const scaled = yield* retryConflict(
           container.setAutoscalingProjectsLocationsClustersNodePools({
+            autoscaling: news.autoscaling,
             name,
-            body: { autoscaling: news.autoscaling },
           }),
         );
         live = yield* apply(scaled);
@@ -1048,8 +1100,8 @@ export const NodePoolProvider = () =>
         if (managementKey(live.management) !== managementKey(nextManagement)) {
           const managed = yield* retryConflict(
             container.setManagementProjectsLocationsClustersNodePools({
+              management: nextManagement,
               name,
-              body: { management: nextManagement },
             }),
           );
           live = yield* apply(managed);
@@ -1060,10 +1112,7 @@ export const NodePoolProvider = () =>
         news.autoscaling?.enabled === true || live.autoscaling?.enabled === true;
       if (!autoscalingOn && (live.initialNodeCount ?? 0) !== nodeCount) {
         const resized = yield* retryConflict(
-          container.setSizeProjectsLocationsClustersNodePools({
-            name,
-            body: { nodeCount },
-          }),
+          container.setSizeProjectsLocationsClustersNodePools({ nodeCount, name }),
         );
         live = yield* apply(resized);
       }

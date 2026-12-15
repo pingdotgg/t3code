@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -151,8 +152,31 @@ export type Subnetwork = Resource<
     fingerprint: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SubnetworkLookup
 >;
+
+/**
+ * Props for {@link Subnetwork.lookup}: find a subnetwork this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SubnetworkLookup {
+  /**
+   * Subnetwork name (RFC1035, 1-63 chars).
+   */
+  subnetworkName: string;
+  /**
+   * Region of the subnetwork. `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Compute Engine VPC subnetwork (subnet).
@@ -198,6 +222,19 @@ export type Subnetwork = Resource<
  *   secondaryIpRanges: [
  *     { rangeName: "pods", ipCidrRange: "10.10.1.0/24" },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing subnetwork
+ * `Subnetwork.lookup` references a subnetwork Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * subnetwork.
+ *
+ * **Example:** Reference an existing subnetwork
+ * ```typescript
+ * const subnetwork = GCP.Compute.Subnetwork.lookup({
+ *   subnetworkName: "my-subnetwork",
  * });
  * ```
  *
@@ -439,6 +476,14 @@ export const SubnetworkProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ subnetworkName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, subnetworkName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const subnetworkName = yield* toSubnetworkName(
@@ -519,29 +564,23 @@ export const SubnetworkProvider = () =>
         if (news.ipv6AccessType !== undefined) {
           body.ipv6AccessType = news.ipv6AccessType;
         }
-        yield* compute
-          .insertSubnetworks({
-            project: env.project,
-            region,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitRegionOperation(env.project, region, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.catchTag("Conflict", () => Effect.void),
-          );
+        yield* compute.insertSubnetworks({ ...body, project: env.project, region }).pipe(
+          Effect.flatMap((operation) =>
+            waitRegionOperation(env.project, region, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
+            }),
+          ),
+          Effect.catchTag("Conflict", () => Effect.void),
+        );
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
       }
 
       if ((current.privateIpGoogleAccess === true) !== privateIpGoogleAccess) {
         const updated = yield* compute.setPrivateIpGoogleAccessSubnetworks({
+          privateIpGoogleAccess,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: { privateIpGoogleAccess },
         });
         yield* waitRegionOperation(env.project, region, updated);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);
@@ -590,10 +629,10 @@ export const SubnetworkProvider = () =>
       if (Object.keys(patchBody).length > 0) {
         patchBody.fingerprint = current.fingerprint;
         const patched = yield* compute.patchSubnetworks({
+          ...patchBody,
           project: env.project,
           region,
           subnetwork: subnetworkName,
-          body: patchBody,
         });
         yield* waitRegionOperation(env.project, region, patched);
         current = yield* requireSubnetwork(env.project, region, subnetworkName);

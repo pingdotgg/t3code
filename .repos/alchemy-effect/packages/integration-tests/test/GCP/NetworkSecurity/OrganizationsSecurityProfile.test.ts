@@ -7,6 +7,7 @@ import * as networksecurity from "@distilled.cloud/gcp/networksecurity_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -73,9 +74,10 @@ test.provider.skipIf(!!process.env.GCP_TEST_ORG_NETWORKSECURITY)(
         : "0";
       const error = yield* Effect.flip(
         networksecurity.createOrganizationsLocationsSecurityProfiles({
+          type: "THREAT_PREVENTION",
+          threatPreventionProfile: {},
           parent: `organizations/${organization}/locations/global`,
           securityProfileId: "alchemy-org-secprofile-probe",
-          body: { type: "THREAT_PREVENTION", threatPreventionProfile: {} },
         }),
       );
       expect(error._tag).toBe("Forbidden");
@@ -105,6 +107,14 @@ test.provider.skipIf(!!process.env.FAST || !process.env.GCP_TEST_ORG_NETWORKSECU
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.NetworkSecurity.OrganizationsSecurityProfile.lookup({
+          securityProfileId: created.securityProfileId,
+          organization: created.organization,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.name).toContain("/securityProfiles/");

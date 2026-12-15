@@ -44,8 +44,24 @@ export type Managed = Resource<
     selfLink: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ManagedLookup
 >;
+
+/**
+ * Props for {@link Managed.lookup}: find a managed this stack doesn't
+ * manage by its identifiers.
+ */
+export interface ManagedLookup {
+  /**
+   * Managed folder path.
+   */
+  managedFolderName: string;
+  /**
+   * Name of the uniform-access bucket that contains this managed folder.
+   */
+  bucketName: string;
+}
 
 /**
  * A Cloud Storage managed folder.
@@ -72,6 +88,19 @@ export type Managed = Resource<
  * const folder = yield* GCP.Storage.Managed("team", {
  *   bucketName: bucket.bucketName,
  *   managedFolderName: "teams/payments/",
+ * });
+ * ```
+ *
+ * ### Looking up an existing managed
+ * `Managed.lookup` references a managed Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared managed.
+ *
+ * **Example:** Reference an existing managed
+ * ```typescript
+ * const managed = GCP.Storage.Managed.lookup({
+ *   managedFolderName: "my-managed-folder",
+ *   bucketName: "my-bucket",
  * });
  * ```
  *
@@ -150,6 +179,13 @@ export const ManagedProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ managedFolderName, bucketName }) {
+      if (!bucketName) return undefined;
+      const existing = yield* getByName(bucketName, managedFolderName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, bucketName);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const bucketName = olds?.bucketName ?? output?.bucketName;
       if (!bucketName) return undefined;
@@ -197,10 +233,7 @@ export const ManagedProvider = () =>
 
       if (current === undefined) {
         const created = yield* storage
-          .insertManagedFolders({
-            bucket: bucketName,
-            body: { name: managedFolderName },
-          })
+          .insertManagedFolders({ name: managedFolderName, bucket: bucketName })
           .pipe(Effect.catchTag("Conflict", () => getByName(bucketName, managedFolderName)));
         current = created ?? undefined;
       }

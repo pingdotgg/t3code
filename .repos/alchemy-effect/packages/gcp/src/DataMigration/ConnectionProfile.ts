@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -154,8 +155,33 @@ export type ConnectionProfile = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectionProfileLookup
 >;
+
+/**
+ * Props for {@link ConnectionProfile.lookup}: find a connection profile
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface ConnectionProfileLookup {
+  /**
+   * Connection profile id (the `{connectionProfile}` segment of
+   * `projects/{p
+   * roject}/locations/{location}/connectionProfiles/{connectionProfile}`).
+   */
+  connectionProfileId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized to
+   * `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Database Migration Service connection profile: credentials and
@@ -193,6 +219,19 @@ export type ConnectionProfile = Resource<
  *       rootPassword: process.env.MYSQL_ROOT_PASSWORD,
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing connection profile
+ * `ConnectionProfile.lookup` references a connection profile Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared connection profile.
+ *
+ * **Example:** Reference an existing connection profile
+ * ```typescript
+ * const connectionProfile = GCP.DataMigration.ConnectionProfile.lookup({
+ *   connectionProfileId: "my-connection-profile",
  * });
  * ```
  *
@@ -459,6 +498,15 @@ export const ConnectionProfileProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ connectionProfileId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, connectionProfileId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const connectionProfileId = yield* toPhysicalId(
@@ -515,11 +563,11 @@ export const ConnectionProfileProvider = () =>
       if (current === undefined) {
         const created = yield* dm
           .createProjectsLocationsConnectionProfiles({
+            ...body,
             parent: locationParent(env.project, location),
             connectionProfileId,
             skipValidation: news.skipValidation,
             validateOnly: news.validateOnly,
-            body,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -590,21 +638,18 @@ export const ConnectionProfileProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* dm.patchProjectsLocationsConnectionProfiles({
+          displayName,
+          labels: desiredLabels,
+          provider: news.provider,
+          role: news.role,
+          mysql: news.mysql,
+          postgresql: news.postgresql,
+          oracle: news.oracle,
+          sqlserver: news.sqlserver,
           name: current.name ?? name,
           updateMask: mask,
           skipValidation: news.skipValidation,
           validateOnly: news.validateOnly,
-          body: {
-            name: current.name ?? name,
-            displayName,
-            labels: desiredLabels,
-            provider: news.provider,
-            role: news.role,
-            mysql: news.mysql,
-            postgresql: news.postgresql,
-            oracle: news.oracle,
-            sqlserver: news.sqlserver,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

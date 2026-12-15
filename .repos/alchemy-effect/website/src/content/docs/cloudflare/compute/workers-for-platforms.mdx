@@ -4,6 +4,8 @@ description: Run your customers' Workers in your own account — create a dispat
 sidebar:
   order: 26
 ---
+import Boundaries from "../../../../components/diagrams/Boundaries.astro";
+import Fanout from "../../../../components/diagrams/Fanout.astro";
 
 Workers for Platforms lets you run your customers' code on Cloudflare's
 edge inside your own account. Customer ("user") Workers live in a
@@ -117,6 +119,16 @@ export default class PlatformWorker extends Cloudflare.Worker<PlatformWorker>()(
 ) {}
 ```
 
+<Fanout
+  item={{ title: "request", lines: ["GET /dispatch/customer-a/hello"] }}
+  group="Platform · Worker"
+  routes={[
+    { label: "dispatch", condition: ['dispatch.get("customer-a")'], target: { label: "customer-a", type: "user Worker" } },
+    { label: "dispatch", condition: ['dispatch.get("customer-b")'], target: { label: "customer-b", type: "user Worker" }, match: false },
+  ]}
+  caption="User Workers in the Customers namespace have no URL. Every request reaches the platform Worker, which picks one by script name and forwards the rest of the path."
+/>
+
 Provide `GetBinding` as a layer so the client resolves the native
 `dispatch_namespace` runtime binding. A request to
 `/dispatch/customer-a/hello` is forwarded to the `customer-a` user
@@ -147,6 +159,178 @@ export default {
 
 `env.DISPATCH.get(name)` returns the same `Fetcher` the Effect-native
 client wraps. Pick whichever style matches the rest of the Worker.
+
+## Route user Workers' requests through an outbound Worker
+
+A user Worker runs your customer's code, and by default its `fetch()`
+calls go straight to the internet. An **outbound Worker** is a Worker
+of yours that receives every one of those calls instead, so you can
+allow or block the destination, add credentials, or log who called
+what.
+
+<Boundaries
+  nodes={[
+    { id: "user", label: "customer-a", type: "user Worker", col: 0 },
+    { id: "egress", label: "Egress", type: "outbound Worker", col: 1, tone: "accent" },
+    { id: "origin", label: "api.example.com", col: 2 },
+  ]}
+  zones={[{ id: "internet", label: "the internet", nodes: ["origin"], tone: "warn", labelAt: "right" }]}
+  links={[
+    { from: "user", to: "egress", label: "fetch()" },
+    { from: "egress", to: "origin", label: "fetch(request)" },
+  ]}
+  caption="A user Worker dispatched through a binding with an outbound Worker has no route to the internet of its own. Every fetch() it makes arrives at Egress, which decides what to send on."
+/>
+
+The outbound Worker is set on the dispatch binding. Declare the
+binding once, next to the namespace, and pass the Worker as
+`outbound`:
+
+```typescript
+// src/dispatch.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Customers } from "./namespace.ts";
+
+export const Egress = Cloudflare.Worker("Egress", { main: "./src/egress.ts" });
+
+export const Dispatch = Cloudflare.WorkersForPlatforms.Get(Customers, {
+  outbound: Egress,
+});
+```
+
+```typescript
+// src/egress.ts
+export default {
+  fetch(request: Request) {
+    console.log(`user Worker asked for ${request.url}`);
+    return fetch(request);
+  },
+};
+```
+
+`outbound` also takes a `Cloudflare.Worker.ref("Egress", { stack: "Shared" })`
+to an outbound Worker another stack deploys. Cloudflare calls the
+Worker's default export.
+
+## Pass values on each dispatch
+
+One outbound Worker serves every customer, so a `fetch()` that reaches
+it doesn't say whose it is. The platform Worker knows, because it just
+routed the request, and passes that along with the dispatch. Declare
+the values as the binding's type and list their names in `parameters`:
+
+```typescript
+// src/dispatch.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Customers } from "./namespace.ts";
+
+export type OutboundParams = { customer: string };
+
+export const Egress = Cloudflare.Worker("Egress", { main: "./src/egress.ts" });
+
+export const Dispatch = Cloudflare.WorkersForPlatforms.Get<OutboundParams>(Customers, {
+  outbound: Egress,
+  parameters: ["customer"],
+});
+```
+
+The platform Worker yields the binding and gives every value on each
+dispatch:
+
+```typescript
+// src/platform.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import { Dispatch } from "./dispatch.ts";
+
+export default class PlatformWorker extends Cloudflare.Worker<PlatformWorker>()(
+  "PlatformWorker",
+  { main: import.meta.filename, workersDev: true },
+  Effect.gen(function* () {
+    const dispatch = yield* Dispatch;
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const scriptName = new URL(request.url, "http://platform").pathname.slice(1);
+        const userWorker = yield* dispatch
+          .get(scriptName, {}, { outbound: { customer: scriptName } })
+          .pipe(Effect.orDie);
+        const response = yield* Effect.promise(() => userWorker.fetch("https://user-worker/"));
+        return HttpServerResponse.fromWeb(response);
+      }),
+    };
+  }).pipe(Effect.provide(Cloudflare.WorkersForPlatforms.GetBinding)),
+) {}
+```
+
+Cloudflare holds a dispatch to exactly the declared names. It refuses
+one that leaves a value out (`Missing one or more required arguments to
+worker`) and one that passes a name `parameters` doesn't list (`No such
+worker parameter`), so both are compile errors here. Pass `null` for
+"no value". A value can be a string, a number or a plain object.
+
+The user Worker never sees these values. They come from your platform
+Worker, so the outbound Worker can trust them.
+
+## Read the values in the outbound Worker
+
+An async outbound Worker reads each value on its `env`, beside its own
+bindings:
+
+```typescript
+// src/egress.ts
+import type { OutboundParams } from "./dispatch.ts";
+
+export default {
+  fetch(request: Request, env: OutboundParams) {
+    console.log(`${env.customer} asked for ${request.url}`);
+    return fetch(request);
+  },
+};
+```
+
+An Effect-native outbound Worker reads them with `OutboundParameters`,
+inside the handler:
+
+```typescript
+// src/egress.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Effect from "effect/Effect";
+import { HttpServerRequest } from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import type { OutboundParams } from "./dispatch.ts";
+
+export default class Egress extends Cloudflare.Worker<Egress>()(
+  "Egress",
+  { main: import.meta.filename },
+  Effect.gen(function* () {
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest;
+        const { customer } = yield* Cloudflare.WorkersForPlatforms.OutboundParameters<OutboundParams>();
+        return HttpServerResponse.text(`${customer} asked for ${request.url}`);
+      }),
+    };
+  }),
+) {}
+```
+
+The values belong to one dispatch, and one instance of the outbound
+Worker serves many, so read them in the handler on every request. The
+`env` the Worker was built with (`WorkerEnvironment`) keeps the values
+of an earlier dispatch. `src/dispatch.ts` imports this class and passes
+it as `outbound`.
+
+## Outbound Workers in `alchemy dev`
+
+Cloudflare's preview refuses a dispatch binding that has an outbound
+Worker, so `alchemy dev` binds the namespace without it. Dispatches
+work and take the same `outbound` values, and user Workers reach the
+internet directly. Test what the outbound Worker does against a
+deployed stage.
 
 ## Where next
 

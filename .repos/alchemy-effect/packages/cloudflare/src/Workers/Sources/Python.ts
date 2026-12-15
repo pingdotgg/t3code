@@ -48,11 +48,18 @@ const PYODIDE_TARGETS = {
     interpreter: "cpython-3.13.2-emscripten-wasm32-musl",
     index: "https://index.pyodide.org/0.28.3",
   },
+  "3.14": {
+    interpreter: "cpython-3.14.2-emscripten-wasm32-musl",
+    index: "https://index.pyodide.org/314.0.7",
+  },
 } as const;
 
 // `python_workers_20250116` (Python 3.13 / Pyodide 0.28) is implied by
 // `python_workers` for compatibility dates on or after this day.
 const PYTHON_3_13_DEFAULT_ON = "2025-09-29";
+// `python_workers_314` (Python 3.14 / Pyodide 314) is implied by
+// `python_workers` for compatibility dates on or after this day.
+const PYTHON_3_14_DEFAULT_ON = "2026-09-08";
 
 /**
  * The Python version the Workers runtime will use for the given
@@ -62,6 +69,16 @@ export const pythonVersionForCompatibility = (compatibility: {
   date: string;
   flags: string[];
 }): keyof typeof PYODIDE_TARGETS => {
+  // Newest first, as pywrangler checks them: an explicit flag, then the date
+  // that implies it.
+  if (
+    !compatibility.flags.includes("no_python_workers_314") &&
+    (compatibility.flags.includes("python_workers_314") ||
+      // ISO dates compare lexically.
+      compatibility.date >= PYTHON_3_14_DEFAULT_ON)
+  ) {
+    return "3.14";
+  }
   if (compatibility.flags.includes("no_python_workers_20250116")) {
     return "3.12";
   }
@@ -254,8 +271,8 @@ const resolvePythonModulesDir = Effect.fn(function* (
   return vendorDir;
 });
 
-const orDefault = <A, B, R>(
-  effect: Effect.Effect<A, unknown, R>,
+const orDefault = <A, B, E, R>(
+  effect: Effect.Effect<A, E, R>,
   fallback: B,
 ): Effect.Effect<A | B, never, R> => Effect.catchCause(effect, () => Effect.succeed(fallback));
 

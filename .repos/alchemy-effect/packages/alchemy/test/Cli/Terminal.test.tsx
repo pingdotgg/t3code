@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from "node:util";
 import { expect, it } from "@alchemy.run/test";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -33,7 +34,7 @@ import {
 } from "@/Cli/components/ui/index.ts";
 import { Menu } from "@/Cli/components/ui/Interactive.tsx";
 import { tabsWindow } from "@/Cli/components/ui/Layout.tsx";
-import { ApprovePlan } from "@/Cli/components/view/ApprovePlan.tsx";
+import { ApprovePlan, approvePlanScreen } from "@/Cli/components/view/ApprovePlan.tsx";
 import { formatView } from "@/Cli/components/view/Format.tsx";
 import {
   NukeProgress,
@@ -112,6 +113,10 @@ class CaptureStream extends PassThrough {
 class InputStream extends PassThrough {
   readonly isTTY = true;
   isRaw = false;
+  /** Answer the OSC 7501 support query like a terminal that shows program status. */
+  constructor(readonly supportsProgramStatus = false) {
+    super();
+  }
   private resolveReady: (() => void) | undefined;
   readonly ready = new Promise<void>((resolve) => {
     this.resolveReady = resolve;
@@ -135,7 +140,7 @@ class InputStream extends PassThrough {
       // Raw mode starts before Sigil finishes querying the terminal. Answer
       // its device query, then allow input handlers to attach before typing.
       setImmediate(() => {
-        this.write("\x1b[?1;2c");
+        this.write(`${this.supportsProgramStatus ? "\x1b]7501;?\x1b\\" : ""}\x1b[?1;2c`);
         setImmediate(() => this.resolveReady?.());
       });
     });
@@ -170,16 +175,19 @@ const renderStatic = (
   options?: { columns?: number; colors?: boolean; unicode?: boolean },
 ) => Effect.sync(() => formatStatic(view, options));
 
-/** The plain renderer over a captured stdout. */
+/** The plain renderer over a captured stdout and stderr. */
 const makeStatic = () => {
   const stdout = new CaptureStream();
+  const stderr = new CaptureStream();
   const service = makeNonInteractive({
     // SAFETY: CaptureStream implements the writable stream surface consumed here.
     stdout: stdout as unknown as NodeJS.WriteStream,
+    // SAFETY: CaptureStream implements the writable stream surface consumed here.
+    stderr: stderr as unknown as NodeJS.WriteStream,
     colors: false,
     unicode: true,
   });
-  return { service, stdout };
+  return { service, stdout, stderr };
 };
 
 const makeExplorerSource = () => {
@@ -314,6 +322,20 @@ it(
     expect(output).toBe(
       `{\n  apiUrl: '${apiUrl}',\n  metadata: { region: 'us-east-1', replicas: 2 }\n}`,
     );
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "prints deeply nested stack outputs in full",
+  () => {
+    const output = formatStatic(
+      stackOutputsView({ api: { worker: { bindings: { kv: { id: "ns-1" } } } } }),
+      { columns: 120 },
+    );
+
+    expect(output).not.toContain("[Object]");
+    expect(output).toContain("kv: { id: 'ns-1' }");
   },
   { tags: ["unit", "local"] },
 );
@@ -595,6 +617,33 @@ it.effect(
       expect(hiddenOutput).toContain("Dev stack ready (0/1)");
       expect(hiddenOutput).toContain("p show plan/output");
       yield* live.close;
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "shows the total apply time once the session settles",
+  () =>
+    Effect.gen(function* () {
+      for (const [outcome, label] of [
+        ["success", "Stack deployed"],
+        ["failure", "Deploy failed"],
+      ] as const) {
+        const { service, stdout } = yield* makeLive();
+        const cli = sigilCli().pipe(Layer.provide(Layer.succeed(Interaction, service)));
+        yield* Effect.gen(function* () {
+          const { startApplySession } = yield* Cli;
+          const session = yield* startApplySession(
+            planWith([updateNode({ version: 1 }, { version: 2 })]),
+          );
+          expect(stripVTControlCharacters(stdout.output)).not.toContain(label);
+          yield* session.done(outcome);
+          yield* Effect.promise(() => stdout.waitFor(label));
+          expect(stripVTControlCharacters(stdout.output)).toMatch(
+            new RegExp(`${label} \\(0/1\\) \\(\\d+(ms|\\.\\ds)\\)`),
+          );
+        }).pipe(Effect.provide(cli));
+      }
     }),
   { tags: ["unit", "local"] },
 );
@@ -977,6 +1026,8 @@ const makeLive = (
     const service = makeNonInteractive({
       // SAFETY: CaptureStream implements the writable stream surface consumed here.
       stdout: stdout as unknown as NodeJS.WriteStream,
+      // SAFETY: CaptureStream implements the writable stream surface consumed here.
+      stderr: stderr as unknown as NodeJS.WriteStream,
       colors: overrides.colors ?? false,
       unicode: overrides.unicode ?? true,
     });
@@ -1223,15 +1274,15 @@ it.effect(
   "progress handles are updateable and settle only once",
   () =>
     Effect.gen(function* () {
-      const { service, stdout } = makeStatic();
+      const { service, stderr } = makeStatic();
       const progress = yield* service.progress({ label: "Deploying" });
       yield* progress.update({ label: "Uploading", detail: "2/3" });
       yield* progress.succeed("Deployed");
       yield* progress.fail("must not print");
 
-      expect(stdout.output).toContain("Deploying");
-      expect(stdout.output).toContain("Deployed");
-      expect(stdout.output).not.toContain("must not print");
+      expect(stderr.output).toContain("Deploying");
+      expect(stderr.output).toContain("Deployed");
+      expect(stderr.output).not.toContain("must not print");
     }),
   { tags: ["unit", "local"] },
 );
@@ -1385,7 +1436,7 @@ it.effect(
   "progress settles into success and failure status output",
   () =>
     Effect.gen(function* () {
-      const { service, stdout } = makeStatic();
+      const { service, stderr } = makeStatic();
       yield* Effect.scoped(
         Effect.gen(function* () {
           const first = yield* service.progress({ label: "Resolve credentials" });
@@ -1395,10 +1446,10 @@ it.effect(
         }),
       );
 
-      expect(stdout.output).toContain("Resolve credentials");
-      expect(stdout.output).toContain("Apply resource");
-      expect(stdout.output).toContain("✓");
-      expect(stdout.output).toContain("×");
+      expect(stderr.output).toContain("Resolve credentials");
+      expect(stderr.output).toContain("Apply resource");
+      expect(stderr.output).toContain("✓");
+      expect(stderr.output).toContain("×");
     }),
   { tags: ["unit", "local"] },
 );
@@ -1407,14 +1458,14 @@ it.effect(
   "task collapses success and failure into status output",
   () =>
     Effect.gen(function* () {
-      const { service, stdout } = makeStatic();
+      const { service, stderr } = makeStatic();
       yield* service.task({ label: "Resolve credentials" }, Effect.succeed("credentials"));
       yield* service.task({ label: "Apply resource" }, Effect.fail("nope")).pipe(Effect.ignore);
 
-      expect(stdout.output).toContain("Resolve credentials");
-      expect(stdout.output).toContain("Apply resource");
-      expect(stdout.output).toContain("✓");
-      expect(stdout.output).toContain("×");
+      expect(stderr.output).toContain("Resolve credentials");
+      expect(stderr.output).toContain("Apply resource");
+      expect(stderr.output).toContain("✓");
+      expect(stderr.output).toContain("×");
     }),
   { tags: ["unit", "local"] },
 );
@@ -1450,6 +1501,58 @@ it.effect(
       expect(rendered).toContain("+ Complete");
       expect(rendered).not.toContain("✓");
     }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "the JSON renderer logs messages as records and prints nothing",
+  () => {
+    const records: Array<LogRecord> = [];
+    const logger = Logger.make<unknown, void>((options) => {
+      records.push(recordOf(options));
+    });
+    const stdout = new CaptureStream();
+    const service = makeNonInteractive({
+      // SAFETY: CaptureStream implements the writable stream surface consumed here.
+      stdout: stdout as unknown as NodeJS.WriteStream,
+      json: true,
+    });
+    return Effect.gen(function* () {
+      yield* service.output.info({ message: "Tailing", detail: "local" });
+      yield* service.output.warning("Drift detected");
+      yield* service.output.print(stackOutputsView({ url: "https://example.com" }));
+      yield* service.task({ label: "Logging in" }, Effect.void);
+      expect(stdout.output).toBe("");
+      expect(
+        records.map(({ level, kind, attributes, data }) => ({ level, kind, attributes, data })),
+      ).toEqual([
+        {
+          level: "info",
+          kind: "log",
+          attributes: { detail: "local" },
+          data: { message: "Tailing", cause: null },
+        },
+        {
+          level: "warn",
+          kind: "log",
+          attributes: {},
+          data: { message: "Drift detected", cause: null },
+        },
+        {
+          level: "info",
+          kind: "log",
+          attributes: {},
+          data: { message: "Logging in", cause: null },
+        },
+        {
+          level: "info",
+          kind: "log",
+          attributes: {},
+          data: { message: "Logging in", cause: null },
+        },
+      ]);
+    }).pipe(Effect.provide(Logger.layer([logger])));
+  },
   { tags: ["unit", "local"] },
 );
 
@@ -1697,6 +1800,8 @@ const selectManyAccounts = (keys: ReadonlyArray<string>) =>
       yield* Effect.sync(() => stdin.write(key));
       yield* Effect.sleep("5 millis");
     }
+    // Let the throttled frame for the last key land before Enter.
+    yield* Effect.sleep("100 millis");
     yield* Effect.sync(() => stdin.write("\r"));
     return { value: yield* Fiber.join(fiber), output: stripVTControlCharacters(stdout.output) };
   });
@@ -1960,6 +2065,39 @@ it.effect(
 );
 
 it.effect(
+  "shows the authorization URL in the frame as one line the terminal wraps",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin });
+      // Longer than the 80-column terminal, so an indented or hard-wrapped
+      // render would split it with spaces or line breaks.
+      const url = `https://signin.aws.amazon.com/v1/authorize?client_id=${"x".repeat(120)}&state=abc`;
+
+      const fiber = yield* service.prompt
+        .screen(
+          browserLoginScreen({
+            message: "AWS authorization",
+            waitingLabel: "Waiting",
+            url,
+            allowManualInput: false,
+          }),
+        )
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      yield* Effect.promise(() => stdout.waitFor("AWS authorization"));
+
+      const output = stripVTControlCharacters(stdout.output);
+      // In the frame, below its heading, flush left and unbroken.
+      expect(output.slice(output.indexOf("AWS authorization")).split(/\r?\n/)).toContain(url);
+
+      yield* Effect.sync(() => stdin.write("\x1b"));
+      expect(yield* Fiber.join(fiber)).toBeInstanceOf(TerminalCancelled);
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
   "shows a device authorization code",
   () =>
     Effect.gen(function* () {
@@ -2197,6 +2335,7 @@ it.effect(
   "uses append-only progress when input is disabled on a TTY",
   () => {
     const stdout = new CaptureStream(true);
+    const stderr = new CaptureStream(true);
     return Effect.gen(function* () {
       const cli = yield* Interaction;
       const progress = yield* cli.progress({ label: "Deploying" });
@@ -2204,14 +2343,15 @@ it.effect(
       yield* progress.succeed("Deployed");
 
       expect(cli.terminal.input).toBe(false);
-      expect(stdout.output).toContain("Deploying\n");
-      expect(stdout.output).toContain("Deployed\n");
-      expect(stdout.output).not.toContain("\u001B[");
+      expect(stderr.output).toContain("Deploying\n");
+      expect(stderr.output).toContain("Deployed\n");
+      expect(stderr.output).not.toContain("\u001B[");
     }).pipe(
       Effect.provide(
         interactionLayer({
           input: false,
           stdout: stdout as unknown as NodeJS.WriteStream,
+          stderr: stderr as unknown as NodeJS.WriteStream,
           captureConsole: false,
         }),
       ),
@@ -2224,7 +2364,7 @@ it.effect(
   "renders the same semantic and component output without terminal input",
   () =>
     Effect.gen(function* () {
-      const { service, stdout } = yield* makeLive({ input: false, unicode: false });
+      const { service, stdout, stderr } = yield* makeLive({ input: false, unicode: false });
 
       yield* service.output.info("Resolving credentials");
       yield* service.output.success({ message: "Authenticated", detail: "cloudflare" });
@@ -2237,14 +2377,18 @@ it.effect(
       );
       yield* service.output.print(<Status>React output</Status>);
 
-      expect(stdout.output).toContain("Resolving credentials\n");
-      expect(stdout.output).toContain("Authenticated");
-      expect(stdout.output).toContain("cloudflare");
-      expect(stdout.output).toContain("Token expires soon");
-      expect(stdout.output).toContain("Authentication failed");
+      expect(stderr.output).toContain("Resolving credentials\n");
+      expect(stderr.output).toContain("Authenticated");
+      expect(stderr.output).toContain("cloudflare");
+      expect(stderr.output).toContain("Token expires soon");
+      expect(stderr.output).toContain("Authentication failed");
       expect(stdout.output).toContain("Attention");
       expect(stdout.output).toContain("Manual action required");
       expect(stdout.output).toContain("React output");
+      // Status lines are progress, views are results: piping stdout carries
+      // only the results.
+      expect(stdout.output).not.toContain("Resolving credentials");
+      expect(stderr.output).not.toContain("React output");
     }),
   { tags: ["unit", "local"] },
 );
@@ -2552,6 +2696,8 @@ it.effect(
   { tags: ["unit", "local"] },
 );
 
+class ChildDeleteFailed extends Data.TaggedError("ChildDeleteFailed")<{ message: string }> {}
+
 it.effect(
   "renders nuke execution outcomes in the shared plan",
   () =>
@@ -2576,7 +2722,10 @@ it.effect(
           providerId: "Test.Child",
           displayName: "same-name",
           attributes: {},
-          provider: { ...provider, delete: () => Effect.fail("cannot delete child") },
+          provider: {
+            ...provider,
+            delete: () => Effect.fail(new ChildDeleteFailed({ message: "cannot delete child" })),
+          },
         },
         { key: "t5", providerId: "Test.Child", displayName: "same-name", attributes: {}, provider },
       ];
@@ -2832,5 +2981,251 @@ it.effect(
         }
       }
     }),
+  { tags: ["unit", "local"] },
+);
+
+const programStatus = (pairs: string, msg: string) =>
+  `7501;${pairs}:app=alchemy:msg=${Buffer.from(msg).toString("base64")}`;
+
+it.effect(
+  "reports a prompt as blocked to terminals that show program status",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream(true);
+      const { service, stdout } = yield* makeLive({ stdin });
+
+      const fiber = yield* service.prompt
+        .text({ message: "New profile name" })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      const blocked = programStatus("state=blocked:kind=question", "New profile name");
+      yield* Effect.promise(() => stdout.waitFor(blocked));
+
+      yield* Effect.sync(() => stdin.write("dev"));
+      yield* settleInput;
+      yield* Effect.sync(() => stdin.write("\r"));
+      yield* Fiber.join(fiber);
+      // Answering withdraws the record.
+      yield* Effect.promise(() => stdout.waitFor("7501;state=clear"));
+      expect(stdout.output.indexOf("7501;state=clear")).toBeGreaterThan(
+        stdout.output.indexOf(blocked),
+      );
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "reports a plan approval as blocked on permission",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream(true);
+      const { service, stdout } = yield* makeLive({ stdin });
+      const plan = planWith([], [deleteNode({}, "Resource")]);
+
+      const fiber = yield* service.prompt.screen(approvePlanScreen(plan)).pipe(Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      yield* Effect.promise(() =>
+        stdout.waitFor(programStatus("state=blocked:kind=permission", "Deploy?")),
+      );
+      yield* Effect.sync(() => stdin.write("n"));
+      expect(yield* Fiber.join(fiber)).toBe(false);
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "sends no program status to terminals that don't confirm support",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream();
+      const { service, stdout } = yield* makeLive({ stdin });
+
+      const fiber = yield* service.prompt
+        .text({ message: "New profile name" })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      yield* Effect.promise(() => stdout.waitFor("New profile name"));
+      yield* Effect.sync(() => stdin.write("dev"));
+      yield* settleInput;
+      yield* Effect.sync(() => stdin.write("\r"));
+      yield* Fiber.join(fiber);
+      expect(stdout.output).not.toContain("7501;state=");
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "truncates a long progress detail instead of wrapping the row",
+  () => {
+    const output = formatStatic(
+      <TaskRow
+        icon="⋮"
+        label="SandboxContainer (Cloudflare.Container)"
+        detail={`#11 pushing manifest for registry.cloudflare.com/${"a".repeat(80)}\nsecond line`}
+      >
+        <Text>pre-creating</Text>
+      </TaskRow>,
+      { columns: 80 },
+    );
+
+    expect(output.split("\n")).toHaveLength(1);
+    expect(output).toContain("SandboxContainer (Cloudflare.Container) · #11 pushing manifest");
+    expect(output).toContain("…");
+    expect(output.endsWith("pre-creating")).toBe(true);
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "wraps a failure detail in its own column",
+  () => {
+    const output = formatStatic(
+      <TaskRow icon="×" label="Worker" detail={"x ".repeat(60).trim()} detailOverflow="wrap">
+        <Text>fail</Text>
+      </TaskRow>,
+      { columns: 40 },
+    );
+    const lines = output.split("\n");
+
+    expect(lines.length).toBeGreaterThan(1);
+    // The label and status stay intact on the first line.
+    expect(lines[0]).toMatch(/^× Worker · x.* fail$/);
+  },
+  { tags: ["unit", "local"] },
+);
+
+it.effect(
+  "keeps a prompt's blocked status while the deploy behind it progresses",
+  () =>
+    Effect.gen(function* () {
+      const stdin = new InputStream(true);
+      const { service, stdout } = yield* makeLive({ stdin });
+      const tree = new PlanTree(
+        planWith([updateNode({ v: 1 }, { v: 2 }, "A"), updateNode({ v: 1 }, { v: 2 }, "B")]),
+        { mode: "apply", label: "Deploying stack", busy: true },
+      );
+      const live = yield* service.live(<Plan tree={tree} />);
+      const fiber = yield* service.prompt
+        .text({ message: "New profile name" })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => stdin.ready);
+      const blocked = programStatus("state=blocked:kind=question", "New profile name");
+      yield* Effect.promise(() => stdout.waitFor(blocked));
+
+      const progressedAt = stdout.output.length;
+      tree.emit({
+        type: "apply.resource.status",
+        fqn: "A",
+        id: "A",
+        resourceType: "Test.Resource",
+        status: "updated",
+      });
+      yield* Effect.promise(flushEffects);
+      yield* Effect.promise(flushEffects);
+      // The terminal keeps showing the prompt, not the deploy's progress.
+      expect(stdout.output.slice(progressedAt)).not.toContain("7501;state=working");
+
+      yield* Effect.sync(() => stdin.write("dev"));
+      yield* settleInput;
+      yield* Effect.sync(() => stdin.write("\r"));
+      yield* Fiber.join(fiber);
+      // Once answered, the deploy's latest progress is reported again.
+      yield* Effect.promise(() =>
+        stdout.waitFor(programStatus("state=working:progress=50", "Deploying stack")),
+      );
+      yield* live.close;
+    }),
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "truncates a long label before hiding a row's status or failure",
+  () => {
+    const output = formatStatic(
+      <TaskRow
+        icon="×"
+        label="VeryLongResourceName (Cloudflare.Worker)"
+        detail={<Text color="red">failure message must be visible</Text>}
+        detailOverflow="wrap"
+      >
+        <Text>fail</Text>
+      </TaskRow>,
+      { columns: 40 },
+    );
+    const lines = output.split("\n");
+
+    expect(lines[0]).toContain("…");
+    expect(lines[0]?.endsWith("fail")).toBe(true);
+    // The failure wraps within its own column, beside the truncated label.
+    const message = lines
+      .map((line, index) =>
+        index === 0 ? line.slice(line.indexOf("· ") + 2, -"fail".length) : line,
+      )
+      .join(" ")
+      .replaceAll(/\s+/g, " ")
+      .trim();
+    expect(message).toBe("failure message must be visible");
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "keeps a nested failure row's trailing cells whole in a narrow terminal",
+  () => {
+    for (const columns of [40, 30]) {
+      const output = formatStatic(
+        <TaskRow
+          icon="×"
+          label="Worker"
+          depth={3}
+          detail="failure message must be visible"
+          detailOverflow="wrap"
+        >
+          <Text>(local)</Text>
+          <Text>fail</Text>
+          <Text>(1.2s)</Text>
+        </TaskRow>,
+        { columns },
+      );
+      const lines = output.split("\n");
+
+      expect(lines.every((line) => line.length <= columns)).toBe(true);
+      expect(lines[0]?.endsWith("(local) fail (1.2s)")).toBe(true);
+      const words = output.replaceAll("(local) fail (1.2s)", " ").replaceAll(/[×·…]|W\S*/g, " ");
+      expect(words.split(/\s+/).filter(Boolean).join(" ")).toBe("failure message must be visible");
+    }
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "keeps a failure row's status and whole message in a narrow terminal",
+  () => {
+    for (const columns of [30, 20]) {
+      const output = formatStatic(
+        <TaskRow
+          icon="×"
+          label="Worker"
+          detail="failure message must be visible"
+          detailOverflow="wrap"
+        >
+          <Text>fail</Text>
+        </TaskRow>,
+        { columns },
+      );
+      const lines = output.split("\n");
+
+      expect(lines.every((line) => line.length <= columns)).toBe(true);
+      expect(lines[0]?.endsWith("fail")).toBe(true);
+      const words = output.replaceAll(/\bfail\s*$/gm, "").replaceAll(/[×·…]|Wor\S*/g, " ");
+      expect(words.split(/\s+/).filter(Boolean)).toEqual([
+        "failure",
+        "message",
+        "must",
+        "be",
+        "visible",
+      ]);
+    }
+  },
   { tags: ["unit", "local"] },
 );

@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -116,8 +117,30 @@ export type Domain = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DomainLookup
 >;
+
+/**
+ * Props for {@link Domain.lookup}: find a domain this stack doesn't manage
+ * by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface DomainLookup {
+  /**
+   * Fully-qualified domain name (the `{domain}` segment of
+   * `projects/{project}/locations/global/domains/{domain}`). Example:
+   * `corp.example.com`. Must be 2-64 characters, start with a letter, use
+   * only lowercase letters, numbers, periods, and hyphens, and the first
+   * label must be 15 characters or fewer.
+   */
+  domainName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Managed Microsoft Active Directory domain.
@@ -159,6 +182,18 @@ export type Domain = Resource<
  *   locations: ["us-central1"],
  *   auditLogsEnabled: true,
  *   labels: { env: "prod", team: "identity" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing domain
+ * `Domain.lookup` references a domain Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared domain.
+ *
+ * **Example:** Reference an existing domain
+ * ```typescript
+ * const domain = GCP.ManagedIdentities.Domain.lookup({
+ *   domainName: "my-domain",
  * });
  * ```
  *
@@ -231,6 +266,14 @@ export const DomainProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ domainName }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, domainName);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const domainName = yield* toDomainName(id, olds?.domainName, output?.domainName);
@@ -268,16 +311,14 @@ export const DomainProvider = () =>
       if (current === undefined) {
         const created = yield* managedidentities
           .createProjectsLocationsGlobalDomains({
+            reservedIpRange: news.reservedIpRange,
+            locations,
+            authorizedNetworks,
+            admin: news.admin,
+            auditLogsEnabled,
+            labels: desiredLabels,
             parent: globalParent(env.project),
             domainName,
-            body: {
-              reservedIpRange: news.reservedIpRange,
-              locations,
-              authorizedNetworks,
-              admin: news.admin,
-              auditLogsEnabled,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -312,15 +353,12 @@ export const DomainProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* managedidentities.patchProjectsLocationsGlobalDomains({
+          labels: desiredLabels,
+          locations,
+          authorizedNetworks,
+          auditLogsEnabled,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            locations,
-            authorizedNetworks,
-            auditLogsEnabled,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

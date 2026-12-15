@@ -85,11 +85,21 @@ export const makeLanguageModel = ({
       method: "generateText" | "streamText",
     ): Effect.Effect<Response, AiError.AiError> =>
       Effect.tryPromise({
-        try: () =>
-          ai.run(model as keyof AiModels, body as unknown as AiModels[keyof AiModels]["inputs"], {
-            ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
-            returnRawResponse: true,
-          }),
+        // A raw response carries Workers AI's errors (a deprecated model
+        // answers 410) as a non-2xx body instead of a rejection. Fail with
+        // its message, or the stream would end as an empty answer.
+        try: async () => {
+          const resp = await ai.run(
+            model as keyof AiModels,
+            body as unknown as AiModels[keyof AiModels]["inputs"],
+            {
+              ...(gatewayId === undefined ? {} : { gateway: { id: gatewayId } }),
+              returnRawResponse: true,
+            },
+          );
+          if (resp.ok) return resp;
+          return Promise.reject(new Error(errorMessageOf(resp.status, await resp.text())));
+        },
         catch: (cause) => toAiError(cause, method),
       });
 
@@ -1197,6 +1207,22 @@ const parseStreamText = (
 // ---------------------------------------------------------------------------
 // Error mapping
 // ---------------------------------------------------------------------------
+
+/** The message of a Workers AI error body (`{ message }` or `{ errors: [{ message }] }`). */
+const errorMessageOf = (status: number, text: string): string => {
+  let message: string | undefined;
+  try {
+    const json = JSON.parse(text) as {
+      message?: unknown;
+      errors?: ReadonlyArray<{ message?: unknown }>;
+    };
+    const candidate = json.message ?? json.errors?.[0]?.message;
+    if (typeof candidate === "string") message = candidate;
+  } catch {
+    // not JSON: fall through to the raw text
+  }
+  return `Workers AI responded ${status}: ${message ?? text.slice(0, 500)}`;
+};
 
 const toAiError = (cause: unknown, method: "generateText" | "streamText"): AiError.AiError =>
   AiError.AiError.make({

@@ -6,59 +6,34 @@ sidebar:
   order: 1
 ---
 
-Alchemy deploys frontends to AWS with a family of `AWS.Website`
-resources. Each one builds your project programmatically and deploys
-it as a serverless site — the SSR server on a
-[Lambda Web Function](/aws/compute/web-functions), static assets in a
-private S3 bucket, and a CloudFront
-distribution whose edge router serves uploaded files from S3 and
-forwards everything else to the server — with no AWS-specific
-configuration: no CDK, no CloudFormation, no adapter setup. Your
-framework's own config file (`astro.config.*`, `nuxt.config.ts`,
-`vite.config.ts`, ...) loads natively; Alchemy layers its AWS
-integration on top.
+import DAG from "../../../../components/DAG.astro";
 
-- [`Vite`](/aws/frontend/vite) — any client-only Vite project (React,
-  Vue, Solid, or a plain SPA): assets-only, no Lambda; your
-  `vite.config.*` loads natively.
-- [`Foldkit`](/aws/frontend/foldkit) — Foldkit SPA, SSR, and prerendered apps.
-- [`Astro`](/aws/frontend/astro) — Astro sites, server-rendered or
-  fully static; your `astro.config.*` loads natively.
-- [`Nextjs`](/aws/frontend/nextjs) — Next.js apps on Next's own
-  standalone server, with ISR and image optimization through a shared S3
-  cache; your `next.config.*` is honored as-is.
-- [`Vinext`](/aws/frontend/vinext) — vinext (Next.js API on Vite)
-  apps on a streaming Lambda; your `vite.config.ts` loads natively.
-- [`Nuxt`](/aws/frontend/nuxt) — Nuxt apps built through nitro's
-  `node` preset; your `nuxt.config.ts` loads natively.
-- [`ReactRouter`](/aws/frontend/react-router) — React Router v8 in
-  framework mode, built through your own `vite build`.
-- [`SvelteKit`](/aws/frontend/sveltekit) — SvelteKit apps with a
-  wrangler-free in-memory AWS adapter; your `vite.config.ts` loads
-  natively.
-- [`TanStackStart`](/aws/frontend/tanstack-start) — TanStack Start
-  (React or Solid), built through your own `vite build`.
-- [`Waku`](/aws/frontend/waku) — Waku (React Server Components)
-  apps.
-- [`Octane`](/aws/frontend/octane) — OctaneJS fullstack apps built
-  through your own `vite build` with the AWS marker adapter.
-- [`StaticSite`](/aws/frontend/static-site) — any directory of files,
-  optionally produced by a build command, for static generators like
-  Zola and Hugo or pre-built SPAs.
-- [`Router`](/aws/frontend/static-site#compose-sites-with-a-router) —
-  a shared CloudFront front door: one distribution serving several
-  sites (or a site plus an API), routed at the edge.
+A website on AWS is three pieces working together. Its static files, the scripts, styles and images, sit in a private S3 Bucket. Its server, if it has one, runs on a [Lambda Web Function](/aws/compute/web-functions). And a CloudFront distribution in front of both serves every request from a location near the visitor: files straight from the Bucket, everything else from the server.
 
-Every resource shares the same surface: `domain` (ACM certificate +
-Route 53 records, or records on another
-[DNS host](/infrastructure-as-code/dns-adapters)), server configuration (`timeout`, `env`,
-`maxConcurrencyPerEnvironment`, `maxEnvironments`), `assets`, `edge`
-customizations, and `invalidation`.
-All builds are memoized by content-hashing the input files — an
-unchanged project skips the build and deploy entirely. Under
-`alchemy dev`, every resource runs the framework's own dev server
-(native HMR) instead of deploying; `Alchemy.remote()` opts back into
-the full live deployment.
+<DAG
+  nodes={[
+    { id: "visitor", label: "visitor", type: "app.example.com", layer: 0 },
+    { id: "cdn", label: "CloudFront", type: "edge router", tone: "accent", layer: 1 },
+    { id: "bucket", label: "Assets", type: "S3 Bucket", layer: 2 },
+    { id: "server", label: "Server", type: "Lambda Web Function", layer: 2 },
+  ]}
+  edges={[
+    { from: "visitor", to: "cdn" },
+    { from: "cdn", to: "bucket", label: "/assets/*" },
+    { from: "cdn", to: "server", label: "everything else" },
+  ]}
+  caption="CloudFront serves files from the Bucket and sends the rest to the server."
+/>
+
+Each framework has a Website resource that builds your project and creates all three. Your framework's own config file loads as it is, with nothing AWS-specific in it:
+
+```typescript title="alchemy.run.ts"
+const site = yield* AWS.Website.Astro("Website", { domain: "app.example.com" });
+```
+
+Every Website resource takes the same props: a `domain`, with its certificate and DNS records (see [Custom domains](/aws/networking/custom-domains)), the server's `timeout`, `env` and scaling, and how assets are uploaded and cached. A build is skipped when no input file has changed. Under `alchemy dev`, each one runs the framework's own dev server instead of deploying.
+
+A site with no server, a single-page app or a static generator's output, creates no Function at all: just the Bucket and the distribution.
 
 ## Serve from several Regions
 
@@ -103,6 +78,7 @@ Node.js 24.
 | React / Vite SPA | `Vite` | [React SPA](/aws/frontend/vite-spa) |
 | Vue | `Vite` | [Vue](/aws/frontend/vue) |
 | Foldkit | `Foldkit` | [Foldkit](/aws/frontend/foldkit) |
+| Effect UI | `EffectUI` | [Effect UI](/aws/frontend/effect-ui) |
 | TanStack Start (React & Solid) | `TanStackStart` | [TanStack Start](/aws/frontend/tanstack-start) |
 | React Router | `ReactRouter` | [React Router](/aws/frontend/react-router) |
 | Astro | `Astro` | [Astro](/aws/frontend/astro) |
@@ -149,6 +125,7 @@ minutes to create, and each custom domain can only attach to one.
   [React SPA](/aws/frontend/vite-spa),
   [Vue](/aws/frontend/vue),
   [Foldkit](/aws/frontend/foldkit),
+  [Effect UI](/aws/frontend/effect-ui),
   [TanStack Start](/aws/frontend/tanstack-start),
   [React Router](/aws/frontend/react-router),
   [Astro](/aws/frontend/astro),

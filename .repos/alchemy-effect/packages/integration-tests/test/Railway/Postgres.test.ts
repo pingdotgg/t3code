@@ -19,10 +19,12 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import { PostgresFn } from "./fixtures/async-postgres-fn.ts";
 import PostgresApi, { Db, Site } from "./fixtures/postgres-api.ts";
+import { railwayApi } from "./limit.ts";
+import { expectFound } from "./lookup.ts";
 import { suitePartition } from "./suiteProject.ts";
 import { waitUntilVolumeGone } from "./waitUntilVolumeGone.ts";
 
-const { test } = Test.make({ providers: Railway.providers() });
+const { test } = Test.make({ limit: railwayApi, providers: Railway.providers() });
 
 const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info");
 
@@ -105,7 +107,9 @@ const readTcpProxies = Query.fn((environmentId: string, serviceId: string) =>
   ),
 );
 
-const asVariableMap = (value: unknown): Record<string, string> => {
+const asVariableMap = (variables: unknown): Record<string, string> => {
+  // distilled marks the variables map sensitive, so it arrives as Redacted.
+  const value = Redacted.isRedacted(variables) ? Redacted.value(variables) : variables;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return {};
   }
@@ -187,6 +191,14 @@ test.provider(
           const db = yield* Railway.Postgres("Db", { project, environment });
           return { project, environment, db };
         }),
+      );
+      yield* expectFound(
+        Railway.Postgres.lookup({
+          projectId: created.db.projectId,
+          environmentId: created.db.environmentId,
+          serviceId: created.db.serviceId,
+        }),
+        created.db,
       );
 
       expect(created.db.serviceId).toEqual(expect.any(String));
@@ -302,6 +314,7 @@ describe(
   },
   () => {
     const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+      limit: railwayApi,
       providers: Railway.providers(),
     });
 

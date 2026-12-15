@@ -221,6 +221,12 @@ test.provider(
           keyName: "key2",
         })
         .pipe(
+          // A fresh namespace can 404 on the API for a few seconds.
+          Effect.retry({
+            while: (e) => e._tag === "NamespaceNotFound",
+            schedule: Schedule.spaced("1 second"),
+            times: 15,
+          }),
           Effect.flatMap((res) =>
             Effect.tryPromise(() =>
               new Response(Stream.toReadableStream(res.body) as BodyInit).text(),

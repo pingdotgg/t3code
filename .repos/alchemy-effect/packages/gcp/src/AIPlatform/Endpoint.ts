@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -182,8 +183,31 @@ export type Endpoint = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  EndpointLookup
 >;
+
+/**
+ * Props for {@link Endpoint.lookup}: find an endpoint this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface EndpointLookup {
+  /**
+   * Endpoint id (the `{endpoint}` segment of
+   * `projects/{project}/locations/{location}/endpoints/{endpoint}`).
+   */
+  endpointId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …).
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Endpoint for online prediction.
@@ -215,6 +239,18 @@ export type Endpoint = Resource<
  * const endpoint = yield* GCP.AIPlatform.Endpoint("Predictor", {
  *   displayName: "orders-v2",
  *   labels: { env: "prod", role: "predict" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing endpoint
+ * `Endpoint.lookup` references an endpoint Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared endpoint.
+ *
+ * **Example:** Reference an existing endpoint
+ * ```typescript
+ * const endpoint = GCP.AIPlatform.Endpoint.lookup({
+ *   endpointId: "my-endpoint",
  * });
  * ```
  *
@@ -453,6 +489,15 @@ export const EndpointProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ endpointId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, endpointId);
+      const existing = yield* getSettled(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const endpointId = yield* toPhysicalRfc1035(
@@ -509,9 +554,9 @@ export const EndpointProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsEndpoints({
+            ...toCreateBody(news, endpointId, desiredLabels),
             parent: `projects/${env.project}/locations/${location}`,
             endpointId,
-            body: toCreateBody(news, endpointId, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -584,20 +629,17 @@ export const EndpointProvider = () =>
 
         current = yield* aiplatform
           .patchProjectsLocationsEndpoints({
+            labels: desiredLabels,
+            displayName,
+            description: news.description,
+            dedicatedEndpointEnabled: news.dedicatedEndpointEnabled === true,
+            trafficSplit: news.trafficSplit,
+            clientConnectionConfig: news.clientConnectionConfig,
+            predictRequestResponseLoggingConfig: news.predictRequestResponseLoggingConfig,
+            privateServiceConnectConfig: news.privateServiceConnectConfig,
+            genAiAdvancedFeaturesConfig: news.genAiAdvancedFeaturesConfig,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              displayName,
-              description: news.description,
-              dedicatedEndpointEnabled: news.dedicatedEndpointEnabled === true,
-              trafficSplit: news.trafficSplit,
-              clientConnectionConfig: news.clientConnectionConfig,
-              predictRequestResponseLoggingConfig: news.predictRequestResponseLoggingConfig,
-              privateServiceConnectConfig: news.privateServiceConnectConfig,
-              genAiAdvancedFeaturesConfig: news.genAiAdvancedFeaturesConfig,
-            },
           })
           .pipe(
             Effect.retry({

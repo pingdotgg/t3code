@@ -69,17 +69,17 @@
 .hh-slot {
   display: inline-block;
   vertical-align: top;
-  height: 1.65em;
+  height: 1.45em;
   overflow: hidden;
   border-radius: 3px;
 }
 .hh-slot__strip {
   display: block;
-  transform: translateY(-1.65em);
+  transform: translateY(-1.45em);
 }
 .hh-slot__strip > span {
   display: block;
-  height: 1.65em;
+  height: 1.45em;
   white-space: pre;
 }
 .hh-slot.is-active {
@@ -99,7 +99,7 @@
     transform: translateY(0);
   }
   to {
-    transform: translateY(-1.65em);
+    transform: translateY(-1.45em);
   }
 }
 @keyframes hh-width {

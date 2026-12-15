@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export type PlatformApplicationArn = string;
@@ -60,8 +61,18 @@ export interface PlatformApplication extends Resource<
     attributes: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  PlatformApplicationLookup
 > {}
+
+/**
+ * Props for {@link PlatformApplication.lookup}: find a platform application this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface PlatformApplicationLookup {
+  /** The platform application arn of the existing platform application. */
+  platformApplicationArn: string;
+}
 
 /**
  * An Amazon SNS platform application for mobile push notifications (FCM,
@@ -108,6 +119,16 @@ export interface PlatformApplication extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing platform application
+ * `PlatformApplication.lookup` references a platform application Alchemy doesn't manage (created in the
+ * console or by another stack), found by `platformApplicationArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing platform application
+ * ```typescript
+ * const existing = AWS.SNS.PlatformApplication.lookup({ platformApplicationArn: "my-platform-application" });
+ * ```
+ *
  * @resource
  */
 export const PlatformApplication = Resource<PlatformApplication>("AWS.SNS.PlatformApplication");
@@ -125,6 +146,9 @@ export const PlatformApplicationProvider = () =>
         if (!arn) return [];
         return [toApplicationAttributes(arn, application.Attributes)];
       });
+    }),
+    lookup: Effect.fn(function* ({ platformApplicationArn: arn }) {
+      return yield* readApplication(arn);
     }),
     read: Effect.fn(function* ({ id, olds, output }) {
       const arn =
@@ -241,7 +265,7 @@ const toApplicationArn = Effect.fn(function* (
 ) {
   const name = yield* toApplicationName(id, props);
   const { accountId, region } = yield* AWSEnvironment.current;
-  return `arn:aws:sns:${region}:${accountId}:app/${props.platform}/${name}`;
+  return `arn:${partitionOf(region)}:sns:${region}:${accountId}:app/${props.platform}/${name}`;
 });
 
 const toAttributeMap = (

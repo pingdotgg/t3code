@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_GLOBAL,
@@ -116,8 +117,32 @@ export type NetworkPolicy = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NetworkPolicyLookup
 >;
+
+/**
+ * Props for {@link NetworkPolicy.lookup}: find a network policy this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface NetworkPolicyLookup {
+  /**
+   * Network policy id (the `{networkPolicy}` segment of
+   * `projects/{project}/
+   * locations/{location}/networkPolicies/{networkPolicy}`).
+   */
+  networkPolicyId: string;
+  /**
+   * Region.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional VMware Engine network policy that controls internet and
@@ -137,6 +162,19 @@ export type NetworkPolicy = Resource<
  *   internetAccess: { enabled: false },
  *   externalIp: { enabled: false },
  *   description: "edge policy",
+ * });
+ * ```
+ *
+ * ### Looking up an existing network policy
+ * `NetworkPolicy.lookup` references a network policy Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * network policy.
+ *
+ * **Example:** Reference an existing network policy
+ * ```typescript
+ * const networkPolicy = GCP.VMwareEngine.NetworkPolicy.lookup({
+ *   networkPolicyId: "my-network-policy",
  * });
  * ```
  *
@@ -209,6 +247,15 @@ export const NetworkPolicyProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ networkPolicyId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, networkPolicyId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const networkPolicyId = yield* toPhysicalId(
@@ -267,15 +314,13 @@ export const NetworkPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsNetworkPolicies({
+            edgeServicesCidr,
+            vmwareEngineNetwork,
+            internetAccess: { enabled: internetEnabled },
+            externalIp: { enabled: externalIpEnabled },
+            description: desiredDescription,
             parent: parentOf(env.project, location),
             networkPolicyId,
-            body: {
-              edgeServicesCidr,
-              vmwareEngineNetwork,
-              internetAccess: { enabled: internetEnabled },
-              externalIp: { enabled: externalIpEnabled },
-              description: desiredDescription,
-            },
           })
           .pipe(
             Effect.retry({
@@ -308,15 +353,12 @@ export const NetworkPolicyProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* vmwareengine.patchProjectsLocationsNetworkPolicies({
+          description: desiredDescription,
+          edgeServicesCidr,
+          internetAccess: { enabled: internetEnabled },
+          externalIp: { enabled: externalIpEnabled },
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            description: desiredDescription,
-            edgeServicesCidr,
-            internetAccess: { enabled: internetEnabled },
-            externalIp: { enabled: externalIpEnabled },
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

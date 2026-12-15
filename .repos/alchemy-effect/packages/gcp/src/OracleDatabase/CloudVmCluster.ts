@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -200,8 +201,30 @@ export type CloudVmCluster = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CloudVmClusterLookup
 >;
+
+/**
+ * Props for {@link CloudVmCluster.lookup}: find a cloud vm cluster this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface CloudVmClusterLookup {
+  /**
+   * VM Cluster id.
+   */
+  cloudVmClusterId: string;
+  /**
+   * Region.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Oracle Exadata VM Cluster on Google Cloud.
@@ -226,6 +249,19 @@ export type CloudVmCluster = Resource<
  *   giVersion: "19.0.0.0",
  *   hostnamePrefix: "exa",
  *   sshPublicKeys: [publicKey],
+ * });
+ * ```
+ *
+ * ### Looking up an existing cloud vm cluster
+ * `CloudVmCluster.lookup` references a cloud vm cluster Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * cloud vm cluster.
+ *
+ * **Example:** Reference an existing cloud vm cluster
+ * ```typescript
+ * const cloudVmCluster = GCP.OracleDatabase.CloudVmCluster.lookup({
+ *   cloudVmClusterId: "my-cloud-vm-cluster",
  * });
  * ```
  *
@@ -394,6 +430,15 @@ export const CloudVmClusterProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ cloudVmClusterId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceNameOf(env.project, location, COLLECTION, cloudVmClusterId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const cloudVmClusterId = yield* toPhysicalId(
@@ -438,9 +483,9 @@ export const CloudVmClusterProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsCloudVmClusters({
+            ...toCreateBody(news, desiredLabels, env.project),
             parent: parentOf(env.project, location),
             cloudVmClusterId,
-            body: toCreateBody(news, desiredLabels, env.project),
           })
           .pipe(
             retryQuota,

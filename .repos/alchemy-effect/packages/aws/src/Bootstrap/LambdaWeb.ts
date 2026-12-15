@@ -14,7 +14,7 @@ import * as Endpoint from "@distilled.cloud/aws/Endpoint";
 import * as Region from "@distilled.cloud/aws/Region";
 import { NodeServices } from "@effect/platform-node";
 import { NodeHttpServer } from "alchemy/Http";
-import { reifyBoundConfigProvider } from "alchemy/Runtime";
+import { RuntimeConfigProviderLive } from "alchemy/Runtime";
 import {
   entrypointLayer,
   resolveProgram,
@@ -22,7 +22,7 @@ import {
   stackFromEnv,
 } from "alchemy/Runtime/Bootstrap";
 import { ManagedHttpShutdown } from "alchemy/Runtime/ManagedHttpShutdown";
-import * as ConfigProvider from "effect/ConfigProvider";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
@@ -30,6 +30,7 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import { MinimumLogLevel } from "effect/References";
 import * as Scope from "effect/Scope";
+import { SecretEnvLive } from "../Lambda/SecretEnv.ts";
 
 /**
  * The `host:port` Lambda routes requests to, or `127.0.0.1:3000` when
@@ -64,6 +65,7 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
   const platform = Layer.mergeAll(
     NodeServices.layer,
     FetchHttpClient.layer,
+    SecureRandom.layerWebCrypto,
     Logger.layer([Logger.consolePretty()]),
   );
 
@@ -74,15 +76,10 @@ export const bootstrap = (entrypoint: unknown): Promise<void> => {
     Layer.provideMerge(Endpoint.fromEnv()),
     Layer.provideMerge(NodeHttpServer({ hostname: host, port })),
     Layer.provideMerge(platform),
-    Layer.provideMerge(
-      Layer.succeed(
-        ConfigProvider.ConfigProvider,
-        // Auto-bound `Config` values arrive in the env as Redacted markers;
-        // reify them so a `Config` re-read inside a handler decodes the raw
-        // source value.
-        reifyBoundConfigProvider(ConfigProvider.fromEnv(), process.env),
-      ),
-    ),
+    Layer.provideMerge(RuntimeConfigProviderLive),
+    // Secrets the function's configuration only names, read into
+    // `process.env` first: the runtime ConfigProvider snapshots it.
+    Layer.provideMerge(SecretEnvLive),
     Layer.provideMerge(Layer.succeed(MinimumLogLevel, process.env.DEBUG ? "Debug" : "Info")),
   );
 

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -97,8 +98,31 @@ export type RegionTargetTcpProxy = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionTargetTcpProxyLookup
 >;
+
+/**
+ * Props for {@link RegionTargetTcpProxy.lookup}: find a region target tcp
+ * proxy this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface RegionTargetTcpProxyLookup {
+  /**
+   * TargetTcpProxy name (RFC1035, 1-63 characters).
+   */
+  targetTcpProxyName: string;
+  /**
+   * Region the proxy lives in (e.g. `us-central1`). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine target TCP proxy.
@@ -125,6 +149,19 @@ export type RegionTargetTcpProxy = Resource<
  * const proxy = yield* GCP.Compute.RegionTargetTcpProxy("tcp", {
  *   region: "us-central1",
  *   service: backend.name,
+ * });
+ * ```
+ *
+ * ### Looking up an existing region target tcp proxy
+ * `RegionTargetTcpProxy.lookup` references a region target tcp proxy
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared region target tcp proxy.
+ *
+ * **Example:** Reference an existing region target tcp proxy
+ * ```typescript
+ * const regionTargetTcpProxy = GCP.Compute.RegionTargetTcpProxy.lookup({
+ *   targetTcpProxyName: "my-target-tcp-proxy",
  * });
  * ```
  *
@@ -301,6 +338,14 @@ export const RegionTargetTcpProxyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ targetTcpProxyName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, targetTcpProxyName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const targetTcpProxyName = yield* toName(
@@ -367,20 +412,14 @@ export const RegionTargetTcpProxyProvider = () =>
         if (news.loadBalancingScheme !== undefined) {
           body.loadBalancingScheme = news.loadBalancingScheme;
         }
-        return compute
-          .insertRegionTargetTcpProxies({
-            project: env.project,
-            region,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) =>
-              waitRegionOperation(env.project, region, operation, {
-                ignore: ["RESOURCE_ALREADY_EXISTS"],
-              }),
-            ),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        return compute.insertRegionTargetTcpProxies({ ...body, project: env.project, region }).pipe(
+          Effect.flatMap((operation) =>
+            waitRegionOperation(env.project, region, operation, {
+              ignore: ["RESOURCE_ALREADY_EXISTS"],
+            }),
+          ),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
       };
 
       const deleteProxy = () =>

@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/frontend-frameworks",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Framework build and development integrations for Alchemy.",
   "keywords": [
     "alchemy",
@@ -125,6 +125,36 @@
       "import": "./dist/astro/runtime/entrypoints/image-passthrough-endpoint.js"
     },
     "./astro/types.d.ts": "./src/astro/types.d.ts",
+    "./effect-ui": {
+      "types": "./dist/effect-ui/index.d.ts",
+      "bun": "./dist/effect-ui/index.js",
+      "worker": "./dist/effect-ui/index.js",
+      "import": "./dist/effect-ui/index.js"
+    },
+    "./effect-ui/aws": {
+      "types": "./dist/effect-ui/aws.d.ts",
+      "bun": "./dist/effect-ui/aws.js",
+      "worker": "./dist/effect-ui/aws.js",
+      "import": "./dist/effect-ui/aws.js"
+    },
+    "./effect-ui/node": {
+      "types": "./dist/effect-ui/node.d.ts",
+      "bun": "./dist/effect-ui/node.js",
+      "worker": "./dist/effect-ui/node.js",
+      "import": "./dist/effect-ui/node.js"
+    },
+    "./effect-ui/cloudflare": {
+      "types": "./dist/effect-ui/cloudflare.d.ts",
+      "bun": "./dist/effect-ui/cloudflare.js",
+      "worker": "./dist/effect-ui/cloudflare.js",
+      "import": "./dist/effect-ui/cloudflare.js"
+    },
+    "./effect-ui/source": {
+      "types": "./dist/effect-ui/source.d.ts",
+      "bun": "./dist/effect-ui/source.js",
+      "worker": "./dist/effect-ui/source.js",
+      "import": "./dist/effect-ui/source.js"
+    },
     "./foldkit": {
       "types": "./dist/foldkit/index.d.ts",
       "bun": "./dist/foldkit/index.js",
@@ -142,6 +172,18 @@
       "bun": "./dist/foldkit/node.js",
       "worker": "./dist/foldkit/node.js",
       "import": "./dist/foldkit/node.js"
+    },
+    "./foldkit/cloudflare": {
+      "types": "./dist/foldkit/cloudflare.d.ts",
+      "bun": "./dist/foldkit/cloudflare.js",
+      "worker": "./dist/foldkit/cloudflare.js",
+      "import": "./dist/foldkit/cloudflare.js"
+    },
+    "./foldkit/source": {
+      "types": "./dist/foldkit/source.d.ts",
+      "bun": "./dist/foldkit/source.js",
+      "worker": "./dist/foldkit/source.js",
+      "import": "./dist/foldkit/source.js"
     },
     "./nextjs": {
       "types": "./dist/nextjs/index.d.ts",
@@ -492,6 +534,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare-runtime": "workspace:*",
+    "@alchemy.run/node-utils": "workspace:*",
     "@alchemy.run/redis": "workspace:*",
     "@distilled.cloud/aws": "workspace:*",
     "@distilled.cloud/cloudflare": "workspace:*",

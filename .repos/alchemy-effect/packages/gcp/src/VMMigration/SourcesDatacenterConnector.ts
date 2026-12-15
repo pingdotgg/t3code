@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -93,8 +94,36 @@ export type SourcesDatacenterConnector = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SourcesDatacenterConnectorLookup
 >;
+
+/**
+ * Props for {@link SourcesDatacenterConnector.lookup}: find a sources
+ * datacenter connector this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface SourcesDatacenterConnectorLookup {
+  /**
+   * Datacenter connector id.
+   */
+  datacenterConnectorId: string;
+  /**
+   * Region used when `source` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent source. Full name
+   * `projects/{project}/locations/{location}/sources/{source}` or the
+   * source id (combined with `location`).
+   */
+  source: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VM Migration datacenter connector registered against a VMware
@@ -118,6 +147,20 @@ export type SourcesDatacenterConnector = Resource<
  *     version: "1.0.0",
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing sources datacenter connector
+ * `SourcesDatacenterConnector.lookup` references a sources datacenter
+ * connector Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared sources datacenter connector.
+ *
+ * **Example:** Reference an existing sources datacenter connector
+ * ```typescript
+ * const sourcesDatacenterConnector = GCP.VMMigration.SourcesDatacenterConnector.lookup({
+ *   datacenterConnectorId: "my-datacenter-connector",
+ *   source: "my-source",
+ * });
  * ```
  *
  * @resource
@@ -198,6 +241,21 @@ export const SourcesDatacenterConnectorProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({
+      datacenterConnectorId,
+      location: lookupLocation,
+      source: lookupSource,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const source =
+        lookupSource !== undefined ? sourceOf(lookupSource, env.project, location) : "";
+      const name = source.length > 0 ? resourceName(source, datacenterConnectorId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -248,13 +306,11 @@ export const SourcesDatacenterConnectorProvider = () =>
       if (current === undefined) {
         const created = yield* vm
           .createProjectsLocationsSourcesDatacenterConnectors({
+            registrationId,
+            version,
+            serviceAccount: news.serviceAccount,
             parent: source,
             datacenterConnectorId,
-            body: {
-              registrationId,
-              version,
-              serviceAccount: news.serviceAccount,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

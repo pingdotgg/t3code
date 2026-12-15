@@ -37,6 +37,7 @@ import {
   DurableExecutionContext,
   DurableStep,
   type DurableCallbackOptions,
+  type DurableOperations,
   type DurableRetryPolicy,
   type DurableStepOptions,
 } from "./Durable.ts";
@@ -156,6 +157,12 @@ interface NativeDurableContext {
       heartbeatTimeout?: { seconds: number };
     },
   ): Promise<T>;
+  /**
+   * The SDK's own (undocumented) ID minting: the next operation's ID from a
+   * per-context counter, and a look at it without advancing the counter.
+   */
+  createStepId?: () => string;
+  peekStepId?: () => string;
 }
 
 interface NativeDurableSdk {
@@ -226,36 +233,112 @@ const toNativeStepConfig = (options: DurableStepOptions<any>): NativeStepConfig 
   };
 };
 
-const wrapDurableContext = (dctx: NativeDurableContext): DurableStep["Service"] => ({
+const wrapDurableContext = (dctx: NativeDurableContext): DurableStep["Service"] => {
+  let byName: DurableOperations | undefined;
+  return {
+    ...durableOperations(dctx),
+    byName: Effect.suspend(() =>
+      byName ? Effect.succeed(byName) : Effect.map(keyedByName(dctx), (ops) => (byName = ops)),
+    ),
+  };
+};
+
+/**
+ * Identify each operation by its name. The SDK numbers a context's operations
+ * in the order they're called, and checks that order on replay, so operations
+ * started concurrently (`Effect.forEach` with `concurrency`) that finish in a
+ * different order replay under each other's IDs. Minting the ID from the name
+ * makes the order irrelevant. The SDK mints an operation's ID synchronously
+ * when it's called, so the name set just before the call is the one it reads.
+ */
+const keyedByName = (dctx: NativeDurableContext): Effect.Effect<DurableOperations> =>
+  Effect.suspend(() => {
+    const { createStepId, peekStepId } = dctx;
+    if (typeof createStepId !== "function" || typeof peekStepId !== "function") {
+      return Effect.die(
+        new Error(
+          `${DURABLE_SDK_MODULE} no longer mints operation IDs with createStepId/peekStepId; operations can't be identified by name`,
+        ),
+      );
+    }
+    let next: string | undefined;
+    // Instance properties shadow the SDK's methods, which it binds per call.
+    dctx.createStepId = function (this: NativeDurableContext) {
+      if (next === undefined) return createStepId.call(this);
+      const id = next;
+      next = undefined;
+      return id;
+    };
+    dctx.peekStepId = function (this: NativeDurableContext) {
+      return next ?? peekStepId.call(this);
+    };
+    const started = new Set<string>();
+    const operations = durableOperations(dctx, (name, call) => {
+      // JSON keeps an ID from colliding with a child's `<parent>-<n>` ID.
+      next = `name:${JSON.stringify(name)}`;
+      try {
+        return call();
+      } finally {
+        next = undefined;
+      }
+    });
+    const named = <A>(name: string, operation: Effect.Effect<A>) =>
+      Effect.suspend(() => {
+        if (started.has(name)) {
+          return Effect.die(
+            new Error(
+              `Two durable operations are named "${name}": operations identified by name need distinct names`,
+            ),
+          );
+        }
+        started.add(name);
+        return operation;
+      });
+    return Effect.succeed<DurableOperations>({
+      step: (options) => named(options.name, operations.step(options)),
+      wait: (name, duration) => named(name, operations.wait(name, duration)),
+      waitForCallback: (options) => named(options.name, operations.waitForCallback(options)),
+    });
+  });
+
+/** Calls the SDK. `call` wraps each call, which mints the operation's ID as it starts. */
+const durableOperations = (
+  dctx: NativeDurableContext,
+  call: <A>(name: string, start: () => Promise<A>) => Promise<A> = (_name, start) => start(),
+): DurableOperations => ({
   step: <T>(options: DurableStepOptions<T>) =>
     Effect.tryPromise(() =>
-      dctx.step<T>(
-        options.name,
-        () => Effect.runPromise(options.effect),
-        toNativeStepConfig(options),
+      call(options.name, () =>
+        dctx.step<T>(
+          options.name,
+          () => Effect.runPromise(options.effect),
+          toNativeStepConfig(options),
+        ),
       ),
     ).pipe(Effect.orDie),
   wait: (name, duration) =>
     Effect.tryPromise(() =>
-      dctx.wait(name, { seconds: Math.max(1, toSeconds(duration) ?? 1) }),
+      call(name, () => dctx.wait(name, { seconds: Math.max(1, toSeconds(duration) ?? 1) })),
     ).pipe(Effect.orDie),
   waitForCallback: <T>(options: DurableCallbackOptions) =>
     Effect.tryPromise(() =>
-      dctx.waitForCallback<T>(
-        options.name,
-        (callbackId) => Effect.runPromise(options.submitter(callbackId)),
-        {
-          ...(options.timeout !== undefined
-            ? { timeout: { seconds: toSeconds(options.timeout)! } }
-            : {}),
-          ...(options.heartbeatTimeout !== undefined
-            ? {
-                heartbeatTimeout: {
-                  seconds: toSeconds(options.heartbeatTimeout)!,
-                },
-              }
-            : {}),
-        },
+      call(options.name, () =>
+        dctx.waitForCallback<T>(
+          options.name,
+          (callbackId) => Effect.runPromise(options.submitter(callbackId)),
+          {
+            ...(options.timeout !== undefined
+              ? { timeout: { seconds: toSeconds(options.timeout)! } }
+              : {}),
+            ...(options.heartbeatTimeout !== undefined
+              ? {
+                  heartbeatTimeout: {
+                    seconds: toSeconds(options.heartbeatTimeout)!,
+                  },
+                }
+              : {}),
+          },
+        ),
       ),
     ).pipe(Effect.orDie),
 });

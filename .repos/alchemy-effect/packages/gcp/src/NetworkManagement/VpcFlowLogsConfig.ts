@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -173,8 +174,32 @@ export type VpcFlowLogsConfig = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  VpcFlowLogsConfigLookup
 >;
+
+/**
+ * Props for {@link VpcFlowLogsConfig.lookup}: find a vpc flow logs config
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface VpcFlowLogsConfigLookup {
+  /**
+   * Config id (the `{vpc_flow_logs_config}` segment of
+   * `projects/{project}/l
+   * ocations/global/vpcFlowLogsConfigs/{vpc_flow_logs_config}`).
+   */
+  vpcFlowLogsConfigId: string;
+  /**
+   * Location. Must be `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A project-level VPC Flow Logs configuration.
@@ -206,6 +231,19 @@ export type VpcFlowLogsConfig = Resource<
  *   aggregationInterval: "INTERVAL_1_MIN",
  *   flowSampling: 0.5,
  *   description: "app vpc flow logs",
+ * });
+ * ```
+ *
+ * ### Looking up an existing vpc flow logs config
+ * `VpcFlowLogsConfig.lookup` references a vpc flow logs config Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared vpc flow logs config.
+ *
+ * **Example:** Reference an existing vpc flow logs config
+ * ```typescript
+ * const vpcFlowLogsConfig = GCP.NetworkManagement.VpcFlowLogsConfig.lookup({
+ *   vpcFlowLogsConfigId: "my-vpc-flow-logs-config",
  * });
  * ```
  *
@@ -347,6 +385,15 @@ export const VpcFlowLogsConfigProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ vpcFlowLogsConfigId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, DEFAULT_GLOBAL);
+      const name = resourceName(env.project, location, vpcFlowLogsConfigId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const vpcFlowLogsConfigId = yield* toPhysicalId(
@@ -406,19 +453,17 @@ export const VpcFlowLogsConfigProvider = () =>
       if (current === undefined) {
         const created = yield* networkmanagement
           .createProjectsLocationsVpcFlowLogsConfigs({
+            description: news.description,
+            labels: desiredLabels,
+            state: createState,
+            aggregationInterval,
+            flowSampling,
+            metadata,
+            metadataFields: metadataFields.length > 0 ? metadataFields : undefined,
+            filterExpr,
+            ...target,
             parent: parentOf(env.project, location),
             vpcFlowLogsConfigId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              state: createState,
-              aggregationInterval,
-              flowSampling,
-              metadata,
-              metadataFields: metadataFields.length > 0 ? metadataFields : undefined,
-              filterExpr,
-              ...target,
-            },
           })
           .pipe(
             Effect.retry({
@@ -459,19 +504,16 @@ export const VpcFlowLogsConfigProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkmanagement.patchProjectsLocationsVpcFlowLogsConfigs({
+          labels: desiredLabels,
+          description: news.description,
+          state,
+          aggregationInterval,
+          flowSampling,
+          metadata,
+          metadataFields,
+          filterExpr,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            state,
-            aggregationInterval,
-            flowSampling,
-            metadata,
-            metadataFields,
-            filterExpr,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

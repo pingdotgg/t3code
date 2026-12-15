@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -269,8 +270,29 @@ export type Instance = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface InstanceLookup {
+  /**
+   * Cloud SQL instance id (the `{instance}` segment of
+   * `projects/{project}/instances/{instance}`). Must start with a letter,
+   * contain only lowercase letters, numbers, and hyphens, and not end with
+   * a hyphen (1–98 characters).
+   */
+  instanceName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud SQL database instance.
@@ -349,6 +371,16 @@ export type Instance = Resource<
  *   },
  *   storageAutoResize: true,
  * });
+ * ```
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.SQL.Instance.lookup({ instanceName: "my-instance" });
  * ```
  *
  * @resource
@@ -652,19 +684,13 @@ const insertBody = (
 };
 
 const applyPatch = (project: string, instanceName: string, body: sqladmin.DatabaseInstance) =>
-  sqladmin
-    .patchInstances({
-      project,
-      instance: instanceName,
-      body,
-    })
-    .pipe(
-      Effect.retry({
-        while: (error) => error._tag === "Conflict",
-        times: 8,
-        schedule: Schedule.spaced("5 seconds"),
-      }),
-    );
+  sqladmin.patchInstances({ ...body, project, instance: instanceName }).pipe(
+    Effect.retry({
+      while: (error) => error._tag === "Conflict",
+      times: 8,
+      schedule: Schedule.spaced("5 seconds"),
+    }),
+  );
 
 export const InstanceProvider = () =>
   Provider.succeed(Instance, {
@@ -716,6 +742,13 @@ export const InstanceProvider = () =>
         deleteFirst: !nameChanged,
       };
     }),
+
+    lookup: Effect.fn(function* ({ instanceName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, instanceName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -769,8 +802,7 @@ export const InstanceProvider = () =>
       if (current === undefined) {
         const created = yield* sqladmin
           .insertInstances({
-            project: env.project,
-            body: insertBody(
+            ...insertBody(
               news,
               desiredPrivateNetwork,
               instanceName,
@@ -778,6 +810,7 @@ export const InstanceProvider = () =>
               version,
               desiredLabels,
             ),
+            project: env.project,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

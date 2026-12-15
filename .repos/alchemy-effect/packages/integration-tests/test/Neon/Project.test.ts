@@ -23,6 +23,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import { MinimumLogLevel } from "effect/References";
 import * as Result from "effect/Result";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: providers() });
 
@@ -54,6 +55,7 @@ test.provider(
           return yield* Project("DefaultProject");
         }),
       );
+      yield* expectFound(Project.lookup({ projectId: project.projectId }), project);
 
       expect(project.projectId).toBeDefined();
       expect(project.projectName).toBeDefined();
@@ -186,7 +188,7 @@ test.provider(
       const reset = yield* deploy();
       expect(
         (yield* getProject({ project_id: reset.projectId })).project.history_retention_seconds,
-      ).toBe(86400);
+      ).toBe(21600);
       const uri = yield* getConnectionURI({
         project_id: reset.projectId,
         branch_id: reset.defaultBranchId,

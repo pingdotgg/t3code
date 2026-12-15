@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /**
@@ -110,8 +111,18 @@ export interface Parameter extends Resource<
     };
   },
   never,
-  Providers
+  Providers,
+  ParameterLookup
 > {}
+
+/**
+ * Props for {@link Parameter.lookup}: find a parameter this stack doesn't
+ * manage, in the ambient account and region, by name.
+ */
+export interface ParameterLookup {
+  /** The parameter's name, e.g. `/prod/db/url`. */
+  parameterName: string;
+}
 
 /**
  * An AWS Systems Manager (SSM) Parameter Store parameter.
@@ -194,6 +205,19 @@ export interface Parameter extends Resource<
  * };
  * ```
  *
+ * ### Looking up an existing parameter
+ * `Parameter.lookup` references a parameter Alchemy doesn't manage (created in the
+ * console or by another stack), found by `parameterName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Read an existing parameter from a function
+ * ```typescript
+ * const dbUrl = AWS.SSM.Parameter.lookup({ parameterName: "/prod/db/url" });
+ *
+ * // init
+ * const getParameter = yield* AWS.SSM.GetParameter(dbUrl);
+ * ```
+ *
  * @resource
  */
 export const Parameter = Resource<Parameter>("AWS.SSM.Parameter");
@@ -215,7 +239,7 @@ const toTagRecord = (
   );
 
 const parameterArnOf = (region: string, accountId: string, name: string) =>
-  `arn:aws:ssm:${region}:${accountId}:parameter${name.startsWith("/") ? "" : "/"}${name}`;
+  `arn:${partitionOf(region)}:ssm:${region}:${accountId}:parameter${name.startsWith("/") ? "" : "/"}${name}`;
 
 export const ParameterProvider = () =>
   Provider.effect(
@@ -294,6 +318,37 @@ export const ParameterProvider = () =>
               { concurrency: 5 },
             );
           }),
+
+        lookup: Effect.fn(function* ({ parameterName }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const found = yield* ssm.getParameter({ Name: parameterName }).pipe(
+            Effect.map((r) => r.Parameter),
+            Effect.catchTag("ParameterNotFound", () => Effect.undefined),
+          );
+          if (!found) return undefined;
+          const type = (found.Type ?? "String") as ParameterType;
+          const meta = yield* describeByName(parameterName).pipe(
+            Effect.orElseSucceed(() => undefined),
+          );
+          const keyArn =
+            type === "SecureString"
+              ? yield* resolveKeyArn(meta?.KeyId).pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+          return {
+            parameterName,
+            parameterArn: found.ARN ?? parameterArnOf(region, accountId, parameterName),
+            type,
+            version: found.Version ?? 1,
+            keyArn,
+            configuration: {
+              description: meta?.Description,
+              tier: meta?.Tier,
+              allowedPattern: meta?.AllowedPattern,
+              dataType: meta?.DataType ?? "text",
+              tags: {},
+            },
+          };
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;

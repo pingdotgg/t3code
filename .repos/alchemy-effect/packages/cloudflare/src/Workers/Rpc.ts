@@ -8,10 +8,6 @@ import {
 } from "alchemy/Rpc";
 import { isYieldableEffect } from "alchemy/Util/effect";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
-import * as Layer from "effect/Layer";
-import { RpcClient, RpcSerialization, type Rpc, type RpcGroup } from "effect/rpc";
-import type * as RpcClientError from "effect/rpc/RpcClientError";
 import * as Schedule from "effect/Schedule";
 import { fromCloudflareFetcher } from "../Fetcher.ts";
 import { withRpcTraceContext } from "./internal/RpcTraceContext.ts";
@@ -50,9 +46,19 @@ export const makeRpcStub = <Shape>(
      * the same bundle; anything else would get an extra argument.
      */
     readonly traceContext?: boolean | undefined;
+    /**
+     * A new stub for the same target. A stub whose call an object aborted is
+     * broken: every later call on it fails at once with the same error,
+     * without reaching the object. So a call answered by a placeholder object
+     * is tried again on a new stub, which reaches the object as constructed
+     * from the deployed code.
+     */
+    readonly renew?: (() => unknown) | undefined;
   },
 ): Shape => {
   const isLazy = isYieldableEffect(stubSource);
+  /** The stub calls go to: replaced when a placeholder object broke it. */
+  let current = stubSource;
   const eagerFetcher = isLazy ? undefined : fromCloudflareFetcher(stubSource as cf.Fetcher);
   const proxyTarget: object = eagerFetcher ?? {};
   const revive = makeRpcErrorReviver(options?.errors);
@@ -67,25 +73,32 @@ export const makeRpcStub = <Shape>(
         asEffectOrStream(
           Effect.gen(function* () {
             // oxlint-disable-next-line effecttsgo/unsafe-effect-type-assertion -- untyped lazy stub source
-            const stub = isLazy ? yield* stubSource as Effect.Effect<any> : stubSource;
+            if (isLazy) current = yield* stubSource as Effect.Effect<any>;
             // The callee parents its spans on the caller's, like `traceparent`
             // does for a `fetch` into the object.
             const callArgs = options?.traceContext ? yield* withRpcTraceContext(args) : args;
             return yield* Effect.tryPromise({
-              try: () => (stub as any)[prop](...callArgs),
+              try: () => (current as any)[prop](...callArgs),
               catch: (cause) => new RpcCallError({ method: String(prop), cause }),
             }).pipe(
+              Effect.tapError((error) =>
+                Effect.sync(() => {
+                  if (options?.renew !== undefined && isPlaceholderReset(error.cause))
+                    current = options.renew();
+                }),
+              ),
               // Right after a deploy, an object can still start on the
               // placeholder script, which runs none of the real code and
               // resets itself so the next call gets the deployed code. The
-              // new code can take a while to reach every edge (~35s here).
+              // new code can take a while to reach every edge: over 35s on a
+              // busy account, so the retries span about 90s.
               Effect.retry({
                 while: (error) => isPlaceholderReset(error.cause),
                 schedule: Schedule.min([
                   Schedule.exponential("200 millis"),
                   Schedule.spaced("2 seconds"),
                 ]),
-                times: 20,
+                times: 45,
               }),
               Effect.flatMap((value) => decodeRpcResult(value, revive)),
             );
@@ -95,53 +108,4 @@ export const makeRpcStub = <Shape>(
   }) as Shape;
 };
 
-export const bindEffectRpc = <Rpcs extends Rpc.Any>(
-  namespace: {
-    readonly getByName: (
-      id: string,
-      options?: cf.DurableObjectNamespaceGetDurableObjectOptions,
-    ) => { readonly fetch: any };
-  },
-  group: RpcGroup.RpcGroup<Rpcs>,
-  options?: {
-    /**
-     * Override the rpc serialization layer. Defaults to NDJSON, which
-     * is required when any rpc in the group is a streaming rpc.
-     */
-    readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization>;
-  },
-): {
-  readonly getByName: (
-    id: string,
-    options?: cf.DurableObjectNamespaceGetDurableObjectOptions,
-  ) => Effect.Effect<
-    RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>,
-    never,
-    Rpc.MiddlewareClient<Rpcs>
-  >;
-} => {
-  const serialization = options?.serialization ?? RpcSerialization.layerNdjson;
-
-  return {
-    // Wrap the cached `RpcClient` Effect in a chainable Proxy so callers
-    // can `yield* counter.getByName(id).method(args)` directly. The proxy
-    // records the `.method(args)` ops and replays them against the
-    // resolved client when the chain is yielded.
-    getByName: Effect.fn(function* (
-      id: string,
-      options?: cf.DurableObjectNamespaceGetDurableObjectOptions,
-    ) {
-      const httpClient = HttpClient.layerMergedContext(
-        Effect.sync(() => {
-          const stub = namespace.getByName(id, options);
-          return HttpClient.make((request) => stub.fetch(request));
-        }),
-      );
-      const protocol = RpcClient.layerProtocolHttp({ url: "http://alchemy-rpc/" }).pipe(
-        Layer.provide(serialization),
-        Layer.provide(httpClient),
-      );
-      return yield* RpcClient.make(group).pipe(Effect.provide(protocol));
-    }) as any,
-  };
-};
+export { bindEffectRpc } from "alchemy/Workers/EffectRpc";

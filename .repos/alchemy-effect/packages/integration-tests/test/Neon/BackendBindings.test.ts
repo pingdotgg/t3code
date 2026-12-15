@@ -2,6 +2,7 @@ import * as Neon from "@alchemy.run/neon";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as SDK from "@distilled.cloud/neon";
+import * as SDKUnstable from "@distilled.cloud/neon/unstable/neon";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import BackendEffect from "./fixtures/backend-effect.ts";
@@ -35,7 +36,7 @@ test.provider(
         .pipe(Effect.flatMap((response) => response.json));
       expect(native).toMatchObject({ hasToken: true, hasDeploymentKey: false });
       expect(effect).toMatchObject({ hasToken: true });
-      const credentials = yield* SDK.listCredentials({
+      const credentials = yield* SDKUnstable.listCredentials({
         project_id: deployed.branch.projectId,
         branch_id: deployed.branch.branchId,
       });
@@ -54,7 +55,7 @@ test.provider(
       const unauthorized = yield* http
         .get(`${deployed.effect.url}/data-invalid-token`)
         .pipe(Effect.flatMap((response) => response.text));
-      expect(unauthorized).toBe("400");
+      expect(unauthorized).toBe("401");
       yield* stack.destroy();
       expect(
         yield* SDK.getProjectBranch({

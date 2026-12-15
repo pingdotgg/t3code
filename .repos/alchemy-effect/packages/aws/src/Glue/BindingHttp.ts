@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as AWSBindings from "../AWSBindings.ts";
 import type { Crawler } from "./Crawler.ts";
 import type { Database } from "./Database.ts";
+import type { Glossary } from "./Glossary.ts";
 import type { Job } from "./Job.ts";
 import type { Table } from "./Table.ts";
 
@@ -227,6 +228,52 @@ export const makeGlueTableHttpBinding = <
           DatabaseName: yield* DatabaseName,
           [options.tableNameKey]: yield* TableName,
           CatalogId: yield* CatalogId,
+        } as I);
+      });
+    });
+  });
+
+/**
+ * Build the impl Effect for a Glue business glossary operation bound to a
+ * {@link Glossary}. `inject` names the request member that takes the
+ * glossary's id (`Identifier` for the glossary's own operations,
+ * `GlossaryIdentifier` for the ones that create or list its terms); the
+ * operations on one term take the term's id from the caller and inject
+ * nothing.
+ *
+ * Glossaries and terms have no ARN, so `actions` are granted on `*`.
+ */
+export const makeGlueGlossaryHttpBinding = <
+  I extends object,
+  A,
+  E,
+  R,
+  K extends keyof I & ("Identifier" | "GlossaryIdentifier") = never,
+>(options: {
+  /** Fully-qualified binding tag, e.g. `AWS.Glue.ListGlossaryTerms`. */
+  tag: string;
+  /** The distilled operation. */
+  operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
+  /** IAM actions granted on `*`. */
+  actions: readonly string[];
+  /** The request member the bound glossary's id is injected as, if any. */
+  inject?: K;
+}) =>
+  Effect.gen(function* () {
+    const bind = yield* AWSBindings.Bind;
+    const op = yield* AWSBindings.withCredentials(options.operation);
+
+    return Effect.fn(function* (glossary: Glossary) {
+      const glossaryId = yield* glossary.glossaryId;
+      if (!globalThis.__ALCHEMY_RUNTIME__) {
+        yield* bind`${options.tag}(${glossary})`({
+          policyStatements: [{ Effect: "Allow", Action: [...options.actions], Resource: ["*"] }],
+        });
+      }
+      return Effect.fn(`${options.tag}(${glossary.LogicalId})`)(function* (request?: Omit<I, K>) {
+        return yield* op({
+          ...request,
+          ...(options.inject === undefined ? {} : { [options.inject]: yield* glossaryId }),
         } as I);
       });
     });

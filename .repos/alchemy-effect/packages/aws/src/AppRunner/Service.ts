@@ -12,12 +12,10 @@ import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import { Platform, type Main, type PlatformProps } from "alchemy/Platform";
 import * as Provider from "alchemy/Provider";
-import { Resource, type ResourceBinding } from "alchemy/Resource";
-import {
-  createHostRuntimeContext,
-  type HostRuntimeContext,
-  type ServerHost,
-} from "alchemy/Runtime/Process";
+import { type LookupMethod, Resource, type ResourceBinding } from "alchemy/Resource";
+import { createHostRuntimeContext, type HostRuntimeContext } from "alchemy/Runtime/Process";
+import { type ServerHost } from "alchemy/Runtime/ServerHost";
+import { envStrings } from "alchemy/RuntimeContext";
 import { Stack } from "alchemy/Stack";
 import { createInternalTags, createTagsList, hasAlchemyTags, hasTags } from "alchemy/Tags";
 import { toSeconds } from "alchemy/Util/Duration";
@@ -34,6 +32,7 @@ import type { Credentials } from "../Credentials.ts";
 import { buildAndPushEcrImage } from "../ECR/Image.ts";
 import { AWSEnvironment } from "../Environment.ts";
 import type { PolicyStatement } from "../IAM/Policy.ts";
+import { managedPolicyArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { readAppRunnerTags, syncAppRunnerTags, toWireTags } from "./internal.ts";
 
@@ -391,8 +390,23 @@ export interface Service extends Resource<
     /** IAM policy statements attached to the managed instance role. */
     policyStatements?: PolicyStatement[];
   },
-  Providers
+  Providers,
+  ServiceLookup
 > {}
+
+/**
+ * Props for {@link Service.lookup}: find a service this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ServiceLookup =
+  | {
+      /** The ARN of the existing service. */
+      serviceArn: string;
+    }
+  | {
+      /** The name of the existing service. */
+      serviceName: string;
+    };
 
 export type ServiceServices = Credentials | Region | ServerHost | AWSEnvironment;
 
@@ -506,14 +520,25 @@ export interface ServiceRuntimeContext extends HostRuntimeContext {
  * });
  * ```
  *
+ * ### Looking up an existing service
+ * `Service.lookup` references a service Alchemy doesn't manage (created in the
+ * console or by another stack), found by `serviceArn` or `serviceName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Point a domain at an existing service
+ * ```typescript
+ * const api = AWS.AppRunner.Service.lookup({ serviceName: "api" });
+ * const serviceUrl = api.serviceUrl;
+ * ```
+ *
  * @resource
  */
-export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> =
-  Platform("AWS.AppRunner.Service", {
-    createRuntimeContext: createHostRuntimeContext("AWS.AppRunner.Service") as (
-      id: string,
-    ) => ServiceRuntimeContext,
-  });
+export const Service: Platform<Service, ServiceServices, ServiceShape, ServiceRuntimeContext> &
+  LookupMethod<Service> = Platform("AWS.AppRunner.Service", {
+  createRuntimeContext: createHostRuntimeContext("AWS.AppRunner.Service") as (
+    id: string,
+  ) => ServiceRuntimeContext,
+});
 
 class AppRunnerServiceNotSettled extends Data.TaggedError("AppRunnerServiceNotSettled")<{
   readonly serviceArn: string;
@@ -1251,6 +1276,15 @@ await bootstrap(entrypoint);
           }
         }),
 
+        lookup: Effect.fn(function* (props) {
+          const service =
+            "serviceArn" in props
+              ? yield* readService(props.serviceArn)
+              : yield* findByName(props.serviceName);
+          return service === undefined
+            ? undefined
+            : toAttrs(service, platformAttributesOf(undefined));
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const service = output?.serviceArn
             ? yield* readService(output.serviceArn)
@@ -1262,6 +1296,7 @@ await bootstrap(entrypoint);
         }),
 
         reconcile: Effect.fn(function* ({ id, news, bindings, output, session }) {
+          const { partition } = yield* AWSEnvironment.current;
           const name = output?.serviceName ?? (yield* toName(id, news));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
@@ -1306,7 +1341,7 @@ await bootstrap(entrypoint);
                 roleName: accessRoleName,
                 principal: "build.apprunner.amazonaws.com",
                 managedPolicyArns: [
-                  "arn:aws:iam::aws:policy/service-role/AWSAppRunnerServicePolicyForECRAccess",
+                  managedPolicyArn(partition, "service-role/AWSAppRunnerServicePolicyForECRAccess"),
                 ],
               }));
 
@@ -1335,17 +1370,11 @@ await bootstrap(entrypoint);
               port,
             });
 
-            // App Runner env values must be strings — JSON-encode the rest.
-            const runtimeEnvironmentVariables = Object.fromEntries(
-              Object.entries({
-                ...bindingEnv,
-                ...alchemyEnv,
-                ...news.env,
-              }).map(([key, value]) => [
-                key,
-                typeof value === "string" ? value : JSON.stringify(value),
-              ]),
-            );
+            const runtimeEnvironmentVariables = envStrings({
+              ...bindingEnv,
+              ...alchemyEnv,
+              ...news.env,
+            });
 
             effective = {
               ...news,

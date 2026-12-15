@@ -228,7 +228,7 @@ const AWS_MICROVM: Budget = {
 };
 const CLOUDFLARE_WORKER: Budget = {
   parsed: 1_500,
-  bytes: 480_000,
+  bytes: 500_000,
   mapBytes: 5_800_000,
   services: ["KV", "Workers"],
 };

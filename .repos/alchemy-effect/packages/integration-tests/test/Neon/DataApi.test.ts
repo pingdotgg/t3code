@@ -6,9 +6,11 @@ import { providers } from "@alchemy.run/neon/Providers";
 import { expect } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
 import * as SDK from "@distilled.cloud/neon";
+import * as SDKUnstable from "@distilled.cloud/neon/unstable/neon";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import { expectFound } from "./lookup.ts";
 
 const { test } = Test.make({ providers: providers() });
 
@@ -72,6 +74,14 @@ test.provider(
           return { project, api };
         });
       const first = yield* stack.deploy(program("infer"));
+      yield* expectFound(
+        DataApi.lookup({
+          projectId: first.api.projectId,
+          branchId: first.api.branchId,
+          database: first.api.database,
+        }),
+        first.api,
+      );
       expect(first.api.database).toBe("selected_app");
       const request = {
         project_id: first.api.projectId,
@@ -211,8 +221,10 @@ test.provider(
         ),
       ).toBe(true);
       expect(
-        (yield* SDK.getNeonAuth({ project_id: first.api.projectId, branch_id: first.api.branchId }))
-          .base_url,
+        (yield* SDKUnstable.getNeonAuth({
+          project_id: first.api.projectId,
+          branch_id: first.api.branchId,
+        })).base_url,
       ).toBeDefined();
       yield* stack.destroy();
       expect(
@@ -280,7 +292,7 @@ test.provider(
       const denied = yield* http.get(first.api.url, {
         headers: { authorization: "Bearer invalid-user-token" },
       });
-      expect(denied.status).toBe(400);
+      expect(denied.status).toBe(401);
       expect(yield* denied.json).toMatchObject({
         message: "Provided authentication token is not a valid JWT encoding",
       });

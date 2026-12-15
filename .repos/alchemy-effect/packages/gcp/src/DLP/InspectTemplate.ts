@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -78,8 +79,28 @@ export type InspectTemplate = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InspectTemplateLookup
 >;
+
+/**
+ * Props for {@link InspectTemplate.lookup}: find an inspect template this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface InspectTemplateLookup {
+  /**
+   * Template id (the `{inspectTemplate}` segment of
+   * `projects/{project}/inspectTemplates/{inspectTemplate}`). Must match
+   * `[a-zA-Z0-9_-]+` and is at most 100 characters.
+   */
+  templateId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A project-scoped Cloud DLP inspect template.
@@ -111,6 +132,19 @@ export type InspectTemplate = Resource<
  *     infoTypes: [{ name: "EMAIL_ADDRESS" }, { name: "PHONE_NUMBER" }],
  *     includeQuote: true,
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing inspect template
+ * `InspectTemplate.lookup` references an inspect template Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * inspect template.
+ *
+ * **Example:** Reference an existing inspect template
+ * ```typescript
+ * const inspectTemplate = GCP.DLP.InspectTemplate.lookup({
+ *   templateId: "my-template",
  * });
  * ```
  *
@@ -163,6 +197,14 @@ export const InspectTemplateProvider = () =>
       );
     }),
 
+    lookup: Effect.fn(function* ({ templateId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, templateId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const templateId = yield* toResourceId(id, olds?.templateId, output?.templateId);
@@ -211,11 +253,9 @@ export const InspectTemplateProvider = () =>
       if (current === undefined) {
         const created = yield* dlp
           .createProjectsInspectTemplates({
+            templateId,
+            inspectTemplate: body,
             parent: `projects/${env.project}`,
-            body: {
-              templateId,
-              inspectTemplate: body,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -232,16 +272,14 @@ export const InspectTemplateProvider = () =>
 
       if (displayChanged || descriptionChanged || configChanged || limitedChanged) {
         current = yield* dlp.patchProjectsInspectTemplates({
+          inspectTemplate: body,
+          updateMask: updateMaskOf(
+            displayChanged ? "displayName" : undefined,
+            descriptionChanged ? "description" : undefined,
+            configChanged ? "inspectConfig" : undefined,
+            limitedChanged ? "allowLimitedAvailabilityInfoTypes" : undefined,
+          ),
           name: current.name ?? name,
-          body: {
-            inspectTemplate: body,
-            updateMask: updateMaskOf(
-              displayChanged ? "displayName" : undefined,
-              descriptionChanged ? "description" : undefined,
-              configChanged ? "inspectConfig" : undefined,
-              limitedChanged ? "allowLimitedAvailabilityInfoTypes" : undefined,
-            ),
-          },
         });
       }
 

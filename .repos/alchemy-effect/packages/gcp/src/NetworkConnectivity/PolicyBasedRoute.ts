@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   hasAlchemyLabels,
@@ -187,8 +188,29 @@ export type PolicyBasedRoute = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  PolicyBasedRouteLookup
 >;
+
+/**
+ * Props for {@link PolicyBasedRoute.lookup}: find a policy based route this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface PolicyBasedRouteLookup {
+  /**
+   * Policy-based route id (the `{policyBasedRoute}` segment of
+   * `projects/{pr
+   * oject}/locations/global/policyBasedRoutes/{policyBasedRoute}`). Must be
+   * 1-63 characters and match `[a-z]([a-z0-9-]*[a-z0-9])?`.
+   */
+  policyBasedRouteId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A VPC policy-based route.
@@ -239,6 +261,19 @@ export type PolicyBasedRoute = Resource<
  *   filter: { protocolVersion: "IPV4" },
  *   nextHopOtherRoutes: "DEFAULT_ROUTING",
  *   interconnectAttachment: { region: "all" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing policy based route
+ * `PolicyBasedRoute.lookup` references a policy based route Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * policy based route.
+ *
+ * **Example:** Reference an existing policy based route
+ * ```typescript
+ * const policyBasedRoute = GCP.NetworkConnectivity.PolicyBasedRoute.lookup({
+ *   policyBasedRouteId: "my-policy-based-route",
  * });
  * ```
  *
@@ -650,6 +685,14 @@ export const PolicyBasedRouteProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ policyBasedRouteId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, policyBasedRouteId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const policyBasedRouteId = yield* toId(
@@ -693,9 +736,9 @@ export const PolicyBasedRouteProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsGlobalPolicyBasedRoutes({
+            ...toBody(env.project, news, desiredLabels),
             parent: parentOf(env.project),
             policyBasedRouteId,
-            body: toBody(env.project, news, desiredLabels),
           })
           .pipe(
             Effect.retry({

@@ -4,6 +4,7 @@ import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
@@ -150,7 +151,7 @@ export class ProcessesRunNotResolved extends Data.TaggedError(
 
 const resourceName = (process: string, runId: string) => `${process}/runs/${runId}`;
 
-const nowIso = () => Effect.sync(() => new Date().toISOString());
+const nowIso = () => Effect.map(DateTime.now, DateTime.formatIso);
 
 const toAttrs = (
   run: datalineage.GoogleCloudDatacatalogLineageV1Run,
@@ -250,15 +251,13 @@ export const ProcessesRunProvider = () =>
         const startTime = news.startTime ?? (yield* nowIso());
         const created = yield* datalineage
           .createProjectsLocationsProcessesRuns({
+            name,
+            startTime,
+            endTime: news.endTime,
+            state: news.state ?? "STARTED",
+            displayName: news.displayName,
+            attributes,
             parent: process,
-            body: {
-              name,
-              startTime,
-              endTime: news.endTime,
-              state: news.state ?? "STARTED",
-              displayName: news.displayName,
-              attributes,
-            },
           })
           .pipe(
             Effect.catchTag("Conflict", () =>
@@ -287,15 +286,12 @@ export const ProcessesRunProvider = () =>
 
       if (startChanged || endChanged || stateChanged || displayNameChanged || attributesChanged) {
         current = yield* datalineage.patchProjectsLocationsProcessesRuns({
+          startTime,
+          endTime,
+          state,
+          displayName,
+          attributes,
           name: resolvedName,
-          body: {
-            name: resolvedName,
-            startTime,
-            endTime,
-            state,
-            displayName,
-            attributes,
-          },
         });
       }
 

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -111,8 +112,32 @@ export type MetadataStoresArtifact = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  MetadataStoresArtifactLookup
 >;
+
+/**
+ * Props for {@link MetadataStoresArtifact.lookup}: find a metadata stores
+ * artifact this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface MetadataStoresArtifactLookup {
+  /**
+   * Artifact id. Must be 4-128 characters of `a-z` and `-`.
+   */
+  artifactId: string;
+  /**
+   * Parent MetadataStore resource name
+   * `projects/{project}/locations/{locati
+   * on}/metadataStores/{metadatastore}`.
+   */
+  metadataStore: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex ML Metadata Artifact associated with a MetadataStore.
@@ -129,6 +154,20 @@ export type MetadataStoresArtifact = Resource<
  *   displayName: "trained-model",
  *   uri: "gs://bucket/model",
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing metadata stores artifact
+ * `MetadataStoresArtifact.lookup` references a metadata stores artifact
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared metadata stores artifact.
+ *
+ * **Example:** Reference an existing metadata stores artifact
+ * ```typescript
+ * const metadataStoresArtifact = GCP.AIPlatform.MetadataStoresArtifact.lookup({
+ *   artifactId: "my-artifact",
+ *   metadataStore: "my-metadata-store",
  * });
  * ```
  *
@@ -241,6 +280,15 @@ export const MetadataStoresArtifactProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ artifactId, metadataStore }) {
+      const env = yield* GcpEnvironment.current;
+      const name = metadataStore !== undefined ? resourceName(metadataStore, artifactId) : "";
+      if (name.length === 0) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const artifactId = yield* toResourceId(id, olds?.artifactId, output?.artifactId);
@@ -290,18 +338,16 @@ export const MetadataStoresArtifactProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsMetadataStoresArtifacts({
+            displayName,
+            description: news.description,
+            labels: desiredLabels,
+            uri: news.uri,
+            state: news.state,
+            schemaTitle: news.schemaTitle ?? DEFAULT_SCHEMA_TITLE,
+            schemaVersion: news.schemaVersion,
+            metadata: news.metadata,
             parent: metadataStore,
             artifactId,
-            body: {
-              displayName,
-              description: news.description,
-              labels: desiredLabels,
-              uri: news.uri,
-              state: news.state,
-              schemaTitle: news.schemaTitle ?? DEFAULT_SCHEMA_TITLE,
-              schemaVersion: news.schemaVersion,
-              metadata: news.metadata,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -333,6 +379,15 @@ export const MetadataStoresArtifactProvider = () =>
         metadataChanged
       ) {
         current = yield* aiplatform.patchProjectsLocationsMetadataStoresArtifacts({
+          displayName,
+          description: news.description,
+          labels: desiredLabels,
+          uri: news.uri,
+          state: news.state,
+          schemaTitle: news.schemaTitle ?? DEFAULT_SCHEMA_TITLE,
+          schemaVersion: news.schemaVersion,
+          metadata: news.metadata,
+          etag: current.etag,
           name,
           updateMask: [
             descriptionChanged ? "description" : undefined,
@@ -346,18 +401,6 @@ export const MetadataStoresArtifactProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            displayName,
-            description: news.description,
-            labels: desiredLabels,
-            uri: news.uri,
-            state: news.state,
-            schemaTitle: news.schemaTitle ?? DEFAULT_SCHEMA_TITLE,
-            schemaVersion: news.schemaVersion,
-            metadata: news.metadata,
-            etag: current.etag,
-          },
         });
       }
 

@@ -1,11 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as DomainCloudflare from "@alchemy.run/cloudflare/Domain";
+import * as Domain from "@alchemy.run/domain";
+import * as DomainCloudflare from "@alchemy.run/domain/Cloudflare";
 import * as Stripe from "@alchemy.run/stripe";
-import { Account } from "@bank/domain/Account/Account.aggregate";
-import { AccountSummary } from "@bank/domain/Account/AccountSummary.view";
 import { Bank, BankHandlers } from "@bank/domain/Bank.model";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
-import { LedgerStore } from "@bank/domain/Ledger/LedgerStore";
 import { SupportApi } from "@bank/domain/SupportApi.api";
 import * as Telemetry from "alchemy/Telemetry";
 import * as Effect from "effect/Effect";
@@ -17,9 +15,11 @@ import { SiftFraudCheck } from "./Fraud/SiftFraudCheck.ts";
 import { D1LedgerStore } from "./Ledger/D1LedgerStore.ts";
 import { MfaChallengeLive } from "./MfaChallenge.ts";
 import { Observability } from "./Observability.ts";
+import { ReceiptKeyLive } from "./Receipts.ts";
 import { actorOf, SessionKey, SessionKeyLive, SessionLive, sessionRoute } from "./Session.ts";
 import { StripePayments } from "./Settlement/StripePayments.ts";
 import { StripeSettlements } from "./Settlement/StripeSettlements.ts";
+import { RootKey } from "./Vault/RootKey.ts";
 
 /**
  * Everything the Worker serves: the middleware both Apis declare, and the
@@ -31,22 +31,28 @@ const BankLive = Layer.mergeAll(
   MfaChallengeLive,
   Stripe.ConsumeEventsLive,
   Observability,
+  ReceiptKeyLive,
 ).pipe(
   Layer.provideMerge(SessionKeyLive),
   Layer.provideMerge(Bank.layer(BankHandlers)),
   Layer.provideMerge(D1LedgerStore),
+  // What identifies a customer is sealed under a key of their own: each key lives in
+  // a Durable Object, wrapped under a root key in Secrets Store.
+  Layer.provideMerge(
+    Domain.VaultLive.pipe(
+      Layer.provide(Layer.merge(Domain.HostKeyStore, DomainCloudflare.SecretKeyWrap(RootKey))),
+    ),
+  ),
   Layer.provide(
     Layer.mergeAll(
       DomainCloudflare.layerDurableObjects(),
       SiftFraudCheck,
       StripePayments,
       Cloudflare.D1.QueryDatabaseBinding,
+      Cloudflare.SecretsStore.ReadSecretBinding,
     ),
   ),
 );
-
-/** `/api/ledger/<account>`: the ledger is a store the bank owns, so it is served by a plain route. */
-const LEDGER = /^\/api\/ledger\/([^/]+)$/;
 
 export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
   "BankWorker",
@@ -54,23 +60,9 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
   Effect.gen(function* () {
     const customerApi = yield* CustomerApi;
     const supportApi = yield* SupportApi;
-    const ledger = yield* LedgerStore;
-    const summaries = yield* AccountSummary;
     const sessionKey = yield* SessionKey;
     const signedIn = (request: HttpServerRequest) =>
       actorOf(request.headers).pipe(Effect.provideService(SessionKey, sessionKey));
-    const ledgerRoute = (accountId: string) =>
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest;
-        const actor = yield* signedIn(request);
-        if (Option.isNone(actor)) return HttpServerResponse.empty({ status: 401 });
-        const summary = yield* summaries.query(Account.ref(accountId)).pipe(Effect.orDie);
-        const owner = Option.getOrNull(summary)?.customerId;
-        if (actor.value._tag === "Customer" && owner !== actor.value.customerId) {
-          return HttpServerResponse.empty({ status: 404 });
-        }
-        return yield* HttpServerResponse.json(yield* ledger.forAccount(accountId));
-      });
     // The app's own telemetry, collected here and forwarded with the bank's
     // credentials, so no ingest token reaches a browser. Signed-in users only.
     const telemetry = Telemetry.relay({
@@ -87,8 +79,6 @@ export default class BankWorker extends Cloudflare.Worker<BankWorker>()(
         if (path === "/api/session") {
           return yield* sessionRoute.pipe(Effect.provideService(SessionKey, sessionKey));
         }
-        const ledgerPath = LEDGER.exec(path);
-        if (ledgerPath) return yield* ledgerRoute(decodeURIComponent(ledgerPath[1]!));
         if (path.startsWith("/api/telemetry/")) return yield* telemetry;
         if (path.startsWith("/api")) return yield* customerApi.fetch;
         if (path.startsWith("/support")) return yield* supportApi.fetch;

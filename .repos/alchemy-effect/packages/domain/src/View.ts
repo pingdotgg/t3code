@@ -2,11 +2,13 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import type * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
-import type * as Effect from "effect/Effect";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 import type * as Aggregate from "./Aggregate.ts";
+import type { Annotations } from "./Annotations.ts";
 import type * as Event from "./Event.ts";
 import type { Filter } from "./Filter.ts";
 import { evolveView, type LocalViewInput } from "./internal.ts";
@@ -14,6 +16,7 @@ import type * as Key from "./Key.ts";
 import type * as Middleware from "./Middleware.ts";
 import type * as Read from "./Read.ts";
 import type * as Rejection from "./Rejection.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 
 /**
  * Raised by `waitFor` when the predicate does not hold before the timeout.
@@ -24,8 +27,14 @@ export class WaitTimeout extends Data.TaggedError("WaitTimeout")<{
 }> {}
 
 /**
- * Raised by a read with `atLeast` when the view has not applied that write
- * before the timeout. A client receives it like a rejection.
+ * Raised when the view, stream or projection named in `view` has not handled
+ * a command's events before the timeout: by a read `atLeast` that write, and
+ * by the command itself when it waits for its views (`consistency:
+ * "strong"`). A client receives it like a rejection.
+ *
+ * From a command it does not mean the command failed: its events are
+ * committed, at `version` of `stream`, and only the view is behind. Sending
+ * the command again under the same command id answers with its receipt.
  */
 export class ConsistencyTimeout extends Schema.TaggedError<ConsistencyTimeout>()(
   "ConsistencyTimeout",
@@ -50,6 +59,7 @@ type Handlers = {
  */
 export interface Any extends Context.Key<unknown, unknown> {
   readonly kind: "View";
+  readonly annotations: Annotations;
   readonly viewName: string;
   readonly definition: {
     readonly from: ReadonlyArray<Aggregate.Any | Any>;
@@ -63,6 +73,8 @@ export interface Any extends Context.Key<unknown, unknown> {
     readonly computed?: { readonly [name: string]: ((state: never) => unknown) | undefined };
     readonly version?: number;
   } & Read.AnyContract;
+  /** The key of its Layer, which provides its `validate`. */
+  readonly Validator: Context.Key<unknown, Read.Implementation>;
   /** Type-level only: the view's state. */
   readonly "~state": unknown;
   /** Type-level only: the events the view emits. */
@@ -199,7 +211,7 @@ export interface Definition<
   Computed extends Record<string, unknown>,
   Ms extends Middleware.List = readonly [],
   Rejects extends ReadonlyArray<Rejection.Any> = readonly [],
-> extends Read.Contract<Key.RefOf<Key>, StateType<S> | null, Ms, Rejects> {
+> extends Read.Contract<Ms, Rejects> {
   /** The aggregates and views this view consumes. */
   readonly from: From;
   /**
@@ -316,7 +328,7 @@ export interface Host<S, Key extends Key.Any, E> {
    */
   readonly history: Effect.Effect<History>;
   /** Read the current state of a key. `none` if it does not exist. */
-  readonly query: (
+  readonly get: (
     key: Key.RefOf<Key>,
     options?: {
       /** Wait until the view has applied this write (a command's `stream` and `version`). */
@@ -328,6 +340,10 @@ export interface Host<S, Key extends Key.Any, E> {
    * Read the current state of a key together with its cursor: the `seq` of
    * the last event the key emitted when the state was read. Pass the cursor
    * to `events` as `after` to follow every later change once.
+   *
+   * `position` is the address of the last fact the key applied, read with the
+   * state (`null` before it applied one): cite it to say what a read
+   * reflects, or compare two reads by it.
    */
   readonly snapshot: (
     key: Key.RefOf<Key>,
@@ -336,7 +352,7 @@ export interface Host<S, Key extends Key.Any, E> {
       readonly atLeast?: { readonly stream: string; readonly version: number };
       readonly timeout?: Duration.Input;
     },
-  ) => Effect.Effect<Read.Snapshot<S | null>, ConsistencyTimeout>;
+  ) => Effect.Effect<Read.ViewSnapshot<S | null>, ConsistencyTimeout>;
   /** Wait until a key's state matches a filter. */
   readonly waitFor: (
     key: Key.RefOf<Key>,
@@ -451,14 +467,54 @@ export interface ViewKey<Name extends string> {
  * ```
  *
  * ### Validating reads
+ * The declaration lists the middleware that guards reads and the rejections
+ * they may fail with. Its Layer, one `validate` function, judges each read: on every
+ * `get`, `snapshot` and `list`, and on every change while a client watches.
+ * A view that declares either needs its Layer.
+ *
  * **Example:** Only the owner may read
  * ```typescript
- * middleware: [Session],
- * rejects: [NotOwner],
- * validate: Effect.fn(function* (_request, summary) {
- *   const actor = yield* CurrentActor;
- *   if (summary?.owner && summary.owner !== actor.customerId) return yield* new NotOwner();
- * }),
+ * export class AccountSummary extends Domain.View("AccountSummary", {
+ *   from: [Account],
+ *   key: Account,
+ *   middleware: [Session],
+ *   rejects: [NotOwner],
+ *   state: Schema.Struct({ owner: Schema.NullOr(Schema.String), balance: Schema.Int }),
+ *   initial: { owner: null, balance: 0 },
+ *   evolve: { MoneyDeposited: (v, e) => ({ ...v, balance: e.balanceAfter }) },
+ * }) {}
+ *
+ * export const AccountSummaryLive = AccountSummary.toLayer(
+ *   Effect.succeed(
+ *     Effect.fn(function* (_request, summary) {
+ *       const actor = yield* CurrentActor;
+ *       if (summary?.owner && summary.owner !== actor.customerId) return yield* new NotOwner();
+ *     }),
+ *   ),
+ * );
+ * ```
+ *
+ * ### Annotating views
+ * The last argument is its annotations: data for what is built on the
+ * model, read back as `X.annotations`. Add your own keys by augmenting
+ * `Domain.Annotations`.
+ *
+ * An Api's read tools, CLI help and OpenAPI document show its `description`
+ * after the sentence for each call.
+ *
+ * **Example:** A description
+ * ```typescript
+ * export class AccountSummary extends Domain.View(
+ *   "AccountSummary",
+ *   {
+ *     from: [Account],
+ *     key: Account,
+ *     state: Schema.Struct({ balance: Schema.Int }),
+ *     initial: { balance: 0 },
+ *     evolve: { MoneyDeposited: (_, e) => ({ balance: e.balanceAfter }) },
+ *   },
+ *   { description: "An account's balance." },
+ * ) {}
  * ```
  *
  * @primitive
@@ -474,7 +530,8 @@ export const make = <
   const Rejects extends ReadonlyArray<Rejection.Any> = readonly [],
 >(
   name: Name,
-  definition: Definition<From, Key, S, Events, Computed, Ms, Rejects>,
+  definition: Thunk<Definition<From, Key, S, Events, Computed, Ms, Rejects>>,
+  annotations: Annotations = {},
 ): ViewClass<
   Name,
   Definition<From, Key, S, Events, Computed, Ms, Rejects>,
@@ -484,21 +541,38 @@ export const make = <
   ComputedFns<StateType<S>, Computed>,
   Output<From, Events>
 > => {
+  const given = memo(definition);
   const Tag = Context.Service<ViewKey<Name>, Host<StateType<S>, Key, Output<From, Events>>>()(
     `alchemy/Domain/View/${name}`,
   );
+  const Validator = Context.Service<Read.ValidatorKey<Name>, Read.Implementation>()(
+    `alchemy/Domain/View/${name}/Validator`,
+  );
   return class extends Tag {
+    static readonly Validator = Validator;
+    static toLayer<E, R>(build: Effect.Effect<Read.AnyValidate, E, R>) {
+      return Layer.effect(
+        Validator,
+        Effect.map(build, (validate): Read.Implementation => ({ validate })),
+      );
+    }
     static readonly kind = "View" as const;
+    static readonly annotations: Annotations = annotations;
     static readonly viewName: Name = name;
-    static readonly definition: Definition<From, Key, S, Events, Computed, Ms, Rejects> =
-      definition;
+    static get definition(): Definition<From, Key, S, Events, Computed, Ms, Rejects> {
+      return given();
+    }
     /** The view's state schema. */
-    static readonly State = definition.state;
+    static get State(): S {
+      return given().state as S;
+    }
     /** Derived values, computed from a state when read. */
-    static readonly computed = definition.computed ?? {};
+    static get computed() {
+      return given().computed ?? {};
+    }
     /** Apply one input to one key's state, as the server's view does. */
     static evolve(state: unknown, input: LocalViewInput) {
-      return evolveView({ definition }, state, input);
+      return evolveView({ definition: given() }, state, input);
     }
   } as unknown as ViewClass<
     Name,
@@ -545,12 +619,28 @@ export interface ViewClass<
   Out,
 > extends Context.ServiceClass<ViewKey<Name>, string, Host<St, Key, Out>> {
   readonly kind: "View";
+  readonly annotations: Annotations;
   readonly viewName: Name;
   readonly definition: Def;
   /** The view's state schema. */
   readonly State: S;
   /** Derived values, computed from a state when read. */
   readonly computed: Computed;
+  /** The key of its Layer, which provides its `validate`. */
+  readonly Validator: Context.Key<Read.ValidatorKey<Name>, Read.Implementation>;
+  /**
+   * Provide the view's `validate`, one function: who may read each key. The construction
+   * Effect runs once and may resolve services; `validate` itself may only
+   * need what the view's middleware provides. Required when the view
+   * declares `middleware` or `rejects`.
+   */
+  toLayer<E, R>(
+    build: Effect.Effect<
+      Read.Validate<Key.RefOf<Key>, St | null, Read.MiddlewareOf<Def>, Read.RejectsOf<Def>>,
+      E,
+      R
+    >,
+  ): Layer.Layer<Read.ValidatorKey<Name>, E, R>;
   /**
    * Apply one input (an event of a source) to one key's state, with this
    * view's own `keyOf` and `evolve`: the state the server's view will hold

@@ -1,4 +1,4 @@
-import type { ConfigError } from "@distilled.cloud/core/errors";
+import * as App from "@distilled.cloud/github/App";
 import {
   Credentials,
   DEFAULT_API_BASE_URL,
@@ -77,6 +77,44 @@ export const fromEnv = () =>
   );
 
 /**
+ * Build a `Credentials` layer that acts as one installation of a GitHub App.
+ * The installation access token is minted with the App's private key on the
+ * first request, reused, and minted again a minute before its hour runs out.
+ * A refused mint (an unknown installation, a revoked key) fails the call with
+ * `GithubAppAuthError`.
+ *
+ * `privateKey` is the PEM GitHub issued (PKCS #1) or a PKCS #8 PEM. Pass
+ * `repositories` or `permissions` to narrow the token, and `baseUrl` to
+ * target a GitHub Enterprise instance.
+ *
+ * @example
+ * ```typescript
+ * Effect.provide(
+ *   GitHub.fromApp({
+ *     appId: "123456",
+ *     privateKey: Redacted.make(pem),
+ *     installationId: 7890,
+ *   }),
+ * )
+ * ```
+ */
+export const fromApp = (
+  options: Omit<App.InstallationConfig, "apiBaseUrl" | "userAgent"> & {
+    readonly baseUrl?: string;
+  },
+) => {
+  const { baseUrl, ...app } = options;
+  return Layer.unwrap(
+    (baseUrl !== undefined ? normalizeGitHubBaseUrl(baseUrl) : Effect.undefined).pipe(
+      Effect.map((apiBaseUrl) =>
+        App.installationCredentials({ ...app, apiBaseUrl, userAgent: USER_AGENT }),
+      ),
+      Effect.orDie,
+    ),
+  );
+};
+
+/**
  * Build a `Credentials` layer that resolves a token via the
  * Alchemy AuthProvider for the configured profile (defaults to
  * the current Alchemy profile).
@@ -93,10 +131,12 @@ export const fromAuthProvider = (options?: { readonly baseUrl?: string }) =>
         options?.baseUrl !== undefined
           ? { baseUrl: yield* normalizeGitHubBaseUrl(options.baseUrl) }
           : undefined;
-      return yield* lazyCredentials<GitHubResolvedCredentials, ConfigError>()(
+      // `Credentials` has no error channel: a failed resolution dies, and the
+      // engine reports it as `CredentialsRequired`.
+      return yield* lazyCredentials<GitHubResolvedCredentials>()(
         GITHUB_AUTH_PROVIDER_NAME,
         (creds) =>
           config(creds.token, fixedBaseUrl !== undefined ? fixedBaseUrl.baseUrl : creds.baseUrl),
-      );
+      ).pipe(Effect.map(Effect.orDie));
     }).pipe(Effect.orDie),
   );

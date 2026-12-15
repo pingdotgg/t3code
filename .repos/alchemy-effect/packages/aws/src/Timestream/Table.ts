@@ -11,6 +11,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as EffectStream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { withWriteEndpoint } from "./internal.ts";
@@ -28,7 +29,7 @@ export class TimestreamTableUnexpectedResponse extends Data.TaggedError(
 }> {}
 
 export type TableArn =
-  `arn:aws:timestream:${RegionID}:${AccountID}:database/${string}/table/${string}`;
+  `arn:${Partition}:timestream:${RegionID}:${AccountID}:database/${string}/table/${string}`;
 
 export type TableStatus = "ACTIVE" | "DELETING" | "RESTORING";
 
@@ -112,8 +113,20 @@ export interface Table extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  TableLookup
 > {}
+
+/**
+ * Props for {@link Table.lookup}: find a table this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface TableLookup {
+  /** The database the table belongs to. */
+  databaseName: string;
+  /** The name of the existing table. */
+  tableName: string;
+}
 
 /**
  * An Amazon Timestream for LiveAnalytics table — a time-series store inside a
@@ -175,6 +188,16 @@ export interface Table extends Resource<
  *     return HttpServerResponse.text("ok");
  *   }),
  * };
+ * ```
+ *
+ * ### Looking up an existing table
+ * `Table.lookup` references a table Alchemy doesn't manage (created in the
+ * console or by another stack), found by `databaseName` and `tableName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing table
+ * ```typescript
+ * const metrics = AWS.Timestream.Table.lookup({ databaseName: "telemetry", tableName: "metrics" });
  * ```
  *
  * @resource
@@ -269,6 +292,7 @@ export const TableProvider = () =>
             );
             return hydrated.filter((attrs): attrs is Table["Attributes"] => attrs !== undefined);
           }),
+        lookup: ({ databaseName, tableName }) => readTable(databaseName, tableName),
         read: Effect.fn(function* ({ id, olds, output }) {
           const databaseName = output?.databaseName ?? olds?.databaseName;
           if (!databaseName) return undefined;
@@ -297,7 +321,7 @@ export const TableProvider = () =>
           const databaseName = news.databaseName;
           const tableName = output?.tableName ?? (yield* createTableName(id, news));
           const tableArn =
-            `arn:aws:timestream:${region}:${accountId}:database/${databaseName}/table/${tableName}` as TableArn;
+            `arn:${partitionOf(region)}:timestream:${region}:${accountId}:database/${databaseName}/table/${tableName}` as TableArn;
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
           const desiredRetention = toWireRetention(news.retentionProperties);

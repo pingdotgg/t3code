@@ -1,9 +1,13 @@
 import { generateKeyPairSync } from "node:crypto";
-import * as Hetzner from "@distilled.cloud/hetzner";
+import * as FirewallActions from "@distilled.cloud/hetzner/firewall_actions";
+import * as ServerActions from "@distilled.cloud/hetzner/server_actions";
+import * as Servers from "@distilled.cloud/hetzner/servers";
 import type {
   GetServerResponseServer,
   ListServersResponseServersItem,
 } from "@distilled.cloud/hetzner/servers";
+import * as SshKeys from "@distilled.cloud/hetzner/ssh_keys";
+import * as VolumeActions from "@distilled.cloud/hetzner/volume_actions";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
@@ -24,6 +28,8 @@ import {
   hasAlchemyLabels,
   stripInternalLabels,
   toLabels,
+  isReplacedGeneration,
+  keepsName,
 } from "./Labels.ts";
 import type { Providers } from "./Providers.ts";
 
@@ -76,6 +82,16 @@ export type ServerStatus =
   | "migrating"
   | "rebuilding"
   | "unknown";
+
+/**
+ * Deletion was refused because the server has delete protection on, set
+ * through `deleteProtection` or outside the stack. Turn it off and deploy (or
+ * turn it off in the Hetzner Console) before deleting it.
+ */
+export class ServerDeleteProtected extends Data.TaggedError("Hetzner.ServerDeleteProtected")<{
+  readonly id: number;
+  readonly message: string;
+}> {}
 
 export interface ServerProps {
   /**
@@ -137,7 +153,8 @@ export interface ServerProps {
    * or a bare shell snippet (a `#!/bin/bash` shebang is added for you).
    * Alchemy combines it with its own bootstrap script (which preinstalls
    * Node 26 for `Hetzner.Service`) into a multipart cloud-init document, so
-   * both run — the bootstrap first. A document that already starts with a
+   * both run — the bootstrap first (with `bootstrap: false`, it is sent
+   * alone). A document that already starts with a
    * `Content-Type:` / `MIME-Version:` header is passed through untouched,
    * taking over the whole payload including the bootstrap.
    *
@@ -147,6 +164,23 @@ export interface ServerProps {
    * the Server.
    */
   userData?: string;
+  /**
+   * Set up the Server for `Hetzner.Ssh` / `Hetzner.Service`: preinstall
+   * Node 26 on first boot and inject an Alchemy-managed deploy SSH key for
+   * root.
+   *
+   * Set to `false` for a plain Server you provision with your own tooling.
+   * Only your `userData` and `sshKeys` are sent, and the Server has no
+   * `privateKey`: `Hetzner.Ssh` needs one passed as its `privateKey`
+   * option, and `Hetzner.Service` can't deploy to it.
+   * Without `sshKeys` either, Hetzner sets a root password and emails it
+   * to the project owner.
+   *
+   * Applied at create, so changing this replaces the Server.
+   *
+   * @default true
+   */
+  bootstrap?: boolean;
   /**
    * Attach a public IPv4. Applied only at create time.
    *
@@ -166,8 +200,9 @@ export interface ServerProps {
    */
   startAfterCreate?: boolean;
   /**
-   * Prevent the Server from being deleted or rebuilt via the API until
-   * this is cleared. The provider disables protection before delete.
+   * Prevent the Server from being deleted or rebuilt via the API.
+   * While it is on, `destroy` and replacement fail until it is turned off and
+   * deployed.
    *
    * @default false
    */
@@ -214,6 +249,8 @@ export type Server = Resource<
     volumeIds: number[];
     /** Attached private Network IDs. */
     networkIds: number[];
+    /** The Server's address on each attached private Network, in {@link networkIds} order. */
+    privateIps: string[];
     /** Firewall IDs applied to the public NIC. */
     firewallIds: number[];
     /** Placement Group ID, or `undefined` if unassigned. */
@@ -228,7 +265,7 @@ export type Server = Resource<
      * Alchemy-managed deploy SSH private key (PKCS8 PEM). Injected at
      * create via a companion SSH key so `Hetzner.Ssh` / `Hetzner.Service`
      * can reach the box. Persisted in state; not present on adopted
-     * foreign servers.
+     * foreign servers or with `bootstrap: false`.
      */
     privateKey?: Redacted.Redacted<string>;
     /** Numeric id of the Alchemy-managed deploy SSH key. */
@@ -243,8 +280,18 @@ export type Server = Resource<
      */
     volumes?: Array<{ volumeId: number; path: string }>;
   },
-  Providers
+  Providers,
+  ServerLookup
 >;
+
+/**
+ * Props for {@link Server.lookup}: find a server this stack
+ * doesn't manage by its name.
+ */
+export interface ServerLookup {
+  /** Server name (unique in the project). */
+  name: string;
+}
 
 /**
  * A Hetzner Cloud Server — a virtual machine in a Location, created from
@@ -321,6 +368,33 @@ export type Server = Resource<
  * multipart cloud-init document, so both run. It is applied on first boot
  * only — changing it replaces the Server.
  *
+ * ### Plain server without the bootstrap
+ * **Example:** Skip the bootstrap script and deploy key
+ * ```typescript
+ * const key = yield* Hetzner.SshKey("me", {
+ *   publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI… user@host",
+ * });
+ * const server = yield* Hetzner.Server("plain", {
+ *   serverType: "cpx12",
+ *   image: "ubuntu-24.04",
+ *   sshKeys: [key],
+ *   bootstrap: false,
+ * });
+ * ```
+ *
+ * ### Looking up an existing server
+ * `Server.lookup` references a server Alchemy doesn't manage (created in
+ * the Hetzner Console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ * Alchemy holds a server's SSH key only for servers it created, so a
+ * looked-up server has no `privateKey`.
+ *
+ * **Example:** Reference an existing server
+ * ```typescript
+ * const server = Hetzner.Server.lookup({ name: "web-1" });
+ * const address = server.ipv4;
+ * ```
+ *
  * @resource
  * @product Server
  */
@@ -390,6 +464,10 @@ const toAttrs = (server: CloudServer): Server["Attributes"] => ({
   networkIds: server.private_net
     .map((item) => item.network)
     .filter((id): id is number => typeof id === "number"),
+  privateIps: server.private_net
+    .filter((item) => typeof item.network === "number")
+    .map((item) => item.ip)
+    .filter((ip): ip is string => typeof ip === "string"),
   firewallIds: (server.public_net.firewalls ?? [])
     .map((item) => item.id)
     .filter((id): id is number => typeof id === "number"),
@@ -417,7 +495,7 @@ const backoff = Schedule.min([
 const deleteDeployKey = (id: number | undefined) =>
   id === undefined
     ? Effect.void
-    : Hetzner.sshKeys.deleteSshKey({ id }).pipe(
+    : SshKeys.deleteSshKey({ id }).pipe(
         Effect.retry({
           while: (e) => retryable(e) || e._tag === "UnprocessableEntity" || e._tag === "Conflict",
           times: 8,
@@ -511,23 +589,37 @@ const mimeMultipart = (parts: ReadonlyArray<UserDataPart>) =>
 
 /**
  * Compose the cloud-init document sent at create: Alchemy's bootstrap
- * script plus the caller's `userData`, if any.
+ * script plus the caller's `userData`, if any. Without the bootstrap, the
+ * caller's `userData` alone, or `undefined` when there is none.
  */
-export const composeUserData = (userData: string | undefined): string => {
-  if (userData === undefined) return ALCHEMY_BOOTSTRAP;
-  const doc = userData.replace(/^\uFEFF/, "").replace(/^[\s\n]+/, "");
-  if (doc === "") return ALCHEMY_BOOTSTRAP;
+export function composeUserData(userData: string | undefined): string;
+export function composeUserData(
+  userData: string | undefined,
+  bootstrap: boolean,
+): string | undefined;
+export function composeUserData(
+  userData: string | undefined,
+  bootstrap = true,
+): string | undefined {
+  const doc = userData?.replace(/^\uFEFF/, "").replace(/^[\s\n]+/, "") ?? "";
+  if (doc === "") return bootstrap ? ALCHEMY_BOOTSTRAP : undefined;
   // An explicit MIME document is passed through verbatim — the caller owns
   // the whole payload, bootstrap included.
   if (/^(content-type|mime-version):/i.test(doc)) return userData;
+  if (!bootstrap) return classifyUserData(doc).body;
   return mimeMultipart([
     { contentType: "text/x-shellscript", body: ALCHEMY_BOOTSTRAP },
     classifyUserData(doc),
   ]);
-};
+}
 
-const buildUserData = Effect.fn(function* (input: { name: string; userData: string | undefined }) {
-  const doc = yield* Effect.sync(() => composeUserData(input.userData));
+const buildUserData = Effect.fn(function* (input: {
+  name: string;
+  userData: string | undefined;
+  bootstrap: boolean;
+}) {
+  const doc = yield* Effect.sync(() => composeUserData(input.userData, input.bootstrap));
+  if (doc === undefined) return undefined;
   const bytes = yield* Effect.sync(() => Buffer.byteLength(doc, "utf8"));
   if (bytes > MAX_USER_DATA_BYTES) {
     return yield* new ServerUserDataTooLarge({
@@ -610,7 +702,7 @@ const deployKeyName = (name: string) => `${name.slice(0, 55)}-d`;
 
 const findDeployKeyId = Effect.fn(function* (id: string, name: string) {
   const keyName = deployKeyName(name);
-  const { ssh_keys } = yield* Hetzner.sshKeys.listSshKeys({ name: keyName, per_page: 50 });
+  const { ssh_keys } = yield* SshKeys.listSshKeys({ name: keyName, per_page: 50 });
   const key = ssh_keys.find((item) => item.name === keyName);
   return key !== undefined && (yield* hasAlchemyLabels(id, tagRecord(key.labels)))
     ? key.id
@@ -633,37 +725,39 @@ const ensureDeployKey = Effect.fn(function* (input: {
   }
   const generated = yield* generateDeployKey;
   const keyName = deployKeyName(input.name);
-  const created = yield* Hetzner.sshKeys
-    .createSshKey({ name: keyName, public_key: generated.publicKey, labels: input.labels })
-    .pipe(
-      Effect.catchTag("Conflict", () =>
-        Hetzner.sshKeys.listSshKeys({ name: keyName, per_page: 50 }).pipe(
-          Effect.map(({ ssh_keys }) => ssh_keys.find((item) => item.name === keyName)),
-          Effect.flatMap((hit) =>
-            hit !== undefined
-              ? Effect.succeed({ ssh_key: hit })
-              : Hetzner.sshKeys.createSshKey({
-                  name: keyName,
-                  public_key: generated.publicKey,
-                  labels: input.labels,
-                }),
-          ),
+  const created = yield* SshKeys.createSshKey({
+    name: keyName,
+    public_key: generated.publicKey,
+    labels: input.labels,
+  }).pipe(
+    Effect.catchTag("Conflict", () =>
+      SshKeys.listSshKeys({ name: keyName, per_page: 50 }).pipe(
+        Effect.map(({ ssh_keys }) => ssh_keys.find((item) => item.name === keyName)),
+        Effect.flatMap((hit) =>
+          hit !== undefined
+            ? Effect.succeed({ ssh_key: hit })
+            : SshKeys.createSshKey({
+                name: keyName,
+                public_key: generated.publicKey,
+                labels: input.labels,
+              }),
         ),
       ),
-    );
+    ),
+  );
   return { privateKey: Redacted.make(generated.privateKey), deploySshKeyId: created.ssh_key.id };
 });
 
 const getById = (id: number) =>
-  Hetzner.servers.getServer({ id }).pipe(
+  Servers.getServer({ id }).pipe(
     Effect.map(({ server }) => server),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 const getByName = (name: string) =>
-  Hetzner.servers
-    .listServers({ name, per_page: 50 })
-    .pipe(Effect.map(({ servers }) => servers.find((item) => item.name === name)));
+  Servers.listServers({ name, per_page: 50 }).pipe(
+    Effect.map(({ servers }) => servers.find((item) => item.name === name)),
+  );
 
 const observe = Effect.fn(function* ({
   name,
@@ -686,7 +780,7 @@ const observe = Effect.fn(function* ({
 const READY = new Set<string>(["running", "off"]);
 
 const waitUntilReady = (serverId: number) =>
-  Hetzner.servers.getServer({ id: serverId }).pipe(
+  Servers.getServer({ id: serverId }).pipe(
     Effect.flatMap(({ server }) =>
       server !== undefined && READY.has(server.status)
         ? Effect.succeed(server)
@@ -700,7 +794,7 @@ const waitUntilReady = (serverId: number) =>
   );
 
 const waitUntilGone = (serverId: number) =>
-  Hetzner.servers.getServer({ id: serverId }).pipe(
+  Servers.getServer({ id: serverId }).pipe(
     Effect.map(() => false),
     Effect.catchTag("NotFound", () => Effect.succeed(true)),
     Effect.repeat({
@@ -756,7 +850,7 @@ const syncNetworks = Effect.fn(function* (input: {
   const desired = new Set(input.desired);
   for (const networkId of input.observed) {
     if (desired.has(networkId)) continue;
-    const { action } = yield* Hetzner.serverActions.detachServerFromNetwork({
+    const { action } = yield* ServerActions.detachServerFromNetwork({
       id: input.serverId,
       network: networkId,
     });
@@ -764,7 +858,7 @@ const syncNetworks = Effect.fn(function* (input: {
   }
   for (const networkId of input.desired) {
     if (observed.has(networkId)) continue;
-    const { action } = yield* Hetzner.serverActions.attachServerToNetwork({
+    const { action } = yield* ServerActions.attachServerToNetwork({
       id: input.serverId,
       network: networkId,
     });
@@ -781,14 +875,14 @@ const syncVolumes = Effect.fn(function* (input: {
   const desired = new Set(input.desired);
   for (const volumeId of input.observed) {
     if (desired.has(volumeId)) continue;
-    const { action } = yield* Hetzner.volumeActions.detachVolume({ id: volumeId });
+    const { action } = yield* VolumeActions.detachVolume({ id: volumeId });
     yield* waitForAction(action);
   }
   for (const volumeId of input.desired) {
     if (observed.has(volumeId)) continue;
-    const { action } = yield* Hetzner.volumeActions.attachVolume({
+    const { action } = yield* VolumeActions.attachVolume({
       id: volumeId,
-      server: input.serverId,
+      assignee: { id: input.serverId, type: "server" },
     });
     yield* waitForAction(action);
   }
@@ -807,7 +901,7 @@ const syncFirewalls = Effect.fn(function* (input: {
   const desired = new Set(input.desired);
   for (const firewallId of input.observed) {
     if (desired.has(firewallId)) continue;
-    const { actions } = yield* Hetzner.firewallActions.removeFirewallFromResources({
+    const { actions } = yield* FirewallActions.removeFirewallFromResources({
       id: firewallId,
       remove_from: firewallApplyItems(input.serverId),
     });
@@ -815,7 +909,7 @@ const syncFirewalls = Effect.fn(function* (input: {
   }
   for (const firewallId of input.desired) {
     if (observed.has(firewallId)) continue;
-    const { actions } = yield* Hetzner.firewallActions.applyFirewallToResources({
+    const { actions } = yield* FirewallActions.applyFirewallToResources({
       id: firewallId,
       apply_to: firewallApplyItems(input.serverId),
     });
@@ -830,13 +924,13 @@ const syncPlacementGroup = Effect.fn(function* (input: {
 }) {
   if (input.desired === input.observed) return;
   if (input.observed !== undefined) {
-    const { action } = yield* Hetzner.serverActions.removeServerFromPlacementGroup({
+    const { action } = yield* ServerActions.removeServerFromPlacementGroup({
       id: input.serverId,
     });
     yield* waitForAction(action);
   }
   if (input.desired !== undefined) {
-    const { action } = yield* Hetzner.serverActions.addServerToPlacementGroup({
+    const { action } = yield* ServerActions.addServerToPlacementGroup({
       id: input.serverId,
       placement_group: input.desired,
     });
@@ -858,7 +952,7 @@ export const ServerProvider = () =>
       "deploySshKeyId",
     ],
     list: Effect.fn(function* () {
-      const items = yield* Hetzner.servers.listServers
+      const items = yield* Servers.listServers
         .items({ label_selector: alchemyStackSelector, per_page: 50 })
         .pipe(
           Stream.runCollect,
@@ -872,14 +966,17 @@ export const ServerProvider = () =>
         // Cloud-init runs once, on first boot — a changed init script can
         // only take effect on a freshly provisioned Server.
         if (news.userData !== olds?.userData) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
+        }
+        if (olds !== undefined && (news.bootstrap ?? true) !== (olds.bootstrap ?? true)) {
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
         const location = news.location ?? DEFAULT_LOCATION;
         if (!sameRef(location, output.location, output.locationId)) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
         if (!sameRef(news.serverType, output.serverType, output.serverTypeId)) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
         const imageId = output.imageId;
         const imageMatches =
@@ -887,15 +984,30 @@ export const ServerProvider = () =>
             ? true
             : imageId !== undefined && news.image === String(imageId);
         if (!imageMatches) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
       }
       return undefined;
     }),
-    read: Effect.fn(function* ({ id, olds, output }) {
+    lookup: Effect.fn(function* ({ name }) {
+      const found = yield* getByName(name);
+      return found === undefined ? undefined : toAttrs(found);
+    }),
+
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const name = yield* createServerName(id, olds?.name, output?.name);
       const found = yield* observe({ id, name, outputId: output?.id ?? output?.serverId });
       if (found === undefined) return undefined;
+      if (
+        isReplacedGeneration({
+          previousId: previous?.id ?? previous?.serverId,
+          foundId: found.id,
+          claimedName: olds?.name,
+          foundName: found.name,
+        })
+      ) {
+        return undefined;
+      }
       const attrs = {
         ...toAttrs(found),
         privateKey: output?.privateKey,
@@ -921,7 +1033,8 @@ export const ServerProvider = () =>
       const placementGroupId = numericId(news.placementGroup, ["id"]);
       const startAfterCreate = news.startAfterCreate ?? true;
       const desiredProtection = news.deleteProtection ?? false;
-      const userData = yield* buildUserData({ name, userData: news.userData });
+      const bootstrap = news.bootstrap ?? true;
+      const userData = yield* buildUserData({ name, userData: news.userData, bootstrap });
 
       // Observe by id then desired name only. Do not fall back to
       // ownership labels — a create-first replacement still has the old
@@ -935,7 +1048,7 @@ export const ServerProvider = () =>
         name,
         labels: desiredLabels,
         output,
-        creating: current === undefined,
+        creating: bootstrap && current === undefined,
       });
       const sshKeyIds = [
         ...userSshKeyIds,
@@ -945,38 +1058,36 @@ export const ServerProvider = () =>
       // Ensure — create only when missing. A Conflict is a race with a
       // peer reconciler or a name that just became visible; re-observe.
       if (current === undefined) {
-        const created = yield* Hetzner.servers
-          .createServer({
-            name,
-            server_type: news.serverType,
-            image: news.image,
-            location,
-            labels: desiredLabels,
-            start_after_create: startAfterCreate,
-            ssh_keys: sshKeyIds.length > 0 ? sshKeyIds : undefined,
-            networks: networkIds.length > 0 ? networkIds : undefined,
-            firewalls:
-              firewallIds.length > 0 ? firewallIds.map((firewall) => ({ firewall })) : undefined,
-            volumes: volumeIds.length > 0 ? volumeIds : undefined,
-            placement_group: placementGroupId,
-            user_data: userData,
-            public_net:
-              news.enableIpv4 !== undefined || news.enableIpv6 !== undefined
-                ? { enable_ipv4: news.enableIpv4 ?? true, enable_ipv6: news.enableIpv6 ?? true }
-                : undefined,
-          })
-          .pipe(
-            Effect.retry({
-              while: (e) => e._tag === "ServerLimitExceeded" || e._tag === "ServerPlacementError",
-              schedule: Schedule.spaced("5 seconds"),
-              times: 8,
-            }),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-            // The deploy key is a side-effect, not a stack resource. If
-            // createServer fails after minting it (quota skip, timeout),
-            // nothing is persisted for Server.delete to clean up.
-            Effect.tapError(() => deleteDeployKey(deployKey.deploySshKeyId).pipe(Effect.ignore)),
-          );
+        const created = yield* Servers.createServer({
+          name,
+          server_type: news.serverType,
+          image: news.image,
+          location,
+          labels: desiredLabels,
+          start_after_create: startAfterCreate,
+          ssh_keys: sshKeyIds.length > 0 ? sshKeyIds : undefined,
+          networks: networkIds.length > 0 ? networkIds : undefined,
+          firewalls:
+            firewallIds.length > 0 ? firewallIds.map((firewall) => ({ firewall })) : undefined,
+          volumes: volumeIds.length > 0 ? volumeIds : undefined,
+          placement_group: placementGroupId,
+          user_data: userData,
+          public_net:
+            news.enableIpv4 !== undefined || news.enableIpv6 !== undefined
+              ? { enable_ipv4: news.enableIpv4 ?? true, enable_ipv6: news.enableIpv6 ?? true }
+              : undefined,
+        }).pipe(
+          Effect.retry({
+            while: (e) => e._tag === "ServerLimitExceeded" || e._tag === "ServerPlacementError",
+            schedule: Schedule.spaced("5 seconds"),
+            times: 8,
+          }),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+          // The deploy key is a side-effect, not a stack resource. If
+          // createServer fails after minting it (quota skip, timeout),
+          // nothing is persisted for Server.delete to clean up.
+          Effect.tapError(() => deleteDeployKey(deployKey.deploySshKeyId).pipe(Effect.ignore)),
+        );
         if (created !== undefined) {
           if (created.action) {
             yield* waitForActions([created.action, ...created.next_actions]);
@@ -997,12 +1108,12 @@ export const ServerProvider = () =>
       const { upsert, removed } = diffLabels(observedLabels, desiredLabels);
       const needsMeta = current.name !== name || upsert.length > 0 || removed.length > 0;
       if (needsMeta) {
-        yield* Hetzner.servers.updateServer({ id: current.id, name, labels: desiredLabels });
+        yield* Servers.updateServer({ id: current.id, name, labels: desiredLabels });
         current = yield* refresh(current.id);
       }
 
       if (current.protection.delete !== desiredProtection) {
-        const { action } = yield* Hetzner.serverActions.changeServerProtection({
+        const { action } = yield* ServerActions.changeServerProtection({
           id: current.id,
           delete: desiredProtection,
           rebuild: desiredProtection,
@@ -1055,14 +1166,23 @@ export const ServerProvider = () =>
         deploySshKeyId: deployKey.deploySshKeyId,
       };
     }),
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
+      // Delete protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
+      const protectedServer = yield* getById(output.id);
+      if (protectedServer?.protection.delete === true && force !== true) {
+        return yield* new ServerDeleteProtected({
+          id: output.id,
+          message: `Hetzner server '${output.id}' has delete protection on. Set \`deleteProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+        });
+      }
       // Keep the server discoverable if key deletion fails. Removing the project
       // key does not revoke the public key already injected into the server.
       yield* deleteDeployKey(output.deploySshKeyId);
       const current = yield* getById(output.id);
       if (current !== undefined) {
         if (current.protection.delete) {
-          const { action } = yield* Hetzner.serverActions.changeServerProtection({
+          const { action } = yield* ServerActions.changeServerProtection({
             id: current.id,
             delete: false,
             rebuild: false,
@@ -1070,7 +1190,7 @@ export const ServerProvider = () =>
           yield* waitForAction(action);
         }
 
-        const deleted = yield* Hetzner.servers.deleteServer({ id: current.id }).pipe(
+        const deleted = yield* Servers.deleteServer({ id: current.id }).pipe(
           Effect.catchTag("NotFound", () => Effect.undefined),
           Effect.retry({ while: retryable, times: 8, schedule: backoff }),
         );

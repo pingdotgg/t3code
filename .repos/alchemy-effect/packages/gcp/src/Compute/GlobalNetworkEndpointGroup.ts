@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -102,8 +103,26 @@ export type GlobalNetworkEndpointGroup = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  GlobalNetworkEndpointGroupLookup
 >;
+
+/**
+ * Props for {@link GlobalNetworkEndpointGroup.lookup}: find a global
+ * network endpoint group this stack doesn't manage by its identifiers, in
+ * the ambient project unless `project` names another.
+ */
+export interface GlobalNetworkEndpointGroupLookup {
+  /**
+   * NEG name (RFC1035, 1–63 characters).
+   */
+  networkEndpointGroupName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine internet network endpoint group.
@@ -143,6 +162,19 @@ export type GlobalNetworkEndpointGroup = Resource<
  *   networkEndpointType: "INTERNET_IP_PORT",
  *   defaultPort: 443,
  *   networkEndpoints: [{ ipAddress: "203.0.113.10", port: 443 }],
+ * });
+ * ```
+ *
+ * ### Looking up an existing global network endpoint group
+ * `GlobalNetworkEndpointGroup.lookup` references a global network endpoint
+ * group Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared global network endpoint group.
+ *
+ * **Example:** Reference an existing global network endpoint group
+ * ```typescript
+ * const globalNetworkEndpointGroup = GCP.Compute.GlobalNetworkEndpointGroup.lookup({
+ *   networkEndpointGroupName: "my-network-endpoint-group",
  * });
  * ```
  *
@@ -354,6 +386,13 @@ export const GlobalNetworkEndpointGroupProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ networkEndpointGroupName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, networkEndpointGroupName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const networkEndpointGroupName = yield* toPhysicalName(
@@ -407,10 +446,7 @@ export const GlobalNetworkEndpointGroupProvider = () =>
       if (current === undefined) {
         yield* runGlobalOp(
           env.project,
-          compute.insertGlobalNetworkEndpointGroups({
-            project: env.project,
-            body: desired,
-          }),
+          compute.insertGlobalNetworkEndpointGroups({ ...desired, project: env.project }),
           { ignoreAlreadyExists: true },
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         current = yield* awaitResource(env.project, networkEndpointGroupName);
@@ -433,9 +469,9 @@ export const GlobalNetworkEndpointGroupProvider = () =>
           yield* runGlobalOp(
             env.project,
             compute.attachNetworkEndpointsGlobalNetworkEndpointGroups({
+              networkEndpoints: toAdd,
               project: env.project,
               networkEndpointGroup: networkEndpointGroupName,
-              body: { networkEndpoints: toAdd },
             }),
             { ignoreAlreadyExists: true },
           ).pipe(Effect.catchTag(["Conflict", "NotFound"], () => Effect.void));
@@ -444,9 +480,9 @@ export const GlobalNetworkEndpointGroupProvider = () =>
           yield* runGlobalOp(
             env.project,
             compute.detachNetworkEndpointsGlobalNetworkEndpointGroups({
+              networkEndpoints: toRemove,
               project: env.project,
               networkEndpointGroup: networkEndpointGroupName,
-              body: { networkEndpoints: toRemove },
             }),
             { ignoreNotFound: true },
           ).pipe(Effect.catchTag(["Conflict", "NotFound"], () => Effect.void));

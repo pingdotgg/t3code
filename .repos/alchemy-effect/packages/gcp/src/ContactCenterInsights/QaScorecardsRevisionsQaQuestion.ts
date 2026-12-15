@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -151,8 +152,33 @@ export type QaScorecardsRevisionsQaQuestion = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  QaScorecardsRevisionsQaQuestionLookup
 >;
+
+/**
+ * Props for {@link QaScorecardsRevisionsQaQuestion.lookup}: find a qa
+ * scorecards revisions qa question this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface QaScorecardsRevisionsQaQuestionLookup {
+  /**
+   * Question id (the `{qa_question}` segment). Must match
+   * `^[a-z0-9-]{4,64}$`.
+   */
+  qaQuestionId: string;
+  /**
+   * Parent QaScorecardRevision resource name
+   * (`projects/{project}/locations/
+   * {location}/qaScorecards/{qa_scorecard}/revisions/{revision}`).
+   */
+  parent: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A question on a Contact Center AI Insights QA scorecard revision.
@@ -177,6 +203,21 @@ export type QaScorecardsRevisionsQaQuestion = Resource<
  *     ],
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing qa scorecards revisions qa question
+ * `QaScorecardsRevisionsQaQuestion.lookup` references a qa scorecards
+ * revisions qa question Alchemy doesn't manage (created in the console or
+ * by another stack). It is read during plan/deploy, never created, updated
+ * or deleted, and binds like a declared qa scorecards revisions qa
+ * question.
+ *
+ * **Example:** Reference an existing qa scorecards revisions qa question
+ * ```typescript
+ * const qaScorecardsRevisionsQaQuestion = GCP.ContactCenterInsights.QaScorecardsRevisionsQaQuestion.lookup({
+ *   qaQuestionId: "my-qa-question",
+ *   parent: "my-parent",
+ * });
  * ```
  *
  * @resource
@@ -294,6 +335,14 @@ export const QaScorecardsRevisionsQaQuestionProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ qaQuestionId, parent }) {
+      const env = yield* GcpEnvironment.current;
+      const name = parent !== undefined ? resourceName(parent, qaQuestionId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const qaQuestionId = yield* toResourceId(id, olds?.qaQuestionId, output?.qaQuestionId);
@@ -334,19 +383,17 @@ export const QaScorecardsRevisionsQaQuestionProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsQaScorecardsRevisionsQaQuestions({
+            questionBody: news.questionBody,
+            abbreviation: news.abbreviation,
+            questionType: news.questionType,
+            answerInstructions,
+            order: news.order,
+            answerChoices: news.answerChoices,
+            tags: tags.length > 0 ? tags : undefined,
+            predefinedQuestionConfig: news.predefinedQuestionConfig,
+            qaQuestionDataOptions: news.qaQuestionDataOptions,
             parent: news.parent,
             qaQuestionId,
-            body: {
-              questionBody: news.questionBody,
-              abbreviation: news.abbreviation,
-              questionType: news.questionType,
-              answerInstructions,
-              order: news.order,
-              answerChoices: news.answerChoices,
-              tags: tags.length > 0 ? tags : undefined,
-              predefinedQuestionConfig: news.predefinedQuestionConfig,
-              qaQuestionDataOptions: news.qaQuestionDataOptions,
-            },
           })
           .pipe(
             Effect.retry({
@@ -382,6 +429,12 @@ export const QaScorecardsRevisionsQaQuestionProvider = () =>
         tagsChanged
       ) {
         current = yield* cci.patchProjectsLocationsQaScorecardsRevisionsQaQuestions({
+          questionBody: news.questionBody,
+          abbreviation: news.abbreviation,
+          answerInstructions,
+          order: news.order,
+          answerChoices: news.answerChoices,
+          tags,
           name: currentName,
           updateMask: updateMaskOf(
             bodyChanged ? "question_body" : undefined,
@@ -391,15 +444,6 @@ export const QaScorecardsRevisionsQaQuestionProvider = () =>
             choicesChanged ? "answer_choices" : undefined,
             tagsChanged ? "tags" : undefined,
           ),
-          body: {
-            name: currentName,
-            questionBody: news.questionBody,
-            abbreviation: news.abbreviation,
-            answerInstructions,
-            order: news.order,
-            answerChoices: news.answerChoices,
-            tags,
-          },
         });
       }
 

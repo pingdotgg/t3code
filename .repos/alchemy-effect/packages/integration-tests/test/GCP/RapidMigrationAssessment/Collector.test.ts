@@ -6,6 +6,7 @@ import * as rma from "@distilled.cloud/gcp/rapidmigrationassessment_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 import { isServiceEnabled } from "../ServiceState.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -65,14 +66,12 @@ test.provider.skip(
 
       const error = yield* Effect.flip(
         rma.createProjectsLocationsCollectors({
+          displayName: "alchemy-probe",
+          collectionDays: 7,
+          expectedAssetCount: "1",
+          serviceAccount,
           parent,
           collectorId: "alchemyrmaprobe",
-          body: {
-            displayName: "alchemy-probe",
-            collectionDays: 7,
-            expectedAssetCount: "1",
-            serviceAccount,
-          },
         }),
       );
       expect(error._tag).toEqual("ServiceDisabled");
@@ -107,6 +106,13 @@ test.provider.skipIf(!runLifecycle)(
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.RapidMigrationAssessment.Collector.lookup({
+          collectorId: created.collectorId,
+          location: created.location,
+        }),
+        created,
       );
 
       expect(created.collectorId).toEqual(expect.any(String));

@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -102,8 +103,32 @@ export type Session = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SessionLookup
 >;
+
+/**
+ * Props for {@link Session.lookup}: find a session this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SessionLookup {
+  /**
+   * Session id (the `{session}` segment of
+   * `projects/{project}/locations/{location}/sessions/{session}`).
+   */
+  sessionId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Dataproc serverless interactive session.
@@ -125,6 +150,16 @@ export type Session = Resource<
  * const session = yield* GCP.Dataproc.Session("Notebook", {
  *   sessionTemplate: template.name,
  * });
+ * ```
+ *
+ * ### Looking up an existing session
+ * `Session.lookup` references a session Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared session.
+ *
+ * **Example:** Reference an existing session
+ * ```typescript
+ * const session = GCP.Dataproc.Session.lookup({ sessionId: "my-session" });
  * ```
  *
  * @resource
@@ -275,6 +310,15 @@ export const SessionProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ sessionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, sessionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, location);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -325,9 +369,9 @@ export const SessionProvider = () =>
       if (current === undefined) {
         const created = yield* dataproc
           .createProjectsLocationsSessions({
+            ...desired,
             parent: locationParent(env.project, location),
             sessionId,
-            body: desired,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created) {

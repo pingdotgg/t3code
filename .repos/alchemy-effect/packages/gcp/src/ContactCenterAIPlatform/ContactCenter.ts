@@ -1,4 +1,4 @@
-import * as ccaip from "@distilled.cloud/gcp/contactcenteraiplatform_v1alpha1";
+import * as ccaip from "@distilled.cloud/gcp/unstable/contactcenteraiplatform_v1alpha1";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -181,8 +182,33 @@ export type ContactCenter = Resource<
     purgeTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ContactCenterLookup
 >;
+
+/**
+ * Props for {@link ContactCenter.lookup}: find a contact center this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ContactCenterLookup {
+  /**
+   * Contact Center id (the `{contactCenter}` segment of
+   * `projects/{project}/
+   * locations/{location}/contactCenters/{contactCenter}`).
+   */
+  contactCenterId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Contact Center AI Platform (CCAIP) instance.
@@ -223,6 +249,19 @@ export type ContactCenter = Resource<
  *   customerDomainPrefix: "supdesk",
  *   displayName: "Support desk v2",
  *   labels: { env: "prod", team: "cx" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing contact center
+ * `ContactCenter.lookup` references a contact center Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * contact center.
+ *
+ * **Example:** Reference an existing contact center
+ * ```typescript
+ * const contactCenter = GCP.ContactCenterAIPlatform.ContactCenter.lookup({
+ *   contactCenterId: "my-contact-center",
  * });
  * ```
  *
@@ -335,6 +374,17 @@ export const ContactCenterProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ contactCenterId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, contactCenterId);
+      const existing = yield* getLive(name);
+      if (existing === undefined) {
+        return undefined;
+      }
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -392,25 +442,23 @@ export const ContactCenterProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           ccaip.createProjectsLocationsContactCenters({
+            displayName,
+            customerDomainPrefix,
+            instanceConfig,
+            labels: desiredLabels,
+            userEmail: news.userEmail,
+            adminUser: news.adminUser,
+            kmsKey: news.kmsKey,
+            ccaipManagedUsers: news.ccaipManagedUsers,
+            samlParams: news.samlParams,
+            featureConfig: news.featureConfig,
+            privateAccess: news.privateAccess,
+            advancedReportingEnabled: news.advancedReportingEnabled,
+            early: channel.early,
+            normal: channel.normal,
+            critical: channel.critical,
             parent,
             contactCenterId,
-            body: {
-              displayName,
-              customerDomainPrefix,
-              instanceConfig,
-              labels: desiredLabels,
-              userEmail: news.userEmail,
-              adminUser: news.adminUser,
-              kmsKey: news.kmsKey,
-              ccaipManagedUsers: news.ccaipManagedUsers,
-              samlParams: news.samlParams,
-              featureConfig: news.featureConfig,
-              privateAccess: news.privateAccess,
-              advancedReportingEnabled: news.advancedReportingEnabled,
-              early: channel.early,
-              normal: channel.normal,
-              critical: channel.critical,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -478,22 +526,20 @@ export const ContactCenterProvider = () =>
       if (mask.length > 0) {
         const patched = yield* retryTransient(
           ccaip.patchProjectsLocationsContactCenters({
+            labels: desiredLabels,
+            displayName,
+            userEmail: news.userEmail,
+            adminUser: news.adminUser,
+            ccaipManagedUsers: news.ccaipManagedUsers,
+            samlParams: news.samlParams,
+            featureConfig: news.featureConfig,
+            privateAccess: news.privateAccess,
+            advancedReportingEnabled: news.advancedReportingEnabled,
+            early: channel.early,
+            normal: channel.normal,
+            critical: channel.critical,
             name: currentName,
             updateMask: mask,
-            body: {
-              labels: desiredLabels,
-              displayName,
-              userEmail: news.userEmail,
-              adminUser: news.adminUser,
-              ccaipManagedUsers: news.ccaipManagedUsers,
-              samlParams: news.samlParams,
-              featureConfig: news.featureConfig,
-              privateAccess: news.privateAccess,
-              advancedReportingEnabled: news.advancedReportingEnabled,
-              early: channel.early,
-              normal: channel.normal,
-              critical: channel.critical,
-            },
           }),
         ).pipe(
           Effect.retry({

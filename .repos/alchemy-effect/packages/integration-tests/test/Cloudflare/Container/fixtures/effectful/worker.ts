@@ -60,6 +60,23 @@ export default Cloudflare.Worker(
           return yield* HttpServerResponse.json(result);
         }
 
+        // Durable Object storage, kept across container application changes.
+        if (request.method === "PUT" && url.pathname === "/remember") {
+          yield* object.remember(yield* request.text).pipe(Effect.orDie);
+          return yield* HttpServerResponse.json({ ok: true });
+        }
+        if (url.pathname === "/recall") {
+          const value = yield* object.recall().pipe(Effect.orDie);
+          return yield* HttpServerResponse.json({ value: value ?? null });
+        }
+
+        // Stream a large body from the DO into the container (TCP port).
+        if (url.pathname === "/upload") {
+          const mib = Number(url.searchParams.get("mib") ?? "1");
+          const result = yield* object.upload(mib);
+          return yield* HttpServerResponse.json(result);
+        }
+
         if (url.pathname === "/hello") {
           const text = yield* object.hello().pipe(Effect.orDie);
           return HttpServerResponse.text(text);

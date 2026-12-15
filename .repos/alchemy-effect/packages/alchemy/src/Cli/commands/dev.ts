@@ -8,12 +8,13 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { resolveStackEntrypoint } from "../../Alchemist/Entrypoint.ts";
+import { AlchemyContext } from "../../AlchemyContext.ts";
 import * as Contributions from "../../Contributions.ts";
 import { SPAWNER_URL_ENV_KEY } from "../../Local/RpcProviderProxy.ts";
 import * as RpcSpawner from "../../Local/RpcSpawner.ts";
 import { LOG_FD_ENV, parseRecord, replayRecord } from "../../Util/LogRecord.ts";
 import { nodeLoaderArgs } from "../../Util/Node.ts";
-import { timedShutdownStep } from "../../Util/Shutdown.ts";
+import { PARENT_PID_ENV, timedShutdownStep } from "../../Util/Shutdown.ts";
 import { traceParentEnv } from "../../Util/TraceParent.ts";
 import { DEV_RELOAD_EXIT_CODE, DevOptions } from "../DevOptions.ts";
 import { consoleSettingsEnv, currentConsoleSettings, RunLog } from "../GlobalLog.ts";
@@ -76,6 +77,7 @@ export const devCommand = Command.make(
         ),
       );
       for (const [key, value] of Object.entries(env)) {
+        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- exports provider dev env onto this process for spawned sidecars, not config reading
         process.env[key] ??= value;
       }
       const spawner = yield* RpcSpawner.RpcSpawner;
@@ -88,7 +90,9 @@ export const devCommand = Command.make(
       let command: [string, ...string[]];
       const entry = fileURLToPath(import.meta.resolve("alchemy/bin/exec.js"));
       if (typeof globalThis.Bun !== "undefined") {
-        command = ["bun", "run", ...process.execArgv, entry];
+        // This bun, not "bun" from PATH: a wrapper there would sit between
+        // this process and the exec child, which watches its parent (#3369).
+        command = [process.execPath, "run", ...process.execArgv, entry];
       } else {
         // Node: the exec entry runs with alchemy's Oxc loader hooks,
         // exactly as bin/cli.js started this process. Select the loader from
@@ -108,6 +112,8 @@ export const devCommand = Command.make(
       const consoleSettings = yield* currentConsoleSettings;
       // The child's records and spans join this command's trace.
       const traceEnv = yield* traceParentEnv;
+      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- forwards this process's env (mutated above) to the exec child, not config reading
+      const extraCaCerts = process.env.NODE_EXTRA_CA_CERTS;
       const runChild = ChildProcess.make(command[0], command.slice(1), {
         stdin: "inherit",
         stdout: "inherit",
@@ -115,12 +121,14 @@ export const devCommand = Command.make(
         env: {
           ALCHEMY_EXEC_OPTIONS: JSON.stringify(options),
           ALCHEMY_DEV: "true",
+          // The exec child shuts down once this process is gone (#3369).
+          [PARENT_PID_ENV]: String(yield* Effect.sync(() => process.pid)),
+          // The exec child never sees `--env-file`, so it gets the resolved directory.
+          ALCHEMY_DIR: (yield* AlchemyContext).dotAlchemy,
           [LOG_FD_ENV]: "3",
           // The exec child renders the run's logs but never sees this argv.
           ...consoleSettingsEnv(consoleSettings),
-          ...(process.env.NODE_EXTRA_CA_CERTS
-            ? { NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS }
-            : {}),
+          ...(extraCaCerts ? { NODE_EXTRA_CA_CERTS: extraCaCerts } : {}),
           [SPAWNER_URL_ENV_KEY]: spawner.url,
           ...traceEnv,
         },

@@ -89,6 +89,13 @@ export interface DurableCallbackOptions extends DurableCallbackConfig {
   submitter: (callbackId: string) => Effect.Effect<void>;
 }
 
+/** The durable operations of one execution. */
+export interface DurableOperations {
+  step<T>(options: DurableStepOptions<T>): Effect.Effect<T>;
+  wait(name: string, duration: Duration.Input): Effect.Effect<void>;
+  waitForCallback<T>(options: DurableCallbackOptions): Effect.Effect<T>;
+}
+
 /**
  * Internal service that wraps the AWS Durable Execution SDK's
  * `DurableContext`. Not accessed directly by users — use {@link step},
@@ -96,10 +103,13 @@ export interface DurableCallbackOptions extends DurableCallbackConfig {
  */
 export class DurableStep extends Context.Service<
   DurableStep,
-  {
-    step<T>(options: DurableStepOptions<T>): Effect.Effect<T>;
-    wait(name: string, duration: Duration.Input): Effect.Effect<void>;
-    waitForCallback<T>(options: DurableCallbackOptions): Effect.Effect<T>;
+  DurableOperations & {
+    /**
+     * The same operations, each identified by its name instead of by the
+     * order it was called in, so operations started concurrently replay in
+     * any order. Two operations in one invocation can't share a name.
+     */
+    readonly byName: Effect.Effect<DurableOperations>;
   }
 >()("AWS.Lambda.DurableStep") {}
 

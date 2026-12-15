@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -90,8 +91,33 @@ export type DnsThreatDetector = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DnsThreatDetectorLookup
 >;
+
+/**
+ * Props for {@link DnsThreatDetector.lookup}: find a dns threat detector
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface DnsThreatDetectorLookup {
+  /**
+   * DnsThreatDetector id (the `{dnsThreatDetector}` segment of
+   * `projects/{pr
+   * oject}/locations/global/dnsThreatDetectors/{dnsThreatDetector}`). A
+   * project may have only one DNS threat detector.
+   */
+  dnsThreatDetectorId: string;
+  /**
+   * Location. The only supported value is `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A DNS threat detector that sends VPC DNS query logs to Infoblox for
@@ -118,6 +144,19 @@ export type DnsThreatDetector = Resource<
  *     `projects/${project}/global/networks/${vpc.networkName}`,
  *   ],
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing dns threat detector
+ * `DnsThreatDetector.lookup` references a dns threat detector Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared dns threat detector.
+ *
+ * **Example:** Reference an existing dns threat detector
+ * ```typescript
+ * const dnsThreatDetector = GCP.NetworkSecurity.DnsThreatDetector.lookup({
+ *   dnsThreatDetectorId: "my-dns-threat-detector",
  * });
  * ```
  *
@@ -192,6 +231,15 @@ export const DnsThreatDetectorProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ dnsThreatDetectorId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, DEFAULT_GLOBAL);
+      const name = resourceName(env.project, location, dnsThreatDetectorId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const dnsThreatDetectorId = yield* toPhysicalId(
@@ -245,13 +293,11 @@ export const DnsThreatDetectorProvider = () =>
       if (current === undefined) {
         yield* networksecurity
           .createProjectsLocationsDnsThreatDetectors({
+            provider,
+            labels: desiredLabels,
+            excludedNetworks,
             parent: parentOf(env.project, location),
             dnsThreatDetectorId,
-            body: {
-              provider,
-              labels: desiredLabels,
-              excludedNetworks,
-            },
           })
           .pipe(
             Effect.retry({
@@ -279,13 +325,10 @@ export const DnsThreatDetectorProvider = () =>
 
       if (updateMask.length > 0) {
         yield* networksecurity.patchProjectsLocationsDnsThreatDetectors({
+          labels: desiredLabels,
+          excludedNetworks,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            excludedNetworks,
-          },
         });
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);
       }

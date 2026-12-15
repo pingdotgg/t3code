@@ -7,11 +7,13 @@ import { createInternalTags, diffTags } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
 export type WorkGroupName = string;
-export type WorkGroupArn = `arn:aws:athena:${RegionID}:${AccountID}:workgroup/${WorkGroupName}`;
+export type WorkGroupArn =
+  `arn:${Partition}:athena:${RegionID}:${AccountID}:workgroup/${WorkGroupName}`;
 
 export interface WorkGroupProps {
   /**
@@ -99,8 +101,18 @@ export interface WorkGroup extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  WorkGroupLookup
 > {}
+
+/**
+ * Props for {@link WorkGroup.lookup}: find a workgroup this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface WorkGroupLookup {
+  /** The name of the existing workgroup, `primary` included. */
+  workGroupName: string;
+}
 
 /**
  * An Amazon Athena workgroup — an isolation boundary for queries that pins the
@@ -126,6 +138,17 @@ export interface WorkGroup extends Resource<
  *   bytesScannedCutoffPerQuery: 10_000_000, // 10 MB per query
  *   publishCloudWatchMetricsEnabled: true,
  * });
+ * ```
+ *
+ * ### Looking up an existing workgroup
+ * `WorkGroup.lookup` references a workgroup Alchemy doesn't manage (created in the
+ * console or by another stack), found by `workGroupName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Run queries in the default workgroup
+ * ```typescript
+ * const primary = AWS.Athena.WorkGroup.lookup({ workGroupName: "primary" });
+ * const workGroupArn = primary.workGroupArn;
  * ```
  *
  * @resource
@@ -172,12 +195,27 @@ export const WorkGroupProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ workGroupName }) {
+          const { accountId, region } = yield* AWSEnvironment.current;
+          const wg = yield* getOne(workGroupName);
+          if (!wg) return undefined;
+          const arn =
+            `arn:${partitionOf(region)}:athena:${region}:${accountId}:workgroup/${workGroupName}` as WorkGroupArn;
+          return {
+            workGroupName,
+            workGroupArn: arn,
+            state: (wg.State ?? "ENABLED") as "ENABLED" | "DISABLED",
+            outputLocation: outputLocationOf(wg),
+            tags: yield* fetchTags(arn),
+          };
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const { accountId, region } = yield* AWSEnvironment.current;
           const name = output?.workGroupName ?? (yield* toName(id, olds ?? {}));
           const wg = yield* getOne(name);
           if (!wg) return undefined;
-          const arn = `arn:aws:athena:${region}:${accountId}:workgroup/${name}` as WorkGroupArn;
+          const arn =
+            `arn:${partitionOf(region)}:athena:${region}:${accountId}:workgroup/${name}` as WorkGroupArn;
           return {
             workGroupName: name,
             workGroupArn: arn,
@@ -201,7 +239,7 @@ export const WorkGroupProvider = () =>
                       {
                         workGroupName: wg.Name,
                         workGroupArn:
-                          `arn:aws:athena:${region}:${accountId}:workgroup/${wg.Name}` as WorkGroupArn,
+                          `arn:${partitionOf(region)}:athena:${region}:${accountId}:workgroup/${wg.Name}` as WorkGroupArn,
                         state: (wg.State ?? "ENABLED") as "ENABLED" | "DISABLED",
                         outputLocation: undefined,
                         tags: {} as Record<string, string>,
@@ -213,7 +251,8 @@ export const WorkGroupProvider = () =>
         reconcile: Effect.fn(function* ({ id, news = {}, output, session }) {
           const { accountId, region } = yield* AWSEnvironment.current;
           const name = output?.workGroupName ?? (yield* toName(id, news));
-          const arn = `arn:aws:athena:${region}:${accountId}:workgroup/${name}` as WorkGroupArn;
+          const arn =
+            `arn:${partitionOf(region)}:athena:${region}:${accountId}:workgroup/${name}` as WorkGroupArn;
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...internalTags, ...news.tags };
           const desiredState = news.state ?? "ENABLED";

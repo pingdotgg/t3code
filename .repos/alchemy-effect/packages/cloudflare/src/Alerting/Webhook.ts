@@ -1,4 +1,5 @@
 import * as alerting from "@distilled.cloud/cloudflare/alerting";
+import { isResolved } from "alchemy/Diff";
 import { createPhysicalName } from "alchemy/PhysicalName";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -48,14 +49,14 @@ export interface NotificationWebhookProps {
    * The POST endpoint Cloudflare calls when dispatching a notification.
    * Cloudflare sends a test request on create/update; the endpoint must
    * respond with a 2xx or the operation fails with `WebhookTestFailed`.
-   * Mutable — updated in place.
+   * Immutable — changing it replaces the destination.
    */
   url: string;
   /**
    * Optional secret sent in the `cf-webhook-auth` header on every
    * notification dispatch (for generic webhooks). Write-only: Cloudflare
-   * never returns it, so drift cannot be observed — the secret is re-sent
-   * whenever the prop value changes.
+   * never returns it, so drift cannot be observed. Immutable — changing it
+   * replaces the destination.
    */
   secret?: Redacted.Redacted<string>;
 }
@@ -80,8 +81,28 @@ export type NotificationWebhook = Resource<
   NotificationWebhookProps,
   NotificationWebhookAttributes,
   never,
-  Providers
+  Providers,
+  NotificationWebhookLookup
 >;
+
+/**
+ * Props for {@link NotificationWebhook.lookup}: find a webhook destination
+ * this stack doesn't manage, by its id or its name.
+ */
+export type NotificationWebhookLookup =
+  | {
+      /**
+       * The id of the existing webhook destination.
+       */
+      webhookId: string;
+    }
+  | {
+      /**
+       * The name of the existing webhook destination. Names are not unique;
+       * the first destination with this exact name is used.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Notifications webhook destination.
@@ -114,6 +135,21 @@ export type NotificationWebhook = Resource<
  * yield* Cloudflare.Alerting.NotificationPolicy("SslAlerts", {
  *   alertType: "universal_ssl_event_type",
  *   mechanisms: { webhooks: [{ id: webhook.webhookId }] },
+ * });
+ * ```
+ *
+ * ### Looking up an existing webhook
+ * `NotificationWebhook.lookup` references a destination Alchemy doesn't
+ * manage (created in the dashboard or by another stack), found by
+ * `webhookId` or `name`. It is read during plan/deploy and never created,
+ * updated or deleted.
+ *
+ * **Example:** Send a new policy to an existing destination
+ * ```typescript
+ * const pager = Cloudflare.Alerting.NotificationWebhook.lookup({ name: "pager" });
+ * yield* Cloudflare.Alerting.NotificationPolicy("SslAlerts", {
+ *   alertType: "universal_ssl_event_type",
+ *   mechanisms: { webhooks: [{ id: pager.webhookId }] },
  * });
  * ```
  *
@@ -154,13 +190,33 @@ export const NotificationWebhookProvider = () =>
       );
     }),
 
-    diff: Effect.fn(function* ({ output }) {
+    diff: Effect.fn(function* ({ olds, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       if ((output?.accountId ?? accountId) !== accountId) {
         return { action: "replace" } as const;
       }
+      // Cloudflare's update only accepts `name`; `url` and `secret` are
+      // immutable, so a change to either needs a new destination.
+      if (!isResolved(news)) return undefined;
+      const oldUrl = unmaskUrl(output?.url, olds?.url) ?? olds?.url;
+      if (oldUrl !== undefined && oldUrl !== news.url) {
+        return { action: "replace" } as const;
+      }
+      const oldSecret = olds?.secret === undefined ? undefined : Redacted.value(olds.secret);
+      const newSecret = news.secret === undefined ? undefined : Redacted.value(news.secret);
+      if (olds !== undefined && oldSecret !== newSecret) {
+        return { action: "replace" } as const;
+      }
     }),
 
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "webhookId" in props
+          ? yield* observeWebhook(accountId, props.webhookId)
+          : yield* findWebhookByName(accountId, props.name);
+      return observed ? toWebhookAttributes(observed, accountId) : undefined;
+    }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const acct = output?.accountId ?? accountId;
@@ -168,18 +224,18 @@ export const NotificationWebhookProvider = () =>
       // Owned path: refresh by the persisted webhook id.
       if (output?.webhookId) {
         const observed = yield* observeWebhook(acct, output.webhookId);
-        if (observed) return toWebhookAttributes(observed, acct);
+        if (observed) return toWebhookAttributes(observed, acct, olds?.url ?? output.url);
       }
 
       // Cold read: no persisted id (state-persistence failure) — find the
       // deterministic physical name in the account's webhook list.
       const name = yield* createWebhookName(id, olds?.name);
       const match = yield* findWebhookByName(acct, name);
-      if (match) return toWebhookAttributes(match, acct);
+      if (match) return toWebhookAttributes(match, acct, olds?.url ?? output?.url);
       return undefined;
     }),
 
-    reconcile: Effect.fn(function* ({ id, news, output, olds }) {
+    reconcile: Effect.fn(function* ({ id, news, output }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
       const name = yield* createWebhookName(id, news.name);
       // Inputs are resolved to concrete values by the engine before
@@ -228,15 +284,12 @@ export const NotificationWebhookProvider = () =>
           });
         }
         const fresh = yield* observeWebhook(accountId, created.id);
-        return toWebhookAttributes(fresh ?? { id: created.id }, accountId);
+        return toWebhookAttributes(fresh ?? { id: created.id, url }, accountId, url);
       }
 
-      // 3. Sync — PUT the full desired body when any observable field
-      //    drifts, or when the (write-only, unobservable) secret prop
-      //    changed between olds and news.
-      const oldSecret = olds?.secret === undefined ? undefined : Redacted.value(olds.secret);
-      const secretChanged = secret !== oldSecret;
-      if (observed.name !== name || observed.url !== url || secretChanged) {
+      // 3. Sync — only `name` is mutable; `diff` replaces the destination
+      //    when `url` or `secret` change.
+      if (observed.name !== name) {
         // The update PUT fires the same test POST as create — ride out edge
         // propagation of a just-deployed destination URL the same way.
         yield* alerting
@@ -244,8 +297,6 @@ export const NotificationWebhookProvider = () =>
             accountId,
             webhookId: observed.id,
             name,
-            url,
-            secret,
           })
           .pipe(
             Effect.retry({
@@ -254,11 +305,11 @@ export const NotificationWebhookProvider = () =>
             }),
           );
         const fresh = yield* observeWebhook(accountId, observed.id);
-        return toWebhookAttributes(fresh ?? observed, accountId);
+        return toWebhookAttributes(fresh ?? observed, accountId, url);
       }
 
       // 4. Return.
-      return toWebhookAttributes(observed, accountId);
+      return toWebhookAttributes(observed, accountId, url);
     }),
 
     delete: Effect.fn(function* ({ output }) {
@@ -325,14 +376,30 @@ const findWebhookByName = (accountId: string, name: string) =>
     Effect.map((w) => (w === undefined ? undefined : narrowWebhook(w))),
   );
 
+/**
+ * Cloudflare masks a destination's URL in responses, keeping only its origin:
+ * `https://hooks.example.com/...`. Keep the URL we created it with when the
+ * observed one is its masked form, so `url` stays the real destination and
+ * `diff` doesn't see a change on every deploy.
+ */
+const unmaskUrl = (observed: string | undefined, known: string | undefined) => {
+  if (observed === undefined || known === undefined) return observed;
+  if (!observed.endsWith("/...")) return observed;
+  const origin = observed.slice(0, -"/...".length);
+  return known === origin || known.startsWith(`${origin}/`) || known.startsWith(`${origin}?`)
+    ? known
+    : observed;
+};
+
 const toWebhookAttributes = (
   observed: ObservedWebhook,
   accountId: string,
+  knownUrl?: string,
 ): NotificationWebhookAttributes => ({
   webhookId: observed.id,
   accountId,
   name: observed.name ?? "",
-  url: observed.url ?? "",
+  url: unmaskUrl(observed.url, knownUrl) ?? "",
   type: observed.type,
   createdAt: observed.createdAt,
 });

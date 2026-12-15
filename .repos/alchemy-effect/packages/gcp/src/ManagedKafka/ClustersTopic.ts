@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
@@ -85,8 +86,37 @@ export type ClustersTopic = Resource<
     configs: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  ClustersTopicLookup
 >;
+
+/**
+ * Props for {@link ClustersTopic.lookup}: find a clusters topic this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ClustersTopicLookup {
+  /**
+   * Topic id (the `{topic}` segment of
+   * `.../clusters/{cluster}/topics/{topic}`).
+   */
+  topicId: string;
+  /**
+   * Region used when `cluster` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent cluster. Full name
+   * `projects/{project}/locations/{location}/clusters/{cluster}` or the
+   * cluster id (combined with `location`).
+   */
+  cluster: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Kafka topic on a Managed Service for Apache Kafka cluster.
@@ -111,6 +141,20 @@ export type ClustersTopic = Resource<
  *   partitionCount: 3,
  *   replicationFactor: 3,
  *   configs: { "cleanup.policy": "compact" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing clusters topic
+ * `ClustersTopic.lookup` references a clusters topic Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * clusters topic.
+ *
+ * **Example:** Reference an existing clusters topic
+ * ```typescript
+ * const clustersTopic = GCP.ManagedKafka.ClustersTopic.lookup({
+ *   topicId: "my-topic",
+ *   cluster: "my-cluster",
  * });
  * ```
  *
@@ -165,6 +209,17 @@ export const ClustersTopicProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ topicId, location: lookupLocation, cluster: lookupCluster }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const cluster =
+        lookupCluster !== undefined ? clusterOf(lookupCluster, env.project, location) : "";
+      const name = cluster.length > 0 ? resourceName(cluster, topicId) : "";
+      const existing = yield* getTopic(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -215,13 +270,11 @@ export const ClustersTopicProvider = () =>
         const created = yield* retryTransient(
           kafka
             .createProjectsLocationsClustersTopics({
+              partitionCount,
+              replicationFactor,
+              configs,
               parent: cluster,
               topicId,
-              body: {
-                partitionCount,
-                replicationFactor,
-                configs,
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => getTopic(name))),
         );
@@ -250,15 +303,13 @@ export const ClustersTopicProvider = () =>
 
       if (partitionsChanged || configsChanged) {
         current = yield* kafka.patchProjectsLocationsClustersTopics({
+          partitionCount,
+          configs,
           name,
           updateMask: fieldMask([
             partitionsChanged && "partition_count",
             configsChanged && "configs",
           ]),
-          body: {
-            partitionCount,
-            configs,
-          },
         });
       }
 

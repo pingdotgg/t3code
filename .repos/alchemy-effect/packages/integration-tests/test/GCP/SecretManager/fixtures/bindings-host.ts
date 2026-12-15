@@ -1,6 +1,7 @@
 import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import { reveal } from "../../../Utils/Reveal.ts";
 import { serveProbes } from "../../bindingHost.ts";
 
 /** Secret the per-operation AddSecretVersion / AccessSecretVersion bind. */
@@ -49,7 +50,7 @@ export default class SecretManagerBindingsHost extends GCP.Function<SecretManage
         return {
           version: version.name,
           accessedName: accessed.name,
-          data: accessed.payload?.data,
+          data: reveal(accessed.payload?.data ?? ""),
           payload,
         };
       });

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { IamAction } from "./actions.generated.ts";
 import {
@@ -122,7 +123,7 @@ export const normalizePolicyDocument = (json: string | object): string => {
 };
 
 export type PolicyName = string;
-export type PolicyArn = `arn:aws:iam::${AccountID}:policy/${string}`;
+export type PolicyArn = `arn:${Partition}:iam::${AccountID}:policy/${string}`;
 
 export interface PolicyProps {
   /**
@@ -176,8 +177,32 @@ export interface Policy extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  PolicyLookup
 > {}
+
+/**
+ * Props for {@link Policy.lookup}: find a managed policy this stack doesn't
+ * manage, by its ARN (including AWS managed policies) or by its name in the
+ * ambient account.
+ */
+export type PolicyLookup =
+  | {
+      /**
+       * The policy's ARN, e.g. `arn:aws:iam::aws:policy/ReadOnlyAccess` for an
+       * AWS managed policy.
+       */
+      policyArn: string;
+    }
+  | {
+      /** The name of a customer managed policy in the ambient account. */
+      policyName: string;
+      /**
+       * The policy's path.
+       * @default "/"
+       */
+      path?: string;
+    };
 
 /**
  * A customer-managed IAM policy.
@@ -200,6 +225,24 @@ export interface Policy extends Resource<
  * });
  * ```
  *
+ * ### Looking up an existing policy
+ * `Policy.lookup` references a managed policy Alchemy doesn't manage (an
+ * AWS managed policy, or one created in the console or by another stack),
+ * found by `policyArn` or `policyName`. It is read during plan/deploy and
+ * never created, updated or deleted.
+ *
+ * **Example:** Attach an AWS managed policy to a role
+ * ```typescript
+ * const readOnly = AWS.IAM.Policy.lookup({
+ *   policyArn: "arn:aws:iam::aws:policy/ReadOnlyAccess",
+ * });
+ *
+ * const role = yield* AWS.IAM.Role("Auditor", {
+ *   assumeRolePolicyDocument,
+ *   managedPolicyArns: [readOnly.policyArn],
+ * });
+ * ```
+ *
  * @resource
  */
 export const Policy = Resource<Policy>("AWS.IAM.Policy");
@@ -214,9 +257,10 @@ export const PolicyProvider = () =>
           : createPhysicalName({ id, maxLength: 128 });
 
       const toPolicyArn = Effect.fn(function* (id: string, props: PolicyProps) {
-        const { accountId } = yield* AWSEnvironment.current;
+        const { accountId, partition } = yield* AWSEnvironment.current;
         const policyName = yield* toPolicyName(id, props);
         return policyArnFromParts({
+          partition,
           accountId,
           path: props.path,
           policyName,
@@ -247,6 +291,39 @@ export const PolicyProvider = () =>
           })
           .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
         return parsePolicyDocument(response?.PolicyVersion?.Document);
+      });
+
+      const readPolicyAttributes = Effect.fn(function* (policyArn: string) {
+        const policy = yield* readPolicy(policyArn);
+        if (!policy?.Arn || !policy.PolicyName) {
+          return undefined;
+        }
+
+        const tags = yield* iam.listPolicyTags({
+          PolicyArn: policy.Arn,
+        });
+        const policyDocument = yield* readPolicyDocument({
+          policyArn: policy.Arn,
+          versionId: policy.DefaultVersionId,
+        });
+
+        if (!policyDocument) {
+          return undefined;
+        }
+
+        return {
+          policyArn: policy.Arn as PolicyArn,
+          policyName: policy.PolicyName,
+          policyId: policy.PolicyId,
+          path: policy.Path,
+          defaultVersionId: policy.DefaultVersionId,
+          attachmentCount: policy.AttachmentCount,
+          permissionsBoundaryUsageCount: policy.PermissionsBoundaryUsageCount,
+          isAttachable: policy.IsAttachable,
+          description: policy.Description,
+          policyDocument,
+          tags: toTagRecord(tags.Tags),
+        };
       });
 
       const prunePolicyVersions = Effect.fn(function* (policyArn: string) {
@@ -331,39 +408,23 @@ export const PolicyProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* (props) {
+          const { accountId, partition } = yield* AWSEnvironment.current;
+          return yield* readPolicyAttributes(
+            "policyArn" in props
+              ? props.policyArn
+              : policyArnFromParts({
+                  partition,
+                  accountId,
+                  path: props.path,
+                  policyName: props.policyName,
+                }),
+          );
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const policyArn =
             output?.policyArn ?? (yield* toPolicyArn(id, olds ?? ({} as PolicyProps)));
-          const policy = yield* readPolicy(policyArn);
-          if (!policy?.Arn || !policy.PolicyName) {
-            return undefined;
-          }
-
-          const tags = yield* iam.listPolicyTags({
-            PolicyArn: policy.Arn,
-          });
-          const policyDocument = yield* readPolicyDocument({
-            policyArn: policy.Arn,
-            versionId: policy.DefaultVersionId,
-          });
-
-          if (!policyDocument) {
-            return undefined;
-          }
-
-          return {
-            policyArn: policy.Arn as PolicyArn,
-            policyName: policy.PolicyName,
-            policyId: policy.PolicyId,
-            path: policy.Path,
-            defaultVersionId: policy.DefaultVersionId,
-            attachmentCount: policy.AttachmentCount,
-            permissionsBoundaryUsageCount: policy.PermissionsBoundaryUsageCount,
-            isAttachable: policy.IsAttachable,
-            description: policy.Description,
-            policyDocument,
-            tags: toTagRecord(tags.Tags),
-          };
+          return yield* readPolicyAttributes(policyArn);
         }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
           const policyName = output?.policyName ?? (yield* toPolicyName(id, news));

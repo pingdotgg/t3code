@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/kubernetes",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Kubernetes deployments, jobs, Helm charts, manifests and local clusters for Alchemy.",
   "keywords": [
     "alchemy",

@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/cloudflare-runtime",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Cloudflare Workers local runtime and build plugins for Alchemy.",
   "keywords": [
     "alchemy",
@@ -620,6 +620,12 @@
       "worker": "./src/core/registry/RegistryTypes.shared.ts",
       "import": "./dist/core/node/registry/RegistryTypes.shared.mjs"
     },
+    "./core/registry/SharedStorage": {
+      "types": "./dist/core/node/registry/SharedStorage.d.mts",
+      "bun": "./src/core/registry/SharedStorage.ts",
+      "worker": "./src/core/registry/SharedStorage.ts",
+      "import": "./dist/core/node/registry/SharedStorage.mjs"
+    },
     "./core/remote-bindings": {
       "types": "./dist/core/node/remote-bindings/index.d.mts",
       "bun": "./src/core/remote-bindings/index.ts",
@@ -758,7 +764,7 @@
     "yauzl": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "catalog:",
+    "@cloudflare/vite-plugin": "catalog:cloudflare-vite-plugin-v2",
     "@cloudflare/vitest-plugin": "catalog:",
     "@cloudflare/workers-types": "catalog:",
     "@effect/platform-bun": "catalog:",
@@ -779,6 +785,7 @@
     "rolldown": "catalog:",
     "toucan-js": "catalog:",
     "tsdown": "catalog:",
+    "tsrs": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:cloudflare-test-compat",

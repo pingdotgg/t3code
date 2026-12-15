@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_ZONE,
@@ -107,8 +108,38 @@ export type PrivateCloudsLoggingServer = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  PrivateCloudsLoggingServerLookup
 >;
+
+/**
+ * Props for {@link PrivateCloudsLoggingServer.lookup}: find a private
+ * clouds logging server this stack doesn't manage by its identifiers, in
+ * the ambient project unless `project` names another.
+ */
+export interface PrivateCloudsLoggingServerLookup {
+  /**
+   * Logging server id (the `{loggingServer}` segment of
+   * `.../privateClouds/{privateCloud}/loggingServers/{loggingServer}`).
+   */
+  loggingServerId: string;
+  /**
+   * Location of the parent private cloud. Inferred from `privateCloud` when
+   * that value is a full resource name.
+   */
+  location?: string;
+  /**
+   * Parent PrivateCloud resource name
+   * (`projects/{project}/locations/{location}/privateClouds/{privateCloud}`)
+   * or the cloud id.
+   */
+  privateCloud: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A syslog destination that receives vCenter or ESXi logs from a VMware
@@ -133,6 +164,20 @@ export type PrivateCloudsLoggingServer = Resource<
  *     sourceType: "ESXI",
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing private clouds logging server
+ * `PrivateCloudsLoggingServer.lookup` references a private clouds logging
+ * server Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared private clouds logging server.
+ *
+ * **Example:** Reference an existing private clouds logging server
+ * ```typescript
+ * const privateCloudsLoggingServer = GCP.VMwareEngine.PrivateCloudsLoggingServer.lookup({
+ *   loggingServerId: "my-logging-server",
+ *   privateCloud: "my-private-cloud",
+ * });
  * ```
  *
  * @resource
@@ -206,6 +251,20 @@ export const PrivateCloudsLoggingServerProvider = () =>
         nextParent: news.privateCloud,
       });
     }),
+
+    lookup: Effect.fn(function* ({ loggingServerId, location: lookupLocation, privateCloud }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(
+        lookupLocation ?? (privateCloud ? locationFromName(privateCloud, DEFAULT_ZONE) : undefined),
+        DEFAULT_ZONE,
+      );
+      const parent = parentCloudName(env.project, location, privateCloud ?? "");
+      const name = resourceNameOf(parent, loggingServerId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      const attrs = toAttrs(existing, env.project);
+      return attrs;
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -287,14 +346,12 @@ export const PrivateCloudsLoggingServerProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsPrivateCloudsLoggingServers({
+            hostname: news.hostname,
+            port,
+            protocol,
+            sourceType,
             parent,
             loggingServerId,
-            body: {
-              hostname: news.hostname,
-              port,
-              protocol,
-              sourceType,
-            },
           })
           .pipe(
             Effect.retry({
@@ -327,15 +384,12 @@ export const PrivateCloudsLoggingServerProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* vmwareengine.patchProjectsLocationsPrivateCloudsLoggingServers({
+          hostname: news.hostname,
+          port,
+          protocol,
+          sourceType,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            hostname: news.hostname,
-            port,
-            protocol,
-            sourceType,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

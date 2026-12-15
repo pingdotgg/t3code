@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Stream from "effect/Stream";
 import { MyContainer } from "./container.ts";
 import { Storage } from "./storage.ts";
 
@@ -28,6 +29,9 @@ export class Object extends Cloudflare.DurableObject<Object>()(
         put: (key: string, value: string) => bucket.put(key, value).pipe(Effect.asVoid),
         get: (key: string) => bucket.get(key),
         ping: () => start.pipe(Effect.andThen(container.ping())),
+        // Durable Object storage, which outlives the container application.
+        remember: (value: string) => state.storage.put("marker", value),
+        recall: () => state.storage.get<string>("marker"),
         // The env var a `Binding.Service` injected into the container.
         boundEnv: () => start.pipe(Effect.andThen(container.boundEnv())),
         // Read the object from inside the container over RPC.
@@ -40,6 +44,25 @@ export class Object extends Cloudflare.DurableObject<Object>()(
               HttpClientRequest.get(`http://container/object?key=${encodeURIComponent(key)}`),
             );
             return (yield* response.json) as { value: string | null };
+          }).pipe(Effect.orDie),
+        // Stream `mib` MiB to the container over its TCP port. Every chunk is
+        // a fresh buffer, so anything that holds the body (a teed clone kept
+        // for a retry) holds all of it, and a body larger than the object's
+        // 128 MB limit resets the object. One number per batch, so only one
+        // chunk is allocated at a time (`Stream.range` batches 4096 by
+        // default, which would allocate the whole body at once).
+        upload: (mib: number) =>
+          Effect.gen(function* () {
+            yield* start;
+            const body = Stream.range(1, mib, 1).pipe(
+              Stream.map(() => new Uint8Array(1024 * 1024).fill(7)),
+            );
+            const response = yield* conn.fetch(
+              HttpClientRequest.post("http://container/count").pipe(
+                HttpClientRequest.bodyStream(body),
+              ),
+            );
+            return (yield* response.json) as { bytes: number };
           }).pipe(Effect.orDie),
         hello: () =>
           Effect.gen(function* () {

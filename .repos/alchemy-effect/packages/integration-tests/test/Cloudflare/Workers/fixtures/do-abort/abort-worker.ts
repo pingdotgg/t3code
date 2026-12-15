@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { placeholderResetReason } from "@alchemy.run/cloudflare/Workers/Placeholder";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
@@ -36,6 +37,18 @@ export class Task extends Cloudflare.DurableObject<Task>()(
         crash: () =>
           Effect.gen(function* () {
             yield* state.abort("test abort", { retryAlarm: false });
+          }),
+        // Answers its first call as a pre-create placeholder object does (it
+        // aborts with the placeholder's reason), and every later one as the
+        // deployed code.
+        deployedAfterPlaceholder: () =>
+          Effect.gen(function* () {
+            if (yield* state.storage.get<boolean>("placeholderAnswered")) return "deployed";
+            yield* state.storage.put("placeholderAnswered", true);
+            // An abort drops writes not yet on disk.
+            yield* Effect.promise(() => state.raw.storage.sync());
+            yield* state.abort(placeholderResetReason, { retryAlarm: false });
+            return "unreachable";
           }),
       };
     });
@@ -108,6 +121,15 @@ export default class AbortWorker extends Cloudflare.Worker<AbortWorker>()(
                   },
                 },
               );
+            }),
+          );
+        }
+
+        if (url.pathname === "/placeholder") {
+          return yield* task.deployedAfterPlaceholder().pipe(
+            Effect.matchCause({
+              onFailure: (cause) => HttpServerResponse.text(Cause.pretty(cause), { status: 500 }),
+              onSuccess: (answer) => HttpServerResponse.text(answer),
             }),
           );
         }

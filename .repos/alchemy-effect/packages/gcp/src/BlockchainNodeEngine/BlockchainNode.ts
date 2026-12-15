@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -214,8 +215,34 @@ export type BlockchainNode = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BlockchainNodeLookup
 >;
+
+/**
+ * Props for {@link BlockchainNode.lookup}: find a blockchain node this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface BlockchainNodeLookup {
+  /**
+   * Node id (the `{blockchainNode}` segment of
+   * `projects/{project}/locations
+   * /{location}/blockchainNodes/{blockchainNode}`). Must be 1-63
+   * characters, start with a letter, and end with a letter or digit.
+   */
+  blockchainNodeId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Blockchain Node Engine node — a fully managed Ethereum execution
@@ -264,6 +291,19 @@ export type BlockchainNode = Resource<
  *       mevRelayUrls: ["https://relay.example"],
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing blockchain node
+ * `BlockchainNode.lookup` references a blockchain node Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * blockchain node.
+ *
+ * **Example:** Reference an existing blockchain node
+ * ```typescript
+ * const blockchainNode = GCP.BlockchainNodeEngine.BlockchainNode.lookup({
+ *   blockchainNodeId: "my-blockchain-node",
  * });
  * ```
  *
@@ -484,6 +524,15 @@ export const BlockchainNodeProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ blockchainNodeId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, blockchainNodeId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const blockchainNodeId = yield* toPhysicalId(
@@ -529,9 +578,9 @@ export const BlockchainNodeProvider = () =>
       if (current === undefined) {
         const created = yield* bne
           .createProjectsLocationsBlockchainNodes({
+            ...toCreateBody(news, desiredLabels),
             parent: parentOf(env.project, location),
             blockchainNodeId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -576,24 +625,19 @@ export const BlockchainNodeProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* bne.patchProjectsLocationsBlockchainNodes({
+          labels: desiredLabels,
+          ethereumDetails:
+            feeChanged || relaysChanged
+              ? {
+                  validatorConfig: {
+                    beaconFeeRecipient:
+                      desiredValidator?.beaconFeeRecipient ?? observedValidator?.beaconFeeRecipient,
+                    mevRelayUrls: desiredValidator?.mevRelayUrls ?? observedValidator?.mevRelayUrls,
+                  },
+                }
+              : undefined,
           name: latest.name ?? name,
           updateMask: mask,
-          body: {
-            name: latest.name ?? name,
-            labels: desiredLabels,
-            ethereumDetails:
-              feeChanged || relaysChanged
-                ? {
-                    validatorConfig: {
-                      beaconFeeRecipient:
-                        desiredValidator?.beaconFeeRecipient ??
-                        observedValidator?.beaconFeeRecipient,
-                      mevRelayUrls:
-                        desiredValidator?.mevRelayUrls ?? observedValidator?.mevRelayUrls,
-                    },
-                  }
-                : undefined,
-          },
         });
         yield* waitForOperation(operation);
         latest = yield* waitUntilExists(getByName(latest.name ?? name), latest.name ?? name);

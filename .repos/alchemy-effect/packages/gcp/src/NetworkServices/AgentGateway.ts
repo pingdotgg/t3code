@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -168,8 +169,33 @@ export type AgentGateway = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AgentGatewayLookup
 >;
+
+/**
+ * Props for {@link AgentGateway.lookup}: find an agent gateway this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface AgentGatewayLookup {
+  /**
+   * AgentGateway id (the `{agentGateway}` segment of
+   * `projects/{project}/locations/{location}/agentGateways/{agentGateway}`).
+   * Must be 1-63 characters and not start with a number.
+   */
+  agentGatewayId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Network Services Agent Gateway — the proxy that governs access to
@@ -195,6 +221,19 @@ export type AgentGateway = Resource<
  *   description: "prod agents",
  *   labels: { env: "prod" },
  *   googleManaged: { governedAccessPath: "CLIENT_TO_AGENT" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing agent gateway
+ * `AgentGateway.lookup` references an agent gateway Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * agent gateway.
+ *
+ * **Example:** Reference an existing agent gateway
+ * ```typescript
+ * const agentGateway = GCP.NetworkServices.AgentGateway.lookup({
+ *   agentGatewayId: "my-agent-gateway",
  * });
  * ```
  *
@@ -296,6 +335,15 @@ export const AgentGatewayProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ agentGatewayId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, COLLECTION, agentGatewayId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const agentGatewayId = yield* toPhysicalId(
@@ -353,17 +401,15 @@ export const AgentGatewayProvider = () =>
       if (current === undefined) {
         const created = yield* networkservices
           .createProjectsLocationsAgentGateways({
+            labels: desiredLabels,
+            description: news.description,
+            googleManaged: desiredGoogle,
+            selfManaged: desiredSelf,
+            registries: desiredRegistries,
+            protocols: desiredProtocols,
+            networkConfig: desiredNetwork,
             parent: parentOf(env.project, location),
             agentGatewayId,
-            body: {
-              labels: desiredLabels,
-              description: news.description,
-              googleManaged: desiredGoogle,
-              selfManaged: desiredSelf,
-              registries: desiredRegistries,
-              protocols: desiredProtocols,
-              networkConfig: desiredNetwork,
-            },
           })
           .pipe(
             Effect.retry({
@@ -401,19 +447,16 @@ export const AgentGatewayProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkservices.patchProjectsLocationsAgentGateways({
+          etag: current.etag,
+          labels: desiredLabels,
+          description: news.description,
+          googleManaged: desiredGoogle,
+          selfManaged: desiredSelf,
+          registries: desiredRegistries,
+          protocols: desiredProtocols,
+          networkConfig: desiredNetwork,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            labels: desiredLabels,
-            description: news.description,
-            googleManaged: desiredGoogle,
-            selfManaged: desiredSelf,
-            registries: desiredRegistries,
-            protocols: desiredProtocols,
-            networkConfig: desiredNetwork,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

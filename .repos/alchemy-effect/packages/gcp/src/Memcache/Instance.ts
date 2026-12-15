@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -186,8 +187,33 @@ export type Instance = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface InstanceLookup {
+  /**
+   * Instance id (the `{instance}` segment of
+   * `projects/{project}/locations/{location}/instances/{instance}`). Must
+   * match `^[a-z][a-z0-9-]{0,38}[a-z0-9]$` (1-40 characters).
+   */
+  instanceId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Memorystore for Memcached instance.
@@ -227,6 +253,16 @@ export type Instance = Resource<
  *   nodeCount: 2,
  *   nodeConfig: { cpuCount: 1, memorySizeMb: 1024 },
  * });
+ * ```
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.Memcache.Instance.lookup({ instanceId: "my-instance" });
  * ```
  *
  * @resource
@@ -547,6 +583,15 @@ export const InstanceProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ instanceId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, instanceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const instanceId = yield* toId(id, olds?.instanceId, output?.instanceId);
@@ -597,9 +642,9 @@ export const InstanceProvider = () =>
       if (current === undefined) {
         const created = yield* memcache
           .createProjectsLocationsInstances({
+            ...toCreateBody(news, desiredLabels, nodeCount, nodeConfig),
             parent: `projects/${env.project}/locations/${location}`,
             instanceId,
-            body: toCreateBody(news, desiredLabels, nodeCount, nodeConfig),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -625,8 +670,8 @@ export const InstanceProvider = () =>
         !versionDecreasing(currentVersion, desiredVersion)
       ) {
         const upgraded = yield* memcache.upgradeProjectsLocationsInstances({
+          memcacheVersion: desiredVersion,
           name,
-          body: { memcacheVersion: desiredVersion },
         });
         yield* waitForOperation(upgraded);
         current = yield* waitUntilReady(name);
@@ -662,16 +707,13 @@ export const InstanceProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const patched = yield* memcache.patchProjectsLocationsInstances({
+          labels: desiredLabels,
+          displayName: news.displayName,
+          nodeCount: desiredNodeCount,
+          maintenancePolicy: news.maintenancePolicy,
+          maintenanceVersion: news.maintenanceVersion,
           name,
           updateMask: updateMask.join(","),
-          body: {
-            name,
-            labels: desiredLabels,
-            displayName: news.displayName,
-            nodeCount: desiredNodeCount,
-            maintenancePolicy: news.maintenancePolicy,
-            maintenanceVersion: news.maintenanceVersion,
-          },
         });
         yield* waitForOperation(patched);
         current = yield* waitUntilReady(name);
@@ -682,16 +724,14 @@ export const InstanceProvider = () =>
         paramsKey(current.parameters?.params) !== paramsKey(news.parameters);
       if (parametersChanged) {
         const updated = yield* memcache.updateParametersProjectsLocationsInstances({
+          updateMask: "parameters",
+          parameters: { params: news.parameters },
           name,
-          body: {
-            updateMask: "parameters",
-            parameters: { params: news.parameters },
-          },
         });
         yield* waitForOperation(updated);
         const applied = yield* memcache.applyParametersProjectsLocationsInstances({
+          applyAll: true,
           name,
-          body: { applyAll: true },
         });
         yield* waitForOperation(applied);
         current = yield* waitUntilReady(name);

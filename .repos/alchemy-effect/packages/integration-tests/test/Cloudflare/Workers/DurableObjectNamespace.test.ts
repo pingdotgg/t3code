@@ -7,6 +7,7 @@ import * as durableObjects from "@distilled.cloud/cloudflare/durable-objects";
 import * as workers from "@distilled.cloud/cloudflare/workers";
 import { adopt } from "alchemy/AdoptPolicy";
 import * as Output from "alchemy/Output";
+import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import { State } from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -484,6 +485,37 @@ export default {
 };
 `;
 
+/**
+ * A Worker hosting counter classes named `classes`; its fetch reads and
+ * writes the first, and answers with that class's name too.
+ */
+const counterClassesScript = (
+  ...classes: string[]
+) => `import { DurableObject } from "cloudflare:workers";
+${classes
+  .map(
+    (className) => `export class ${className} extends DurableObject {
+  async increment() {
+    const next = ((await this.ctx.storage.get("count")) ?? 0) + 1;
+    await this.ctx.storage.put("count", next);
+    return next;
+  }
+  async get() {
+    return (await this.ctx.storage.get("count")) ?? 0;
+  }
+}`,
+  )
+  .join("\n")}
+export default {
+  async fetch(request, env) {
+    const stub = env.${classes[0]}.getByName("shared");
+    const url = new URL(request.url);
+    const value = url.pathname === "/increment" ? await stub.increment() : await stub.get();
+    return Response.json({ value, className: "${classes[0]}" });
+  },
+};
+`;
+
 const consumerWorkerScript = `export default {
   async fetch(request, env) {
     const stub = env.Counter.getByName("shared");
@@ -951,9 +983,7 @@ export default { async fetch() { return new Response("v4"); } };
       (scratch) =>
         Effect.gen(function* () {
           const { accountId } = yield* yield* CloudflareEnvironment;
-          const physicalName = `alchemy-test-do-exports-${scratch.stage
-            .toLowerCase()
-            .replace(/[^a-z0-9-]/g, "-")}`;
+          const physicalName = testName("alchemy-test-do-exports");
           const script = `${hostWorkerScript}\nexport class Unbound extends DurableObject {}\n`;
 
           yield* workers
@@ -1018,6 +1048,198 @@ export default { async fetch() { return new Response("v4"); } };
 
           yield* scratch.destroy();
           expect(yield* namespacesOf).toEqual({});
+        }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+
+    // `renamedFrom` gives a class under a new binding the objects of the class
+    // it was called before: the deploy ships a `renamed_classes` migration, so
+    // the namespace (and its id) carries over. Once renamed, it is inert.
+    test.provider(
+      "renamedFrom carries a class's objects to a class under a new binding",
+      (scratch) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const namespacesOf = (scriptName: string) =>
+            durableObjects.listNamespaces.items({ accountId }).pipe(
+              Stream.filter((ns) => ns.script === scriptName),
+              Stream.runCollect,
+              Effect.map((namespaces) =>
+                Object.fromEntries(Array.from(namespaces).map((ns) => [ns.class, ns.id])),
+              ),
+            );
+          const readUntil = (url: string, className: string) =>
+            fetchJsonReady<{ value: number; className: string }>(`${url}/get`).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("2 seconds"),
+                until: (body) => body.className === className,
+                times: 30,
+              }),
+            );
+
+          const v1 = yield* scratch.deploy(
+            Cloudflare.Worker("worker", {
+              script: counterClassesScript("Counter"),
+              env: { Counter: Cloudflare.DurableObject("Counter") },
+            }),
+          );
+          const written = yield* fetchJsonReady<{ value: number }>(`${v1.url}/increment`);
+          expect(written.value).toBe(1);
+          const before = yield* namespacesOf(v1.workerName);
+          expect(Object.keys(before)).toEqual(["Counter"]);
+
+          const renamed = Cloudflare.Worker("worker", {
+            script: counterClassesScript("Meter"),
+            env: { Meter: Cloudflare.DurableObject("Meter", { renamedFrom: "Counter" }) },
+          });
+          const v2 = yield* scratch.deploy(renamed);
+          expect(yield* namespacesOf(v2.workerName)).toEqual({ Meter: before.Counter });
+          expect((yield* readUntil(v2.url!, "Meter")).value).toBe(1);
+
+          // The old class is gone: deploying again renames nothing.
+          const v3 = yield* scratch.deploy(renamed);
+          expect(yield* namespacesOf(v3.workerName)).toEqual({ Meter: before.Counter });
+          expect((yield* readUntil(v3.url!, "Meter")).value).toBe(1);
+
+          yield* scratch.destroy();
+          expect(yield* namespacesOf(v1.workerName)).toEqual({});
+        }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+
+    // #3408: removing a hosted class deletes its namespace and every object
+    // in it, though the Worker is only updated. `RemovalPolicy.protect()` on
+    // the Worker refuses that before upload; a rename keeps the namespace and
+    // stays allowed. Deleting a class takes an unprotect deploy that succeeds
+    // first, even when the same deploy also drops the protection.
+    test.provider(
+      "a protected Worker refuses to delete a hosted Durable Object class",
+      (scratch) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const namespacesOf = (scriptName: string) =>
+            durableObjects.listNamespaces.items({ accountId }).pipe(
+              Stream.filter((ns) => ns.script === scriptName),
+              Stream.runCollect,
+              Effect.map((namespaces) =>
+                Object.fromEntries(Array.from(namespaces).map((ns) => [ns.class, ns.id])),
+              ),
+            );
+          const readUntil = (url: string, className: string) =>
+            fetchJsonReady<{ value: number; className: string }>(`${url}/get`).pipe(
+              Effect.repeat({
+                schedule: Schedule.spaced("2 seconds"),
+                until: (body) => body.className === className,
+                times: 30,
+              }),
+            );
+          const worker = (primary: "Counter" | "Meter", classes: { spare: boolean }) =>
+            Cloudflare.Worker("worker", {
+              script: counterClassesScript(primary, ...(classes.spare ? ["Spare"] : [])),
+              env: {
+                [primary]: Cloudflare.DurableObject(
+                  primary,
+                  primary === "Meter" ? { renamedFrom: "Counter" } : {},
+                ),
+                ...(classes.spare ? { Spare: Cloudflare.DurableObject("Spare") } : {}),
+              },
+            });
+          // The shape to clean up from: each step sets it before deploying a
+          // shape that is a valid redeploy from the step before, so it holds
+          // whether that deploy landed or not. A failure would leave the Worker
+          // protected, refusing the retry's destroy, so when the test exits
+          // (its own scope, not the file's) this shape is redeployed
+          // unprotected and destroyed.
+          let cleanup: Parameters<typeof worker> | undefined = ["Counter", { spare: true }];
+          yield* Effect.addFinalizer(() =>
+            cleanup === undefined
+              ? Effect.void
+              : scratch
+                  .deploy(worker(...cleanup))
+                  .pipe(Effect.andThen(scratch.destroy()), Effect.ignore),
+          );
+          yield* scratch.destroy();
+          const v1 = yield* scratch.deploy(
+            worker("Counter", { spare: true }).pipe(RemovalPolicy.protect()),
+          );
+          expect((yield* fetchJsonReady<{ value: number }>(`${v1.url}/increment`)).value).toBe(1);
+          const before = yield* namespacesOf(v1.workerName);
+          expect(Object.keys(before).sort()).toEqual(["Counter", "Spare"]);
+
+          // Dropping `Spare` from the protected Worker is refused before upload.
+          const removed = yield* scratch
+            .deploy(worker("Counter", { spare: false }).pipe(RemovalPolicy.protect()))
+            .pipe(Effect.exit);
+          expect(Exit.isFailure(removed)).toBe(true);
+          expect(String(removed)).toContain("ProtectedDurableObjectClassDeletion");
+          expect(yield* namespacesOf(v1.workerName)).toEqual(before);
+          expect((yield* readUntil(v1.url!, "Counter")).value).toBe(1);
+
+          // A rename keeps the namespace, so it is allowed while protected.
+          cleanup = ["Meter", { spare: true }];
+          const v2 = yield* scratch.deploy(
+            worker("Meter", { spare: true }).pipe(RemovalPolicy.protect()),
+          );
+          expect(yield* namespacesOf(v2.workerName)).toEqual({
+            Meter: before.Counter,
+            Spare: before.Spare,
+          });
+          expect((yield* readUntil(v2.url!, "Meter")).value).toBe(1);
+
+          // Dropping `protect()` allows the removal in the same deploy.
+          cleanup = ["Meter", { spare: false }];
+          const v3 = yield* scratch.deploy(worker("Meter", { spare: false }));
+          expect(yield* namespacesOf(v3.workerName)).toEqual({ Meter: before.Counter });
+          expect((yield* readUntil(v3.url!, "Meter")).value).toBe(1);
+
+          yield* scratch.destroy();
+          cleanup = undefined;
+          expect(yield* namespacesOf(v1.workerName)).toEqual({});
+        }).pipe(Effect.scoped, logLevel),
+      { timeout: 240_000 },
+    );
+
+    // One class's objects can move to one class only: a deploy where two
+    // classes are renamed from the class the Worker hosts fails before upload.
+    test.provider(
+      "renamedFrom on two classes for one hosted class fails the deploy",
+      (scratch) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const namespacesOf = (scriptName: string) =>
+            durableObjects.listNamespaces.items({ accountId }).pipe(
+              Stream.filter((ns) => ns.script === scriptName),
+              Stream.runCollect,
+              Effect.map((namespaces) =>
+                Object.fromEntries(Array.from(namespaces).map((ns) => [ns.class, ns.id])),
+              ),
+            );
+
+          const v1 = yield* scratch.deploy(
+            Cloudflare.Worker("worker", {
+              script: counterClassesScript("Counter"),
+              env: { Counter: Cloudflare.DurableObject("Counter") },
+            }),
+          );
+          const before = yield* namespacesOf(v1.workerName);
+
+          const conflict = yield* scratch
+            .deploy(
+              Cloudflare.Worker("worker", {
+                script: counterClassesScript("Meter", "Gauge"),
+                env: {
+                  Meter: Cloudflare.DurableObject("Meter", { renamedFrom: "Counter" }),
+                  Gauge: Cloudflare.DurableObject("Gauge", { renamedFrom: "Counter" }),
+                },
+              }),
+            )
+            .pipe(Effect.exit);
+          expect(Exit.isFailure(conflict)).toBe(true);
+          expect(String(conflict)).toContain("DurableObjectRenameConflict");
+          // nothing changed on Cloudflare
+          expect(yield* namespacesOf(v1.workerName)).toEqual(before);
+
+          yield* scratch.destroy();
         }).pipe(logLevel),
       { timeout: 180_000 },
     );
@@ -1597,6 +1819,194 @@ export default { async fetch() { return new Response("${version}"); } };
           yield* scratch.destroy();
         }).pipe(logLevel),
       { timeout: 120_000 },
+    );
+
+    // #3300: removing classes must not depend on finding their namespaces in
+    // the account-wide listing. Cloudflare pages that listing (20 per page)
+    // in an unstable order, so on an account with several pages of
+    // namespaces some rows never come back and removing such a class failed
+    // with an empty `MissingDurableObjects`. 60 classes spread this Worker's
+    // own namespaces across several pages; the Worker's settings still bind
+    // every class, which is proof enough that it hosts them.
+    test.provider(
+      "removes durable object classes the paged namespace listing skips",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const classes = Array.from({ length: 60 }, (_, i) => `Paged${i}`);
+          const makeWorker = (hosted: string[], version: string) =>
+            Cloudflare.Worker("worker", {
+              script: `import { DurableObject } from "cloudflare:workers";
+${hosted.map((c) => `export class ${c} extends DurableObject {}`).join("\n")}
+export default { async fetch() { return new Response("${version}"); } };
+`,
+              env: Object.fromEntries(
+                hosted.map((c) => [c, Cloudflare.DurableObject(c, { className: c })]),
+              ),
+            });
+
+          const v1 = yield* scratch.deploy(
+            Effect.gen(function* () {
+              return { worker: yield* makeWorker(classes, "v1") };
+            }),
+          );
+          expect(yield* fetchReady(v1.worker.url!, "v1")).toBe("v1");
+          expect(Object.keys(v1.worker.durableObjectNamespaces)).toHaveLength(60);
+          const removedIds = Object.values(v1.worker.durableObjectNamespaces);
+
+          // Remove every class but one in a single update.
+          const v2 = yield* scratch.deploy(
+            Effect.gen(function* () {
+              return { worker: yield* makeWorker(classes.slice(0, 1), "v2") };
+            }),
+          );
+          expect(yield* fetchReady(v2.worker.url!, "v2")).toBe("v2");
+          expect(Object.keys(v2.worker.durableObjectNamespaces)).toEqual(["Paged0"]);
+
+          // Out-of-band: the Worker's settings bind only the kept class.
+          const settings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: v2.worker.workerName,
+          });
+          expect(
+            (settings.bindings ?? [])
+              .filter((binding) => binding.type === "durable_object_namespace")
+              .map((binding) => ("className" in binding ? binding.className : undefined)),
+          ).toEqual(["Paged0"]);
+
+          // The removed namespaces are deleted (checked by id, so a skipped
+          // page can't make a surviving namespace look gone).
+          const survivors = yield* Effect.forEach(
+            removedIds.slice(1),
+            (namespaceId) =>
+              durableObjects.listNamespaceObjects({ accountId, id: namespaceId }).pipe(
+                Effect.as([namespaceId]),
+                Effect.catchTag("NamespaceNotFound", () => Effect.succeed([] as string[])),
+              ),
+            { concurrency: 10 },
+          ).pipe(
+            Effect.map((ids) => ids.flat()),
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              until: (ids) => ids.length === 0,
+              times: 8,
+            }),
+          );
+          expect(survivors).toEqual([]);
+
+          yield* scratch.destroy();
+        }).pipe(logLevel),
+      { timeout: 180_000 },
+    );
+
+    // Reproduces #2976: Cloudflare caps a script's `exports` map at 100
+    // entries, and renaming a class declares both the new live class and a
+    // `renamed` tombstone for the old one. Renaming 55 of 60 classes and
+    // deleting the other 5 in one deploy would declare 115 entries: the
+    // deploy fails before anything is uploaded, and the deployed Worker keeps
+    // serving its data. A tombstone only counts in the deploy that declares
+    // it, so the same renames spread over two deploys go through, and every
+    // renamed namespace keeps its id and data.
+    test.provider(
+      "renaming more classes than fit in 100 exports fails before uploading",
+      (scratch) =>
+        Effect.gen(function* () {
+          yield* scratch.destroy();
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          const ids = Array.from({ length: 60 }, (_, i) => `DO_${i}`);
+          const deployClasses = (
+            count: number,
+            className: (i: number) => string,
+            version: string,
+          ) =>
+            scratch.deploy(
+              Effect.gen(function* () {
+                return {
+                  worker: yield* Cloudflare.Worker("worker", {
+                    script: `import { DurableObject } from "cloudflare:workers";
+export class ${className(0)} extends DurableObject {
+  async increment() {
+    const next = ((await this.ctx.storage.get("count")) ?? 0) + 1;
+    await this.ctx.storage.put("count", next);
+    return next;
+  }
+}
+${ids
+  .slice(1, count)
+  .map((_, i) => `export class ${className(i + 1)} extends DurableObject {}`)
+  .join("\n")}
+export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/increment") {
+      return Response.json({ value: await env.DO_0.getByName("shared").increment() });
+    }
+    return new Response("${version}");
+  },
+};
+`,
+                    env: Object.fromEntries(
+                      ids
+                        .slice(0, count)
+                        .map((id, i) => [
+                          id,
+                          Cloudflare.DurableObject(id, { className: className(i) }),
+                        ]),
+                    ),
+                  }),
+                };
+              }),
+            );
+
+          const v1 = yield* deployClasses(60, (i) => `Class${i}`, "v1");
+          expect(yield* fetchReady(v1.worker.url!, "v1")).toBe("v1");
+          expect(
+            (yield* fetchJsonReady<{ value: number }>(`${v1.worker.url}/increment`)).value,
+          ).toBe(1);
+
+          const error = yield* deployClasses(55, (i) => `Class${i}V2`, "v2").pipe(Effect.flip);
+          expect(error._tag).toBe("TooManyWorkerExports");
+          expect(error.message).toContain("115 exports");
+          expect(yield* fetchReady(v1.worker.url!, "v1")).toBe("v1");
+
+          // Half the renames first (60 live + 30 tombstones), then the rest
+          // and the deletes (55 live + 25 + 5 tombstones).
+          yield* deployClasses(60, (i) => (i < 30 ? `Class${i}V2` : `Class${i}`), "v2a");
+          const v2 = yield* deployClasses(55, (i) => `Class${i}V2`, "v2");
+          expect(yield* fetchReady(v2.worker.url!, "v2")).toBe("v2");
+          expect(
+            (yield* fetchJsonReady<{ value: number }>(`${v2.worker.url}/increment`)).value,
+          ).toBe(2);
+          expect(Object.keys(v2.worker.durableObjectNamespaces)).toHaveLength(55);
+          for (let i = 0; i < 55; i++) {
+            expect(v2.worker.durableObjectNamespaces[`Class${i}V2`]).toBe(
+              v1.worker.durableObjectNamespaces[`Class${i}`],
+            );
+          }
+
+          const namespaces = yield* durableObjects.listNamespaces.items({ accountId }).pipe(
+            Stream.runCollect,
+            Effect.map((namespaces) =>
+              namespaces.filter((ns) => ns.script === v2.worker.workerName),
+            ),
+            Effect.repeat({
+              schedule: Schedule.spaced("2 seconds"),
+              until: (namespaces) =>
+                namespaces.length === 55 &&
+                namespaces.every(
+                  (ns) => ns.class != null && v2.worker.durableObjectNamespaces[ns.class] === ns.id,
+                ),
+              times: 8,
+            }),
+          );
+          expect(namespaces.map((ns) => ns.id).sort()).toEqual(
+            Object.values(v2.worker.durableObjectNamespaces).sort(),
+          );
+          expect(namespaces.every((ns) => ns.class?.endsWith("V2"))).toBe(true);
+
+          yield* scratch.destroy();
+        }).pipe(logLevel),
+      { timeout: 240_000 },
     );
 
     // Roll-forward from the legacy tag format: a worker last deployed by an

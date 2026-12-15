@@ -50,10 +50,13 @@ describe.concurrent(
 
           const worker = yield* stack.deploy(
             Effect.gen(function* () {
+              // Same date as the bundle above: the date picks the Python
+              // version, and with it the managed SDK whose bytes are hashed.
               return yield* Cloudflare.Worker("PythonWorker", {
                 main,
                 workersDev: true,
                 env: { PY_SUFFIX: "42" },
+                compatibility: { date: "2026-03-17" },
               });
             }),
           );

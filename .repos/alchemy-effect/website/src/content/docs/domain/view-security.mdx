@@ -3,7 +3,7 @@ title: Views as security boundaries
 description: Decide who may read each view, keep watches honest as data changes hands, and give each audience a view of its own.
 ---
 
-A view is a security boundary, like a command. Its `validate` decides whether the person asking may read the key they asked for, on every read and on every change while they watch.
+A view is a security boundary, like a command. Its declaration lists the middleware that guards its reads and the rejections they may fail with. Its Layer's `validate` decides whether the person asking may read the key they asked for, on every read and on every change while they watch.
 
 ## Write the rule once
 
@@ -28,7 +28,7 @@ export const mustOwn = Effect.fn(function* (owner: CustomerId | null) {
 });
 ```
 
-`validate` gets the request and the key's state. It succeeds to allow the read, or fails with a rejection the view declares.
+`validate` lives on the view's Layer. It gets the request and the key's state, and succeeds to allow the read or fails with a rejection the view declares. A view that declares `middleware` or `rejects` needs its Layer: the model's Layer is a type error until it's provided.
 
 ```typescript
 // packages/domain/src/Account/AccountSummary.view.ts
@@ -79,14 +79,19 @@ export class AccountSummary extends Domain.View("AccountSummary", {
     AccountFrozen: (v) => ({ ...v, frozen: true }),
     AccountClosed: (v) => ({ ...v, closed: true }),
   },
-  // Re-run on every change while watched: a reassigned account ends the watch with NotOwner.
-  validate: Effect.fn(function* (_request, summary) {
-    yield* mustOwn(summary?.customerId ?? null);
-  }),
 }) {}
+
+/** Re-run on every change while watched: a reassigned account ends the watch with NotOwner. */
+export const AccountSummaryLive = AccountSummary.toLayer(
+  Effect.succeed(
+    Effect.fn(function* (_request, summary) {
+      yield* mustOwn(summary?.customerId ?? null);
+    }),
+  ),
+);
 ```
 
-The `Account` aggregate's `read` contract and the `Statement` view use the same rule, so the account reads the same everywhere.
+The `Statement` and `AccountTransfers` views and the `AccountCard` stream use the same rule, so the account reads the same everywhere. Clients never read the `Account` aggregate itself: a view projects what they may see of it.
 
 ## Rule by key
 
@@ -151,18 +156,23 @@ export class CustomerDashboard extends Domain.View("CustomerDashboard", {
           : without(d.balances, source.id),
     }),
   },
-  // Keyed by customer, so the key alone decides who may read it.
-  validate: Effect.fn(function* (request) {
-    const actor = yield* CurrentActor;
-    if (actor._tag === "Agent") return;
-    if (actor._tag !== "Customer" || request.key.id !== actor.customerId) {
-      return yield* new Forbidden({ reason: "that is not your dashboard" });
-    }
-  }),
   computed: {
     totalBalance: (d) => Object.values<number>(d.balances).reduce((a, b) => a + b, 0),
   },
 }) {}
+
+/** Keyed by customer, so the key alone decides who may read it. */
+export const CustomerDashboardLive = CustomerDashboard.toLayer(
+  Effect.succeed(
+    Effect.fn(function* (request) {
+      const actor = yield* CurrentActor;
+      if (actor._tag === "Agent") return;
+      if (actor._tag !== "Customer" || request.key.id !== actor.customerId) {
+        return yield* new Forbidden({ reason: "that is not your dashboard" });
+      }
+    }),
+  ),
+);
 ```
 
 ## Give each audience its own view
@@ -189,14 +199,20 @@ export class AccountActivity extends Domain.View("AccountActivity", {
   key: Account,
   middleware: [Session],
   rejects: [Forbidden],
-  validate: Effect.fn(function* (request) {
-    const actor = yield* CurrentActor;
-    if (actor._tag !== "Agent") {
-      return yield* new Forbidden({ reason: `${request.mode} of account activity is for agents` });
-    }
-  }),
   events: [AccountFrozen, AccountClosed, OwnerChanged, RefundStranded, SettlementOnClosedAccount],
 }) {}
+
+/** Who may read each key of AccountActivity. */
+export const AccountActivityLive = AccountActivity.toLayer(
+  Effect.succeed(
+    Effect.fn(function* (request) {
+      const actor = yield* CurrentActor;
+      if (actor._tag !== "Agent") {
+        return yield* new Forbidden({ reason: `${request.mode} of account activity is for agents` });
+      }
+    }),
+  ),
+);
 ```
 
 Expose it in the agents' Api only.
@@ -212,17 +228,91 @@ export class SupportApi extends Domain.Api("SupportApi", {
   commands: ["FreezeAccount", "ChangeOwner", "ApproveTransfer"],
   views: ["AccountSummary", "AccountActivity"],
   streams: [],
-  aggregates: [],
+  queries: ["AccountLedger"],
 }) {}
 ```
+
+## Provide the Layers
+
+Each Layer joins the model's handlers, next to its policies and projections.
+
+```typescript
+// packages/domain/src/Bank.model.ts
+/** Who may read each key: the `validate` of every guarded view and stream. */
+export const BankReads = Layer.mergeAll(
+  AccountSummaryLive,
+  CustomerDashboardLive,
+  StatementLive,
+  AccountActivityLive,
+  TransferStatusLive,
+  AccountTransfersLive,
+  AccountCardLive,
+);
+```
+
+The Layer's construction runs once and may resolve services, such as a permissions store. `validate` itself may only use what the view's middleware provides.
 
 ## Re-check every change
 
 `validate` runs again on every change while a client watches. When support moves an account to another customer, the old owner's watch ends with `NotOwner` at that change. See the test in [Testing an Api](/domain/testing-apis#test-in-process).
 
+## Read your own write
+
+A read with `atLeast` is judged on the state it finds, and again on the state after the write it waits for. `AccountSummary` holds the account's `customerId` in its own state, and its `validate` judges that field. So a customer whom a command just made the account's owner reads `AccountSummary` with that command's receipt at once.
+
+When `validate` refuses the state the read finds, the read waits only for writes whose receipts the Api signed, and is judged again after them. A receipt the Api didn't sign could name anyone's write, and how long its wait took would tell the caller when that write reached a key it may not read. So with no signed receipt, the refusal comes at once.
+
+Give the Apis a `ReceiptKey` where they're served, and every command's receipt carries a `sig`. Every Api that reads a receipt needs the same key as the one that signed it:
+
+```typescript
+// packages/server/src/Receipts.ts
+/** Made on the first deploy and kept in the Stack's state. */
+export const ReceiptKeyLive = Domain.SecretReceiptKey("ReceiptKey");
+```
+
+`Domain.SecretReceiptKey` signs with HMAC under an `Alchemy.Random` of that name, and never leaves the process to sign or check. Pass a `Redacted` or `Config.Redacted("RECEIPT_KEY")` instead to supply the secret yourself. Without a `ReceiptKey`, receipts carry no signature, and a refused caller is refused at once.
+
+### Sign with a cloud key service
+
+To keep the secret out of your Stack's state, sign with keys AWS KMS or Cloud KMS wraps. Each process has the key service make a signing key, signs with it in memory for `keep`, then makes another:
+
+```typescript
+export const Receipts = DomainAWS.KmsReceiptKey(ReceiptRootKey, { keep: "15 minutes" }).pipe(
+  Layer.provide(Layer.mergeAll(AWS.KMS.GenerateDataKeyHttp, AWS.KMS.DecryptHttp)),
+);
+```
+
+A signature carries its key as the service wrapped it, so another process checks it with one call the first time it sees that key. Calls grow with processes and `keep`, not with commands. A longer `keep` calls the service less; a shorter one cuts a process off sooner once its access is revoked. `DomainGCP.KmsReceiptKey` does the same with Cloud KMS.
+
+When the key must never leave the key service, `DomainAWS.KmsMacReceiptKey` and `DomainGCP.KmsMacReceiptKey` sign and check inside it. That is one request per command, and one per signed receipt a refused read passes back.
+
+A read waits up to 10 seconds before it fails with `ConsistencyTimeout`. To give up sooner, bound the read yourself:
+
+```typescript
+const support = yield* SupportApi.client;
+const bank = yield* CustomerApi.client;
+const receipt = yield* support.ChangeOwner({ accountId, customerId });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt }).pipe(
+  Effect.timeout("2 seconds"),
+);
+```
+
+When the read gives up, the server stops waiting for the write too.
+
+The read waits only for the view it reads. A `validate` that looks up access in another view, such as a membership view, sees that view as it is now: the caller is refused until that view has the write. Keep the fact that grants access in the state of the view being read, or send the command with `consistency: "strong"`: it answers once every view it reaches has applied it, the membership view included, so the read after it needs no `atLeast`.
+
+```typescript
+yield* support.ChangeOwner({ accountId, customerId }, { consistency: "strong" });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: [] });
+```
+
 ## Filter only what's allowed
 
 A client's `where` filter narrows a read it's already allowed to make, and never grants one. `validate` doesn't look at filters, so a filter can't widen what someone sees.
+
+## Rows across keys
+
+A view's rule judges one key. A [query](/domain/query) reads many keys from a store a projection wrote, so its handler judges the caller itself: it fails with a rejection the query declares when the caller may not ask, and scopes the rows it reads to what the caller may see.
 
 :::note
 Authenticate the person asking with [Sessions and middleware](/domain/sessions).

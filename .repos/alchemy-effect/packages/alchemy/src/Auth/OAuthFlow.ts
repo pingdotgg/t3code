@@ -12,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Url from "effect/http/Url";
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -30,6 +31,9 @@ export class OAuthError extends Data.TaggedError("OAuthError")<{
     return `${this.error}: ${this.errorDescription}`;
   }
 }
+
+/** How long a token refresh may take before it fails. */
+const REFRESH_TIMEOUT = Duration.seconds(30);
 
 /** A request to the authorization server could not be sent or answered. */
 export class OAuthNetworkError extends Data.TaggedError("OAuthNetworkError")<{
@@ -223,6 +227,12 @@ export interface OAuthClientSpec {
    * standard, default) or the query string (PlanetScale's documented form).
    */
   readonly tokenTransport?: "body" | "query";
+  /**
+   * Hosts besides the device authorization endpoint's own that may serve the
+   * device verification page (WorkOS answers on `api.auth.<domain>` but sends
+   * users to `auth.<domain>`). Always https.
+   */
+  readonly verificationHosts?: ReadonlyArray<string>;
 }
 
 export interface OAuthClient {
@@ -298,7 +308,12 @@ export interface OAuthClient {
     OAuthRequestError | DeviceAuthorizationDenied | DeviceAuthorizationExpired,
     never
   >;
-  /** Refresh expired OAuth credentials with the stored refresh token. */
+  /**
+   * Refresh expired OAuth credentials with the stored refresh token. Most
+   * servers rotate the refresh token, so the old one is spent once the request
+   * is sent: save the result with `refreshAndSave` from `alchemy/Auth/Refresh`.
+   * Fails with `OAuthNetworkError` when the server doesn't answer in time.
+   */
   readonly refresh: (
     credentials: OAuthCredentials,
   ) => Effect.Effect<OAuthCredentials, OAuthRequestError, never>;
@@ -321,9 +336,22 @@ const generatePKCE = Effect.fn(function* (length = 96) {
 const TokenResponse = Schema.Struct({
   access_token: Schema.String,
   refresh_token: Schema.optional(Schema.String),
-  expires_in: Schema.Number,
+  // WorkOS omits it; the access token's JWT `exp` claim is used instead.
+  expires_in: Schema.optional(Schema.Number),
   scope: Schema.optional(Schema.String),
 });
+
+const decodeJwtClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ exp: Schema.Number })),
+);
+
+/** The `exp` claim (seconds) of a JWT access token, if it is one. */
+const jwtExpiry = (token: string): number | undefined => {
+  const payload = token.split(".")[1];
+  if (payload === undefined) return undefined;
+  const json = Result.getOrUndefined(Base64Url.decodeString(payload));
+  return json === undefined ? undefined : Option.getOrUndefined(decodeJwtClaims(json))?.exp;
+};
 
 const DeviceAuthorizationResponse = Schema.Struct({
   device_code: Schema.String,
@@ -341,13 +369,26 @@ const TokenErrorResponse = Schema.Struct({
   error_description: Schema.optional(Schema.String),
 });
 
+/**
+ * Token-endpoint request parameters. Sensitive values (`refresh_token`,
+ * `client_secret`, `code`, `code_verifier`) are passed as {@link Redacted} so
+ * they stay redacted in tracing spans and logs while still being sent
+ * unwrapped on the wire.
+ */
+type OAuthParams = Record<string, string | Redacted.Redacted<string>>;
+
 export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
   const provideHttp = <A, E>(effect: Effect.Effect<A, E, HttpClient.HttpClient>) =>
     effect.pipe(Effect.provide(FetchHttpClient.layer));
-  const clientAuthParams = (): Record<string, string> =>
-    spec.auth.kind === "clientSecret"
-      ? { client_secret: Redacted.value(spec.auth.clientSecret) }
-      : {};
+  // Secrets stay wrapped in `Redacted` all the way into the URL/body params.
+  // `UrlParams` sends a Redacted value unwrapped on the wire but keeps it
+  // redacted in inspection, errors, and — crucially — tracing spans. With the
+  // `query` transport the token-endpoint URL is recorded as an `http.client`
+  // span's `url.full`/`url.query` attributes and exported by the CLI's OTLP
+  // tracer; a plain-string `refresh_token`/`client_secret`/`code` there would
+  // ship the live credential to the telemetry collector.
+  const clientAuthParams = (): OAuthParams =>
+    spec.auth.kind === "clientSecret" ? { client_secret: spec.auth.clientSecret } : {};
 
   /**
    * POST form params to an authorization-server endpoint and decode the 2xx
@@ -356,7 +397,7 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
    */
   const postForm = Effect.fn(function* <A>(
     endpoint: string,
-    params: Record<string, string>,
+    params: OAuthParams,
     success: Schema.ConstraintDecoder<A, never>,
     transport: "body" | "query" = "body",
   ) {
@@ -391,10 +432,7 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
     );
   });
 
-  const tokenRequest = Effect.fn(function* (
-    params: Record<string, string>,
-    previous?: OAuthCredentials,
-  ) {
+  const tokenRequest = Effect.fn(function* (params: OAuthParams, previous?: OAuthCredentials) {
     const endpoint = spec.endpoints.token;
     const json = yield* postForm(endpoint, params, TokenResponse, spec.tokenTransport);
     const refresh =
@@ -407,12 +445,26 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
       });
     }
     const now = yield* Clock.currentTimeMillis;
+    const exp = jwtExpiry(json.access_token);
+    const expires =
+      json.expires_in !== undefined
+        ? now + json.expires_in * 1000
+        : exp !== undefined
+          ? exp * 1000
+          : undefined;
+    if (expires === undefined) {
+      return yield* new OAuthInvalidResponse({
+        endpoint,
+        status: 200,
+        reason: "the token response has no expires_in and the access token is not a JWT",
+      });
+    }
     return {
       type: "oauth" as const,
       clientId: spec.clientId,
       access: Redacted.make(json.access_token),
       refresh,
-      expires: now + json.expires_in * 1000,
+      expires,
       scopes: json.scope?.split(" ") ?? previous?.scopes ?? [],
     } satisfies OAuthCredentials;
   });
@@ -451,11 +503,13 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
     const { redirectUri } = yield* browserSpec;
     return yield* tokenRequest({
       grant_type: "authorization_code",
-      code,
+      code: Redacted.make(code),
       client_id: spec.clientId,
       redirect_uri: redirectUri,
       ...clientAuthParams(),
-      ...(authorization?.verifier === undefined ? {} : { code_verifier: authorization.verifier }),
+      ...(authorization?.verifier === undefined
+        ? {}
+        : { code_verifier: Redacted.make(authorization.verifier) }),
     });
   });
 
@@ -475,6 +529,7 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
     // trust https URLs on the authorization server's own host (RFC 8628
     // §5.4, remote phishing).
     const expectedHost = new URL(endpoint).host;
+    const trustedHosts = new Set([expectedHost, ...(spec.verificationHosts ?? [])]);
     const trustedUrl = (value: string) => {
       const untrusted = () => new UntrustedVerificationUriError({ url: value, expectedHost });
       return Url.fromString(value).pipe(
@@ -484,7 +539,7 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
             url.protocol === "https:" &&
             url.username === "" &&
             url.password === "" &&
-            url.host === expectedHost,
+            trustedHosts.has(url.host),
           untrusted,
         ),
         Effect.fromResult,
@@ -553,11 +608,24 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
     return tokenRequest(
       {
         grant_type: "refresh_token",
-        refresh_token: Redacted.value(credentials.refresh),
+        refresh_token: credentials.refresh,
         client_id: spec.clientId,
         ...clientAuthParams(),
       },
       credentials,
+    ).pipe(
+      // Callers save the rotated token through refreshAndSave, which waits on
+      // this request, so it must end on its own.
+      Effect.timeoutOrElse({
+        duration: REFRESH_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new OAuthNetworkError({
+              endpoint: spec.endpoints.token,
+              cause: new Error(`no response within ${Duration.format(REFRESH_TIMEOUT)}`),
+            }),
+          ),
+      }),
     );
   });
 
@@ -568,7 +636,7 @@ export const makeOAuthClient = (spec: OAuthClientSpec): OAuthClient => {
     const request = HttpClientRequest.post(endpoint).pipe(
       HttpClientRequest.setHeader("Accept", "application/json"),
       HttpClientRequest.bodyUrlParams({
-        token: Redacted.value(credentials.refresh),
+        token: credentials.refresh,
         token_type_hint: "refresh_token",
         client_id: spec.clientId,
         ...clientAuthParams(),

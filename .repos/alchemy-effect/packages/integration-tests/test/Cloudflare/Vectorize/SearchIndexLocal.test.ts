@@ -53,9 +53,9 @@ test.provider(
 
                 const mutation = yield* vec.upsert(vectors);
 
-                // Vectorize processes mutations asynchronously. Poll the query
-                // until the seeded vector is returnable (bounded — fail fast if
-                // provisioning is slower than the schedule allows).
+                // Vectorize processes mutations asynchronously; Cloudflare's
+                // p99 write visibility is under two minutes. Poll the query
+                // until the seeded vector is returnable, for that long.
                 const matches = yield* vec
                   .query(v1, {
                     topK: 2,
@@ -65,7 +65,7 @@ test.provider(
                     Effect.repeat({
                       schedule: Schedule.spaced("3 seconds"),
                       until: (m) => m.matches.some((x) => x.id === "1"),
-                      times: 20,
+                      times: 40,
                     }),
                   );
 
@@ -97,6 +97,6 @@ test.provider(
     }).pipe(logLevel),
   {
     tags: ["provider:cloudflare", "provider:cloudflare:vectorize", "live"],
-    timeout: 120_000,
+    timeout: 210_000,
   },
 );

@@ -8,7 +8,9 @@
     "test/Cloudflare/Workers/fixtures/prisma-orm/generated/contract.json",
     "test/Prisma/ORM/fixtures/client/generated/contract.json",
     "test/Prisma/ORM/fixtures/psl/generated/contract.json",
-    "test/Prisma/ORM/fixtures/variants/generated/contract.json"
+    "test/Prisma/ORM/fixtures/variants/generated/contract.json",
+    "test/Docker/dockerfile-conformance/cases.json",
+    "test/Docker/dockerfile-conformance/words/expected.json"
   ],
   "exclude": [
     // Prisma migration packages are self-emitting Node scripts whose
@@ -66,9 +68,18 @@
     // run produces, and the `.tsx` files use React's JSX runtime rather than
     // this package's default `@opentui/solid` jsxImportSource.
     "test/AWS/Website/fixtures/react-router-app",
+    // Typed against the workerd globals by its own tsconfig (#3119).
+    "test/Cloudflare/Workers/fixtures/ambient-types",
     // Foldkit mode overlays are copied over a clone of the SSR fixture;
     // their imports resolve only inside that clone.
-    "test/Website/fixtures/foldkit-modes"
+    "test/Website/fixtures/foldkit-modes",
+    // Copied over a clone of the Effect UI fixture; its imports resolve only
+    // inside that clone.
+    "test/Cloudflare/Website/effect-ui-env",
+    "test/Cloudflare/Website/effect-ui-worker",
+    // Written against a released alchemy, which the roll-forward test
+    // installs into its own project; this workspace no longer has its API.
+    "test/Cloudflare/Domain/fixtures/scheduled-upgrade/released"
   ],
   "compilerOptions": {
     "composite": true,
@@ -86,6 +97,7 @@
   },
   "references": [
     { "path": "../alchemy/tsconfig.json" },
+    { "path": "../1password/tsconfig.json" },
     { "path": "../sql/tsconfig.json" },
     { "path": "../redis/tsconfig.json" },
     { "path": "../docker/tsconfig.json" },
@@ -98,11 +110,24 @@
     { "path": "../acme/tsconfig.json" },
     { "path": "../drizzle/tsconfig.json" },
     { "path": "../axiom/tsconfig.json" },
+    { "path": "../convex/tsconfig.json" },
+    { "path": "../rivet/tsconfig.json" },
+    {
+      "path": "../effect-cluster/tsconfig.json"
+    },
     { "path": "../turso/tsconfig.json" },
+    { "path": "../e2b/tsconfig.json" },
+    { "path": "../daytona/tsconfig.json" },
+    { "path": "../archil/tsconfig.json" },
+    { "path": "../boat/tsconfig.json" },
+    { "path": "../pi/tsconfig.json" },
+    { "path": "../modal/tsconfig.json" },
     { "path": "../planetscale/tsconfig.json" },
     { "path": "../neon/tsconfig.json" },
     { "path": "../prisma/tsconfig.json" },
     { "path": "../hetzner/tsconfig.json" },
+    { "path": "../digitalocean/tsconfig.json" },
+    { "path": "../infisical/tsconfig.json" },
     { "path": "../railway/tsconfig.json" },
     { "path": "../fly/tsconfig.json" },
     { "path": "../github/tsconfig.json" },

@@ -109,6 +109,7 @@ const SECTIONS: Section[] = [
       slugs: [
         "infrastructure-as-effects/runtime",
         "infrastructure-as-effects/binding",
+        "infrastructure-as-effects/identity-federation",
         "infrastructure-as-effects/layers",
         "infrastructure-as-effects/event-sources",
         "infrastructure-as-effects/sinks",
@@ -141,6 +142,7 @@ const SECTIONS: Section[] = [
         "environments/secret-providers",
         "environments/doppler",
         "environments/infisical",
+        "environments/1password",
         "environments/local-development",
         "environments/worktrees",
         "environments/ci",
@@ -181,8 +183,16 @@ const SECTIONS: Section[] = [
   {
     heading: "Cloudflare — start here",
     intro:
-      "The Cloudflare hub: overview (resources + recipes), setup (install, account, OAuth vs API token, profiles), and local development.",
-    pages: { slugs: ["cloudflare/index", "cloudflare/setup", "cloudflare/local-development"] },
+      "The Cloudflare hub: overview, What is Cloudflare? (accounts, zones, Workers, bindings, Durable Objects, storage, queues, workflows, containers, API tokens and how Alchemy models each), setup (install, account, OAuth vs API token, profiles), and local development.",
+    pages: {
+      slugs: [
+        "cloudflare/index",
+        "cloudflare/what-is-cloudflare",
+        "cloudflare/accounts-and-tokens",
+        "cloudflare/setup",
+        "cloudflare/local-development",
+      ],
+    },
   },
   {
     heading: "Cloudflare — tutorial",
@@ -232,7 +242,14 @@ const SECTIONS: Section[] = [
   },
   {
     heading: "Prisma — start here",
-    pages: { slugs: ["prisma/index", "prisma/setup"] },
+    pages: {
+      slugs: [
+        "prisma/index",
+        "prisma/what-is-prisma",
+        "prisma/workspaces-and-tokens",
+        "prisma/setup",
+      ],
+    },
   },
   {
     heading: "Prisma — tutorial",
@@ -259,9 +276,17 @@ const SECTIONS: Section[] = [
   {
     heading: "AWS — start here",
     intro:
-      "The AWS hub: overview (runtimes + resources + recipes), setup (credentials, profiles, region), local development, and the Lambda vs ECS vs EKS vs EC2 decision page.",
+      "The AWS hub: overview, What is AWS? (accounts, regions, IAM, resources and ARNs, runtimes, bindings, event sources, VPCs, the edge and how Alchemy models each), the accounts-and-regions and IAM-and-bindings chapters, setup (credentials, profiles, region), local development, and the Lambda vs ECS vs EKS vs EC2 decision page.",
     pages: {
-      slugs: ["aws/index", "aws/setup", "aws/local-development", "aws/compute/choosing-a-runtime"],
+      slugs: [
+        "aws/index",
+        "aws/what-is-aws",
+        "aws/accounts-and-regions",
+        "aws/iam",
+        "aws/setup",
+        "aws/local-development",
+        "aws/compute/choosing-a-runtime",
+      ],
     },
   },
   {
@@ -323,7 +348,7 @@ const SECTIONS: Section[] = [
     intro:
       "Google Cloud as Stack resources — Cloud Run services and jobs, Firestore, Pub/Sub, BigQuery, Secret Manager, Memorystore. Bindings grant IAM onto a per-host service account.",
     pages: {
-      slugs: ["gcp/index", "gcp/setup"],
+      slugs: ["gcp/index", "gcp/what-is-gcp", "gcp/projects-and-regions", "gcp/setup"],
     },
   },
   {
@@ -369,9 +394,16 @@ const SECTIONS: Section[] = [
   {
     heading: "Fly — start here",
     intro:
-      "The Fly hub: overview (Apps, Machines, Services, Sprites), setup (org, API token, profile), and networking.",
+      "The Fly hub: overview, What is Fly? (organizations, Apps, Machines, regions, the proxy, private networking, Volumes, managed data and how Alchemy models each), setup (org, API token, profile), and networking.",
     pages: {
-      slugs: ["fly/index", "fly/setup", "fly/networking"],
+      slugs: [
+        "fly/index",
+        "fly/what-is-fly",
+        "fly/organizations-and-tokens",
+        "fly/federated-identity",
+        "fly/setup",
+        "fly/networking",
+      ],
     },
   },
   {
@@ -393,9 +425,14 @@ const SECTIONS: Section[] = [
   {
     heading: "Hetzner — start here",
     intro:
-      "The Hetzner hub: overview (Servers and Services) and setup (project, API token, profile).",
+      "The Hetzner hub: overview, What is Hetzner? (projects, locations, Servers, Services, Volumes, networks, firewalls, load balancers, DNS and how Alchemy models each), and setup (project, API token, profile).",
     pages: {
-      slugs: ["hetzner/index", "hetzner/setup"],
+      slugs: [
+        "hetzner/index",
+        "hetzner/what-is-hetzner",
+        "hetzner/projects-and-tokens",
+        "hetzner/setup",
+      ],
     },
   },
   {
@@ -421,9 +458,15 @@ const SECTIONS: Section[] = [
   {
     heading: "Railway — start here",
     intro:
-      "The Railway hub: overview (Projects, Services, databases), setup (workspace, API token, profile), and networking.",
+      "The Railway hub: overview, What is Railway? (workspaces, projects, environments, services, databases, volumes, variables, networking and how Alchemy models each), setup (workspace, API token, profile), and networking.",
     pages: {
-      slugs: ["railway/index", "railway/setup", "railway/networking"],
+      slugs: [
+        "railway/index",
+        "railway/what-is-railway",
+        "railway/workspaces-and-tokens",
+        "railway/setup",
+        "railway/networking",
+      ],
     },
   },
   {
@@ -443,12 +486,59 @@ const SECTIONS: Section[] = [
     pages: { directory: "railway/frontend" },
   },
   {
+    heading: "DigitalOcean",
+    intro:
+      "DigitalOcean: App Platform runtimes and Functions, Droplets, Kubernetes, MicroVM sandboxes, Spaces, Managed Databases, GenAI agents and inference, networking and monitoring, with bindings that give each runtime a key to one resource.",
+    pages: {
+      slugs: [
+        "digitalocean/index",
+        "digitalocean/what-is-digitalocean",
+        "digitalocean/setup",
+        "digitalocean/teams-projects-and-tokens",
+      ],
+    },
+  },
+  {
+    heading: "DigitalOcean — Tutorial",
+    pages: { directory: "digitalocean/tutorial" },
+  },
+  {
+    heading: "DigitalOcean — Security",
+    pages: { directory: "digitalocean/security" },
+  },
+  {
+    heading: "DigitalOcean — Compute",
+    pages: { directory: "digitalocean/compute" },
+  },
+  {
+    heading: "DigitalOcean — Data",
+    pages: { directory: "digitalocean/data" },
+  },
+  {
+    heading: "DigitalOcean — Networking",
+    pages: { directory: "digitalocean/networking" },
+  },
+  {
+    heading: "DigitalOcean — Observability",
+    pages: { directory: "digitalocean/observability" },
+  },
+  {
+    heading: "DigitalOcean — AI",
+    pages: { directory: "digitalocean/ai" },
+  },
+  {
+    heading: "DigitalOcean — Frontend",
+    pages: { directory: "digitalocean/frontend" },
+  },
+  {
     heading: "PlanetScale",
     intro:
       "Serverless MySQL & Postgres as Stack resources. Composes with Cloudflare Hyperdrive and Drizzle — those guides are listed under Cloudflare.",
     pages: {
       slugs: [
         "planetscale/index",
+        "planetscale/what-is-planetscale",
+        "planetscale/organizations-and-tokens",
         "planetscale/setup",
         "planetscale/data/postgres",
         "planetscale/data/mysql",
@@ -467,7 +557,11 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "neon/index",
+        "neon/what-is-neon",
         "neon/setup",
+        "neon/organizations-and-keys",
+        "neon/functions",
+        "neon/storage",
         "neon/governance",
         "neon/guides/ai-gateway",
         "neon/guides/production-auth",
@@ -493,12 +587,47 @@ const SECTIONS: Section[] = [
     pages: { directory: "neon/frontend" },
   },
   {
+    heading: "Convex",
+    intro:
+      "Convex projects, deployments, keys and functions as Stack resources, with bindings that call functions from any host.",
+    pages: {
+      slugs: [
+        "convex/index",
+        "convex/what-is-convex",
+        "convex/setup",
+        "convex/tutorial/part-1",
+        "convex/tutorial/part-2",
+        "convex/tutorial/part-3",
+        "convex/tutorial/part-4",
+        "convex/tutorial/part-5",
+        "convex/teams-and-tokens",
+        "convex/deployments/deploy-keys",
+        "convex/deployments/projects",
+        "convex/deployments/deployments",
+        "convex/deployments/custom-domains",
+        "convex/deployments/canonical-urls",
+        "convex/deployments/usage-limits",
+        "convex/functions/tables",
+        "convex/functions/queries-mutations-actions",
+        "convex/functions/functions",
+        "convex/functions/environment-variables",
+        "convex/functions/calling-functions",
+        "convex/functions/connect",
+        "convex/observability/log-streams",
+        "convex/self-hosted/backend",
+        "convex/self-hosted/platform",
+        "convex/self-hosted/two-accounts",
+      ],
+    },
+  },
+  {
     heading: "Turso",
     intro:
       "Turso SQLite databases as Stack resources: groups, databases, migrations, connections, a database per tenant, preview databases, and scoped tokens.",
     pages: {
       slugs: [
         "turso/index",
+        "turso/what-is-turso",
         "turso/setup",
         "turso/tutorial/part-1",
         "turso/tutorial/part-2",
@@ -515,10 +644,258 @@ const SECTIONS: Section[] = [
     },
   },
   {
+    heading: "E2B",
+    intro:
+      "E2B sandboxes for agents: what E2B is, team and API keys, network rules and egress secrets, templates, sandboxes from any Worker, warm snapshots and forks, programs baked into templates, volumes, and lifecycle events.",
+    pages: {
+      slugs: [
+        "e2b/index",
+        "e2b/what-is-e2b",
+        "e2b/setup",
+        "e2b/tutorial/part-1",
+        "e2b/tutorial/part-2",
+        "e2b/tutorial/part-3",
+        "e2b/tutorial/part-4",
+        "e2b/tutorial/part-5",
+        "e2b/tutorial/part-6",
+        "e2b/api-keys",
+        "e2b/network-and-secrets",
+        "e2b/templates",
+        "e2b/sandboxes",
+        "e2b/snapshots",
+        "e2b/programs",
+        "e2b/volumes",
+        "e2b/lifecycle-events",
+      ],
+    },
+  },
+  {
+    heading: "Archil — start here",
+    intro:
+      "Archil runs commands, processes and programs against durable disks in Firecracker microVMs: serverless exec, sandboxes, programs and websites, branches, and mounts in your own Containers and ECS tasks.",
+    pages: { slugs: ["archil/index", "archil/what-is-archil", "archil/setup"] },
+  },
+  {
+    heading: "Archil — Tutorial",
+    pages: { directory: "archil/tutorial" },
+  },
+  {
+    heading: "Archil — Accounts & access",
+    pages: {
+      slugs: [
+        "archil/organization-and-keys",
+        "archil/security/credentials",
+        "archil/security/network",
+      ],
+    },
+  },
+  {
+    heading: "Archil — Compute",
+    pages: { directory: "archil/compute" },
+  },
+  {
+    heading: "Archil — Storage",
+    pages: { directory: "archil/storage" },
+  },
+  {
+    heading: "AI",
+    intro:
+      "Work described as processes that run on any agent harness: prose that mentions the models, tools, MCP servers and other processes it uses, the sandboxes tools work in, and where sessions run.",
+    pages: {
+      slugs: [
+        "ai/index",
+        "ai/what-is-alchemy-ai",
+        "ai/project-layout",
+        "ai/tutorial/part-1",
+        "ai/tutorial/part-2",
+        "ai/tutorial/part-3",
+        "ai/tutorial/part-4",
+        "ai/tutorial/part-5",
+        "ai/processes",
+        "ai/process-graphs",
+        "ai/models",
+        "ai/tools",
+        "ai/coding-tools",
+        "ai/mcp-servers",
+        "ai/code-mode",
+        "ai/harnesses",
+        "ai/pi",
+        "ai/opencode",
+        "ai/sandboxes",
+        "ai/hosting",
+        "ai/cloudflare",
+        "ai/rivet",
+        "ai/effect-cluster",
+        "ai/in-memory",
+        "ai/sandbox-platforms",
+        "ai/custom-sandboxes",
+        "ai/domain",
+        "ai/front-end",
+      ],
+    },
+  },
+  {
+    heading: "Boat",
+    intro:
+      "Boat sandboxes: what Boat is, accounts and scoped API keys, sandboxes from any Worker and their lifecycle, programs served from a sandbox, snapshots and forks, environments, ports, and webhooks.",
+    pages: {
+      slugs: [
+        "boat/index",
+        "boat/what-is-boat",
+        "boat/setup",
+        "boat/tutorial/part-1",
+        "boat/tutorial/part-2",
+        "boat/tutorial/part-3",
+        "boat/tutorial/part-4",
+        "boat/tutorial/part-5",
+        "boat/tutorial/part-6",
+        "boat/account-and-keys",
+        "boat/security/credentials",
+        "boat/security/environments",
+        "boat/security/credential-profiles",
+        "boat/sandboxes/choosing-a-runtime",
+        "boat/sandboxes/sandboxes",
+        "boat/sandboxes/programs",
+        "boat/sandboxes/snapshots",
+        "boat/sandboxes/ports",
+        "boat/sandboxes/lifecycle-events",
+      ],
+    },
+  },
+  {
+    heading: "Rivet",
+    intro:
+      "Durable Objects on Rivet: a control plane and pools of nodes you run on Docker, AWS, GCP, Kubernetes, Fly, Hetzner or Railway (or Rivet Cloud), with key-value storage, SQL and alarms, called by name from any runtime.",
+    pages: {
+      slugs: [
+        "rivet/index",
+        "rivet/what-is-rivet",
+        "rivet/setup",
+        "rivet/namespaces",
+        "rivet/tokens-and-networks",
+        "rivet/secrets",
+        "rivet/tutorial/part-1",
+        "rivet/tutorial/part-2",
+        "rivet/tutorial/part-3",
+        "rivet/tutorial/part-4",
+        "rivet/actors",
+        "rivet/durable-objects",
+        "rivet/storage",
+        "rivet/concurrency",
+        "rivet/calling",
+        "rivet/rivetkit",
+        "rivet/rivetkit-effect",
+        "rivet/rivetkit-rust",
+        "rivet/durable-streams",
+        "rivet/sandboxes",
+        "rivet/control-planes",
+        "rivet/pools",
+        "rivet/docker",
+        "rivet/aws",
+        "rivet/gcp",
+        "rivet/kubernetes",
+        "rivet/fly",
+        "rivet/hetzner",
+        "rivet/railway",
+        "rivet/rivet-cloud",
+      ],
+    },
+  },
+  {
+    heading: "Effect Cluster",
+    intro:
+      "Effect Cluster entities, workflows, singletons and crons, on a Postgres database and a pool of runners you run on Docker, AWS, GCP, Kubernetes, Fly or Hetzner, or on Cloudflare Durable Objects, called by id from any runtime.",
+    pages: {
+      slugs: [
+        "cluster/index",
+        "cluster/what-is-effect-cluster",
+        "cluster/setup",
+        "cluster/tutorial/part-1",
+        "cluster/tutorial/part-2",
+        "cluster/tutorial/part-3",
+        "cluster/tutorial/part-4",
+        "cluster/entities",
+        "cluster/calling",
+        "cluster/middleware",
+        "cluster/workflows",
+        "cluster/singletons",
+        "cluster/crons",
+        "cluster/existing-programs",
+        "cluster/databases",
+        "cluster/pools",
+        "cluster/docker",
+        "cluster/aws",
+        "cluster/gcp",
+        "cluster/kubernetes",
+        "cluster/fly",
+        "cluster/hetzner",
+        "cluster/cloudflare",
+      ],
+    },
+  },
+  {
+    heading: "Daytona",
+    intro:
+      "Daytona sandboxes from Workers and Lambda: what Daytona is, organizations and scoped API keys, snapshots (images, Dockerfile builds, warm bases), sandboxes and their lifecycle, programs in a sandbox, volumes, the toolbox, network limits and previews, secrets the sandbox can't read, regions and runners, and telemetry.",
+    pages: {
+      slugs: ["daytona/index", "daytona/what-is-daytona", "daytona/setup"],
+    },
+  },
+  {
+    heading: "Daytona — Tutorial",
+    pages: { directory: "daytona/tutorial" },
+  },
+  {
+    heading: "Daytona — Accounts & access",
+    pages: {
+      slugs: [
+        "daytona/organizations-and-keys",
+        "daytona/organization/organization",
+        "daytona/security/secrets",
+      ],
+    },
+  },
+  {
+    heading: "Daytona — Sandboxes",
+    pages: { directory: "daytona/sandboxes" },
+  },
+  {
+    heading: "Daytona — Networking",
+    pages: { directory: "daytona/networking" },
+  },
+  {
+    heading: "Daytona — Observability",
+    pages: { directory: "daytona/observability" },
+  },
+  {
+    heading: "Modal",
+    intro:
+      "Modal runs code in containers, with GPUs on demand: Functions and Servers that scale from zero, Sandboxes created while your code runs, and Volumes, Dicts, Queues and Secrets beside them.",
+    pages: {
+      slugs: ["modal/index", "modal/what-is-modal", "modal/setup"],
+    },
+  },
+  { heading: "Modal — Tutorial", pages: { directory: "modal/tutorial" } },
+  {
+    heading: "Modal — Accounts & access",
+    pages: {
+      slugs: [
+        "modal/workspaces-and-tokens",
+        "modal/security/access-control",
+        "modal/security/secrets",
+      ],
+    },
+  },
+  { heading: "Modal — Compute", pages: { directory: "modal/compute" } },
+  { heading: "Modal — Services", pages: { directory: "modal/services" } },
+  { heading: "Modal — Sandboxes", pages: { directory: "modal/sandboxes" } },
+  { heading: "Modal — Storage", pages: { directory: "modal/storage" } },
+  { heading: "Modal — Networking", pages: { directory: "modal/networking" } },
+  {
     heading: "Better Auth",
     intro:
       "Better Auth as an Effect service on Workers and Lambda: a tutorial, sign-in providers, database layers, and guides for config, middleware, secondary storage, migrations, and upgrades.",
-    pages: { slugs: ["better-auth/index"] },
+    pages: { slugs: ["better-auth/index", "better-auth/what-is-better-auth"] },
   },
   {
     heading: "Better Auth — Tutorial",
@@ -551,6 +928,8 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "axiom/index",
+        "axiom/what-is-axiom",
+        "axiom/organizations-and-tokens",
         "axiom/setup",
         "axiom/data/ingest",
         "axiom/guides/alerting",
@@ -566,6 +945,8 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "github/index",
+        "github/what-is-github",
+        "github/accounts-and-tokens",
         "github/setup",
         "github/repository",
         "github/actions-config",
@@ -580,6 +961,7 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "git/index",
+        "git/what-is-git",
         "git/getting-started",
         "git/tutorial/part-1",
         "git/tutorial/part-2",
@@ -614,10 +996,14 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "stripe/index",
+        "stripe/what-is-stripe",
+        "stripe/accounts-and-keys",
         "stripe/setup",
         "stripe/guides/subscriptions",
         "stripe/guides/connect",
+        "stripe/guides/pricing",
         "stripe/guides/webhooks",
+        "stripe/guides/tax-and-payouts",
       ],
     },
   },
@@ -628,10 +1014,22 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "docker/index",
+        "docker/what-is-docker",
         "docker/setup",
-        "docker/local-services",
-        "docker/build-and-push",
+        "docker/engines-and-contexts",
+        "docker/registries",
+        "docker/build-images",
+        "docker/build-caches",
+        "docker/remote-images",
+        "docker/cloud-runtimes",
+        "docker/containers",
+        "docker/networks",
+        "docker/volumes",
+        "docker/limits-and-security",
         "docker/swarm",
+        "docker/services",
+        "docker/effectful-services",
+        "docker/local-services",
       ],
     },
   },
@@ -642,6 +1040,7 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "kubernetes/index",
+        "kubernetes/what-is-kubernetes",
         "kubernetes/setup",
         "kubernetes/tutorial/part-1",
         "kubernetes/tutorial/part-2",
@@ -670,6 +1069,7 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "sql/index",
+        "sql/what-is-sql",
         "sql/databases",
         "sql/effect-sql/postgres",
         "sql/effect-sql/mysql",
@@ -693,7 +1093,12 @@ const SECTIONS: Section[] = [
     intro:
       "Cloud-agnostic local process primitives — memoized builds, one-off commands, and dev servers; the static-site guides in each cloud hub consume them under the hood.",
     pages: {
-      slugs: ["command/index", "command/memoization", "command/dev-servers"],
+      slugs: [
+        "command/index",
+        "command/what-is-command",
+        "command/memoization",
+        "command/dev-servers",
+      ],
     },
   },
   {
@@ -703,6 +1108,7 @@ const SECTIONS: Section[] = [
     pages: {
       slugs: [
         "acme/index",
+        "acme/what-is-acme",
         "acme/getting-started",
         "acme/certificate-authorities",
         "acme/dns-validation",
@@ -716,7 +1122,7 @@ const SECTIONS: Section[] = [
   {
     heading: "Domain",
     intro:
-      "A domain-driven design framework: model commands, events, aggregates, views, projections, policies, and sagas once, then host them on Durable Objects or in memory.",
+      "A domain-driven design framework: model commands, events, aggregates, views, projections, policies, and sagas once, then host them on Cloudflare, Rivet, Effect Cluster or in memory.",
     pages: {
       slugs: [
         "domain/index",
@@ -734,30 +1140,45 @@ const SECTIONS: Section[] = [
         "domain/command",
         "domain/event",
         "domain/aggregate",
+        "domain/decision",
         "domain/view",
         "domain/projection",
         "domain/stream",
+        "domain/query",
         "domain/policy",
         "domain/saga",
+        "domain/rewrite",
+        "domain/compaction",
+        "domain/sealed-value",
         "domain/external-system",
         "domain/api",
+        "domain/annotations",
+        "domain/cloudflare",
+        "domain/rivet",
+        "domain/effect-cluster",
+        "domain/in-memory",
         "domain/story",
         "domain/testing-models",
+        "domain/verifying-models",
+        "domain/verifiable-code",
         "domain/testing-apis",
+        "domain/http-api",
+        "domain/cli",
+        "domain/mcp",
         "domain/foldkit",
+        "domain/effect-ui",
         "domain/optimistic-updates",
         "domain/local-first",
-        "domain/mcp",
         "domain/sessions",
         "domain/better-auth",
         "domain/view-security",
         "domain/unique-values",
         "domain/deadlines",
-        "domain/cloudflare",
+        "domain/correcting-mistakes",
+        "domain/erasing-personal-data",
+        "domain/crypto-shredding",
+        "domain/closing-the-books",
         "domain/backfill",
-        "domain/in-memory",
-        "domain/http-api",
-        "domain/cli",
         "domain/observability",
       ],
     },

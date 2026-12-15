@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   instanceIdOf,
@@ -103,8 +104,50 @@ export type InstancesTablesAuthorizedView = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesTablesAuthorizedViewLookup
 >;
+
+/**
+ * Props for {@link InstancesTablesAuthorizedView.lookup}: find an instances
+ * tables authorized view this stack doesn't manage by its identifiers, in
+ * the ambient project unless `project` names another.
+ */
+/**
+ * Deletion was refused because the Bigtable authorized view has deletion protection on, set
+ * through `deletionProtection` or outside the stack. Turn it off and deploy (or turn it
+ * off in the console) before deleting it.
+ */
+export class AuthorizedViewDeletionProtected extends Data.TaggedError(
+  "GCP.Bigtable.AuthorizedViewDeletionProtected",
+)<{
+  readonly resourceName: string;
+  readonly message: string;
+}> {}
+
+export interface InstancesTablesAuthorizedViewLookup {
+  /**
+   * Authorized view id (the `{authorized_view}` segment of
+   * `.../tables/{table}/authorizedViews/{authorized_view}`).
+   */
+  authorizedViewId: string;
+  /**
+   * Parent instance. Full name `projects/{project}/instances/{instance}` or
+   * the instance id.
+   */
+  instance: string;
+  /**
+   * Parent table. Full name
+   * `projects/{project}/instances/{instance}/tables/{table}` or the table
+   * id.
+   */
+  table: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable authorized view — a named subset of a table used for
@@ -130,6 +173,21 @@ export type InstancesTablesAuthorizedView = Resource<
  *       cf: { qualifierPrefixes: [""] },
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances tables authorized view
+ * `InstancesTablesAuthorizedView.lookup` references an instances tables
+ * authorized view Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared instances tables authorized view.
+ *
+ * **Example:** Reference an existing instances tables authorized view
+ * ```typescript
+ * const instancesTablesAuthorizedView = GCP.Bigtable.InstancesTablesAuthorizedView.lookup({
+ *   authorizedViewId: "my-authorized-view",
+ *   instance: "my-instance",
+ *   table: "my-table",
  * });
  * ```
  *
@@ -246,10 +304,11 @@ const waitUntilGone = (name: string) =>
 const unprotect = (name: string, etag: string | undefined, ignoreWarnings: boolean) =>
   Effect.gen(function* () {
     const patched = yield* bigtable.patchProjectsInstancesTablesAuthorizedViews({
+      deletionProtection: false,
+      etag,
       name,
       updateMask: "deletion_protection",
       ignoreWarnings,
-      body: { deletionProtection: false, etag },
     });
     yield* waitForOperation(patched);
   });
@@ -277,6 +336,18 @@ export const InstancesTablesAuthorizedViewProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ authorizedViewId, instance, table }) {
+      const env = yield* GcpEnvironment.current;
+      const name =
+        instance && table
+          ? `${tableNameOf(env.project, instance, table)}/authorizedViews/${authorizedViewId}`
+          : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -333,12 +404,10 @@ export const InstancesTablesAuthorizedViewProvider = () =>
       if (current === undefined) {
         const created = yield* bigtable
           .createProjectsInstancesTablesAuthorizedViews({
+            subsetView: desiredSubset,
+            deletionProtection: desiredProtection,
             parent,
             authorizedViewId,
-            body: {
-              subsetView: desiredSubset,
-              deletionProtection: desiredProtection,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -359,14 +428,12 @@ export const InstancesTablesAuthorizedViewProvider = () =>
         ].filter((field): field is string => field !== undefined);
         const patched = yield* bigtable
           .patchProjectsInstancesTablesAuthorizedViews({
+            subsetView: desiredSubset,
+            deletionProtection: desiredProtection,
+            etag: current.etag,
             name,
             updateMask: mask.join(","),
             ignoreWarnings,
-            body: {
-              subsetView: desiredSubset,
-              deletionProtection: desiredProtection,
-              etag: current.etag,
-            },
           })
           .pipe(
             Effect.retry({
@@ -385,11 +452,19 @@ export const InstancesTablesAuthorizedViewProvider = () =>
       return toAttrs(current, env.project);
     }),
 
-    delete: Effect.fn(function* ({ output, olds }) {
+    delete: Effect.fn(function* ({ output, olds, force }) {
       const ignoreWarnings = olds?.ignoreWarnings ?? true;
       const current = yield* getByName(output.name);
       if (current === undefined) return;
+      // Deletion protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (current.deletionProtection === true) {
+        if (force !== true) {
+          return yield* new AuthorizedViewDeletionProtected({
+            resourceName: output.name,
+            message: `Bigtable authorized view '${output.name}' has deletion protection on. Set \`deletionProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* unprotect(output.name, current.etag, ignoreWarnings);
       }
       yield* bigtable

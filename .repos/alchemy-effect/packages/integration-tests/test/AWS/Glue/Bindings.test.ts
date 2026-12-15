@@ -122,10 +122,10 @@ describe.sequential(
     afterAll.skipIf(!!process.env.NO_DESTROY)(sharedStack.destroy(), { timeout: 300_000 });
 
     describe("binding registration", () => {
-      test.provider("all twenty capabilities initialize in the runtime", () =>
+      test.provider("all twenty-seven capabilities initialize in the runtime", () =>
         Effect.gen(function* () {
           const response = (yield* getJson("/bindings")) as { bound: string[] };
-          expect(response.bound).toHaveLength(20);
+          expect(response.bound).toHaveLength(27);
         }),
       );
     });
@@ -244,6 +244,44 @@ describe.sequential(
             expect(response.remaining).toBe(0);
           }),
         { timeout: 120_000 },
+      );
+    });
+
+    describe("GetGlossary / GetGlossaryTerm", () => {
+      test.provider("reads the bound glossary and a term the stack declares", () =>
+        Effect.gen(function* () {
+          const response = (yield* getJson("/glossary")) as {
+            description: string;
+            declared: string;
+          };
+          expect(response.declared).toBe("Declared");
+          expect(typeof response.description).toBe("string");
+        }),
+      );
+    });
+
+    describe("UpdateGlossary", () => {
+      test.provider("changes the bound glossary's description", () =>
+        Effect.gen(function* () {
+          const response = (yield* postJson("/glossary")) as { description: string };
+          expect(response.description).toBe("changed at runtime");
+        }),
+      );
+    });
+
+    describe("CreateGlossaryTerm / ListGlossaryTerms / UpdateGlossaryTerm / DeleteGlossaryTerm", () => {
+      test.provider("makes, changes, lists and deletes a term at runtime", () =>
+        Effect.gen(function* () {
+          const response = yield* postJson("/glossary-terms");
+          expect(response).toEqual({
+            created: "Runtime",
+            duplicate: "AlreadyExistsException",
+            shortDescription: "changed",
+            listed: ["Declared", "Runtime"],
+            gone: "EntityNotFoundException",
+            remaining: ["Declared"],
+          });
+        }),
       );
     });
 

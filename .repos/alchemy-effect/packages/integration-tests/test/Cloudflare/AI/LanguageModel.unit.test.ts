@@ -447,3 +447,48 @@ describe("generateText <think> splitting", () => {
     { tags },
   );
 });
+
+describe("Workers AI error responses", () => {
+  // A raw response carries Workers AI's errors as a non-2xx body. Recorded
+  // from a model retired on 2026-11-20.
+  const deprecated = () =>
+    Response.json(
+      {
+        name: "AiError",
+        internalCode: 5028,
+        httpCode: 410,
+        message: `AiError: Model has been deprecated: ${QWQ} was deprecated on 2026-11-20.`,
+      },
+      { status: 410 },
+    );
+
+  test.effect(
+    "streamText fails with the error instead of an empty answer",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* LanguageModel.streamText({ prompt: "hi" }).pipe(
+          Stream.provide(layerFor(QWQ, deprecated)),
+          Stream.runCollect,
+          Effect.flip,
+        );
+        expect(error._tag).toBe("AiError");
+        expect(error.message).toContain("Workers AI responded 410");
+        expect(error.message).toContain("was deprecated on 2026-11-20");
+      }),
+    { tags },
+  );
+
+  test.effect(
+    "generateText fails with the error instead of an empty answer",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* LanguageModel.generateText({ prompt: "hi" }).pipe(
+          Effect.provide(layerFor(QWQ, deprecated)),
+          Effect.flip,
+        );
+        expect(error._tag).toBe("AiError");
+        expect(error.message).toContain("was deprecated on 2026-11-20");
+      }),
+    { tags },
+  );
+});

@@ -19,6 +19,7 @@ import {
   WebFunctionPermission,
   type WebFunctionEndpointRef,
 } from "../Lambda/WebFunctionPermission.ts";
+import { cloudFrontHostedZoneId, partitionOfArn } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import {
   MANAGED_ALL_VIEWER_EXCEPT_HOST_HEADER_POLICY_ID,
@@ -37,8 +38,6 @@ export class DistributionUnexpectedResponse extends Data.TaggedError(
   readonly message: string;
   readonly cause?: unknown;
 }> {}
-
-const CLOUDFRONT_HOSTED_ZONE_ID = "Z2FDTNDATAQYW2" as const;
 
 class DistributionFunctionAssociationPending extends Data.TaggedError(
   "DistributionFunctionAssociationPending",
@@ -511,7 +510,14 @@ export interface Distribution extends Resource<
      */
     url: string;
     /**
-     * Route 53 hosted zone ID for CloudFront aliases.
+     * Route 53 hosted zone ID for alias records that target this
+     * distribution. It depends on the partition:
+     * [`Z2FDTNDATAQYW2`](https://docs.aws.amazon.com/Route53/latest/APIReference/API_AliasTarget.html)
+     * in `aws`,
+     * [`Z3RFFRIM2A3IF5`](https://docs.amazonaws.cn/en_us/aws/latest/userguide/route53.html)
+     * in `aws-cn` and
+     * [`Z02010231DDS20FNRTLEC`](https://docs.aws.eu/esc/latest/userguide/route53.html)
+     * in `aws-eusc`.
      */
     hostedZoneId: string;
     /**
@@ -548,8 +554,18 @@ export interface Distribution extends Resource<
     tags: Record<string, string>;
   },
   DistributionBinding,
-  Providers
+  Providers,
+  DistributionLookup
 > {}
+
+/**
+ * Props for {@link Distribution.lookup}: find a distribution this stack doesn't
+ * manage, in the ambient account.
+ */
+export interface DistributionLookup {
+  /** The id of the existing distribution. */
+  distributionId: string;
+}
 
 const DistributionResource = Resource<Distribution>("AWS.CloudFront.Distribution");
 
@@ -793,6 +809,17 @@ const withWebFunctionOrigins = (
  * To purge at runtime from a Lambda Function, bind
  * `CloudFront.CreateInvalidation(distribution)` instead.
  *
+ * ### Looking up an existing distribution
+ * `Distribution.lookup` references a distribution Alchemy doesn't manage (created in the
+ * console or by another stack), found by `distributionId`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Point a DNS record at an existing distribution
+ * ```typescript
+ * const cdn = AWS.CloudFront.Distribution.lookup({ distributionId: "E2ABCDEF123456" });
+ * const domainName = cdn.domainName;
+ * ```
+ *
  * @resource
  */
 export const Distribution: typeof DistributionResource = Object.assign(
@@ -995,6 +1022,16 @@ export const DistributionProvider = () =>
           if ((olds?.staging ?? false) !== (news.staging ?? false)) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ distributionId }) {
+          const current = yield* getCurrent(distributionId);
+          if (!current) return undefined;
+          return toAttrs(
+            current.distribution,
+            current.etag,
+            current.tags,
+            yield* resolveUrl(current.distribution),
+          );
         }),
         read: Effect.fn(function* ({ instanceId, output }) {
           // Without cached attributes, fall back to the deterministic
@@ -1588,6 +1625,30 @@ const fillUndefined = <T>(desired: T, observed: T): T => {
 const originKind = (origin: cloudfront.Origin) =>
   origin.VpcOriginConfig ? "vpc" : origin.S3OriginConfig ? "s3" : "custom";
 
+/**
+ * What CloudFront stores for the members an origin leaves out when it is
+ * created. `UpdateDistribution` requires them, so an origin an update adds
+ * (no observed copy to fill from) is completed with these.
+ */
+const originDefaults = (origin: cloudfront.Origin): cloudfront.Origin => ({
+  Id: origin.Id,
+  DomainName: origin.DomainName,
+  OriginPath: "",
+  CustomHeaders: { Quantity: 0 },
+  ConnectionAttempts: 3,
+  ConnectionTimeout: 10,
+  OriginShield: { Enabled: false },
+  ...(originKind(origin) === "custom"
+    ? {
+        CustomOriginConfig: {
+          ...origin.CustomOriginConfig!,
+          OriginReadTimeout: 30,
+          OriginKeepaliveTimeout: 5,
+        },
+      }
+    : {}),
+});
+
 export const mergeWithObservedConfig = (
   desired: cloudfront.DistributionConfig,
   observed: cloudfront.DistributionConfig,
@@ -1598,7 +1659,8 @@ export const mergeWithObservedConfig = (
     merged.Origins = {
       ...merged.Origins,
       Items: merged.Origins.Items.map((item) => {
-        const current = observedOrigins.find((origin) => origin.Id === item.Id) ?? item;
+        const current = observedOrigins.find((origin) => origin.Id === item.Id);
+        if (current === undefined) return fillUndefined(item, originDefaults(item));
         if (originKind(current) === originKind(item)) return fillUndefined(item, current);
         // An origin that changes kind (custom <-> S3 <-> VPC) under the same
         // id must not inherit the old kind's config or access control:
@@ -1610,7 +1672,11 @@ export const mergeWithObservedConfig = (
           OriginAccessControlId: _oac,
           ...shared
         } = current;
-        return fillUndefined(item, shared as cloudfront.Origin);
+        // The new kind's config has no observed copy: complete it too.
+        return fillUndefined(
+          fillUndefined(item, shared as cloudfront.Origin),
+          originDefaults(item),
+        );
       }),
     };
   }
@@ -1795,7 +1861,7 @@ const toAttrs = (
   distributionArn: distribution.ARN,
   domainName: distribution.DomainName,
   url,
-  hostedZoneId: CLOUDFRONT_HOSTED_ZONE_ID,
+  hostedZoneId: cloudFrontHostedZoneId(partitionOfArn(distribution.ARN)),
   status: distribution.Status,
   aliases: distribution.DistributionConfig.Aliases?.Items ?? [],
   comment:

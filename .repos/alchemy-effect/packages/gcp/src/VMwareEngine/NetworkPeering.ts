@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_GLOBAL,
@@ -145,8 +146,27 @@ export type NetworkPeering = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NetworkPeeringLookup
 >;
+
+/**
+ * Props for {@link NetworkPeering.lookup}: find a network peering this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface NetworkPeeringLookup {
+  /**
+   * Network peering id (the `{networkPeering}` segment of
+   * `projects/{project}/locations/global/networkPeerings/{networkPeering}`).
+   */
+  networkPeeringId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A peering between a VMware Engine network and a VPC or another VMware
@@ -164,6 +184,19 @@ export type NetworkPeering = Resource<
  *   peerNetwork: "projects/my-project/global/networks/default",
  *   peerNetworkType: "STANDARD",
  *   description: "gcve to vpc",
+ * });
+ * ```
+ *
+ * ### Looking up an existing network peering
+ * `NetworkPeering.lookup` references a network peering Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * network peering.
+ *
+ * **Example:** Reference an existing network peering
+ * ```typescript
+ * const networkPeering = GCP.VMwareEngine.NetworkPeering.lookup({
+ *   networkPeeringId: "my-network-peering",
  * });
  * ```
  *
@@ -239,6 +272,14 @@ export const NetworkPeeringProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ networkPeeringId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, networkPeeringId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const networkPeeringId = yield* toPhysicalId(
@@ -299,20 +340,18 @@ export const NetworkPeeringProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsNetworkPeerings({
+            peerNetwork: news.peerNetwork,
+            peerNetworkType: news.peerNetworkType,
+            vmwareEngineNetwork,
+            exportCustomRoutes,
+            importCustomRoutes,
+            exportCustomRoutesWithPublicIp,
+            importCustomRoutesWithPublicIp,
+            exchangeSubnetRoutes,
+            peerMtu: news.peerMtu,
+            description: desiredDescription,
             parent: parentOf(env.project, DEFAULT_GLOBAL),
             networkPeeringId,
-            body: {
-              peerNetwork: news.peerNetwork,
-              peerNetworkType: news.peerNetworkType,
-              vmwareEngineNetwork,
-              exportCustomRoutes,
-              importCustomRoutes,
-              exportCustomRoutesWithPublicIp,
-              importCustomRoutesWithPublicIp,
-              exchangeSubnetRoutes,
-              peerMtu: news.peerMtu,
-              description: desiredDescription,
-            },
           })
           .pipe(
             Effect.retry({
@@ -343,12 +382,9 @@ export const NetworkPeeringProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* vmwareengine.patchProjectsLocationsNetworkPeerings({
+          description: desiredDescription,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            description: desiredDescription,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

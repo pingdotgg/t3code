@@ -10,6 +10,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   createInternalLabels,
@@ -85,8 +86,32 @@ export type Sharedflow = Resource<
     lastModifiedAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SharedflowLookup
 >;
+
+/**
+ * Props for {@link Sharedflow.lookup}: find a sharedflow this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface SharedflowLookup {
+  /**
+   * Shared flow id (the `{sharedflow}` segment of
+   * `organizations/{org}/sharedflows/{sharedflow}`). Restrict characters to
+   * `A-Za-z0-9._-`.
+   */
+  sharedflowId: string;
+  /**
+   * Apigee organization id.
+   */
+  organization?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Apigee shared flow — a reusable sequence of policies that API
@@ -120,6 +145,19 @@ export type Sharedflow = Resource<
  * ```typescript
  * const flow = yield* GCP.Apigee.Sharedflow("Traffic", {
  *   description: "rate limit only",
+ * });
+ * ```
+ *
+ * ### Looking up an existing sharedflow
+ * `Sharedflow.lookup` references a sharedflow Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * sharedflow.
+ *
+ * **Example:** Reference an existing sharedflow
+ * ```typescript
+ * const sharedflow = GCP.Apigee.Sharedflow.lookup({
+ *   sharedflowId: "my-sharedflow",
  * });
  * ```
  *
@@ -283,14 +321,12 @@ const observedDescription = (org: string, flow: apigee.GoogleCloudApigeeV1Shared
 
 const importBundle = (input: { org: string; sharedflowId: string; space?: string; data: string }) =>
   apigee.createOrganizationsSharedflows({
+    contentType: "application/octet-stream",
+    data: input.data,
     parent: orgParent(input.org),
     action: "import",
     name: input.sharedflowId,
     space: input.space,
-    body: {
-      contentType: "application/octet-stream",
-      data: input.data,
-    },
   });
 
 const waitUntilExists = (name: string) =>
@@ -326,6 +362,16 @@ export const SharedflowProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ sharedflowId, organization }) {
+      const env = yield* GcpEnvironment.current;
+      const org = orgIdOf(organization, env.project);
+      const name = resourceName(org, sharedflowId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      const description = yield* observedDescription(org, existing);
+      return toAttrs(existing, org, description);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -407,10 +453,7 @@ export const SharedflowProvider = () =>
       const desiredSpace = news.space ?? "";
       const observedSpace = current.space ?? "";
       if (desiredSpace !== observedSpace) {
-        current = yield* apigee.moveOrganizationsSharedflows({
-          name,
-          body: { space: news.space },
-        });
+        current = yield* apigee.moveOrganizationsSharedflows({ space: news.space, name });
       }
 
       const description = yield* observedDescription(org, current);

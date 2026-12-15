@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -114,8 +115,27 @@ export type Hub = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  HubLookup
 >;
+
+/**
+ * Props for {@link Hub.lookup}: find a hub this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface HubLookup {
+  /**
+   * Hub id (the `{hub}` segment of
+   * `projects/{project}/locations/global/hubs/{hub}`). Must be 1-63
+   * characters and match `[a-z]([-a-z0-9]*[a-z0-9])?`.
+   */
+  hubId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Network Connectivity Center hub — the global attachment point for
@@ -166,6 +186,16 @@ export type Hub = Resource<
  *   exportPsc: true,
  *   labels: { env: "prod", role: "ncc" },
  * });
+ * ```
+ *
+ * ### Looking up an existing hub
+ * `Hub.lookup` references a hub Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared hub.
+ *
+ * **Example:** Reference an existing hub
+ * ```typescript
+ * const hub = GCP.NetworkConnectivity.Hub.lookup({ hubId: "my-hub" });
  * ```
  *
  * @resource
@@ -355,6 +385,14 @@ export const HubProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ hubId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, hubId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const hubId = yield* toId(id, olds?.hubId, output?.hubId);
@@ -388,15 +426,13 @@ export const HubProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsGlobalHubs({
+            description: news.description,
+            labels: desiredLabels,
+            exportPsc,
+            policyMode,
+            presetTopology,
             parent: parentOf(env.project),
             hubId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              exportPsc,
-              policyMode,
-              presetTopology,
-            },
           })
           .pipe(
             Effect.retry({
@@ -441,16 +477,13 @@ export const HubProvider = () =>
         ].filter((field): field is string => field !== undefined);
 
         const operation = yield* networkconnectivity.patchProjectsLocationsGlobalHubs({
+          labels: desiredLabels,
+          description: news.description,
+          exportPsc,
+          policyMode,
+          presetTopology,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            exportPsc,
-            policyMode,
-            presetTopology,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(current.name ?? name);

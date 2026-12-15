@@ -7,6 +7,9 @@ dependencies = [
   "fastapi",
   # compiled-extension wheel (emscripten-wasm32 ABI) from the Pyodide index
   "numpy",
-  # async HTTP client — the only kind Python Workers support
-  "httpx",
+  # async HTTP client — the only kind Python Workers support. The runtime
+  # routes httpx 0.28 through fetch(); httpx 0.29 (2026-11-26) opens sockets
+  # through anyio, which Pyodide can't resolve (getaddrinfo raises
+  # NotImplementedError).
+  "httpx<0.29",
 ]

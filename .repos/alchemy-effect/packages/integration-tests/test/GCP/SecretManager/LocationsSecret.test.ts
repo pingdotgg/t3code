@@ -6,6 +6,8 @@ import * as secretmanager from "@distilled.cloud/gcp/secretmanager_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { reveal } from "../../Utils/Reveal.ts";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -60,6 +62,13 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(
+        GCP.SecretManager.LocationsSecret.lookup({
+          secretId: created.secretId,
+          location: created.location,
+        }),
+        created,
+      );
 
       expect(created.name).toContain("/locations/us-central1/secrets/");
       expect(created.secretId).toEqual(expect.any(String));
@@ -79,15 +88,15 @@ test.provider(
         Buffer.from("alchemy-regional-secret", "utf8").toString("base64"),
       );
       const version = yield* secretmanager.addVersionProjectsLocationsSecrets({
+        payload: { data: payload },
         parent: created.name,
-        body: { payload: { data: payload } },
       });
       expect(version.name).toContain("/versions/");
 
       const accessed = yield* secretmanager.accessProjectsLocationsSecretsVersions({
         name: `${created.name}/versions/latest`,
       });
-      expect(accessed.payload?.data).toEqual(payload);
+      expect(reveal(accessed.payload?.data)).toEqual(payload);
 
       const updated = yield* stack.deploy(
         Effect.gen(function* () {

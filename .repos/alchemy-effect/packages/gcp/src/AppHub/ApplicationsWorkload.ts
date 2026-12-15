@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -113,8 +114,36 @@ export type ApplicationsWorkload = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ApplicationsWorkloadLookup
 >;
+
+/**
+ * Props for {@link ApplicationsWorkload.lookup}: find an applications
+ * workload this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface ApplicationsWorkloadLookup {
+  /**
+   * Workload id (the `{workload}` segment). Must be RFC1035 (63 chars).
+   */
+  workloadId: string;
+  /**
+   * Region used when `application` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent Application. Full name
+   * `projects/{project}/locations/{location}/applications/{application}` or
+   * the application id (combined with `location`).
+   */
+  application: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An App Hub workload registered onto an Application. A workload is a
@@ -156,6 +185,20 @@ export type ApplicationsWorkload = Resource<
  *   discoveredWorkload: discovered.name,
  *   displayName: "api-v2",
  *   attributes: { criticality: { type: "HIGH" } },
+ * });
+ * ```
+ *
+ * ### Looking up an existing applications workload
+ * `ApplicationsWorkload.lookup` references an applications workload Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared applications workload.
+ *
+ * **Example:** Reference an existing applications workload
+ * ```typescript
+ * const applicationsWorkload = GCP.AppHub.ApplicationsWorkload.lookup({
+ *   workloadId: "my-workload",
+ *   application: "my-application",
  * });
  * ```
  *
@@ -247,6 +290,20 @@ export const ApplicationsWorkloadProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({
+      workloadId,
+      location: lookupLocation,
+      application: lookupApplication,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const application = expandApplication(lookupApplication ?? "", env.project, location);
+      const name = resourceName(application, workloadId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const workloadId = yield* toPhysicalId(id, olds?.workloadId, output?.workloadId, "workload");
@@ -291,14 +348,12 @@ export const ApplicationsWorkloadProvider = () =>
       if (current === undefined) {
         const created = yield* apphub
           .createProjectsLocationsApplicationsWorkloads({
+            discoveredWorkload,
+            displayName,
+            description,
+            attributes: news.attributes,
             parent: application,
             workloadId,
-            body: {
-              discoveredWorkload,
-              displayName,
-              description,
-              attributes: news.attributes,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -327,13 +382,11 @@ export const ApplicationsWorkloadProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* apphub.patchProjectsLocationsApplicationsWorkloads({
+          displayName,
+          description,
+          attributes: news.attributes,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            displayName,
-            description,
-            attributes: news.attributes,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

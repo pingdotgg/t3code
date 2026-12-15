@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/turso",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Turso databases, groups and tokens for Alchemy.",
   "keywords": [
     "alchemy",

@@ -1,5 +1,5 @@
 import * as Railway from "@alchemy.run/railway";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";

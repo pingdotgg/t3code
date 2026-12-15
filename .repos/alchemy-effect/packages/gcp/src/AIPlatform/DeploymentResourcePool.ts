@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   lastSegment,
@@ -125,8 +126,31 @@ export type DeploymentResourcePool = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DeploymentResourcePoolLookup
 >;
+
+/**
+ * Props for {@link DeploymentResourcePool.lookup}: find a deployment
+ * resource pool this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface DeploymentResourcePoolLookup {
+  /**
+   * Pool id (the `{deployment_resource_pool}` segment). Must match
+   * `[a-z]([a-z0-9-]{0,61}[a-z0-9])?`.
+   */
+  deploymentResourcePoolId: string;
+  /**
+   * Region.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI DeploymentResourcePool — dedicated machines shared by
@@ -159,6 +183,19 @@ export type DeploymentResourcePool = Resource<
  *     maxReplicaCount: 2,
  *     machineSpec: { machineType: "n1-standard-2" },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing deployment resource pool
+ * `DeploymentResourcePool.lookup` references a deployment resource pool
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared deployment resource pool.
+ *
+ * **Example:** Reference an existing deployment resource pool
+ * ```typescript
+ * const deploymentResourcePool = GCP.AIPlatform.DeploymentResourcePool.lookup({
+ *   deploymentResourcePoolId: "my-deployment-resource-pool",
  * });
  * ```
  *
@@ -381,6 +418,15 @@ export const DeploymentResourcePoolProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ deploymentResourcePoolId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, deploymentResourcePoolId);
+      const existing = yield* getSettled(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const poolId = yield* toId(
@@ -425,16 +471,14 @@ export const DeploymentResourcePoolProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsDeploymentResourcePools({
-            parent: parentOf(env.project, location),
-            body: {
-              deploymentResourcePoolId: poolId,
-              deploymentResourcePool: {
-                dedicatedResources: dedicated,
-                disableContainerLogging,
-                serviceAccount,
-                encryptionSpec: news.encryptionSpec,
-              },
+            deploymentResourcePoolId: poolId,
+            deploymentResourcePool: {
+              dedicatedResources: dedicated,
+              disableContainerLogging,
+              serviceAccount,
+              encryptionSpec: news.encryptionSpec,
             },
+            parent: parentOf(env.project, location),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -462,6 +506,8 @@ export const DeploymentResourcePoolProvider = () =>
 
       if (minChanged || maxChanged || saChanged) {
         const patched = yield* aiplatform.patchProjectsLocationsDeploymentResourcePools({
+          dedicatedResources: dedicated,
+          serviceAccount,
           name: currentName,
           updateMask: [
             minChanged ? "dedicated_resources.min_replica_count" : undefined,
@@ -470,11 +516,6 @@ export const DeploymentResourcePoolProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: currentName,
-            dedicatedResources: dedicated,
-            serviceAccount,
-          },
         });
         yield* waitForOperation(patched);
         current = yield* waitUntilExists(currentName);

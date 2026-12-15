@@ -1,6 +1,6 @@
 ---
 title: Setup
-description: Connect Alchemy to AWS with SSO, console login, stored access keys, or CI environment credentials.
+description: Connect Alchemy to AWS with an AWS CLI profile (console login, SSO, credential_process, assumed roles), stored access keys, or CI environment credentials.
 ---
 
 import PackageManagers from "../../../components/PackageManagers.astro";
@@ -9,7 +9,7 @@ export const pkgs = `alchemy@latest @alchemy.run/aws@latest effect @effect/platf
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) or Node.js 24.11.1+
+- [Node.js](https://nodejs.org) 24.11.1+ or [Bun](https://bun.sh)
 - An AWS account and an IAM identity with permission to create
   the resources you plan to deploy
 
@@ -29,26 +29,38 @@ authentication method. The choice is saved to your **`default`**
 command; a deploy with nothing configured fails with that exact
 command to run. Authentication changes only through the `profile` command.
 
-There are three local profile methods:
+Locally, pick **AWS CLI profile** and name a profile from `~/.aws/config`. Alchemy reads what kind of profile it is and handles each one as below. If you don't have a profile yet, start with console login unless your organization already signs in through IAM Identity Center.
 
-### SSO (recommended)
+```sh
+alchemy profile edit --add AWS --method aws-profile --set awsProfile=<name>
+```
 
-Alchemy runs `aws sso login --profile <name>` for you and loads
-credentials from the AWS SSO cache. You pick which profile from
-`~/.aws/config` to use; the account ID and region come from that
-profile. Use this when your org signs in through IAM Identity
-Center. When the SSO session expires, run
-`alchemy profile refresh` to refresh it.
+### Console login (recommended)
 
-### Console login
+Console login is AWS's keyless sign-in for every account. You sign in to the AWS Management Console in your browser, as the root user, an IAM user or through federation, and the AWS CLI receives short-lived credentials for that same identity. There's nothing to set up in the account, and no long-lived access keys on your machine.
 
-Alchemy runs `aws login --profile <name>` (AWS CLI v2.32+) and
-loads credentials from the console-login session that command
-writes to `~/.aws/config` (`login_session`). Use this when you
-sign into the AWS Management Console as a root user, IAM user,
-or through IAM federation — the same identity, without long-lived
-access keys. When the session expires, run `alchemy profile refresh`
-to refresh it.
+Alchemy runs `aws login --profile <name>` (AWS CLI v2.32+) for you and loads the session it writes to `~/.aws/config` (`login_session`). When the session expires, run `alchemy profile refresh`.
+
+### SSO through IAM Identity Center
+
+SSO is for organizations that have set up **IAM Identity Center**: a single sign-in for many accounts, with users and permission sets managed centrally, often connected to Okta, Google Workspace or Entra ID. It takes setup in an AWS Organization, so it pays off when a team works across several accounts.
+
+Alchemy runs `aws sso login --profile <name>` for you and loads credentials from the AWS SSO cache. The profile you pick in `~/.aws/config` decides the account and region. When the session expires, run `alchemy profile refresh`.
+
+### Any other AWS CLI profile
+
+A profile that uses `credential_process`, `role_arn` with `source_profile` or `credential_source`, `web_identity_token_file`, or keys in `~/.aws/credentials` works as it does for the AWS CLI and SDKs. Alchemy resolves it on each command and saves only the profile name and account ID.
+
+```ini
+# ~/.aws/config
+[profile sandbox]
+credential_process = /usr/local/bin/sandbox-aws-credentials
+region = us-east-1
+```
+
+Alchemy can't sign these profiles in for you, so `alchemy profile refresh` only checks that the profile still resolves. When it doesn't, fix the profile itself; `aws sts get-caller-identity --profile <name>` shows the same error. Profiles with `mfa_serial` aren't supported, since there's no prompt for the MFA code.
+
+The region is `AWS_REGION` when it's set, otherwise the profile's own region, otherwise `AWS_DEFAULT_REGION`. A set `AWS_REGION` overrides the profile's region on every method.
 
 ### Stored access keys
 
@@ -56,6 +68,8 @@ Paste an access key ID, secret access key, optional session
 token, and region into the interactive prompt. Alchemy verifies
 them against STS and saves them under
 `~/.alchemy/credentials/<profile>/` for future runs.
+
+IAM user access keys don't expire, so they stay usable until you rotate or delete them. Prefer an AWS CLI profile when you can: console login and SSO give you short-lived credentials, and a profile with keys in `~/.aws/credentials` keeps them in one place for the AWS CLI and Alchemy alike.
 
 ### CI environment credentials
 
@@ -76,7 +90,7 @@ The region is required. The account ID is taken from
 ## Managing credentials
 
 Re-run the setup at any time (e.g. to switch from stored keys to
-SSO or console login, or to configure a separate `prod` profile):
+an AWS CLI profile, or to configure a separate `prod` profile):
 
 ```sh
 alchemy profile edit --reconfigure AWS

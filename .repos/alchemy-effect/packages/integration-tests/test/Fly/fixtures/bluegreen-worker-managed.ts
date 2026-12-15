@@ -1,7 +1,7 @@
 import * as Fly from "@alchemy.run/fly";
 import * as Redis from "@alchemy.run/redis";
 import { HttpServer, NodeHttpServer } from "alchemy/Http";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";

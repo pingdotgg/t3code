@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { waitForOperation as waitForGcpOperation } from "../Operation.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -173,8 +174,41 @@ export type Database = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DatabaseLookup
 >;
+
+/**
+ * Props for {@link Database.lookup}: find a database this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+/**
+ * Deletion was refused because the Firestore database has deletion protection on, set
+ * through `deleteProtectionState` or outside the stack. Turn it off and deploy (or turn it
+ * off in the console) before deleting it.
+ */
+export class DatabaseDeletionProtected extends Data.TaggedError(
+  "GCP.Firestore.DatabaseDeletionProtected",
+)<{
+  readonly resourceName: string;
+  readonly message: string;
+}> {}
+
+export interface DatabaseLookup {
+  /**
+   * Database id (the `{database}` segment of
+   * `projects/{project}/databases/{database}`). Must be 4-63 characters,
+   * match `[a-z][a-z0-9-]*[a-z0-9]`, and must not look like a UUID.
+   * `"(default)"` is valid for the Standard edition default database.
+   */
+  databaseId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Firestore database.
@@ -213,6 +247,18 @@ export type Database = Resource<
  * });
  * const getDocument = yield* GCP.Firestore.GetDocument(database);
  * const doc = yield* getDocument({ documentPath: "users/alice" });
+ * ```
+ *
+ * ### Looking up an existing database
+ * `Database.lookup` references a database Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared database.
+ *
+ * **Example:** Reference an existing database
+ * ```typescript
+ * const database = GCP.Firestore.Database.lookup({
+ *   databaseId: "my-database",
+ * });
  * ```
  *
  * @resource
@@ -430,6 +476,14 @@ export const DatabaseProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ databaseId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, databaseId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const databaseId = yield* toDatabaseId(id, olds?.databaseId, output?.databaseId);
@@ -454,25 +508,23 @@ export const DatabaseProvider = () =>
       if (current === undefined) {
         const created = yield* firestore
           .createProjectsDatabases({
+            locationId: location,
+            type,
+            databaseEdition: news.databaseEdition
+              ? normalizeEdition(news.databaseEdition)
+              : undefined,
+            concurrencyMode: news.concurrencyMode,
+            pointInTimeRecoveryEnablement: news.pointInTimeRecoveryEnablement,
+            appEngineIntegrationMode: news.appEngineIntegrationMode ?? DEFAULT_APP_ENGINE,
+            deleteProtectionState: desiredProtection,
+            realtimeUpdatesMode: news.realtimeUpdatesMode,
+            firestoreDataAccessMode: news.firestoreDataAccessMode,
+            mongodbCompatibleDataAccessMode: news.mongodbCompatibleDataAccessMode,
+            cmekConfig: news.cmekConfig?.kmsKeyName
+              ? { kmsKeyName: news.cmekConfig.kmsKeyName }
+              : undefined,
             parent: `projects/${env.project}`,
             databaseId,
-            body: {
-              locationId: location,
-              type,
-              databaseEdition: news.databaseEdition
-                ? normalizeEdition(news.databaseEdition)
-                : undefined,
-              concurrencyMode: news.concurrencyMode,
-              pointInTimeRecoveryEnablement: news.pointInTimeRecoveryEnablement,
-              appEngineIntegrationMode: news.appEngineIntegrationMode ?? DEFAULT_APP_ENGINE,
-              deleteProtectionState: desiredProtection,
-              realtimeUpdatesMode: news.realtimeUpdatesMode,
-              firestoreDataAccessMode: news.firestoreDataAccessMode,
-              mongodbCompatibleDataAccessMode: news.mongodbCompatibleDataAccessMode,
-              cmekConfig: news.cmekConfig?.kmsKeyName
-                ? { kmsKeyName: news.cmekConfig.kmsKeyName }
-                : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -521,11 +573,7 @@ export const DatabaseProvider = () =>
 
       if (mask.length > 0) {
         const patched = yield* retryConcurrentChanges(
-          firestore.patchProjectsDatabases({
-            name,
-            updateMask: mask.join(","),
-            body: patchBody,
-          }),
+          firestore.patchProjectsDatabases({ ...patchBody, name, updateMask: mask.join(",") }),
         );
         yield* waitForOperation(patched);
         current = yield* waitUntilExists(name);
@@ -534,21 +582,27 @@ export const DatabaseProvider = () =>
       return toAttrs(current, env.project);
     }),
 
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
       const current = yield* getByName(output.name);
       if (current === undefined) return;
 
+      // Deletion protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (
         normalizeEnum(current.deleteProtectionState, DEFAULT_DELETE_PROTECTION) ===
         "DELETE_PROTECTION_ENABLED"
       ) {
+        if (force !== true) {
+          return yield* new DatabaseDeletionProtected({
+            resourceName: output.name,
+            message: `Firestore database '${output.name}' has delete protection on. Set \`deleteProtectionState: "DELETE_PROTECTION_DISABLED"\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         const patched = yield* retryConcurrentChanges(
           firestore.patchProjectsDatabases({
+            deleteProtectionState: DEFAULT_DELETE_PROTECTION,
             name: output.name,
             updateMask: "deleteProtectionState",
-            body: {
-              deleteProtectionState: DEFAULT_DELETE_PROTECTION,
-            },
           }),
         );
         yield* waitForOperation(patched);

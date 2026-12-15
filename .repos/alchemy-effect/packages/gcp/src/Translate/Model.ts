@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_LOCATION,
@@ -82,8 +83,32 @@ export type Model = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ModelLookup
 >;
+
+/**
+ * Props for {@link Model.lookup}: find a model this stack doesn't manage by
+ * its identifiers, in the ambient project unless `project` names another.
+ */
+export interface ModelLookup {
+  /**
+   * Location of the model (`us-central1`, `europe-west1`, …). Custom AutoML
+   * Translation models are regional.
+   */
+  location?: string;
+  /**
+   * Server-assigned model id (the `{model}` segment of
+   * `projects/{project}/locations/{location}/models/{model}`, e.g. `NM…`)
+   * of an existing model to manage. Omit to train a new model.
+   */
+  modelId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A trained Cloud Translation AutoML model.
@@ -111,6 +136,16 @@ export type Model = Resource<
  *   location: "us-central1",
  *   dataset: dataset.name,
  * });
+ * ```
+ *
+ * ### Looking up an existing model
+ * `Model.lookup` references a model Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared model.
+ *
+ * **Example:** Reference an existing model
+ * ```typescript
+ * const model = GCP.Translate.Model.lookup({ modelId: "my-model" });
  * ```
  *
  * @resource
@@ -175,6 +210,15 @@ export const ModelProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ location: lookupLocation, modelId }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = modelId ? resourceName(env.project, location, modelId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location);
@@ -200,10 +244,7 @@ export const ModelProvider = () =>
 
       if (current === undefined) {
         const operation = yield* retryTransient(
-          translate.createProjectsLocationsModels({
-            parent,
-            body: { displayName, dataset },
-          }),
+          translate.createProjectsLocationsModels({ displayName, dataset, parent }),
         );
         // Training a custom model takes hours.
         const done = yield* waitForOperation(operation, { budget: "12 hours" });

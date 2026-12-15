@@ -6,6 +6,7 @@ import * as appengine from "@distilled.cloud/gcp/appengine_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -65,11 +66,9 @@ test.provider.skipIf(runLifecycle)(
 
       const error = yield* Effect.flip(
         appengine.createAppsDomainMappings({
+          id: "alchemy-missing.example.com",
+          sslSettings: { sslManagementType: "AUTOMATIC" },
           appsId: project,
-          body: {
-            id: "alchemy-missing.example.com",
-            sslSettings: { sslManagementType: "AUTOMATIC" },
-          },
         }),
       );
       expect(["ServiceDisabled", "NotFound"]).toContain(error._tag);
@@ -93,6 +92,10 @@ test.provider.skipIf(!runLifecycle)(
             sslSettings: { sslManagementType: "AUTOMATIC" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.AppEngine.AppsDomainMapping.lookup({ domain: created.domain, appsId: created.appsId }),
+        created,
       );
 
       expect(created.domain).toEqual(domain);

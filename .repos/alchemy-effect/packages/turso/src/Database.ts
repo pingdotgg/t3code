@@ -134,6 +134,13 @@ export interface DatabaseProps {
    * Bookkeeping lives in Alchemy's `__alchemy_migrations` table. A database
    * previously migrated by drizzle-kit is adopted by a one-way conversion on
    * first deploy.
+   *
+   * History is forward-only and linear. A new file must sort after every
+   * applied one, or the deploy fails with `NonLinearMigrationHistoryError`;
+   * an edited or deleted applied file fails with
+   * `RewrittenMigrationHistoryError`. Renaming an applied file without
+   * changing its contents keeps it applied. See
+   * [Migrations](https://alchemy.run/sql/effect-sql/migrations#change-migration-history-safely).
    */
   migrations?: MigrationsInput;
   /**
@@ -191,8 +198,18 @@ export type Database = Resource<
   DatabaseProps,
   DatabaseAttributes,
   never,
-  Providers
+  Providers,
+  DatabaseLookup
 >;
+
+/**
+ * Props for {@link Database.lookup}: find a database this stack
+ * doesn't manage by its name, in the credentialed organization.
+ */
+export interface DatabaseLookup {
+  /** Database name. */
+  name: string;
+}
 
 /**
  * A Turso database: a SQLite database that lives in a {@link Group}.
@@ -250,6 +267,17 @@ export type Database = Resource<
  * ```typescript
  * const conn = yield* Turso.Connect(Db);
  * const db = yield* Drizzle.LibSQL(conn);
+ * ```
+ *
+ * ### Looking up an existing database
+ * `Database.lookup` references a database Alchemy doesn't manage (created with
+ * the Turso CLI or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted.
+ *
+ * **Example:** Mint a token for an existing database
+ * ```typescript
+ * const db = Turso.Database.lookup({ name: "app" });
+ * const token = yield* Turso.DatabaseToken("AppToken", { database: db.name });
  * ```
  *
  * @resource
@@ -359,6 +387,18 @@ export const DatabaseProvider = () =>
             }
           }
         }),
+        lookup: Effect.fn(function* ({ name }) {
+          const org = yield* organization;
+          const db = yield* observe(org, name);
+          if (!db) return undefined;
+          return toAttrs(org, db, yield* getConfig(org, name), {
+            migrationsDir: undefined,
+            migrationsTable: undefined,
+            migrationsHashes: {},
+            importHashes: {},
+          });
+        }),
+
         read: Effect.fn(function* ({ id, olds, output, previous }) {
           const org = output?.organization ?? (yield* organization);
           const name = output?.name ?? (yield* databaseName(id, olds?.name));
@@ -398,7 +438,9 @@ export const DatabaseProvider = () =>
                 size_limit: news.sizeLimit,
                 remote_encryption: news.encryption
                   ? {
-                      encryption_key: Redacted.value(news.encryption.key),
+                      // The SDK types the key as Redacted once it marks it sensitive
+                      // (distilled#1433); either way the protocol unwraps it before sending.
+                      encryption_key: news.encryption.key as Redacted.Redacted<string> & string,
                       encryption_cipher: news.encryption.cipher,
                     }
                   : undefined,

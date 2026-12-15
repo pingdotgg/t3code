@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -117,8 +118,30 @@ export type ExascaleDbStorageVault = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ExascaleDbStorageVaultLookup
 >;
+
+/**
+ * Props for {@link ExascaleDbStorageVault.lookup}: find an exascale db
+ * storage vault this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface ExascaleDbStorageVaultLookup {
+  /**
+   * Vault id.
+   */
+  exascaleDbStorageVaultId: string;
+  /**
+   * Region.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Oracle Exascale DB storage vault on Google Cloud.
@@ -133,6 +156,19 @@ export type ExascaleDbStorageVault = Resource<
  * const vault = yield* GCP.OracleDatabase.ExascaleDbStorageVault("Vault", {
  *   displayName: "vault",
  *   totalSizeGbs: 300,
+ * });
+ * ```
+ *
+ * ### Looking up an existing exascale db storage vault
+ * `ExascaleDbStorageVault.lookup` references an exascale db storage vault
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared exascale db storage vault.
+ *
+ * **Example:** Reference an existing exascale db storage vault
+ * ```typescript
+ * const exascaleDbStorageVault = GCP.OracleDatabase.ExascaleDbStorageVault.lookup({
+ *   exascaleDbStorageVaultId: "my-exascale-db-storage-vault",
  * });
  * ```
  *
@@ -245,6 +281,15 @@ export const ExascaleDbStorageVaultProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ exascaleDbStorageVaultId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceNameOf(env.project, location, COLLECTION, exascaleDbStorageVaultId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const exascaleDbStorageVaultId = yield* toPhysicalId(
@@ -289,9 +334,9 @@ export const ExascaleDbStorageVaultProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsExascaleDbStorageVaults({
+            ...toCreateBody(news, desiredLabels),
             parent: parentOf(env.project, location),
             exascaleDbStorageVaultId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(
             retryQuota,

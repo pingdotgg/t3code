@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   lastSegment,
@@ -181,8 +182,31 @@ export type Instance = Resource<
     lastModifiedAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface InstanceLookup {
+  /**
+   * Instance id (the `{instance}` segment of
+   * `organizations/{org}/instances/{instance}`).
+   */
+  instanceId: string;
+  /**
+   * Apigee organization id.
+   */
+  organization?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Apigee runtime instance.
@@ -227,6 +251,16 @@ export type Instance = Resource<
  *     }],
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.Apigee.Instance.lookup({ instanceId: "my-instance" });
  * ```
  *
  * @resource
@@ -445,6 +479,16 @@ export const InstanceProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ instanceId, organization: lookupOrganization }) {
+      const env = yield* GcpEnvironment.current;
+      const organization = lookupOrganization ?? env.project;
+      const name = resourceName(organization, instanceId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      const attrs = toAttrs(existing, organization, env.region);
+      return attrs;
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const organization = organizationFromName(output?.name) ?? olds?.organization ?? env.project;
@@ -506,8 +550,8 @@ export const InstanceProvider = () =>
       if (current === undefined) {
         const created = yield* apigee
           .createOrganizationsInstances({
+            ...toBody(news, instanceId, desiredDescription, location),
             parent: orgParent(organization),
-            body: toBody(news, instanceId, desiredDescription, location),
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -553,25 +597,23 @@ export const InstanceProvider = () =>
 
       if (updateMask.length > 0) {
         const patched = yield* apigee.patchOrganizationsInstances({
+          description: desiredDescription,
+          displayName: news.displayName,
+          accessLoggingConfig: news.accessLoggingConfig
+            ? {
+                enabled: news.accessLoggingConfig.enabled === true,
+                filter: news.accessLoggingConfig.filter,
+              }
+            : undefined,
+          maintenanceUpdatePolicy: news.maintenanceUpdatePolicy
+            ? {
+                maintenanceChannel: news.maintenanceUpdatePolicy.maintenanceChannel,
+                maintenanceWindows: news.maintenanceUpdatePolicy.maintenanceWindows,
+              }
+            : undefined,
+          consumerAcceptList: desiredAccept,
           name: current.name?.includes("/") ? current.name : name,
           updateMask: updateMask.join(","),
-          body: {
-            description: desiredDescription,
-            displayName: news.displayName,
-            accessLoggingConfig: news.accessLoggingConfig
-              ? {
-                  enabled: news.accessLoggingConfig.enabled === true,
-                  filter: news.accessLoggingConfig.filter,
-                }
-              : undefined,
-            maintenanceUpdatePolicy: news.maintenanceUpdatePolicy
-              ? {
-                  maintenanceChannel: news.maintenanceUpdatePolicy.maintenanceChannel,
-                  maintenanceWindows: news.maintenanceUpdatePolicy.maintenanceWindows,
-                }
-              : undefined,
-            consumerAcceptList: desiredAccept,
-          },
         });
         yield* waitForOperation(patched, { budget: INSTANCE_BUDGET });
         current = (yield* getByName(name)) ?? current;

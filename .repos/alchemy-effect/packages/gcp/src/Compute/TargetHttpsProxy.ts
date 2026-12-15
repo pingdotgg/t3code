@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -129,8 +130,26 @@ export type TargetHttpsProxy = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  TargetHttpsProxyLookup
 >;
+
+/**
+ * Props for {@link TargetHttpsProxy.lookup}: find a target https proxy this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface TargetHttpsProxyLookup {
+  /**
+   * TargetHttpsProxy name (RFC1035, 1-63 characters).
+   */
+  targetHttpsProxyName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine target HTTPS proxy.
@@ -185,6 +204,19 @@ export type TargetHttpsProxy = Resource<
  *   urlMap: map.urlMapName,
  *   sslCertificates: [nextCert.sslCertificateName],
  *   quicOverride: "ENABLE",
+ * });
+ * ```
+ *
+ * ### Looking up an existing target https proxy
+ * `TargetHttpsProxy.lookup` references a target https proxy Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * target https proxy.
+ *
+ * **Example:** Reference an existing target https proxy
+ * ```typescript
+ * const targetHttpsProxy = GCP.Compute.TargetHttpsProxy.lookup({
+ *   targetHttpsProxyName: "my-target-https-proxy",
  * });
  * ```
  *
@@ -318,6 +350,13 @@ export const TargetHttpsProxyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ targetHttpsProxyName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, targetHttpsProxyName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const targetHttpsProxyName = yield* toName(
@@ -400,15 +439,10 @@ export const TargetHttpsProxyProvider = () =>
         if (news.authorizationPolicy !== undefined) {
           body.authorizationPolicy = news.authorizationPolicy;
         }
-        yield* compute
-          .insertTargetHttpsProxies({
-            project: env.project,
-            body,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertTargetHttpsProxies({ ...body, project: env.project }).pipe(
+          Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* getByName(env.project, targetHttpsProxyName);
       }
 
@@ -421,9 +455,9 @@ export const TargetHttpsProxyProvider = () =>
       if (resourceTail(current.urlMap) !== resourceTail(desiredUrlMap)) {
         yield* compute
           .setUrlMapTargetHttpsProxies({
+            urlMap: desiredUrlMap,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body: { urlMap: desiredUrlMap },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);
@@ -440,9 +474,9 @@ export const TargetHttpsProxyProvider = () =>
       ) {
         yield* compute
           .setSslCertificatesTargetHttpsProxies({
+            sslCertificates: desiredCerts,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body: { sslCertificates: desiredCerts },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);
@@ -459,9 +493,9 @@ export const TargetHttpsProxyProvider = () =>
       ) {
         yield* compute
           .setCertificateMapTargetHttpsProxies({
+            certificateMap: news.certificateMap,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body: { certificateMap: news.certificateMap },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);
@@ -475,9 +509,9 @@ export const TargetHttpsProxyProvider = () =>
       if ((current.quicOverride ?? DEFAULT_QUIC) !== desiredQuic) {
         yield* compute
           .setQuicOverrideTargetHttpsProxies({
+            quicOverride: desiredQuic,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body: { quicOverride: desiredQuic },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);
@@ -491,9 +525,9 @@ export const TargetHttpsProxyProvider = () =>
       if (news.sslPolicy !== undefined && (current.sslPolicy ?? "") !== news.sslPolicy) {
         yield* compute
           .setSslPolicyTargetHttpsProxies({
+            sslPolicy: news.sslPolicy,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body: { sslPolicy: news.sslPolicy },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);
@@ -549,9 +583,9 @@ export const TargetHttpsProxyProvider = () =>
         }
         yield* compute
           .patchTargetHttpsProxies({
+            ...body,
             project: env.project,
             targetHttpsProxy: targetHttpsProxyName,
-            body,
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, targetHttpsProxyName);

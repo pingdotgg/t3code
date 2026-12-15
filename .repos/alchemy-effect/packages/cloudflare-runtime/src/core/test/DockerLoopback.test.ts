@@ -5,6 +5,7 @@ import {
   closeLoopbackUnixSockets,
   CONTAINER_LOOPBACK_ALIAS,
   CONTAINER_LOOPBACK_MOUNT,
+  containerIdFromPath,
   ensureLoopbackUnixSockets,
   loopbackPortsFromEnv,
   loopbackPortsFromEnvValue,
@@ -12,6 +13,7 @@ import {
   mergeSidecarLoopbackHostConfig,
   sidecarLoopbackBinds,
   sidecarLoopbackExtraHost,
+  sidecarNameFromCreatePath,
   usesUnixSocketLoopback,
 } from "../DockerLoopback.ts";
 
@@ -77,10 +79,21 @@ describe("DockerLoopback", () => {
     expect(twice.ExtraHosts.filter((h) => h === extra)).toHaveLength(1);
   });
 
+  it("names the sidecar of a user container create request as its start path does", () => {
+    const name = "workerd-app-Jobs-0123abcd";
+    const sidecar = sidecarNameFromCreatePath(`/containers/create?name=${name}`);
+    expect(sidecar).toBe(containerIdFromPath(`/containers/${name}-proxy/start`));
+    expect(sidecarNameFromCreatePath(`/containers/create?name=${name}-proxy`)).toBeUndefined();
+    expect(sidecarNameFromCreatePath("/containers/create")).toBeUndefined();
+  });
+
   it.skipIf(!usesUnixSocketLoopback())(
     "unix-socket forwards to a 127.0.0.1 listener without binding the bridge",
     async () => {
       const server = NodeNet.createServer((socket) => {
+        // Drain what the client sends: a local tool's probe left unread keeps
+        // its socket open, and `server.close` never completes.
+        socket.resume();
         socket.write("pong");
         socket.end();
       });

@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -188,8 +189,33 @@ export type ConnectivityTest = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectivityTestLookup
 >;
+
+/**
+ * Props for {@link ConnectivityTest.lookup}: find a connectivity test this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ConnectivityTestLookup {
+  /**
+   * Test id (the `{test}` segment of
+   * `projects/{project}/locations/global/connectivityTests/{test}`). Must
+   * be 1-40 characters, start with a letter, and end with a letter or
+   * number.
+   */
+  testId: string;
+  /**
+   * Location. Must be `global`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Network Management Connectivity Test (reachability analysis).
@@ -223,6 +249,19 @@ export type ConnectivityTest = Resource<
  *   protocol: "TCP",
  *   roundTrip: true,
  *   description: "public dns path",
+ * });
+ * ```
+ *
+ * ### Looking up an existing connectivity test
+ * `ConnectivityTest.lookup` references a connectivity test Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * connectivity test.
+ *
+ * **Example:** Reference an existing connectivity test
+ * ```typescript
+ * const connectivityTest = GCP.NetworkManagement.ConnectivityTest.lookup({
+ *   testId: "my-test",
  * });
  * ```
  *
@@ -352,6 +391,15 @@ export const ConnectivityTestProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ testId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, DEFAULT_GLOBAL);
+      const name = resourceName(env.project, location, testId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const testId = yield* toPhysicalId(
@@ -411,18 +459,16 @@ export const ConnectivityTestProvider = () =>
       if (current === undefined) {
         const created = yield* networkmanagement
           .createProjectsLocationsGlobalConnectivityTests({
+            description: news.description,
+            labels: desiredLabels,
+            source,
+            destination,
+            protocol,
+            relatedProjects: relatedProjects.length > 0 ? relatedProjects : undefined,
+            roundTrip,
+            bypassFirewallChecks,
             parent: parentOf(env.project, location),
             testId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              source,
-              destination,
-              protocol,
-              relatedProjects: relatedProjects.length > 0 ? relatedProjects : undefined,
-              roundTrip,
-              bypassFirewallChecks,
-            },
           })
           .pipe(
             Effect.retry({
@@ -469,19 +515,16 @@ export const ConnectivityTestProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkmanagement.patchProjectsLocationsGlobalConnectivityTests({
+          labels: desiredLabels,
+          description: news.description,
+          source,
+          destination,
+          protocol,
+          relatedProjects,
+          roundTrip,
+          bypassFirewallChecks,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            source,
-            destination,
-            protocol,
-            relatedProjects,
-            roundTrip,
-            bypassFirewallChecks,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

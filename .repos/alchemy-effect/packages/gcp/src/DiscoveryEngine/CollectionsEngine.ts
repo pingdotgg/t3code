@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectionParent,
@@ -142,8 +143,34 @@ export type CollectionsEngine = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CollectionsEngineLookup
 >;
+
+/**
+ * Props for {@link CollectionsEngine.lookup}: find a collections engine
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface CollectionsEngineLookup {
+  /**
+   * Engine id (the `{engine}` segment of the resource name).
+   */
+  engineId: string;
+  /**
+   * Location (`global`, `us`, `eu`, …).
+   */
+  location?: string;
+  /**
+   * Collection id.
+   */
+  collectionId?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Discovery Engine Engine under a collection — serves Search,
@@ -173,6 +200,19 @@ export type CollectionsEngine = Resource<
  * const engine = yield* GCP.DiscoveryEngine.CollectionsEngine("Search", {
  *   dataStoreIds: [store.dataStoreId],
  *   displayName: "docs search prod",
+ * });
+ * ```
+ *
+ * ### Looking up an existing collections engine
+ * `CollectionsEngine.lookup` references a collections engine Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared collections engine.
+ *
+ * **Example:** Reference an existing collections engine
+ * ```typescript
+ * const collectionsEngine = GCP.DiscoveryEngine.CollectionsEngine.lookup({
+ *   engineId: "my-engine",
  * });
  * ```
  *
@@ -315,6 +355,21 @@ export const CollectionsEngineProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({
+      engineId,
+      location: lookupLocation,
+      collectionId: lookupCollectionId,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const collectionId = normalizeCollection(lookupCollectionId);
+      const existing = yield* getByName(
+        resourceName(env.project, location, collectionId, engineId),
+      );
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const engineId = yield* toResourceId(id, olds?.engineId, output?.engineId);
@@ -352,20 +407,18 @@ export const CollectionsEngineProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsCollectionsEngines({
+            displayName,
+            solutionType,
+            industryVertical,
+            dataStoreIds,
+            searchEngineConfig,
+            commonConfig: news.commonConfig,
+            chatEngineConfig: news.chatEngineConfig,
+            mediaRecommendationEngineConfig: news.mediaRecommendationEngineConfig,
+            disableAnalytics: disableAnalytics ? true : undefined,
+            appType: news.appType,
             parent,
             engineId,
-            body: {
-              displayName,
-              solutionType,
-              industryVertical,
-              dataStoreIds,
-              searchEngineConfig,
-              commonConfig: news.commonConfig,
-              chatEngineConfig: news.chatEngineConfig,
-              mediaRecommendationEngineConfig: news.mediaRecommendationEngineConfig,
-              disableAnalytics: disableAnalytics ? true : undefined,
-              appType: news.appType,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -396,6 +449,11 @@ export const CollectionsEngineProvider = () =>
         dataStoresChanged
       ) {
         current = yield* discoveryengine.patchProjectsLocationsCollectionsEngines({
+          displayName,
+          disableAnalytics,
+          commonConfig: news.commonConfig,
+          searchEngineConfig,
+          dataStoreIds,
           name,
           updateMask: [
             displayNameChanged ? "display_name" : undefined,
@@ -406,14 +464,6 @@ export const CollectionsEngineProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            displayName,
-            disableAnalytics,
-            commonConfig: news.commonConfig,
-            searchEngineConfig,
-            dataStoreIds,
-          },
         });
       }
 

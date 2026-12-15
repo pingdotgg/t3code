@@ -9,6 +9,7 @@ import * as Provider from "alchemy/Provider";
 import { State } from "alchemy/State";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 
@@ -220,10 +221,30 @@ test.provider(
               const namespaceId = yield* namespace.namespaceId;
 
               return Effect.fn(function* () {
-                yield* kv.put("greeting", "hello world");
+                // A fresh namespace can 404 on the data plane for a few
+                // seconds, on each edge a call lands on. The HTTP client
+                // wraps distilled's typed `NamespaceNotFound` as the cause.
+                const whileFresh = <
+                  A,
+                  E extends { readonly _tag: string; readonly cause?: unknown },
+                  R,
+                >(
+                  effect: Effect.Effect<A, E, R>,
+                ) =>
+                  effect.pipe(
+                    Effect.retry({
+                      schedule: Schedule.spaced("1 second"),
+                      while: (error) =>
+                        error._tag === "NamespaceError" &&
+                        Predicate.isTagged(error.cause, "NamespaceNotFound"),
+                      times: 15,
+                    }),
+                  );
+                yield* kv.put("greeting", "hello world").pipe(whileFresh);
 
                 // Retry only propagation mismatches; surface API errors immediately.
                 const value = yield* kv.get("greeting").pipe(
+                  whileFresh,
                   Effect.flatMap((v) =>
                     v === "hello world"
                       ? Effect.succeed(v)
@@ -236,15 +257,16 @@ test.provider(
                   }),
                 );
 
-                const listed = yield* kv.list();
+                const listed = yield* kv.list().pipe(whileFresh);
                 expect(listed.list_complete).toBe(true);
                 const names = listed.keys.map((k) => k.name);
 
                 // Instant allows only one write per namespace per second.
                 yield* Effect.sleep("1 second");
-                yield* kv.delete("greeting");
+                yield* kv.delete("greeting").pipe(whileFresh);
 
                 const afterDelete = yield* kv.get("greeting").pipe(
+                  whileFresh,
                   Effect.flatMap((v) =>
                     v === null ? Effect.succeed(v) : Effect.fail("not yet deleted" as const),
                   ),

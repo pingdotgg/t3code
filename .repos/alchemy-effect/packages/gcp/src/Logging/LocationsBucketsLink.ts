@@ -63,8 +63,27 @@ export type LocationsBucketsLink = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  LocationsBucketsLinkLookup
 >;
+
+/**
+ * Props for {@link LocationsBucketsLink.lookup}: find a locations buckets
+ * link this stack doesn't manage by its identifiers.
+ */
+export interface LocationsBucketsLinkLookup {
+  /**
+   * Link id (also the BigQuery dataset id). Up to 100 characters: letters,
+   * digits, and underscores.
+   */
+  linkId: string;
+  /**
+   * Full resource name of the parent analytics-enabled log bucket
+   * (`{parent}/locations/{location}/buckets/{bucket}`). A bucket may
+   * contain only one link.
+   */
+  bucketName: string;
+}
 
 /**
  * A BigQuery linked dataset for an analytics-enabled log bucket, managed
@@ -85,6 +104,20 @@ export type LocationsBucketsLink = Resource<
  * const link = yield* GCP.Logging.LocationsBucketsLink("Bq", {
  *   bucketName: bucket.name,
  *   description: "log analytics dataset",
+ * });
+ * ```
+ *
+ * ### Looking up an existing locations buckets link
+ * `LocationsBucketsLink.lookup` references a locations buckets link Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared locations buckets link.
+ *
+ * **Example:** Reference an existing locations buckets link
+ * ```typescript
+ * const locationsBucketsLink = GCP.Logging.LocationsBucketsLink.lookup({
+ *   linkId: "my-link",
+ *   bucketName: "my-bucket",
  * });
  * ```
  *
@@ -181,6 +214,14 @@ export const LocationsBucketsLinkProvider = () =>
       return { action: "replace" as const, deleteFirst: true };
     }),
 
+    lookup: Effect.fn(function* ({ linkId, bucketName }) {
+      if (bucketName === undefined) return undefined;
+      const name = resourceName(bucketName, linkId);
+      const existing = yield* getByName(name);
+      if (isDeleted(existing)) return undefined;
+      return toAttrs(existing, bucketName);
+    }),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const linkId = yield* toLinkId(id, olds?.linkId, output?.linkId);
       const bucketName = olds?.bucketName ?? output?.bucketName;
@@ -243,9 +284,9 @@ export const LocationsBucketsLinkProvider = () =>
       if (current === undefined) {
         yield* logging
           .createLocationsBucketsLinks({
+            description: desiredDescription,
             parent: news.bucketName,
             linkId,
-            body: { description: desiredDescription },
           })
           .pipe(
             Effect.catchTag("Conflict", () => Effect.succeed<logging.Operation>({ done: true })),

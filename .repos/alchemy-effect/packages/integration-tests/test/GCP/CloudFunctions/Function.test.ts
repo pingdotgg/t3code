@@ -9,6 +9,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -50,8 +51,8 @@ const uploadSource = Effect.fn(function* () {
     },
   ]);
   const uploaded = yield* cloudfunctions.generateUploadUrlProjectsLocationsFunctions({
+    environment: "GEN_2",
     parent: `projects/${project}/locations/${LOCATION}`,
-    body: { environment: "GEN_2" },
   });
   if (uploaded.uploadUrl === undefined) {
     return yield* Effect.die(new Error("generateUploadUrl did not return uploadUrl"));
@@ -109,7 +110,7 @@ test.provider.skipIf(!runLifecycle)(
             description: "test http function",
             labels: { env: "test" },
             buildConfig: {
-              runtime: "nodejs20",
+              runtime: "nodejs26",
               entryPoint: "helloHttp",
               source: { storageSource },
             },
@@ -120,6 +121,13 @@ test.provider.skipIf(!runLifecycle)(
           });
         }),
       );
+      yield* expectFound(
+        GCP.CloudFunctions.Function.lookup({
+          functionId: created.functionId,
+          location: created.location,
+        }),
+        created,
+      );
 
       expect(created.name).toContain("/functions/");
       expect(created.functionId).toEqual(expect.any(String));
@@ -127,7 +135,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(created.environment).toEqual("GEN_2");
       expect(created.description).toEqual("test http function");
       expect(created.labels).toMatchObject({ env: "test" });
-      expect(created.runtime).toEqual("nodejs20");
+      expect(created.runtime).toEqual("nodejs26");
       expect(created.entryPoint).toEqual("helloHttp");
       expect(created.state).toEqual("ACTIVE");
 
@@ -137,7 +145,7 @@ test.provider.skipIf(!runLifecycle)(
       expect(fetched.name).toEqual(created.name);
       expect(fetched.labels?.env).toEqual("test");
       expect(fetched.description).toEqual("test http function");
-      expect(fetched.buildConfig?.runtime).toEqual("nodejs20");
+      expect(fetched.buildConfig?.runtime).toEqual("nodejs26");
       expect(fetched.serviceConfig?.timeoutSeconds).toEqual(60);
 
       const downloaded = yield* cloudfunctions.generateDownloadUrlProjectsLocationsFunctions({

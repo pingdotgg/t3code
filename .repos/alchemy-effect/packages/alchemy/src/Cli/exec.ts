@@ -26,20 +26,22 @@ import { TelemetryLive } from "../Telemetry/Layer.ts";
 import { LogProcess, parentLogLayer } from "../Util/LogRecord.ts";
 import { initialCwd } from "../Util/Node.ts";
 import { PlatformServices } from "../Util/PlatformServices.ts";
-import { logShutdown } from "../Util/Shutdown.ts";
+import { logShutdown, parentExited } from "../Util/Shutdown.ts";
 import { processTrace, withTraceParent } from "../Util/TraceParent.ts";
 import { handleCliErrors, installShutdownFeedback } from "./commands/errors.ts";
 import { renderPlanning } from "./commands/render.ts";
 import { stackOutputsView } from "./components/view/StackOutputs.tsx";
 import { DEV_RELOAD_EXIT_CODE, DevOptions } from "./DevOptions.ts";
 import { ConsoleLogLive } from "./GlobalLog.ts";
-import { selectCliServices } from "./selectCli.ts";
+import * as JsonConsole from "./JsonConsole.ts";
+import { selectRenderer } from "./selectCli.ts";
 
 // Interactive dev/deploy runs use the Sigil progress UI; CI, redirected output,
 // and other non-interactive terminals still select the append-only renderer.
 // `ALCHEMY_TUI` remains the explicit override in either direction.
 const services = Layer.mergeAll(
-  Layer.provideMerge(selectCliServices(), Interaction.layer()),
+  // `alchemy dev` passes its `--log-format` down as `ALCHEMY_LOG_FORMAT`.
+  selectRenderer(),
   RpcProviderProxy.fromEnv(),
   Layer.succeed(ArtifactStore, createArtifactStore()),
   // Dev runs live in this exec child, not the `alchemy` CLI process, so
@@ -254,12 +256,19 @@ const makeExec = () => {
     yield* forwardSidecarLogs;
     // Single-pass runs park nothing. Otherwise Node reloads the stack graph in
     // this process; Bun exits for the supervisor to respawn (see above).
-    return yield* (yield* devOnce)
+    const run = (yield* devOnce)
       ? devKeepAlive(runDev(options))
       : process.versions.bun !== undefined
         ? runBunDevWatcher(options)
         : runNodeDevWatcher(options);
+    // `alchemy dev` supervises this process. If it is SIGKILLed, nothing
+    // signals this one, so stop (finalizers included) once it is gone (#3369).
+    return yield* Effect.raceFirst(
+      run,
+      parentExited.pipe(Effect.andThen(Effect.logInfo("alchemy dev exited; shutting down"))),
+    );
   }).pipe(
+    JsonConsole.captureStdoutAround,
     logShutdown("exec"),
     // Spans join the trace `alchemy dev` passed down, like the records
     // logged outside them already do.

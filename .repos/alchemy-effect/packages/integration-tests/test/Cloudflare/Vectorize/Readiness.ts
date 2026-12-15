@@ -10,6 +10,8 @@ export const waitForVectorize = <A, E, R>(input: {
   description: string;
   effect: Effect.Effect<A, E, R>;
   predicate: (value: A) => boolean;
+  /** How long to wait, in seconds. @default 150 */
+  within?: number;
 }) =>
   Effect.gen(function* () {
     let latest: A | undefined;
@@ -22,10 +24,13 @@ export const waitForVectorize = <A, E, R>(input: {
           }),
         ),
       ),
-      schedule: Schedule.max([Schedule.spaced("12 seconds"), Schedule.recurs(10)]),
+      schedule: Schedule.max([
+        Schedule.spaced("12 seconds"),
+        Schedule.recurs(Math.ceil((input.within ?? 150) / 15)),
+      ]),
     }).pipe(
       Effect.timeoutOrElse({
-        duration: "150 seconds",
+        duration: `${input.within ?? 150} seconds`,
         orElse: () =>
           Effect.fail(new PredicateFailed({ message: input.description, actual: latest })),
       }),
@@ -45,8 +50,10 @@ export const waitForMetadata = (
   accountId: string,
   indexName: string,
   expected: ReadonlyArray<{ propertyName: string; indexType: string }>,
+  within?: number,
 ) =>
   waitForVectorize({
+    within,
     description: `Metadata ready on ${indexName}: ${JSON.stringify(expected)}`,
     effect: vectorize
       .listIndexMetadataIndexes({ accountId, indexName })

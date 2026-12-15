@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
@@ -85,8 +86,33 @@ export type DnsZone = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DnsZoneLookup
 >;
+
+/**
+ * Props for {@link DnsZone.lookup}: find a dns zone this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface DnsZoneLookup {
+  /**
+   * DNS zone id (the `{dns_zone}` segment of
+   * `organizations/{org}/dnsZones/{dns_zone}`). Must be 1-63 characters,
+   * begin with a letter, end with a letter or digit, and contain only
+   * lowercase letters, digits, or dashes.
+   */
+  dnsZoneId: string;
+  /**
+   * Apigee organization id or `organizations/{org}`.
+   */
+  organization?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Apigee DNS peering zone that lets runtime instances resolve hostnames
@@ -109,6 +135,16 @@ export type DnsZone = Resource<
  *   },
  *   description: "runtime DNS peering",
  * });
+ * ```
+ *
+ * ### Looking up an existing dns zone
+ * `DnsZone.lookup` references a dns zone Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared dns zone.
+ *
+ * **Example:** Reference an existing dns zone
+ * ```typescript
+ * const dnsZone = GCP.Apigee.DnsZone.lookup({ dnsZoneId: "my-dns-zone" });
  * ```
  *
  * @resource
@@ -184,6 +220,15 @@ export const DnsZoneProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ dnsZoneId, organization: lookupOrganization }) {
+      const env = yield* GcpEnvironment.current;
+      const organization = defaultOrgName(env.project, lookupOrganization);
+      const name = resourceName(organization, dnsZoneId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, organization);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const organization = defaultOrgName(env.project, olds?.organization ?? output?.organization);
@@ -234,13 +279,11 @@ export const DnsZoneProvider = () =>
       if (current === undefined) {
         const operation = yield* apigee
           .createOrganizationsDnsZones({
+            description: desiredDescription,
+            domain: news.domain,
+            peeringConfig: news.peeringConfig,
             parent: organization,
             dnsZoneId,
-            body: {
-              description: desiredDescription,
-              domain: news.domain,
-              peeringConfig: news.peeringConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (operation !== undefined) {

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
@@ -127,8 +128,36 @@ export type AppsAgent = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AppsAgentLookup
 >;
+
+/**
+ * Props for {@link AppsAgent.lookup}: find an apps agent this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface AppsAgentLookup {
+  /**
+   * Agent id (the `{agent}` segment).
+   */
+  agentId: string;
+  /**
+   * Region used when `app` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent CES app. Full name
+   * `projects/{project}/locations/{location}/apps/{app}` or the app id
+   * (combined with `location`).
+   */
+  app: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Customer Engagement Suite agent inside an app. Agents give the LLM
@@ -146,6 +175,20 @@ export type AppsAgent = Resource<
  *   app: app.name,
  *   displayName: "greeter",
  *   instruction: "Greet the user and offer help.",
+ * });
+ * ```
+ *
+ * ### Looking up an existing apps agent
+ * `AppsAgent.lookup` references an apps agent Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * apps agent.
+ *
+ * **Example:** Reference an existing apps agent
+ * ```typescript
+ * const appsAgent = GCP.CES.AppsAgent.lookup({
+ *   agentId: "my-agent",
+ *   app: "my-app",
  * });
  * ```
  *
@@ -222,6 +265,16 @@ export const AppsAgentProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ agentId, location: lookupLocation, app: lookupApp }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const app = lookupApp ? expandApp(lookupApp, env.project, location) : undefined;
+      const name = app !== undefined ? resourceName(app, agentId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region, app);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -259,21 +312,19 @@ export const AppsAgentProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           ces.createProjectsLocationsAppsAgents({
+            displayName,
+            description,
+            instruction: news.instruction,
+            modelSettings: news.modelSettings,
+            tools: news.tools,
+            toolsets: news.toolsets,
+            childAgents: news.childAgents,
+            guardrails: news.guardrails,
+            transferRules: news.transferRules,
+            remoteDialogflowAgent: news.remoteDialogflowAgent,
+            llmAgent,
             parent: app,
             agentId,
-            body: {
-              displayName,
-              description,
-              instruction: news.instruction,
-              modelSettings: news.modelSettings,
-              tools: news.tools,
-              toolsets: news.toolsets,
-              childAgents: news.childAgents,
-              guardrails: news.guardrails,
-              transferRules: news.transferRules,
-              remoteDialogflowAgent: news.remoteDialogflowAgent,
-              llmAgent,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -309,6 +360,17 @@ export const AppsAgentProvider = () =>
       ) {
         current = yield* retryTransient(
           ces.patchProjectsLocationsAppsAgents({
+            displayName,
+            description,
+            instruction: news.instruction,
+            modelSettings: news.modelSettings,
+            tools: news.tools,
+            toolsets: news.toolsets,
+            childAgents: news.childAgents,
+            guardrails: news.guardrails,
+            transferRules: news.transferRules,
+            remoteDialogflowAgent: news.remoteDialogflowAgent,
+            llmAgent,
             name: currentName,
             updateMask: updateMaskOf(
               displayChanged ? "display_name" : undefined,
@@ -322,19 +384,6 @@ export const AppsAgentProvider = () =>
               rulesChanged ? "transfer_rules" : undefined,
               remoteChanged ? "remote_dialogflow_agent" : undefined,
             ),
-            body: {
-              displayName,
-              description,
-              instruction: news.instruction,
-              modelSettings: news.modelSettings,
-              tools: news.tools,
-              toolsets: news.toolsets,
-              childAgents: news.childAgents,
-              guardrails: news.guardrails,
-              transferRules: news.transferRules,
-              remoteDialogflowAgent: news.remoteDialogflowAgent,
-              llmAgent,
-            },
           }),
         );
       }

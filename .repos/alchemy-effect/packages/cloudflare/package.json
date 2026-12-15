@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/cloudflare",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Cloudflare Workers, Durable Objects, storage, networking and the Cloudflare state store for Alchemy.",
   "keywords": [
     "alchemy",
@@ -62,7 +62,6 @@
     "./Diagnostics": "./src/Diagnostics/index.ts",
     "./Dlp": "./src/Dlp/index.ts",
     "./DNS": "./src/DNS/index.ts",
-    "./Domain": "./src/Domain/index.ts",
     "./Email": "./src/Email/index.ts",
     "./Firewall": "./src/Firewall/index.ts",
     "./Flagship": "./src/Flagship/index.ts",
@@ -338,12 +337,6 @@
         "bun": "./src/DNS/index.ts",
         "worker": "./src/DNS/index.ts",
         "default": "./lib/DNS/index.js"
-      },
-      "./Domain": {
-        "types": "./lib/Domain/index.d.ts",
-        "bun": "./src/Domain/index.ts",
-        "worker": "./src/Domain/index.ts",
-        "default": "./lib/Domain/index.js"
       },
       "./Email": {
         "types": "./lib/Email/index.d.ts",
@@ -756,6 +749,8 @@
       "./Basin/internal/*": null,
       "./R2/internal/*": null,
       "./Workers/internal/*": null,
+      "./WorkersForPlatforms/internal/*": null,
+      "./internal/*": null,
       "./*/internal": null,
       "./*": {
         "types": "./lib/*.d.ts",
@@ -789,7 +784,6 @@
     "tinyglobby": "catalog:"
   },
   "devDependencies": {
-    "@alchemy.run/domain": "workspace:*",
     "@alchemy.run/frontend-frameworks": "workspace:*",
     "@cloudflare/workers-types": "catalog:",
     "@effect/platform-bun": "catalog:",
@@ -803,8 +797,8 @@
     "vite": "catalog:"
   },
   "peerDependencies": {
-    "@alchemy.run/domain": "workspace:*",
     "@alchemy.run/frontend-frameworks": "workspace:*",
+    "@cloudflare/workers-types": "catalog:cloudflare-peer",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "alchemy": "workspace:*",
@@ -812,9 +806,6 @@
     "vite": "catalog:frontend-peer"
   },
   "peerDependenciesMeta": {
-    "@alchemy.run/domain": {
-      "optional": true
-    },
     "@alchemy.run/frontend-frameworks": {
       "optional": true
     },

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { ignoredCodes } from "./internal.ts";
@@ -77,8 +78,26 @@ export type InterconnectGroup = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InterconnectGroupLookup
 >;
+
+/**
+ * Props for {@link InterconnectGroup.lookup}: find an interconnect group
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface InterconnectGroupLookup {
+  /**
+   * Group name (RFC1035, 1-63 characters).
+   */
+  interconnectGroupName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine Interconnect group.
@@ -107,6 +126,19 @@ export type InterconnectGroup = Resource<
  *   interconnects: {
  *     primary: { interconnect: interconnect.selfLink },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing interconnect group
+ * `InterconnectGroup.lookup` references an interconnect group Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared interconnect group.
+ *
+ * **Example:** Reference an existing interconnect group
+ * ```typescript
+ * const interconnectGroup = GCP.Compute.InterconnectGroup.lookup({
+ *   interconnectGroupName: "my-interconnect-group",
  * });
  * ```
  *
@@ -318,6 +350,13 @@ export const InterconnectGroupProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ interconnectGroupName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, interconnectGroupName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const interconnectGroupName = yield* toName(
@@ -371,13 +410,11 @@ export const InterconnectGroupProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertInterconnectGroups({
+            name: interconnectGroupName,
+            description: desiredDescription,
+            intent,
+            interconnects,
             project: env.project,
-            body: {
-              name: interconnectGroupName,
-              description: desiredDescription,
-              intent,
-              interconnects,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -401,16 +438,13 @@ export const InterconnectGroupProvider = () =>
           env.project,
           interconnectGroupName,
           compute.patchInterconnectGroups({
+            etag: current.etag,
+            description: desiredDescription,
+            intent,
+            interconnects: news.interconnects !== undefined ? interconnects : current.interconnects,
             project: env.project,
             interconnectGroup: interconnectGroupName,
             updateMask: "description,intent,interconnects",
-            body: {
-              etag: current.etag,
-              description: desiredDescription,
-              intent,
-              interconnects:
-                news.interconnects !== undefined ? interconnects : current.interconnects,
-            },
           }),
         );
         current = (yield* getByName(env.project, interconnectGroupName)) ?? current;

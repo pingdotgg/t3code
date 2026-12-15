@@ -11,6 +11,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import Stack from "../alchemy.run.ts";
 
@@ -35,10 +36,7 @@ describe("gcp-secrets-kms", () => {
       // The secret is created empty on purpose — the value is an operator
       // step. Add the version the service will read.
       yield* secretmanager
-        .addVersionProjectsSecrets({
-          parent: outputs.secretName,
-          body: { payload: { data: btoa(API_KEY) } },
-        })
+        .addVersionProjectsSecrets({ payload: { data: btoa(API_KEY) }, parent: outputs.secretName })
         .pipe(Effect.orDie, Effect.provide(GcpHttp));
       return outputs;
     }),
@@ -171,12 +169,16 @@ describe("gcp-secrets-kms", () => {
 
       // The ciphertext is real KMS output: decrypt it directly with the key.
       const direct = yield* kms
-        .decryptProjectsLocationsKeyRingsCryptoKeys({
-          name: cryptoKeyName,
-          body: { ciphertext },
-        })
+        .decryptProjectsLocationsKeyRingsCryptoKeys({ ciphertext, name: cryptoKeyName })
         .pipe(Effect.orDie, Effect.provide(GcpHttp));
-      expect(Buffer.from(direct.plaintext ?? "", "base64").toString("utf8")).toEqual(plaintext);
+      expect(
+        Buffer.from(
+          Redacted.isRedacted(direct.plaintext)
+            ? Redacted.value(direct.plaintext)
+            : (direct.plaintext ?? ""),
+          "base64",
+        ).toString("utf8"),
+      ).toEqual(plaintext);
 
       // Garbage ciphertext is the caller's error, not a server failure.
       const garbage = yield* post(`${baseUrl}/decrypt`, {

@@ -5,7 +5,7 @@ description: How a projection consumes events into a store you own, in order per
 
 import DAG from "../../../components/DAG.astro";
 
-A projection consumes events into a store you own: a database table, a search index, a warehouse, or a [`Domain.Stream`](/domain/stream). Where a [view](/domain/view) is a read model the platform stores and serves for you, a projection writes wherever you choose and leaves serving it to you.
+A projection consumes events into a store you own: a database table, a search index, a warehouse, or a [`Domain.Stream`](/domain/stream). Where a [view](/domain/view) is a read model the platform stores and serves for you, a projection writes wherever you choose, and a [query](/domain/query) serves what it wrote.
 
 It shares the view's routing and ordering, and differs from a [policy](/domain/policy) in one way that shapes everything else: a projection never sends commands. Its only effect is on its own store, so it can always be replayed.
 
@@ -66,6 +66,29 @@ Add it to the model's `projections`, like a policy.
   caption="The account commits first. Shortly after, the projection writes the movement to a table outside the model."
 />
 
+## Describe it
+
+A projection's last argument is its [annotations](/domain/annotations). No client calls a projection, so its `description` is for the people and the tools that read the model, as `Ledger.annotations`.
+
+```typescript title="packages/domain/src/Ledger/Ledger.projection.ts"
+export class Ledger extends Domain.Projection(
+  "Ledger",
+  {
+    from: [Account],
+    key: Account,
+    on: [
+      MoneyDeposited,
+      MoneyWithdrawn,
+      TransferDebited,
+      TransferCredited,
+      TransferRefunded,
+      SettlementReceived,
+    ],
+  },
+  { description: "Every money movement on an account, oldest first." },
+) {}
+```
+
 ## Implement it as a Layer
 
 The handler lives in a Layer, built once with everything it needs. It always receives a batch: an array of inputs for one key, in order.
@@ -95,16 +118,18 @@ Each input carries the `key` it was routed to, the `event`, its `envelope`, the 
 
 ## Depend on a store, not a database
 
-The projection asks for `LedgerStore`, a service you define in the domain package, rather than a D1 binding. The server package provides it with D1; a story provides it with memory.
+The projection asks for `LedgerStore`, a service you define in the domain package, rather than a D1 binding. The server package provides it with D1; a story provides it with memory. The query that serves the ledger reads through the same port.
 
 ```typescript title="packages/domain/src/Ledger/LedgerStore.ts"
 export class LedgerStore extends Context.Service<
   LedgerStore,
   {
     readonly record: (rows: ReadonlyArray<LedgerRow>) => Effect.Effect<void, never, RuntimeContext>;
+    /** One page of an account's movements, oldest first. */
     readonly forAccount: (
       accountId: string,
-    ) => Effect.Effect<ReadonlyArray<LedgerRow>, never, RuntimeContext>;
+      page: Domain.Query.PageRequest,
+    ) => Effect.Effect<Domain.Query.Page<LedgerRow>, never, RuntimeContext>;
   }
 >()("Bank/LedgerStore") {}
 ```
@@ -193,6 +218,38 @@ A policy is the opposite. It acts on the world, through commands and external sy
   caption="The same event, consumed twice: once into a store that can be rebuilt, once into an action that can't be undone."
 />
 
+## Follow a rewrite
+
+A [rewrite](/domain/rewrite) changes events a projection may already have written to its store. Return `write` and `rewrite` from the Layer: `write` is the handler, and `rewrite` is given each event the key was given earlier that has since changed, as it was (`before`) and as it is now (`after`, or `undefined` when it was removed).
+
+```typescript title="src/Directory.live.ts"
+import * as Effect from "effect/Effect";
+import { Directory } from "./Directory.projection.ts";
+import { DirectoryStore } from "./DirectoryStore.ts";
+
+/** Customers by name, in a search table: a rewritten name is overwritten, a removed one deleted. */
+export const DirectoryLive = Directory.toLayer(
+  Effect.gen(function* () {
+    const store = yield* DirectoryStore;
+    return {
+      write: Effect.fn(function* (batch) {
+        yield* store.put(batch.map(({ key, event }) => ({ id: key.id, name: event.name })));
+      }),
+      rewrite: Effect.fn(function* (batch) {
+        for (const { key, after } of batch) {
+          if (after === undefined) yield* store.remove(key.id);
+          else yield* store.put([{ id: key.id, name: after.name }]);
+        }
+      }),
+    };
+  }),
+);
+```
+
+What a changed event means for your store is yours to say: overwrite a row, remove it, adjust a total by the difference between `before` and `after`, or keep it. The handler runs in order with the key's other inputs, at least once per input, so make it idempotent like `write`.
+
+A model that lists a rewrite won't build until every projection the rewrite reaches has a `rewrite` handler. One that does nothing still has to be written.
+
 ## Read your own write
 
 Your store is eventually consistent with the model. A caller who has just sent a command and wants to read the result from your store waits for the projection first.
@@ -200,43 +257,44 @@ Your store is eventually consistent with the model. A caller who has just sent a
 ```typescript title="packages/domain/test/ledgerAfterWithdrawal.ts"
 export const ledgerAfterWithdrawal = Effect.fn(function* (accountId: AccountId) {
   const accounts = yield* Account;
-  const receipt = yield* accounts.send(accountId, new WithdrawMoney({ amount: 2_000 }));
+  const receipt = yield* accounts.send(new WithdrawMoney({ accountId, amount: 2_000 }));
   yield* Ledger.caughtUp(receipt);
-  return yield* (yield* LedgerStore).forAccount(accountId);
+  return yield* (yield* LedgerStore).forAccount(accountId, { after: undefined, take: 50 });
 });
 ```
 
-`caughtUp` waits until the projection has handled every event in the receipt that it consumes directly from that aggregate.
+`caughtUp` waits until the projection has handled every event of the command that it consumes. For a projection that reads a [view](/domain/view), that means the events the view emitted for the command: `caughtUp` waits for the view to apply the command, then for the projection to handle what the view emitted. A client's receipt carries only `stream` and `version`; given that, `caughtUp` reads the command's events back from the aggregate. That's how a [query](/domain/query) waits for its caller's write: `atLeast: receipt`.
 
-## Serve it yourself
+## Serve it with a query
 
-A projection's store is yours, so its API is too. The example bank serves the ledger from a plain route on its Worker, authorizing the caller itself.
+A projection's store is yours, and a [query](/domain/query) serves it to clients: a typed method on the Api, with middleware, rejections, a handler that checks the caller, cursor paging and read-your-own-write. The example bank's ledger is the `AccountLedger` query, as private as the account it's about.
 
-```typescript title="packages/server/src/BankWorker.ts"
-const summary = yield* summaries.query(Account.ref(accountId)).pipe(Effect.orDie);
-const owner = Option.getOrNull(summary)?.customerId;
-if (actor.value._tag === "Customer" && owner !== actor.value.customerId) {
-  return HttpServerResponse.empty({ status: 404 });
-}
-return yield* HttpServerResponse.json(yield* ledger.forAccount(accountId));
+```typescript title="packages/domain/src/Ledger/AccountLedger.query.ts"
+export class AccountLedger extends Domain.Query("AccountLedger", {
+  input: { account: AccountId },
+  success: LedgerRow,
+  paged: true,
+  waitsFor: [Ledger],
+  middleware: [Session],
+  rejects: [NotOwner],
+}) {}
 ```
 
-Clients that want to know when to refetch can follow the same events the projection consumed, through the Api.
-
-To have the model serve a projection's output for you, with live updates and `validate`, write a [stream](/domain/stream) instead.
+To have the model keep a projection's output per key for you, with live updates, write a [stream](/domain/stream) instead.
 
 ## Test it
 
-Projections run for real in a [story](/domain/story). Give the story a store you can read back.
+Projections run for real in a [story](/domain/story). Read back what one wrote through the query that serves it.
 
 ```typescript title="packages/domain/test/Bank.story.test.ts"
-const ledger = memoryLedger();
-yield* ledgerStory(
-  given(a1, opened(), new MoneyDeposited({ amount: 10_000, balanceAfter: 10_000 })),
-  as(sam),
-  when(a1, new WithdrawMoney({ amount: 2_500 })),
-  then(a1, new MoneyWithdrawn({ amount: 2_500, balanceAfter: 7_500 })),
-).pipe(Effect.provide(ledger.layer));
+given(a1, opened(), new MoneyDeposited({ amount: 10_000, balanceAfter: 10_000 })),
+as(sam),
+when(new WithdrawMoney({ accountId: a1.id, amount: 2_500 })),
+then(a1, new MoneyWithdrawn({ amount: 2_500, balanceAfter: 7_500 })),
+query(AccountLedger, { account: a1.id }, [
+  { kind: "MoneyDeposited", amount: 10_000, balanceAfter: 10_000 },
+  { kind: "MoneyWithdrawn", amount: 2_500, balanceAfter: 7_500 },
+]),
 ```
 
 Next, [Stream](/domain/stream): a store the model keeps and serves for a projection.

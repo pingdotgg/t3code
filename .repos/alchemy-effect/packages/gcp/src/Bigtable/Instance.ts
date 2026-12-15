@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -143,8 +144,29 @@ export type Instance = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstanceLookup
 >;
+
+/**
+ * Props for {@link Instance.lookup}: find an instance this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface InstanceLookup {
+  /**
+   * Instance id (the `{instance}` segment of
+   * `projects/{project}/instances/{instance}`). Must be 6-33 characters,
+   * start with a letter, and contain only lowercase letters, numbers, and
+   * hyphens.
+   */
+  instanceId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable instance — a container for clusters, tables, and app
@@ -186,6 +208,16 @@ export type Instance = Resource<
  * ```typescript
  * const getInstance = yield* GCP.Bigtable.GetInstance(instance);
  * const live = yield* getInstance();
+ * ```
+ *
+ * ### Looking up an existing instance
+ * `Instance.lookup` references an instance Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared instance.
+ *
+ * **Example:** Reference an existing instance
+ * ```typescript
+ * const instance = GCP.Bigtable.Instance.lookup({ instanceId: "my-instance" });
  * ```
  *
  * @resource
@@ -334,6 +366,14 @@ export const InstanceProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ instanceId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = instanceName(env.project, instanceId);
+      const existing = yield* getInstanceByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const instanceId = yield* toId(id, olds?.instanceId, output?.instanceId);
@@ -374,17 +414,15 @@ export const InstanceProvider = () =>
         }
         const created = yield* bigtable
           .createProjectsInstances({
-            parent: `projects/${env.project}`,
-            body: {
-              instanceId,
-              instance: {
-                displayName,
-                type,
-                edition,
-                labels: desiredLabels,
-              },
-              clusters: clusterMap,
+            instanceId,
+            instance: {
+              displayName,
+              type,
+              edition,
+              labels: desiredLabels,
             },
+            clusters: clusterMap,
+            parent: `projects/${env.project}`,
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -417,14 +455,12 @@ export const InstanceProvider = () =>
           editionChanged ? "edition" : undefined,
         ].filter((field): field is string => field !== undefined);
         const patched = yield* bigtable.partialUpdateInstanceProjectsInstances({
+          displayName,
+          type,
+          edition,
+          labels: desiredLabels,
           name,
           updateMask: mask.join(","),
-          body: {
-            displayName,
-            type,
-            edition,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(patched);
         current = yield* waitUntilExists(name);

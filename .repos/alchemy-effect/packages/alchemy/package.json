@@ -1,6 +1,6 @@
 {
   "name": "alchemy",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Infrastructure as Effects for TypeScript.",
   "keywords": [
     "alchemy",
@@ -41,6 +41,9 @@
     "./Cli": "./src/Cli/index.ts",
     "./DNS": "./src/DNS/index.ts",
     "./Runtime/Bootstrap": "./src/Runtime/Bootstrap.ts",
+    "./Runtime/ContainerBun": "./src/Runtime/ContainerBun.ts",
+    "./Runtime/ContainerNode": "./src/Runtime/ContainerNode.ts",
+    "./Runtime/ContainerProcess": "./src/Runtime/ContainerProcess.ts",
     "./Runtime/ManagedHttpShutdown": "./src/Runtime/ManagedHttpShutdown.ts",
     "./Secrets": "./src/Secrets/index.ts",
     "./State": "./src/State/index.ts",
@@ -91,14 +94,29 @@
         "default": "./lib/DNS/index.js"
       },
       "./Runtime/Bootstrap": {
-        "types": "./src/Runtime/Bootstrap.ts",
+        "types": "./lib/Runtime/Bootstrap.d.ts",
         "bun": "./src/Runtime/Bootstrap.ts",
-        "default": "./src/Runtime/Bootstrap.ts"
+        "default": "./lib/Runtime/Bootstrap.js"
+      },
+      "./Runtime/ContainerBun": {
+        "types": "./lib/Runtime/ContainerBun.d.ts",
+        "bun": "./src/Runtime/ContainerBun.ts",
+        "default": "./lib/Runtime/ContainerBun.js"
+      },
+      "./Runtime/ContainerNode": {
+        "types": "./lib/Runtime/ContainerNode.d.ts",
+        "bun": "./src/Runtime/ContainerNode.ts",
+        "default": "./lib/Runtime/ContainerNode.js"
+      },
+      "./Runtime/ContainerProcess": {
+        "types": "./lib/Runtime/ContainerProcess.d.ts",
+        "bun": "./src/Runtime/ContainerProcess.ts",
+        "default": "./lib/Runtime/ContainerProcess.js"
       },
       "./Runtime/ManagedHttpShutdown": {
-        "types": "./src/Runtime/ManagedHttpShutdown.ts",
+        "types": "./lib/Runtime/ManagedHttpShutdown.d.ts",
         "bun": "./src/Runtime/ManagedHttpShutdown.ts",
-        "default": "./src/Runtime/ManagedHttpShutdown.ts"
+        "default": "./lib/Runtime/ManagedHttpShutdown.js"
       },
       "./Secrets": {
         "types": "./lib/Secrets/index.d.ts",
@@ -141,6 +159,7 @@
   },
   "devDependencies": {
     "@alchemy.run/frontend-frameworks": "workspace:*",
+    "@cloudflare/workers-types": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@oxc-project/types": "catalog:",

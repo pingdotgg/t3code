@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { ignoredCodes } from "./internal.ts";
@@ -118,8 +119,31 @@ export type NodeGroup = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NodeGroupLookup
 >;
+
+/**
+ * Props for {@link NodeGroup.lookup}: find a node group this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface NodeGroupLookup {
+  /**
+   * Group name (RFC1035, 1-63 characters).
+   */
+  nodeGroupName: string;
+  /**
+   * Zone the group lives in. `US-CENTRAL1-A` is accepted and normalized to
+   * `us-central1-a`.
+   */
+  zone?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A zonal Compute Engine sole-tenant node group.
@@ -148,6 +172,19 @@ export type NodeGroup = Resource<
  *   nodeTemplate: template.nodeTemplateName,
  *   initialNodeCount: 0,
  *   autoscalingPolicy: { mode: "ON", minNodes: 0, maxNodes: 3 },
+ * });
+ * ```
+ *
+ * ### Looking up an existing node group
+ * `NodeGroup.lookup` references a node group Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * node group.
+ *
+ * **Example:** Reference an existing node group
+ * ```typescript
+ * const nodeGroup = GCP.Compute.NodeGroup.lookup({
+ *   nodeGroupName: "my-node-group",
  * });
  * ```
  *
@@ -342,6 +379,14 @@ export const NodeGroupProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ nodeGroupName, zone: lookupZone }) {
+      const env = yield* GcpEnvironment.current;
+      const zone = normalizeZone(lookupZone);
+      const existing = yield* getByName(env.project, zone, nodeGroupName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const nodeGroupName = yield* toName(id, olds?.nodeGroupName, output?.nodeGroupName);
@@ -389,19 +434,17 @@ export const NodeGroupProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertNodeGroups({
+            name: nodeGroupName,
+            description: desiredDescription,
+            nodeTemplate,
+            maintenancePolicy,
+            maintenanceWindow: news.maintenanceWindow,
+            maintenanceInterval: news.maintenanceInterval,
+            autoscalingPolicy: news.autoscalingPolicy,
+            shareSettings: news.shareSettings,
             project: env.project,
             zone,
             initialNodeCount,
-            body: {
-              name: nodeGroupName,
-              description: desiredDescription,
-              nodeTemplate,
-              maintenancePolicy,
-              maintenanceWindow: news.maintenanceWindow,
-              maintenanceInterval: news.maintenanceInterval,
-              autoscalingPolicy: news.autoscalingPolicy,
-              shareSettings: news.shareSettings,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -420,10 +463,10 @@ export const NodeGroupProvider = () =>
           zone,
           nodeGroupName,
           compute.setNodeTemplateNodeGroups({
+            nodeTemplate,
             project: env.project,
             zone,
             nodeGroup: nodeGroupName,
-            body: { nodeTemplate },
           }),
         );
         current = (yield* getByName(env.project, zone, nodeGroupName)) ?? current;
@@ -447,18 +490,16 @@ export const NodeGroupProvider = () =>
           zone,
           nodeGroupName,
           compute.patchNodeGroups({
+            fingerprint: latest.fingerprint,
+            description: desiredDescription,
+            maintenancePolicy,
+            maintenanceWindow: news.maintenanceWindow ?? current.maintenanceWindow,
+            maintenanceInterval: news.maintenanceInterval ?? current.maintenanceInterval,
+            autoscalingPolicy: news.autoscalingPolicy ?? current.autoscalingPolicy,
+            shareSettings: news.shareSettings ?? current.shareSettings,
             project: env.project,
             zone,
             nodeGroup: nodeGroupName,
-            body: {
-              fingerprint: latest.fingerprint,
-              description: desiredDescription,
-              maintenancePolicy,
-              maintenanceWindow: news.maintenanceWindow ?? current.maintenanceWindow,
-              maintenanceInterval: news.maintenanceInterval ?? current.maintenanceInterval,
-              autoscalingPolicy: news.autoscalingPolicy ?? current.autoscalingPolicy,
-              shareSettings: news.shareSettings ?? current.shareSettings,
-            },
           }),
         );
         current = (yield* getByName(env.project, zone, nodeGroupName)) ?? current;

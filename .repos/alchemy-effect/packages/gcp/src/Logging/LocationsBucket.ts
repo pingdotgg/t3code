@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_LOCATION,
@@ -137,8 +138,39 @@ export type LocationsBucket = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  LocationsBucketLookup
 >;
+
+/**
+ * Props for {@link LocationsBucket.lookup}: find a locations bucket this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface LocationsBucketLookup {
+  /**
+   * Bucket id (the `{bucket}` segment of
+   * `{parent}/locations/{location}/buckets/{bucket}`). Limited to 100
+   * characters: letters, digits, underscores, hyphens, periods; first
+   * character must be alphanumeric.
+   */
+  bucketId: string;
+  /**
+   * Parent resource (`projects/{project}`, `folders/{folder}`,
+   * `organizations/{organization}`, or `billingAccounts/{account}`).
+   */
+  parent?: string;
+  /**
+   * Location that stores log entries. `global` leaves placement
+   * unspecified.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Logging log bucket addressed through the generic locations APIs.
@@ -174,6 +206,19 @@ export type LocationsBucket = Resource<
  *   location: "global",
  *   description: "retained application logs",
  *   retentionDays: 60,
+ * });
+ * ```
+ *
+ * ### Looking up an existing locations bucket
+ * `LocationsBucket.lookup` references a locations bucket Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * locations bucket.
+ *
+ * **Example:** Reference an existing locations bucket
+ * ```typescript
+ * const locationsBucket = GCP.Logging.LocationsBucket.lookup({
+ *   bucketId: "my-bucket",
  * });
  * ```
  *
@@ -322,6 +367,16 @@ export const LocationsBucketProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({ bucketId, parent: lookupParent, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const parent = normalizeParent(env.project, lookupParent);
+      const location = lookupLocation ?? DEFAULT_LOCATION;
+      const name = resourceName(parent, location, bucketId);
+      const existing = yield* getByName(name);
+      if (isDeletedBucket(existing)) return undefined;
+      return toAttrs(existing, parent, location);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const parent = normalizeParent(env.project, olds?.parent ?? output?.parent);
@@ -379,9 +434,9 @@ export const LocationsBucketProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createLocationsBuckets({
+            ...toCreateBody(news, desiredDescription),
             parent: locationParent(parent, location),
             bucketId,
-            body: toCreateBody(news, desiredDescription),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -449,9 +504,9 @@ export const LocationsBucketProvider = () =>
           body.cmekSettings = { kmsKeyName: news.cmekSettings?.kmsKeyName };
         }
         current = yield* logging.patchLocationsBuckets({
+          ...body,
           name: current.name ?? name,
           updateMask: syncMask.join(","),
-          body,
         });
         if (isPendingBucket(current.lifecycleState)) {
           current = yield* waitUntilActive(current.name ?? name);
@@ -460,9 +515,9 @@ export const LocationsBucketProvider = () =>
 
       if (lockedChanged) {
         current = yield* logging.patchLocationsBuckets({
+          locked: true,
           name: current.name ?? name,
           updateMask: "locked",
-          body: { locked: true },
         });
         if (isPendingBucket(current.lifecycleState)) {
           current = yield* waitUntilActive(current.name ?? name);

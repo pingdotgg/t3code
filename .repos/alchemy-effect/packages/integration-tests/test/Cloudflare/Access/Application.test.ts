@@ -11,6 +11,7 @@ import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { testName } from "../../names.ts";
+import { stageHash } from "../../stageHash.ts";
 
 const { test } = Test.make({ providers: Cloudflare.providers() });
 
@@ -23,10 +24,6 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 // It must stay on the default `retain` removal policy: it's registered via
 // Cloudflare Registrar, and the API refuses to delete registrar zones.
 const zoneName = process.env.CLOUDFLARE_TEST_ACCESS_ZONE_NAME ?? "alchemy-test-2.us";
-
-// Hostname-safe per-stage suffix, so concurrent runs by different users
-// never fight over one application domain.
-const stageLabel = (stage: string) => stage.toLowerCase().replace(/[^a-z0-9-]/g, "-");
 
 test.provider(
   "create and delete a self_hosted application gated by a reusable policy",
@@ -512,7 +509,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-test-adopt-by-id-${stageLabel(stack.stage)}`;
+      const name = `alchemy-test-adopt-by-id-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
       const existing = yield* zeroTrust.createAccessApplicationForAccount({
         accountId,
@@ -594,7 +591,7 @@ test.provider(
 
       yield* stack.destroy();
 
-      const name = `alchemy-test-adopt-keeps-links-${stageLabel(stack.stage)}`;
+      const name = `alchemy-test-adopt-keeps-links-${stageHash(stack.stage)}`;
       const domain = `${name}.${zoneName}`;
       const extraDomain = `${name}-2.${zoneName}`;
       const policy = yield* zeroTrust.createAccessPolicy({
@@ -679,12 +676,12 @@ test.provider(
           yield* Cloudflare.Zone.Zone("TestZone", { name: zoneName }).pipe(AdoptPolicy.adopt(true));
           const cors = yield* Cloudflare.Access.Application("CorsApp", {
             type: "self_hosted",
-            domain: `alchemy-test-cors-${stageLabel(stack.stage)}.${zoneName}`,
+            domain: `alchemy-test-cors-${stageHash(stack.stage)}.${zoneName}`,
             ...props,
           });
           const preflight = yield* Cloudflare.Access.Application("PreflightApp", {
             type: "self_hosted",
-            domain: `alchemy-test-preflight-${stageLabel(stack.stage)}.${zoneName}`,
+            domain: `alchemy-test-preflight-${stageHash(stack.stage)}.${zoneName}`,
             optionsPreflightBypass: true,
           });
           return { cors, preflight };

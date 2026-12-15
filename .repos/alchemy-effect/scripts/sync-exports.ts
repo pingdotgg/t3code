@@ -100,6 +100,7 @@ const command = Command.make(
           "--",
           "packages/*/src/**",
           "examples",
+          ":(exclude,glob)examples/**/test/**",
         ],
         root,
       );

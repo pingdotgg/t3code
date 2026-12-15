@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -83,8 +84,37 @@ export type DatasetsConsentStore = Resource<
     enableConsentCreateOnUpdate: boolean;
   },
   never,
-  Providers
+  Providers,
+  DatasetsConsentStoreLookup
 >;
+
+/**
+ * Props for {@link DatasetsConsentStore.lookup}: find a datasets consent
+ * store this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface DatasetsConsentStoreLookup {
+  /**
+   * Consent store id. Must match letters, numbers, underscores, hyphens,
+   * and periods; 1-256 characters.
+   */
+  consentStoreId: string;
+  /**
+   * Region used when `dataset` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent dataset. Full name
+   * `projects/{project}/locations/{location}/datasets/{dataset}` or the
+   * dataset id (combined with `location`).
+   */
+  dataset: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Healthcare consent store inside a dataset.
@@ -107,6 +137,20 @@ export type DatasetsConsentStore = Resource<
  *   dataset: dataset.name,
  *   consentStoreId: "clinic-consents",
  *   enableConsentCreateOnUpdate: true,
+ * });
+ * ```
+ *
+ * ### Looking up an existing datasets consent store
+ * `DatasetsConsentStore.lookup` references a datasets consent store Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared datasets consent store.
+ *
+ * **Example:** Reference an existing datasets consent store
+ * ```typescript
+ * const datasetsConsentStore = GCP.Healthcare.DatasetsConsentStore.lookup({
+ *   consentStoreId: "my-consent-store",
+ *   dataset: "my-dataset",
  * });
  * ```
  *
@@ -172,6 +216,21 @@ export const DatasetsConsentStoreProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({
+      consentStoreId,
+      location: lookupLocation,
+      dataset: lookupDataset,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const dataset =
+        lookupDataset !== undefined ? datasetOf(lookupDataset, env.project, location) : "";
+      const name = dataset.length > 0 ? resourceName(dataset, consentStoreId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -221,13 +280,11 @@ export const DatasetsConsentStoreProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           healthcare.createProjectsLocationsDatasetsConsentStores({
+            labels: desiredLabels,
+            defaultConsentTtl: news.defaultConsentTtl,
+            enableConsentCreateOnUpdate: news.enableConsentCreateOnUpdate,
             parent: dataset,
             consentStoreId,
-            body: {
-              labels: desiredLabels,
-              defaultConsentTtl: news.defaultConsentTtl,
-              enableConsentCreateOnUpdate: news.enableConsentCreateOnUpdate,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -249,17 +306,15 @@ export const DatasetsConsentStoreProvider = () =>
       if (labelsChanged || ttlChanged || createOnUpdateChanged) {
         current = yield* retryTransient(
           healthcare.patchProjectsLocationsDatasetsConsentStores({
+            labels: desiredLabels,
+            defaultConsentTtl: news.defaultConsentTtl,
+            enableConsentCreateOnUpdate: news.enableConsentCreateOnUpdate,
             name: currentName,
             updateMask: updateMaskOf(
               labelsChanged ? "labels" : undefined,
               ttlChanged ? "defaultConsentTtl" : undefined,
               createOnUpdateChanged ? "enableConsentCreateOnUpdate" : undefined,
             ),
-            body: {
-              labels: desiredLabels,
-              defaultConsentTtl: news.defaultConsentTtl,
-              enableConsentCreateOnUpdate: news.enableConsentCreateOnUpdate,
-            },
           }),
         );
       }

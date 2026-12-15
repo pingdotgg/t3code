@@ -22,6 +22,7 @@ A Resource Provider implements the following Lifecycle Operations:
 - **Pre-Create** - an optional operation that creates a stub of a Resource before reconcile runs. Used to resolve circular dependencies — e.g. Function A and B depend on each other, so we create a stub of Function A first and then `reconcile` later wires up the real dependency.
 - **Observe** - an optional, read-only companion to Pre-Create. A cycle pre-creates on unresolved props, before Read can check ownership, so the engine first asks Observe what exists at the identity Pre-Create would claim. It returns the same shape as Read (`undefined`, attributes, or `Unowned(attrs)`), or `Unresolved` when that identity depends on props that haven't resolved yet; the engine refuses an `Unowned` result unless `--adopt` is set, and checks an `Unresolved` identity once it resolves, before Reconcile. Implement it whenever Pre-Create can write to a resource that already exists.
 - **Reconcile** - converges a Resource's actual cloud state to the desired state described by the new Input Properties. Called for both first-time provisioning and subsequent updates. The provider receives `output` (current Attributes) and `olds` (previous Props) which may both be `undefined` on a greenfield create, both defined on an update, or `output !== undefined && olds === undefined` on an adoption. See the **Reconciler doctrine** section below for the required shape.
+- **Lookup** - an optional, read-only operation that finds a resource this stack doesn't manage by the key the Resource type declares as its sixth type parameter (a Worker's `name`, a VPC service's `serviceId` or `name`), returning its Attributes or `undefined`. It backs `Resource.lookup(props)`, which resolves at plan time, binds like a declared resource, and never writes state. Opt-in today; every resource should eventually implement it.
 - **Delete** - deletes an existing Resource. It must be designed as idempotent because it is always possible for state persistence to fail after the delete operation is called. If the resource doesn't exist during deletion, it should not be considered an error.
 - **Capability** - a runtime requirement of a Function (e.g. require read access to an `R2Bucket`, or `SQS.SendMessage` on a `SQS.Queue`). A Capability is modeled as one or more `Binding.Service`s. Where the underlying API distinguishes access levels, split it into `Read` / `Write` / `ReadWrite` services (see the **Read/Write/ReadWrite binding convention** below); otherwise a single service suffices. Each service typically ships two interchangeable implementations: a native **binding** (`*Binding`) and a token-scoped **HTTP** client (`*Http`).
 - **Binding.Service** - an Effect Service that exposes a `.bind(resource)` method returning a typed runtime client. Its outer (init) Effect resolves the host Function/Worker and its environment, then registers the deploy-time binding — environment variables, IAM policy statements (AWS), or a native Cloudflare binding — by calling ``host.bind`${resource}`(data)``, guarded by `!globalThis.__ALCHEMY_RUNTIME__` so it is a no-op once running inside the deployed Function/Worker. Provided as a Layer on the **Function/Worker** Effect so it gets bundled into the Lambda/Worker. See [Binding](./packages/alchemy/src/Binding.ts).
@@ -148,7 +149,7 @@ Alchemy resource coverage is produced as a **software factory**: fleets of agent
 
 ## Speed doctrine: never wait on a hang
 
-- Run tests with `pnpm test` (works from the repo root or `packages/alchemy`; suite paths are relative to `packages/alchemy`, e.g. `test/Cloudflare/...`). The runner enforces per-test timeouts and prints the currently-running tests whenever nothing finishes for 10s — use that list to identify a hang, read the run's log under `.alchemy/log/test/`, find the cause (unbounded retry, infinite pagination, the engine deadlock below), and fix the root cause. Never just re-run hoping.
+- Run tests with `pnpm test` (works from the repo root or `packages/alchemy`; suite paths are relative to `packages/alchemy`, e.g. `test/Cloudflare/...`). The runner enforces per-test timeouts — to identify a hang, read the run's log under `.alchemy/log/test/`, find the cause (unbounded retry, infinite pagination, the engine deadlock below), and fix the root cause. Never just re-run hoping.
 - Per-test timeout ≤ 90–120s (`{ timeout: ... }` on the test, or `--timeout` for the whole run). A suite needing more than ~3–5 minutes total is a bug.
 - Every `Effect.retry`/`Effect.repeat` is bounded: `times ≤ 8–10`, total backoff under ~45–60s. Never poll for asynchronous provisioning slower than ~90s — skipIf-gate instead.
 - **Known engine bug**: a deploy that *replaces* a resource while simultaneously *removing* its old dependency deadlocks. Keep both dependencies deployed across replacement steps in tests (see `test/Cloudflare/R2/BucketEventNotification.test.ts`).
@@ -199,7 +200,7 @@ pnpm docs:gen   # -> website/src/content/docs/providers/{Cloud}/{Resource}.md
 This is the only doc generator that produces user-facing output. ([scripts/generate-api-reference.ts](./scripts/generate-api-reference.ts)) does the following:
 
 1. Discovers documented files across its configured source roots — `packages/{cloud}/src/{Service}/` plus flat single-provider packages like `packages/better-auth/src/` (mapped onto a synthetic provider directory, e.g. `BetterAuth/`)
-2. Parses TypeScript with the TypeScript 7 API shipped by `tsrs` (`tsrs/unstable/*`)
+2. Parses TypeScript with the TypeScript 7 API shipped by `tsrs` (`tsrs/ast`, `tsrs/async`)
 3. Extracts the page-level summary plus Markdown section/example blocks from JSDoc on the export tagged `@resource`, `@binding`, `@layer`, or `@primitive` (a building block exported as its module's `make`, e.g. `Domain.Event`; its page is named after the file)
 4. Writes one markdown file per page at `website/src/content/docs/providers/{Provider}/{Name}.md`
 
@@ -440,6 +441,29 @@ The canonical reference reconcilers cover the common shapes:
 
 Existence-only resources (Lambda Permission, EC2 Route, EC2 RouteTableAssociation, IAM AccessKey, etc.) have nothing mutable beyond their identity. Their reconciler is just observe → if missing, create. There is no sync step.
 
+# Container image sources
+
+Every resource that runs a container takes its image from the same three props, so moving a workload between clouds changes the resource, not its source. Exactly one source is set:
+
+```ts
+// a prebuilt image
+yield* AWS.ECS.Task("Api", { image: "ghcr.io/acme/api@sha256:…" });
+// your own Dockerfile, built by the platform
+yield* Cloudflare.Container("Api", { context: "./api", dockerfile: "./api/Dockerfile.prod" });
+// a bundled program, optionally on a base image
+yield* AWS.ECS.Task("Api", { main: import.meta.url, image: "oven/bun:1" }, impl);
+```
+
+Rules:
+
+- **Use the shared shapes** from `@alchemy.run/docker/ImageSource`: `RegistryImageSource` (`image`), `DockerfileImageSource` (`context`, `dockerfile`) and `BundledImageSource` (`main`). A package that has `@alchemy.run/docker` only as an optional peer declares the same keys structurally instead of importing them into its root types.
+- **Same semantics everywhere.** `context` defaults to `.` and is relative to where the deploy runs. `dockerfile` is a path relative to where the deploy runs (default `${context}/Dockerfile`), or inline content (`Dockerfile.inline`) built in an empty context. `image` beside `main` is the base the program runs on (`FROM`); alone, it runs as is.
+- **`image` is a reference, not a pull policy.** A tag is resolved once per reference (ECS and Kubernetes mirror content-addressed on the ref), so docs tell users to pin a digest. `Cloudflare.Container` is the one exception: it re-pulls `image` on every deploy.
+- **Accept Outputs.** `image: someImage.imageRef` from a `Docker.Image` in the same stack must work, with the dependency ordering that implies. Resource props get this for free; a constructor taking plain props declares `Input<string>`.
+- **Align names, not options.** Build options (`build.args`, `secrets`, cache) are offered only where the platform's builder supports them. A platform-specific source (Rivet's `crate`) sits beside the three, never instead of one.
+
+References: [AWS.ECS.Task](./packages/aws/src/ECS/Task.ts), [Cloudflare.Container](./packages/cloudflare/src/Containers/ContainerApplication.ts), [Kubernetes.Deployment](./packages/kubernetes/src/Deployment.ts), [Rivet.DurableObject](./packages/rivet/src/DurableObject.ts).
+
 # SQL database migrations
 
 Every SQL database resource applies schema migrations at deploy time through a `migrations` prop. A database resource without it is a gap to fill. Users get the same DX on every cloud:
@@ -667,6 +691,24 @@ Why this matters: consumers can build cloud-agnostic services on top of bindings
 
 After implementing, re-export the contract and implementation layers from the service's `index.ts` (but keep the shared `{Cap}Binding.ts`/`{Cap}Http.ts` scaffolding un-exported).
 
+### Federated identity over keys
+
+When a binding, a runtime-to-runtime call, or a CI deploy needs credentials, look for an identity the platform already signs before minting a key. A long-lived key or shared random token is the last resort. In order of preference:
+
+1. **The host runs as the target cloud's own identity** (a Lambda's role, a Cloud Run service account): grant on that identity. No credential moves.
+2. **The host's platform issues signed identity tokens**: federate. Create a trust in the target cloud scoped to that one workload, and exchange the token at runtime.
+   - Google ID tokens from the metadata server (Cloud Run, Cloud Functions) → AWS `AssumeRoleWithWebIdentity`.
+   - An AWS role's signed `GetCallerIdentity` → GCP workload identity federation (Lambda, ECS, EC2, App Runner, Batch, EKS Pod Identity).
+   - Fly Machine OIDC tokens from `/.fly/api` → AWS (an IAM OIDC provider) and GCP (a workload identity pool).
+   - CI tokens (GitHub Actions, GitLab, Vercel) → see `alchemy/Auth/OidcToken`.
+
+   A host exposes its platform's tokens to bindings through `BaseRuntimeContext.oidcToken(audience)`, and its bundler sets `__ALCHEMY_HOST_IDENTITY__` so bindings keep only the exchange path. References: the federated branches of [AWSBindings.ts](./packages/aws/src/AWSBindings.ts) and [GCPBindings.ts](./packages/gcp/src/GCPBindings.ts), and [Fly internal/Oidc.ts](./packages/fly/src/internal/Oidc.ts).
+3. **The platform issues nothing** (Cloudflare Workers, Railway, Fly Sprites today): create a key for an identity that may do only what this one host needs, keep it `Redacted` so it deploys as a secret, and say in the binding's JSDoc why no federated path exists.
+
+The same order applies when one runtime calls another. Authorize the caller by an identity the platform signs: IAM for Lambda invokes, a Google ID token checked by Cloud Run's invoker role, Fly's signed `Fly-Src` header naming the calling App ([Fly rpc.ts](./packages/fly/src/rpc.ts)). Use a shared random token only where the platform signs nothing (Railway's private network).
+
+Scope every trust to the one workload: match the token's subject, App, or role, never just the issuer or the organization. An account-level trust anchor that many stacks share (one IAM OIDC provider per issuer per account) is declared with `RemovalPolicy.retain()`, so destroying one stack never breaks another. Before writing a key path for a new host or provider, check the platform's docs for workload identity, OIDC, or signed-request support, and record the answer in the catalog.
+
 ### Isolate scope vs request scope (runtime bridges)
 
 **Layer construction is isolate-scoped; the effects built services expose are request-scoped.**
@@ -823,6 +865,8 @@ Choose the deployment-based pattern that fits the behavior under test:
 Keep regression cases in the relevant existing resource or binding suite. A Worker lifecycle feature belongs in `test/Cloudflare/Workers/Worker.test.ts`; binding fixtures belong beside their owning suite in `fixtures/`.
 
 - Assume Docker is installed. Never `skipIf`-gate a test on Docker availability; a missing daemon fails the test.
+- Never bind a fixed host port, cluster name, or other machine-wide name in a local test: two worktrees, or two suites in one run, collide on it. Publish on a port the platform picks (`ports: [{ internal: 3000 }]`, `port: 0`, `registryPort: 0`, `hostPort: 0`), read it back from the deployed resource's attributes, and let the engine name the resource from the stack and stage.
+- Tag every test with its kind — `unit` (no I/O beyond the machine), `local` (runs on this machine: emulators, `dev: true`, Docker) or `live` (touches a real cloud, including `stack.plan`, which reads) — on the test or an enclosing `describe`, alongside `provider:<cloud>` / `provider:<cloud>:<service>`. `pnpm lint:tests` enforces it.
 - Start and end `test.provider` cases with `stack.destroy()`. Fixture suites deploy in `beforeAll` and destroy in `afterAll`. Use deterministic resource identities and verify deletion through the cloud API.
 - Exercise create, update, redeploy, and removal through the stack. **Do not mock HTTP or SDK responses, invoke provider lifecycle methods directly, or call extracted reconciliation helpers as a substitute for a deployment.**
 - Verify the resulting cloud state through distilled and exercise the deployed runtime when relevant. Use real SDK calls on test-owned resources to establish out-of-band state or verify API update semantics. Keep provider behavior assertions driven by `stack.deploy`.
@@ -1212,7 +1256,6 @@ Output behavior (plain mode, the default):
 - The collection phase (importing every test file, ~45s for the full suite) reports `collecting N/TOTAL test files (elapsed) <current file>` — repainted in place on a TTY, printed every 5s otherwise. A run that appears stuck before any test starts is almost always just collecting; if it really is stuck, the line names the file whose import hangs.
 - One line per test as it finishes, prefixed with a `[done/total]` progress counter so the remaining count is visible; a **failing test prints its error and captured output inline** immediately.
 - Passing tests' output is swallowed on the console — but **every** test's output (passes included) is streamed to a per-run log at **`.alchemy/log/test/{timestamp}-pid{pid}.log`** (relative to the cwd), so concurrent runs in different terminals never trample each other. The absolute path (with line/KB counts) is printed at the end of every run (`Full log: …`) — read that file when you need the complete record, e.g. a passing test's deploy output or a hang's partial log. The file is appended live, so it's readable mid-run; logs older than a week are pruned automatically (by stat mtime).
-- If nothing finishes for 10s, the runner prints the list of currently-running tests with elapsed times — the first place to look when a run seems hung.
 - Exit code is non-zero if any test failed.
 
 Runner semantics to know:
@@ -1348,6 +1391,20 @@ A package can ship an agent skill under `packages/{package}/skills/{name}/` (e.g
 When you automatically open a PR, it MUST follow this structure:
 
 - **Title**: Use conventional commit format (e.g. `fix(website): mobile theme metas`, `feat(aws/s3): add bucket lifecycle rules`).
+- **Breaking changes**: When a PR removes, renames or reshapes a public API, or changes behavior users rely on, mark the title with `!` (`feat(effect-cluster)!: …`) and put a `> [!CAUTION]` callout right after the opening summary. The callout must show how to adapt, as a ` ```diff ` of the old and new usage, and list what to look out for: behavior that changes without a type error, and defaults that differ from before. Say which usages are unaffected.
+
+  ````md
+  > [!CAUTION]
+  > **Breaking:** `EcsPool`'s `securityGroupId` became `securityGroup`. To keep the same group, look it up by id:
+  >
+  > ```diff
+  > -  securityGroupId,
+  > +  securityGroup: EC2.SecurityGroup.lookup({ groupId: securityGroupId }),
+  > ```
+  >
+  > Look out for:
+  > - **Leaving `securityGroup` out** creates a new group, which your database doesn't admit yet.
+  ````
 - **Description heading levels**: NEVER use `#` or `##` in the PR description. The smallest heading allowed is `###`. The PR description must NOT begin with its own title heading — GitHub already renders the PR title above it.
 - **Content**: Aim for the minimal content needed to convey the idea.
   - Use simple sentences. If there are multiple discrete changes, use bullet points.

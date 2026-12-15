@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -126,8 +127,33 @@ export type LbTrafficExtension = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  LbTrafficExtensionLookup
 >;
+
+/**
+ * Props for {@link LbTrafficExtension.lookup}: find a lb traffic extension
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface LbTrafficExtensionLookup {
+  /**
+   * Extension id (the `{lbTrafficExtension}` segment of
+   * `projects/{project}/
+   * locations/{location}/lbTrafficExtensions/{lbTrafficExtension}`).
+   */
+  lbTrafficExtensionId: string;
+  /**
+   * Location matching the forwarding rules (`global` or a region).
+   * `US-CENTRAL1` is accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An LbTrafficExtension lets a Service Extension modify request and
@@ -160,6 +186,19 @@ export type LbTrafficExtension = Resource<
  *       ],
  *     },
  *   ],
+ * });
+ * ```
+ *
+ * ### Looking up an existing lb traffic extension
+ * `LbTrafficExtension.lookup` references a lb traffic extension Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared lb traffic extension.
+ *
+ * **Example:** Reference an existing lb traffic extension
+ * ```typescript
+ * const lbTrafficExtension = GCP.NetworkServices.LbTrafficExtension.lookup({
+ *   lbTrafficExtensionId: "my-lb-traffic-extension",
  * });
  * ```
  *
@@ -267,6 +306,15 @@ export const LbTrafficExtensionProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ lbTrafficExtensionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, COLLECTION, lbTrafficExtensionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const lbTrafficExtensionId = yield* toPhysicalId(
@@ -322,16 +370,14 @@ export const LbTrafficExtensionProvider = () =>
       if (current === undefined) {
         const created = yield* networkservices
           .createProjectsLocationsLbTrafficExtensions({
+            description: news.description,
+            labels: desiredLabels,
+            forwardingRules: desiredRules,
+            extensionChains: desiredChains,
+            loadBalancingScheme: news.loadBalancingScheme,
+            metadata: desiredMetadata,
             parent: parentOf(env.project, location),
             lbTrafficExtensionId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              forwardingRules: desiredRules,
-              extensionChains: desiredChains,
-              loadBalancingScheme: news.loadBalancingScheme,
-              metadata: desiredMetadata,
-            },
           })
           .pipe(
             Effect.retry({
@@ -361,17 +407,14 @@ export const LbTrafficExtensionProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networkservices.patchProjectsLocationsLbTrafficExtensions({
+          labels: desiredLabels,
+          description: news.description,
+          forwardingRules: desiredRules,
+          extensionChains: desiredChains,
+          loadBalancingScheme: news.loadBalancingScheme,
+          metadata: desiredMetadata,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            forwardingRules: desiredRules,
-            extensionChains: desiredChains,
-            loadBalancingScheme: news.loadBalancingScheme,
-            metadata: desiredMetadata,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

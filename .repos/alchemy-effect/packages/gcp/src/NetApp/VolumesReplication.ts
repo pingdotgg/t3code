@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -203,8 +204,38 @@ export type VolumesReplication = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  VolumesReplicationLookup
 >;
+
+/**
+ * Props for {@link VolumesReplication.lookup}: find a volumes replication
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface VolumesReplicationLookup {
+  /**
+   * Replication id (the `{replication}` segment of
+   * `.../volumes/{volume}/replications/{replication}`).
+   */
+  replicationId: string;
+  /**
+   * Region used when `volume` is a bare id. `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Source volume. Full name
+   * `projects/{project}/locations/{location}/volumes/{volume}` or the
+   * volume id (combined with `location`).
+   */
+  volume: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud NetApp Volumes cross-region replication. Creating it also
@@ -252,6 +283,20 @@ export type VolumesReplication = Resource<
  *     storagePool: destPool.name,
  *   },
  *   replicationEnabled: false,
+ * });
+ * ```
+ *
+ * ### Looking up an existing volumes replication
+ * `VolumesReplication.lookup` references a volumes replication Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared volumes replication.
+ *
+ * **Example:** Reference an existing volumes replication
+ * ```typescript
+ * const volumesReplication = GCP.NetApp.VolumesReplication.lookup({
+ *   replicationId: "my-replication",
+ *   volume: "my-volume",
  * });
  * ```
  *
@@ -393,6 +438,20 @@ export const VolumesReplicationProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({
+      replicationId,
+      location: lookupLocation,
+      volume: lookupVolume,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const volume = volumeOf(lookupVolume ?? "", env.project, location);
+      const name = resourceName(volume, replicationId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -441,19 +500,17 @@ export const VolumesReplicationProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsVolumesReplications({
+            description: news.description,
+            labels: desiredLabels,
+            replicationSchedule: schedule,
+            destinationVolumeParameters: destBody(
+              news.destinationVolumeParameters,
+              env.project,
+              location,
+            ),
+            clusterLocation: news.clusterLocation,
             parent: volume,
             replicationId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              replicationSchedule: schedule,
-              destinationVolumeParameters: destBody(
-                news.destinationVolumeParameters,
-                env.project,
-                location,
-              ),
-              clusterLocation: news.clusterLocation,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -489,15 +546,12 @@ export const VolumesReplicationProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsVolumesReplications({
+          labels: desiredLabels,
+          description: news.description,
+          replicationSchedule: schedule,
+          clusterLocation: news.clusterLocation,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            replicationSchedule: schedule,
-            clusterLocation: news.clusterLocation,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(
@@ -530,8 +584,8 @@ export const VolumesReplicationProvider = () =>
       } else if (!enabled && running) {
         const stopped = yield* netapp
           .stopProjectsLocationsVolumesReplications({
+            force: news.forceStopping ?? true,
             name: current.name ?? name,
-            body: { force: news.forceStopping ?? true },
           })
           .pipe(Effect.catchTag(["Conflict", "BadRequest"], () => Effect.undefined));
         if (stopped !== undefined) {
@@ -559,8 +613,8 @@ export const VolumesReplicationProvider = () =>
       if (current !== undefined && (current.mirrorState ?? "").toUpperCase() !== STOPPED) {
         const stopped = yield* netapp
           .stopProjectsLocationsVolumesReplications({
+            force: olds?.forceStopping ?? true,
             name: output.name,
-            body: { force: olds?.forceStopping ?? true },
           })
           .pipe(Effect.catchTag(["NotFound", "Conflict", "BadRequest"], () => Effect.undefined));
         if (stopped !== undefined) {

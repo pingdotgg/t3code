@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -155,8 +156,27 @@ export type Sink = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SinkLookup
 >;
+
+/**
+ * Props for {@link Sink.lookup}: find a sink this stack doesn't manage by
+ * its identifiers, in the ambient project unless `project` names another.
+ */
+export interface SinkLookup {
+  /**
+   * Sink id (the `{sink}` segment of `projects/{project}/sinks/{sink}`).
+   * Limited to 100 characters: letters, digits, underscores, hyphens,
+   * periods; first character must be alphanumeric.
+   */
+  sinkId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Logging sink that routes log entries to a destination.
@@ -202,6 +222,16 @@ export type Sink = Resource<
  *     },
  *   ],
  * });
+ * ```
+ *
+ * ### Looking up an existing sink
+ * `Sink.lookup` references a sink Alchemy doesn't manage (created in the
+ * console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared sink.
+ *
+ * **Example:** Reference an existing sink
+ * ```typescript
+ * const sink = GCP.Logging.Sink.lookup({ sinkId: "my-sink" });
  * ```
  *
  * @resource
@@ -353,6 +383,14 @@ export const SinkProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ sinkId }) {
+      const env = yield* GcpEnvironment.current;
+      const name = resourceName(env.project, sinkId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const sinkId = yield* toId(id, olds?.sinkId, output?.sinkId);
@@ -393,10 +431,10 @@ export const SinkProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createSinks({
+            ...toCreateBody(sinkId, news, desiredDescription),
             parent: `projects/${env.project}`,
             uniqueWriterIdentity: news.uniqueWriterIdentity,
             customWriterIdentity: news.customWriterIdentity,
-            body: toCreateBody(sinkId, news, desiredDescription),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -459,11 +497,11 @@ export const SinkProvider = () =>
           body.interceptChildren = desiredInterceptChildren;
         }
         current = yield* logging.updateSinks({
+          ...body,
           sinkName: current.resourceName ?? name,
           uniqueWriterIdentity: news.uniqueWriterIdentity,
           customWriterIdentity: news.customWriterIdentity,
           updateMask: updateMask.join(","),
-          body,
         });
       }
 

@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectionParent,
@@ -147,8 +148,34 @@ export type CollectionsDataStore = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CollectionsDataStoreLookup
 >;
+
+/**
+ * Props for {@link CollectionsDataStore.lookup}: find a collections data
+ * store this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface CollectionsDataStoreLookup {
+  /**
+   * Data store id (the `{data_store}` segment).
+   */
+  dataStoreId: string;
+  /**
+   * Location (`global`, `us`, `eu`).
+   */
+  location?: string;
+  /**
+   * Collection id.
+   */
+  collection?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Discovery Engine data store under a collection.
@@ -180,6 +207,19 @@ export type CollectionsDataStore = Resource<
  * // Same logical id as before; only the changed props differ.
  * const store = yield* GCP.DiscoveryEngine.CollectionsDataStore("Docs", {
  *   displayName: "product docs v2",
+ * });
+ * ```
+ *
+ * ### Looking up an existing collections data store
+ * `CollectionsDataStore.lookup` references a collections data store Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared collections data store.
+ *
+ * **Example:** Reference an existing collections data store
+ * ```typescript
+ * const collectionsDataStore = GCP.DiscoveryEngine.CollectionsDataStore.lookup({
+ *   dataStoreId: "my-data-store",
  * });
  * ```
  *
@@ -313,6 +353,21 @@ export const CollectionsDataStoreProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({
+      dataStoreId,
+      location: lookupLocation,
+      collection: lookupCollection,
+    }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const collection = normalizeCollection(lookupCollection);
+      const existing = yield* getByName(
+        dataStoreName(env.project, location, collection, dataStoreId),
+      );
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const dataStoreId = yield* toResourceId(id, olds?.dataStoreId, output?.dataStoreId);
@@ -344,24 +399,22 @@ export const CollectionsDataStoreProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsCollectionsDataStores({
+            displayName,
+            industryVertical,
+            contentConfig,
+            solutionTypes,
+            aclEnabled: news.aclEnabled === true ? true : undefined,
+            kmsKeyName: news.kmsKeyName,
+            startingSchema: news.startingSchema,
+            servingConfigDataStore:
+              news.disabledForServing !== undefined
+                ? { disabledForServing: desiredDisabled }
+                : undefined,
             parent: collectionParent(env.project, location, collection),
             dataStoreId,
             skipDefaultSchemaCreation: news.skipDefaultSchemaCreation,
             createAdvancedSiteSearch: news.createAdvancedSiteSearch,
             disableCmek: news.disableCmek !== false,
-            body: {
-              displayName,
-              industryVertical,
-              contentConfig,
-              solutionTypes,
-              aclEnabled: news.aclEnabled === true ? true : undefined,
-              kmsKeyName: news.kmsKeyName,
-              startingSchema: news.startingSchema,
-              servingConfigDataStore:
-                news.disabledForServing !== undefined
-                  ? { disabledForServing: desiredDisabled }
-                  : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -382,6 +435,10 @@ export const CollectionsDataStoreProvider = () =>
 
       if (displayNameChanged || servingChanged) {
         current = yield* discoveryengine.patchProjectsLocationsCollectionsDataStores({
+          displayName,
+          servingConfigDataStore: servingChanged
+            ? { disabledForServing: desiredDisabled }
+            : current.servingConfigDataStore,
           name: resource,
           updateMask: [
             displayNameChanged ? "display_name" : undefined,
@@ -389,13 +446,6 @@ export const CollectionsDataStoreProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: resource,
-            displayName,
-            servingConfigDataStore: servingChanged
-              ? { disabledForServing: desiredDisabled }
-              : current.servingConfigDataStore,
-          },
         });
       }
 

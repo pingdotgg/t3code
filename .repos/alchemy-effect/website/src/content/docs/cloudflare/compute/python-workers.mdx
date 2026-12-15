@@ -97,7 +97,7 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
   "fastapi",
-  "httpx",
+  "httpx<0.29", # 0.29 opens raw sockets, which Workers can't
   "humanize",
 ]
 ```

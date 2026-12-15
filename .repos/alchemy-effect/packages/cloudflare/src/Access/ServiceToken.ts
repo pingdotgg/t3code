@@ -10,6 +10,7 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
+import { toRedacted } from "../internal/SdkSecret.ts";
 import type { Providers } from "../Providers.ts";
 
 export class ServiceTokenUnexpectedResponse extends Data.TaggedError(
@@ -77,8 +78,27 @@ export type ServiceToken = Resource<
     clientSecretVersion: number;
   },
   never,
-  Providers
+  Providers,
+  ServiceTokenLookup
 >;
+
+/**
+ * Props for {@link ServiceToken.lookup}: find a service token this stack
+ * doesn't manage, by its id or its name.
+ */
+export type ServiceTokenLookup =
+  | {
+      /**
+       * The Cloudflare-assigned ID (UUID) of the existing service token.
+       */
+      serviceTokenId: string;
+    }
+  | {
+      /**
+       * The name of the existing service token.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Zero Trust Access service token. Service tokens let
@@ -118,6 +138,24 @@ export type ServiceToken = Resource<
  * const policy = yield* Cloudflare.Access.Policy("AllowCi", {
  *   decision: "non_identity",
  *   include: [{ serviceToken: { tokenId: token.serviceTokenId } }],
+ * });
+ * ```
+ *
+ * ### Looking up an existing Service Token
+ * `ServiceToken.lookup` reads a token Alchemy doesn't manage (created in the
+ * dashboard or by another stack), found by `serviceTokenId` or `name`, so
+ * policies can authorize it. It is read during plan/deploy and never
+ * created, rotated or deleted. Cloudflare reveals a client secret only to
+ * whoever creates or rotates the token, so a looked-up token's
+ * `clientSecret` is `undefined`.
+ *
+ * **Example:** Authorize an existing token
+ * ```typescript
+ * const ci = Cloudflare.Access.ServiceToken.lookup({ name: "ci" });
+ *
+ * const policy = yield* Cloudflare.Access.Policy("AllowCi", {
+ *   decision: "non_identity",
+ *   include: [{ serviceToken: { tokenId: ci.serviceTokenId } }],
  * });
  * ```
  *
@@ -171,6 +209,30 @@ export const ServiceTokenProvider = () =>
         return { action: "replace" } as const;
       }
       // name/duration converge via PUT; clientSecretVersion bumps rotate.
+    }),
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const token: ObservedToken | undefined =
+        "serviceTokenId" in props
+          ? yield* zeroTrust
+              .getAccessServiceTokenForAccount({
+                accountId,
+                serviceTokenId: props.serviceTokenId,
+              })
+              .pipe(Effect.catchTag("AccessServiceTokenNotFound", () => Effect.undefined))
+          : yield* findTokenByName(accountId, props.name);
+      if (!token?.id || !token.clientId) return undefined;
+      return {
+        serviceTokenId: token.id,
+        accountId,
+        clientId: token.clientId,
+        // Only whoever creates or rotates a token ever sees its secret.
+        clientSecret: undefined,
+        name: token.name ?? "",
+        duration: token.duration ?? undefined,
+        expiresAt: token.expiresAt ?? undefined,
+        clientSecretVersion: 1,
+      };
     }),
     read: Effect.fn(function* ({ id, output, olds }) {
       const { accountId } = yield* yield* CloudflareEnvironment;
@@ -266,8 +328,8 @@ export const ServiceTokenProvider = () =>
           accountId: acct,
           clientId: created.clientId,
           clientSecret:
-            "clientSecret" in created && typeof created.clientSecret === "string"
-              ? Redacted.make(created.clientSecret)
+            "clientSecret" in created && created.clientSecret
+              ? toRedacted(created.clientSecret)
               : output?.clientSecret,
           name: created.name ?? name,
           duration: created.duration ?? news.duration,
@@ -309,8 +371,8 @@ export const ServiceTokenProvider = () =>
           serviceTokenId: synced.id!,
           previousClientSecretExpiresAt: news.previousClientSecretExpiresAt,
         });
-        if (typeof rotated.clientSecret === "string") {
-          clientSecret = Redacted.make(rotated.clientSecret);
+        if (rotated.clientSecret) {
+          clientSecret = toRedacted(rotated.clientSecret);
         }
         synced = {
           ...synced,

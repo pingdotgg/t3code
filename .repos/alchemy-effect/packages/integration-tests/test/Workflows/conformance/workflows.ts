@@ -150,6 +150,18 @@ export const Fanout = Workflow.make("Fanout", {
   idempotencyKey: ({ id }) => id,
 });
 
+/**
+ * Runs four branches at once, each two activities in a row. Each branch's
+ * first activity takes longer than the next branch's, so the branches' second
+ * activities start in the reverse of the order their first ones did. A
+ * durable sleep after them makes the engine replay the run.
+ */
+export const Branches = Workflow.make("Branches", {
+  payload: { id: Schema.String },
+  success: Schema.String,
+  idempotencyKey: ({ id }) => id,
+});
+
 /** Runs a declined Checkout as a child, and handles the child's typed failure. */
 export const ParentOfFailing = Workflow.make("ParentOfFailing", {
   payload: { id: Schema.String },
@@ -176,6 +188,7 @@ export const workflows = [
   Suspends,
   Recover,
   Fanout,
+  Branches,
   ParentOfFailing,
 ] as const;
 
@@ -511,6 +524,38 @@ export const FanoutLive = Workflows.layer(
   }),
 );
 
+export const BranchesLive = Workflows.layer(
+  Branches,
+  Effect.gen(function* () {
+    const journal = yield* Journal;
+    return Effect.fn(function* ({ id }) {
+      const results = yield* Effect.forEach(
+        [3, 2, 1, 0],
+        (branch) =>
+          Activity.make({
+            name: `fetch-${branch}`,
+            success: Schema.Number,
+            execute: Effect.sleep(`${branch} seconds`).pipe(
+              Effect.andThen(journal.append(id, `fetch:${branch}`)),
+              Effect.as(branch),
+            ),
+          }).pipe(
+            Effect.flatMap((fetched) =>
+              Activity.make({
+                name: `store-${branch}`,
+                success: Schema.String,
+                execute: journal.append(id, `store:${branch}`).pipe(Effect.as(`${fetched}:stored`)),
+              }),
+            ),
+          ),
+        { concurrency: "unbounded" },
+      );
+      yield* DurableClock.sleep({ name: "settle", duration: "1 second", inMemoryThreshold: 0 });
+      return results.join(",");
+    });
+  }),
+);
+
 export const ParentOfFailingLive = Workflows.layer(
   ParentOfFailing,
   Effect.gen(function* () {
@@ -546,5 +591,6 @@ export const WorkflowsLive = Layer.mergeAll(
   SuspendsLive,
   RecoverLive,
   FanoutLive,
+  BranchesLive,
   ParentOfFailingLive,
 );

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -89,8 +90,32 @@ export type ReasoningEnginesSession = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ReasoningEnginesSessionLookup
 >;
+
+/**
+ * Props for {@link ReasoningEnginesSession.lookup}: find a reasoning
+ * engines session this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface ReasoningEnginesSessionLookup {
+  /**
+   * Session id (the `{session}` segment).
+   */
+  sessionId: string;
+  /**
+   * Parent ReasoningEngine resource name
+   * (`projects/{project}/locations/{loc
+   * ation}/reasoningEngines/{reasoning_engine}`).
+   */
+  parent: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Reasoning Engine session between a user and an agent.
@@ -105,6 +130,20 @@ export type ReasoningEnginesSession = Resource<
  *   parent: engine.name,
  *   userId: "user-123",
  *   displayName: "support-chat",
+ * });
+ * ```
+ *
+ * ### Looking up an existing reasoning engines session
+ * `ReasoningEnginesSession.lookup` references a reasoning engines session
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared reasoning engines session.
+ *
+ * **Example:** Reference an existing reasoning engines session
+ * ```typescript
+ * const reasoningEnginesSession = GCP.AIPlatform.ReasoningEnginesSession.lookup({
+ *   sessionId: "my-session",
+ *   parent: "my-parent",
  * });
  * ```
  *
@@ -218,6 +257,14 @@ export const ReasoningEnginesSessionProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ sessionId, parent }) {
+      const env = yield* GcpEnvironment.current;
+      const name = parent !== undefined ? resourceName(parent, sessionId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const sessionId = yield* toResourceId(id, olds?.sessionId, output?.sessionId);
@@ -259,16 +306,14 @@ export const ReasoningEnginesSessionProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsReasoningEnginesSessions({
+            userId: news.userId,
+            displayName: news.displayName,
+            labels: desiredLabels,
+            ttl: news.ttl,
+            expireTime: news.expireTime,
+            sessionState: news.sessionState,
             parent: news.parent,
             sessionId,
-            body: {
-              userId: news.userId,
-              displayName: news.displayName,
-              labels: desiredLabels,
-              ttl: news.ttl,
-              expireTime: news.expireTime,
-              sessionState: news.sessionState,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -298,6 +343,10 @@ export const ReasoningEnginesSessionProvider = () =>
 
       if (labelsChanged || displayChanged || expireChanged || stateChanged) {
         current = yield* aiplatform.patchProjectsLocationsReasoningEnginesSessions({
+          displayName: news.displayName,
+          labels: desiredLabels,
+          expireTime: news.expireTime,
+          sessionState: news.sessionState,
           name: current.name ?? name,
           updateMask: [
             labelsChanged ? "labels" : undefined,
@@ -307,13 +356,6 @@ export const ReasoningEnginesSessionProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            displayName: news.displayName,
-            labels: desiredLabels,
-            expireTime: news.expireTime,
-            sessionState: news.sessionState,
-          },
         });
       }
 

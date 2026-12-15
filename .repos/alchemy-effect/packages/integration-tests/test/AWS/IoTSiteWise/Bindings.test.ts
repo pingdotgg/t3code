@@ -20,7 +20,11 @@ let baseUrl: string;
 class TransientUpstream extends Data.TaggedError("TransientUpstream")<{
   readonly status: number;
   readonly body: string;
-}> {}
+}> {
+  override get message() {
+    return `${this.status}: ${this.body}`;
+  }
+}
 
 // POST a fixture route; retry 5xx (cold-start IAM propagation surfaces as a
 // defect -> 500 until the fresh role policy is visible to IoT SiteWise).

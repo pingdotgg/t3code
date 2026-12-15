@@ -11,6 +11,7 @@ export default defineConfig({
     "submodules/**",
     "packages/alchemy/test/**",
     "packages/integration-tests/test/**",
+    "packages/domain/test/**",
     "packages/alchemy-test/**",
     "examples/**",
     "demos/**",
@@ -29,7 +30,7 @@ export default defineConfig({
     "effecttsgo/abort-controller-in-effect": "error",
     "effecttsgo/acquire-release-disposable": "error",
     "effecttsgo/all-of-map-to-for-each": "error",
-    "effecttsgo/any-unknown-in-error-context": "off",
+    "effecttsgo/any-unknown-in-error-context": "error",
     "effecttsgo/catch-all-tag-dispatch-to-catch-tag": "error",
     "effecttsgo/catch-all-to-map-error": "error",
     "effecttsgo/catch-chain-to-first-success-of": "error",
@@ -42,6 +43,7 @@ export default defineConfig({
     "effecttsgo/catch-to-or-else-succeed": "error",
     "effecttsgo/catch-unfailable-effect": "error",
     "effecttsgo/class-self-mismatch": "error",
+    "effecttsgo/crypto-random-uuid-in-effect": "error",
     "effecttsgo/duplicate-package": "error",
     "effecttsgo/effect-do-notation": "error",
     "effecttsgo/effect-fn-iife": "error",
@@ -64,8 +66,13 @@ export default defineConfig({
     "effecttsgo/floating-effect": "error",
     "effecttsgo/floating-effect-in-vitest": "error",
     "effecttsgo/generic-effect-services": "error",
+    "effecttsgo/global-console-in-effect": "error",
+    "effecttsgo/global-date-in-effect": "error",
     "effecttsgo/global-error-in-effect-catch": "error",
     "effecttsgo/global-error-in-effect-failure": "error",
+    "effecttsgo/global-fetch-in-effect": "error",
+    "effecttsgo/global-random-in-effect": "error",
+    "effecttsgo/global-timers-in-effect": "error",
     "effecttsgo/instance-of-schema": "error",
     "effecttsgo/layer-merge-all-with-dependencies": "off",
     // `XProvider()`, `providers()` and other Layer factories stay functions: they
@@ -93,10 +100,13 @@ export default defineConfig({
     "effecttsgo/option-match-to-from-option": "error",
     "effecttsgo/outdated-api": "error",
     "effecttsgo/overridden-schema-constructor": "error",
+    "effecttsgo/prefer-barrel-import": "error",
+    "effecttsgo/prefer-namespace-import": "error",
     "effecttsgo/prefer-schema-type-property": "error",
     "effecttsgo/prefer-succeed-some-or-none": "error",
     "effecttsgo/prefer-typed-schema-decoder": "error",
     "effecttsgo/prefer-unsafe-constructor": "error",
+    "effecttsgo/process-env-in-effect": "error",
     "effecttsgo/promise-in-effect-success": "error",
     "effecttsgo/provide-layer-succeed-to-provide-service": "error",
     "effecttsgo/race-first-with-sleep-to-timeout": "error",
@@ -117,6 +127,11 @@ export default defineConfig({
     "effecttsgo/schema-union-of-literals": "error",
     "effecttsgo/scope-in-layer-effect": "error",
     "effecttsgo/service-not-as-class": "error",
+    // Most `Effect.provide(layer)` sites are deliberate: runtime bridges and CLI
+    // entry points, plus credential/client layers that can only be built per
+    // call from runtime data (e.g. `accountLayer(creds)`, `fromApiKey(token)`).
+    // Moving those to an entry point would mean ~170 disable comments.
+    "effecttsgo/strict-effect-provide": "off",
     "effecttsgo/sync-to-succeed": "error",
     "effecttsgo/timeout-catch-tag-to-timeout-or-else": "error",
     "effecttsgo/try-catch-in-effect-gen": "error",
@@ -170,8 +185,78 @@ export default defineConfig({
   overrides: [
     {
       // CLI tooling, not library code: a plain Error is fine here.
-      files: ["scripts/**", "benchmark/**", "stacks/**"],
-      rules: { "effecttsgo/global-error-in-effect-failure": "off" },
+      files: ["scripts/**", "benchmark/**", "stacks/**", "packages/*/scripts/**"],
+      rules: {
+        "effecttsgo/global-error-in-effect-failure": "off",
+        "effecttsgo/any-unknown-in-error-context": "off",
+      },
+    },
+    {
+      // Type-erasure boundaries: runtime bridges (Durable Objects, RPC,
+      // workflow engines, binding hosts, host bootstraps that load the user's
+      // program) and dynamic handler registries move effects across untyped
+      // stubs. `any`/`unknown` in E/R is the contract here, not a leak.
+      files: [
+        "packages/*/src/Bootstrap.ts",
+        "packages/*/src/Bootstrap/**",
+        "packages/alchemy/src/Apply.ts",
+        "packages/alchemy/src/Local/RpcSerialization.ts",
+        "packages/alchemy/src/Local/RpcServer.ts",
+        "packages/alchemy/src/Output.ts",
+        "packages/alchemy/src/Provider.ts",
+        "packages/alchemy/src/Rpc.ts",
+        "packages/alchemy/src/Runtime/Bootstrap.ts",
+        "packages/alchemy/src/Runtime/Process.ts",
+        "packages/alchemy/src/Telemetry.ts",
+        "packages/alchemy/src/TelemetryRuntime.ts",
+        "packages/alchemy/src/Util/ConfigProvider.ts",
+        "packages/alchemy/src/Workers/DurableObject.ts",
+        "packages/alchemy/src/Workers/DurableObjectBridge.ts",
+        "packages/alchemy/src/Workers/DurableObjectEngine.ts",
+        "packages/alchemy/src/Workers/WorkerBridge.ts",
+        "packages/alchemy/src/Workers/Workerd/**",
+        "packages/aws/src/AWSBindings.ts",
+        "packages/aws/src/Lambda/MicrovmBinding.ts",
+        "packages/aws/src/Lambda/MicrovmProvider.ts",
+        "packages/aws/src/Lambda/MicrovmRuntimeContext.ts",
+        "packages/aws/src/StepFunctions/Asl/simulate.ts",
+        "packages/cloudflare/src/Containers/ContainerPlatform.ts",
+        "packages/cloudflare/src/LocalGateway.ts",
+        "packages/cloudflare/src/Workers/Rpc.ts",
+        "packages/cloudflare/src/Workers/RpcDurableObject.ts",
+        "packages/cloudflare/src/Workflows/WorkflowBridge.ts",
+        // Agent harnesses hold tools, models and platform sandbox handles
+        // whose error and requirement types are erased by the registry
+        // (`AI.Sandboxes` takes any platform's handle).
+        "packages/ai/src/**",
+        "packages/opencode/src/**",
+        "packages/pi/src/**",
+        "packages/domain/src/**",
+        // An object's stub: what a call fails with in transit is the platform's.
+        "packages/alchemy/src/Workers/ObjectHost.ts",
+        "packages/effect-cluster/src/**",
+        "packages/gcp/src/GCPBindings.ts",
+        "packages/gcp/src/HostContext.ts",
+        "packages/git/src/BlobStoreS3.ts",
+        "packages/rivet/src/**",
+      ],
+      rules: { "effecttsgo/any-unknown-in-error-context": "off" },
+    },
+    {
+      // MCP servers are reached through Effect AI's `McpClient`, which Effect
+      // still marks experimental. There is no stable client to use instead.
+      files: [
+        "packages/ai/src/McpServer.ts",
+        "packages/opencode/src/Harness.ts",
+        "packages/pi/src/Harness.ts",
+        "packages/pi/src/internal/mcp.ts",
+      ],
+      rules: { "effecttsgo/experimental-api-usage": "off" },
+    },
+    {
+      // Effect UI marks its whole API experimental; the adapter has no stable API to use instead.
+      files: ["packages/domain/src/EffectUI.ts"],
+      rules: { "effecttsgo/experimental-api-usage": "off" },
     },
   ],
 } satisfies OxlintConfig);

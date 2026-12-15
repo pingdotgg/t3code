@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -77,8 +78,33 @@ export type MetadataStore = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  MetadataStoreLookup
 >;
+
+/**
+ * Props for {@link MetadataStore.lookup}: find a metadata store this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface MetadataStoreLookup {
+  /**
+   * MetadataStore id (the `{metadatastore}` segment of
+   * `projects/{project}/l
+   * ocations/{location}/metadataStores/{metadatastore}`). Must be 4-128
+   * characters of `a-z` and `-`.
+   */
+  metadataStoreId: string;
+  /**
+   * Vertex AI location.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex ML Metadata store for artifacts, contexts, and executions.
@@ -92,6 +118,19 @@ export type MetadataStore = Resource<
  * ```typescript
  * const store = yield* GCP.AIPlatform.MetadataStore("Mlmd", {
  *   description: "pipeline metadata",
+ * });
+ * ```
+ *
+ * ### Looking up an existing metadata store
+ * `MetadataStore.lookup` references a metadata store Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * metadata store.
+ *
+ * **Example:** Reference an existing metadata store
+ * ```typescript
+ * const metadataStore = GCP.AIPlatform.MetadataStore.lookup({
+ *   metadataStoreId: "my-metadata-store",
  * });
  * ```
  *
@@ -202,6 +241,15 @@ export const MetadataStoreProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ metadataStoreId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, metadataStoreId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const metadataStoreId = yield* toResourceId(
@@ -249,13 +297,11 @@ export const MetadataStoreProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsMetadataStores({
+            description: desiredDescription,
+            encryptionSpec: news.encryptionSpec,
+            dataplexConfig: news.dataplexConfig,
             parent: `projects/${env.project}/locations/${location}`,
             metadataStoreId,
-            body: {
-              description: desiredDescription,
-              encryptionSpec: news.encryptionSpec,
-              dataplexConfig: news.dataplexConfig,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {

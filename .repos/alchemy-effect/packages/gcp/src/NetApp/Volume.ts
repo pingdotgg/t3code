@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -308,8 +309,32 @@ export type Volume = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  VolumeLookup
 >;
+
+/**
+ * Props for {@link Volume.lookup}: find a volume this stack doesn't manage
+ * by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface VolumeLookup {
+  /**
+   * Volume id (the `{volume}` segment of
+   * `projects/{project}/locations/{location}/volumes/{volume}`).
+   */
+  volumeId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud NetApp Volumes file or block volume hosted in a storage pool.
@@ -353,6 +378,16 @@ export type Volume = Resource<
  *   description: "app share v2",
  *   labels: { env: "prod", team: "storage" },
  * });
+ * ```
+ *
+ * ### Looking up an existing volume
+ * `Volume.lookup` references a volume Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared volume.
+ *
+ * **Example:** Reference an existing volume
+ * ```typescript
+ * const volume = GCP.NetApp.Volume.lookup({ volumeId: "my-volume" });
  * ```
  *
  * @resource
@@ -546,6 +581,15 @@ export const VolumeProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ volumeId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, volumeId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const volumeId = yield* toPhysicalId(id, olds?.volumeId, output?.volumeId, "volume");
@@ -594,33 +638,31 @@ export const VolumeProvider = () =>
       if (current === undefined) {
         const created = yield* netapp
           .createProjectsLocationsVolumes({
+            storagePool,
+            shareName,
+            protocols,
+            capacityGib,
+            unixPermissions: news.unixPermissions,
+            securityStyle: news.securityStyle,
+            snapReserve: news.snapReserve,
+            snapshotDirectory: news.snapshotDirectory,
+            throughputMibps: news.throughputMibps,
+            kerberosEnabled: news.kerberosEnabled,
+            smbSettings: news.smbSettings,
+            restrictedActions: news.restrictedActions,
+            exportPolicy: news.exportPolicy,
+            snapshotPolicy: news.snapshotPolicy,
+            backupConfig,
+            tieringPolicy: news.tieringPolicy,
+            restoreParameters: news.restoreParameters,
+            blockDevices,
+            largeCapacity: news.largeCapacity,
+            largeCapacityConfig: news.largeCapacityConfig,
+            multipleEndpoints: news.multipleEndpoints,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             volumeId,
-            body: {
-              storagePool,
-              shareName,
-              protocols,
-              capacityGib,
-              unixPermissions: news.unixPermissions,
-              securityStyle: news.securityStyle,
-              snapReserve: news.snapReserve,
-              snapshotDirectory: news.snapshotDirectory,
-              throughputMibps: news.throughputMibps,
-              kerberosEnabled: news.kerberosEnabled,
-              smbSettings: news.smbSettings,
-              restrictedActions: news.restrictedActions,
-              exportPolicy: news.exportPolicy,
-              snapshotPolicy: news.snapshotPolicy,
-              backupConfig,
-              tieringPolicy: news.tieringPolicy,
-              restoreParameters: news.restoreParameters,
-              blockDevices,
-              largeCapacity: news.largeCapacity,
-              largeCapacityConfig: news.largeCapacityConfig,
-              multipleEndpoints: news.multipleEndpoints,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -684,25 +726,22 @@ export const VolumeProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* netapp.patchProjectsLocationsVolumes({
+          labels: desiredLabels,
+          description: news.description,
+          capacityGib,
+          unixPermissions: news.unixPermissions,
+          snapReserve: news.snapReserve,
+          snapshotDirectory: news.snapshotDirectory,
+          throughputMibps: news.throughputMibps,
+          smbSettings: news.smbSettings,
+          restrictedActions: news.restrictedActions,
+          exportPolicy: news.exportPolicy,
+          snapshotPolicy: news.snapshotPolicy,
+          backupConfig,
+          tieringPolicy: news.tieringPolicy,
+          blockDevices,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-            capacityGib,
-            unixPermissions: news.unixPermissions,
-            snapReserve: news.snapReserve,
-            snapshotDirectory: news.snapshotDirectory,
-            throughputMibps: news.throughputMibps,
-            smbSettings: news.smbSettings,
-            restrictedActions: news.restrictedActions,
-            exportPolicy: news.exportPolicy,
-            snapshotPolicy: news.snapshotPolicy,
-            backupConfig,
-            tieringPolicy: news.tieringPolicy,
-            blockDevices,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

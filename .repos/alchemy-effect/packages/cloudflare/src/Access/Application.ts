@@ -6,6 +6,7 @@ import { isResourceOfType, Resource } from "alchemy/Resource";
 import { arrayEquals, subsetDiffers } from "alchemy/Util/equal";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { CloudflareEnvironment } from "../CloudflareEnvironment.ts";
@@ -398,8 +399,34 @@ export type Application = Resource<
   ApplicationProps,
   ApplicationAttributes,
   ApplicationBinding,
-  Providers
+  Providers,
+  ApplicationLookup
 >;
+
+/**
+ * Props for {@link Application.lookup}: find an Access application this stack
+ * doesn't manage, by its id, its domain, or its name.
+ */
+export type ApplicationLookup =
+  | {
+      /**
+       * The UUID of the existing application.
+       */
+      applicationId: string;
+    }
+  | {
+      /**
+       * The domain the existing application protects.
+       */
+      domain: string;
+    }
+  | {
+      /**
+       * The name of the existing application. Names are not unique; the
+       * first application with this exact name is used.
+       */
+      name: string;
+    };
 
 /**
  * A Cloudflare Zero Trust Access application.
@@ -579,6 +606,21 @@ export type Application = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing application
+ * `Application.lookup` references an application Alchemy doesn't manage
+ * (created in the dashboard or by another stack), found by `applicationId`,
+ * `domain` or `name`. It is read during plan/deploy and never created,
+ * updated or deleted.
+ *
+ * **Example:** Validate Access JWTs for an existing application
+ * ```typescript
+ * const app = Cloudflare.Access.Application.lookup({ domain: "admin.example.com" });
+ * const worker = yield* Cloudflare.Worker("Admin", {
+ *   main: "./src/admin.ts",
+ *   env: { ACCESS_AUD: app.aud },
+ * });
+ * ```
+ *
  * @resource
  * @product Access
  * @category Cloudflare One (Zero Trust)
@@ -631,6 +673,17 @@ export const ApplicationProvider = () =>
       ) {
         return { action: "replace" } as const;
       }
+    }),
+
+    lookup: Effect.fn(function* (props) {
+      const { accountId } = yield* yield* CloudflareEnvironment;
+      const observed =
+        "applicationId" in props
+          ? yield* observeById(accountId, props.applicationId)
+          : "domain" in props
+            ? yield* findByDomain(accountId, props.domain)
+            : yield* findByName(accountId, props.name);
+      return isComplete(observed) ? toAttributes(observed, accountId) : undefined;
     }),
 
     read: Effect.fn(function* ({ output, olds }) {
@@ -766,35 +819,37 @@ export const ApplicationProvider = () =>
           (body.domain === undefined || body.domain === observed.domain
             ? observed.destinations
             : undefined);
-        const updated = yield* zeroTrust
-          .updateAccessApplicationForAccount({
-            ...preservedSettings(observed),
-            accountId,
-            appId: observed.id,
-            domain: body.domain ?? observed.domain,
-            type: news.type,
-            name: resolvedName,
-            ...definedOnly({
-              sessionDuration: body.sessionDuration,
-              allowedIdps:
-                body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
-              autoRedirectToIdentity: body.autoRedirectToIdentity,
-              appLauncherVisible: body.appLauncherVisible,
-              tags: body.tags === undefined ? undefined : Array.from(body.tags),
-              policies: toRequestPolicies(
-                attachObservedPolicyIds(body.policies, observed.policies),
-              ),
-              destinations: destinations === undefined ? undefined : Array.from(destinations),
-              // Merge a partial managed OAuth configuration over the live one.
-              oauthConfiguration: toRequestOAuthConfiguration(
-                mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
-              ),
-            }),
-            ...mergeSettings(observed, settingsOf(body)),
-          })
-          // A just-added policy reference may still be propagating, or the
-          // call may be throttled (403) — ride out both.
-          .pipe(retryTransientAccessError);
+        const updated = yield* (
+          zeroTrust
+            .updateAccessApplicationForAccount({
+              ...preservedSettings(observed),
+              accountId,
+              appId: observed.id,
+              domain: body.domain ?? observed.domain,
+              type: news.type,
+              name: resolvedName,
+              ...definedOnly({
+                sessionDuration: body.sessionDuration,
+                allowedIdps:
+                  body.allowedIdps === undefined ? undefined : Array.from(body.allowedIdps),
+                autoRedirectToIdentity: body.autoRedirectToIdentity,
+                appLauncherVisible: body.appLauncherVisible,
+                tags: body.tags === undefined ? undefined : Array.from(body.tags),
+                policies: toRequestPolicies(
+                  attachObservedPolicyIds(body.policies, observed.policies),
+                ),
+                destinations: destinations === undefined ? undefined : Array.from(destinations),
+                // Merge a partial managed OAuth configuration over the live one.
+                oauthConfiguration: toRequestOAuthConfiguration(
+                  mergeOAuthConfiguration(observed.oauthConfiguration, body.oauthConfiguration),
+                ),
+              }),
+              ...mergeSettings(observed, settingsOf(body)),
+            })
+            // A just-added policy reference may still be propagating, or the
+            // call may be throttled (403) — ride out both.
+            .pipe(retryTransientAccessError)
+        );
         observed = narrowApp(updated as Parameters<typeof narrowApp>[0]);
       }
 
@@ -902,6 +957,18 @@ const findByDomain = (accountId: string, domain: string) =>
     ),
   );
 
+// Lookup by name: names are not unique, so the first match wins.
+const findByName = (accountId: string, name: string) =>
+  zeroTrust.listAccessApplicationsForAccount.items({ accountId }).pipe(
+    Stream.filter((a) => (a as { name?: string | null }).name === name),
+    Stream.runHead,
+    retryTransientAccessError,
+    Effect.map(Option.getOrUndefined),
+    Effect.map((found) =>
+      found === undefined ? undefined : narrowApp(found as Parameters<typeof narrowApp>[0]),
+    ),
+  );
+
 const observeById = (accountId: string, appId: string) =>
   Effect.gen(function* () {
     const r = yield* zeroTrust.getAccessApplicationForAccount({ accountId, appId }).pipe(
@@ -989,9 +1056,7 @@ const toAttributes = (
 
 const undef = <T>(v: T | null | undefined): T | undefined => (v == null ? undefined : v);
 
-const undefArr = <T>(
-  v: ReadonlyArray<T | null> | null | undefined,
-): ReadonlyArray<T> | undefined =>
+const undefArr = <T>(v: ReadonlyArray<T | null> | null | undefined): ReadonlyArray<T> | undefined =>
   v == null ? undefined : (v.filter((x) => x != null) as ReadonlyArray<T>);
 
 interface RawOAuthConfiguration {

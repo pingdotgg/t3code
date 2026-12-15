@@ -66,32 +66,35 @@ export const makeS3TablesTableBucketHttpBinding = <
     });
   });
 
+/** The request members that name the table, in either of the API's two spellings. */
+type TableIdentity = "tableBucketARN" | "namespace" | "name" | "tableARN";
+
 /**
- * Build the impl Effect for a table-scoped S3 Tables operation: the runtime
- * callable injects the bound {@link Table}'s `tableBucketARN`, `namespace`,
- * and `name`, and the deploy-time half grants `actions` on the table's ARN.
+ * Build the impl Effect for a table-scoped S3 Tables operation: the
+ * deploy-time half grants `actions` on the table's ARN, and the runtime
+ * callable injects the bound {@link Table} into each request. Most
+ * operations name the table by `tableBucketARN`, `namespace` and `name`;
+ * `PutRows` and `GetChannel` name it by `tableARN` (`by: "arn"`).
  */
-export const makeS3TablesTableHttpBinding = <
-  I extends { tableBucketARN?: string; namespace?: string; name?: string },
-  A,
-  E,
-  R,
->(options: {
+export const makeS3TablesTableHttpBinding = <I extends object, A, E, R>(options: {
   /** Fully-qualified binding tag, e.g. `AWS.S3Tables.GetTableMetadataLocation`. */
   tag: string;
-  /**
-   * The distilled operation; `tableBucketARN`, `namespace`, and `name` are
-   * injected from the table.
-   */
+  /** The distilled operation; the table's identity is injected into its input. */
   operation: Effect.Effect<(input: I) => Effect.Effect<A, E>, never, R>;
   /** IAM actions granted on the table ARN. */
   actions: readonly string[];
+  /**
+   * How the operation's input names the table.
+   * @default "name"
+   */
+  by?: "name" | "arn";
 }) =>
   Effect.gen(function* () {
     const bind = yield* AWSBindings.Bind;
     const op = yield* AWSBindings.withCredentials(options.operation);
 
     return Effect.fn(function* (table: Table) {
+      const tableARN = yield* table.tableArn;
       const tableBucketARN = yield* table.tableBucketArn;
       const namespace = yield* table.namespace;
       const name = yield* table.name;
@@ -107,14 +110,17 @@ export const makeS3TablesTableHttpBinding = <
         });
       }
       return Effect.fn(`${options.tag}(${table.LogicalId})`)(function* (
-        request?: Omit<I, "tableBucketARN" | "namespace" | "name">,
+        request?: Omit<I, TableIdentity>,
       ) {
-        return yield* op({
-          ...request,
-          tableBucketARN: yield* tableBucketARN,
-          namespace: yield* namespace,
-          name: yield* name,
-        } as I);
+        const identity =
+          options.by === "arn"
+            ? { tableARN: yield* tableARN }
+            : {
+                tableBucketARN: yield* tableBucketARN,
+                namespace: yield* namespace,
+                name: yield* name,
+              };
+        return yield* op({ ...request, ...identity } as I);
       });
     });
   });

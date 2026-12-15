@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   instanceIdOf,
@@ -76,8 +77,38 @@ export type InstancesTablesSchemaBundle = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesTablesSchemaBundleLookup
 >;
+
+/**
+ * Props for {@link InstancesTablesSchemaBundle.lookup}: find an instances
+ * tables schema bundle this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface InstancesTablesSchemaBundleLookup {
+  /**
+   * Schema bundle id (the `{schema_bundle}` segment of
+   * `.../tables/{table}/schemaBundles/{schema_bundle}`).
+   */
+  schemaBundleId: string;
+  /**
+   * Parent instance. Full name `projects/{project}/instances/{instance}` or
+   * the instance id.
+   */
+  instance: string;
+  /**
+   * Parent table. Full name
+   * `projects/{project}/instances/{instance}/tables/{table}` or the table
+   * id.
+   */
+  table: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable schema bundle — a named FileDescriptorSet used to
@@ -99,6 +130,21 @@ export type InstancesTablesSchemaBundle = Resource<
  *   instance: instance.name,
  *   table: table.name,
  *   protoDescriptors: descriptors,
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances tables schema bundle
+ * `InstancesTablesSchemaBundle.lookup` references an instances tables
+ * schema bundle Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared instances tables schema bundle.
+ *
+ * **Example:** Reference an existing instances tables schema bundle
+ * ```typescript
+ * const instancesTablesSchemaBundle = GCP.Bigtable.InstancesTablesSchemaBundle.lookup({
+ *   schemaBundleId: "my-schema-bundle",
+ *   instance: "my-instance",
+ *   table: "my-table",
  * });
  * ```
  *
@@ -200,6 +246,18 @@ export const InstancesTablesSchemaBundleProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ schemaBundleId, instance, table }) {
+      const env = yield* GcpEnvironment.current;
+      const name =
+        instance && table
+          ? `${tableNameOf(env.project, instance, table)}/schemaBundles/${schemaBundleId}`
+          : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const schemaBundleId = yield* toId(id, olds?.schemaBundleId, output?.schemaBundleId);
@@ -253,11 +311,7 @@ export const InstancesTablesSchemaBundleProvider = () =>
 
       if (current === undefined) {
         const created = yield* bigtable
-          .createProjectsInstancesTablesSchemaBundles({
-            parent,
-            schemaBundleId,
-            body: { protoSchema },
-          })
+          .createProjectsInstancesTablesSchemaBundles({ protoSchema, parent, schemaBundleId })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
           yield* waitForOperation(created, { alreadyExistsOk: true });
@@ -268,10 +322,11 @@ export const InstancesTablesSchemaBundleProvider = () =>
       if (descriptorsOf(current.protoSchema) !== news.protoDescriptors) {
         const patched = yield* bigtable
           .patchProjectsInstancesTablesSchemaBundles({
+            protoSchema,
+            etag: current.etag,
             name,
             updateMask: "proto_schema",
             ignoreWarnings,
-            body: { protoSchema, etag: current.etag },
           })
           .pipe(
             Effect.retry({

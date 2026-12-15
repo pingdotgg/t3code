@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -85,8 +86,26 @@ export type GlobalPublicDelegatedPrefix = Resource<
     creationTimestamp: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  GlobalPublicDelegatedPrefixLookup
 >;
+
+/**
+ * Props for {@link GlobalPublicDelegatedPrefix.lookup}: find a global
+ * public delegated prefix this stack doesn't manage by its identifiers, in
+ * the ambient project unless `project` names another.
+ */
+export interface GlobalPublicDelegatedPrefixLookup {
+  /**
+   * Prefix name (RFC1035, 1-63 chars).
+   */
+  prefixName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine public delegated prefix (BYOIP).
@@ -104,6 +123,19 @@ export type GlobalPublicDelegatedPrefix = Resource<
  *   parentPrefix:
  *     "projects/my-project/global/publicAdvertisedPrefixes/edge",
  *   ipCidrRange: "203.0.113.0/24",
+ * });
+ * ```
+ *
+ * ### Looking up an existing global public delegated prefix
+ * `GlobalPublicDelegatedPrefix.lookup` references a global public delegated
+ * prefix Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared global public delegated prefix.
+ *
+ * **Example:** Reference an existing global public delegated prefix
+ * ```typescript
+ * const globalPublicDelegatedPrefix = GCP.Compute.GlobalPublicDelegatedPrefix.lookup({
+ *   prefixName: "my-prefix",
  * });
  * ```
  *
@@ -257,6 +289,13 @@ export const GlobalPublicDelegatedPrefixProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ prefixName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, prefixName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const prefixName = yield* toName(id, olds?.prefixName, output?.prefixName);
@@ -294,16 +333,14 @@ export const GlobalPublicDelegatedPrefixProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertGlobalPublicDelegatedPrefixes({
+            name: prefixName,
+            description,
+            parentPrefix: news.parentPrefix,
+            ipCidrRange: news.ipCidrRange,
+            mode: news.mode,
+            allocatablePrefixLength: news.allocatablePrefixLength,
+            isLiveMigration: news.isLiveMigration,
             project: env.project,
-            body: {
-              name: prefixName,
-              description,
-              parentPrefix: news.parentPrefix,
-              ipCidrRange: news.ipCidrRange,
-              mode: news.mode,
-              allocatablePrefixLength: news.allocatablePrefixLength,
-              isLiveMigration: news.isLiveMigration,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -325,12 +362,10 @@ export const GlobalPublicDelegatedPrefixProvider = () =>
       if ((current.description ?? "") !== description) {
         yield* compute
           .patchGlobalPublicDelegatedPrefixes({
+            description,
+            fingerprint: current.fingerprint,
             project: env.project,
             publicDelegatedPrefix: prefixName,
-            body: {
-              description,
-              fingerprint: current.fingerprint,
-            },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, prefixName);

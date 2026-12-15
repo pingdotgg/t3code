@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   configKey,
@@ -83,8 +84,32 @@ export type JobTemplate = Resource<
     labels: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  JobTemplateLookup
 >;
+
+/**
+ * Props for {@link JobTemplate.lookup}: find a job template this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface JobTemplateLookup {
+  /**
+   * Job template id (the `{job_template}` segment of
+   * `projects/{project}/locations/{location}/jobTemplates/{job_template}`).
+   */
+  jobTemplateId: string;
+  /**
+   * Transcoder location (`us-central1`, `us-east1`, …). `US-CENTRAL1` is
+   * accepted and normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Transcoder API job template. Templates capture a reusable
@@ -167,6 +192,19 @@ export type JobTemplate = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing job template
+ * `JobTemplate.lookup` references a job template Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * job template.
+ *
+ * **Example:** Reference an existing job template
+ * ```typescript
+ * const jobTemplate = GCP.Transcoder.JobTemplate.lookup({
+ *   jobTemplateId: "my-job-template",
+ * });
+ * ```
+ *
  * @resource
  * @category Transcoder
  */
@@ -215,6 +253,15 @@ export const JobTemplateProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ jobTemplateId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, jobTemplateId);
+      const existing = yield* getJobTemplate(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const jobTemplateId = yield* toJobTemplateId(id, olds?.jobTemplateId, output?.jobTemplateId);
@@ -244,21 +291,21 @@ export const JobTemplateProvider = () =>
       let current = yield* getJobTemplate(name);
 
       if (current === undefined) {
-        const created = yield* transcoder
-          .createProjectsLocationsJobTemplates({
-            parent,
-            jobTemplateId,
-            body: {
+        const created = yield* (
+          transcoder
+            .createProjectsLocationsJobTemplates({
               name,
               config: news.config,
               labels: desiredLabels,
-            },
-          })
-          // ALREADY_EXISTS proves the template exists (a lost race, or a
-          // retried create whose first attempt landed) — wait for it to
-          // become readable instead of failing, so the attempt converges
-          // rather than leaving an untracked template behind.
-          .pipe(Effect.catchTag("Conflict", () => waitUntilExists(name)));
+              parent,
+              jobTemplateId,
+            })
+            // ALREADY_EXISTS proves the template exists (a lost race, or a
+            // retried create whose first attempt landed) — wait for it to
+            // become readable instead of failing, so the attempt converges
+            // rather than leaving an untracked template behind.
+            .pipe(Effect.catchTag("Conflict", () => waitUntilExists(name)))
+        );
         current = created ?? undefined;
       }
 

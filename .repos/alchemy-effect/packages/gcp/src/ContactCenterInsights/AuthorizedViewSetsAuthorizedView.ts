@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -76,8 +77,33 @@ export type AuthorizedViewSetsAuthorizedView = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AuthorizedViewSetsAuthorizedViewLookup
 >;
+
+/**
+ * Props for {@link AuthorizedViewSetsAuthorizedView.lookup}: find an
+ * authorized view sets authorized view this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface AuthorizedViewSetsAuthorizedViewLookup {
+  /**
+   * AuthorizedView id (the `{authorized_view}` segment). Must match
+   * `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`.
+   */
+  authorizedViewId: string;
+  /**
+   * Parent AuthorizedViewSet resource name
+   * (`projects/{project}/locations/{l
+   * ocation}/authorizedViewSets/{authorized_view_set}`).
+   */
+  parent: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Contact Center AI Insights AuthorizedView, a filtered view of
@@ -98,6 +124,20 @@ export type AuthorizedViewSetsAuthorizedView = Resource<
  *     conversationFilter: 'language_code="en-US"',
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing authorized view sets authorized view
+ * `AuthorizedViewSetsAuthorizedView.lookup` references an authorized view
+ * sets authorized view Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared authorized view sets authorized view.
+ *
+ * **Example:** Reference an existing authorized view sets authorized view
+ * ```typescript
+ * const authorizedViewSetsAuthorizedView = GCP.ContactCenterInsights.AuthorizedViewSetsAuthorizedView.lookup({
+ *   authorizedViewId: "my-authorized-view",
+ *   parent: "my-parent",
+ * });
  * ```
  *
  * @resource
@@ -170,6 +210,14 @@ export const AuthorizedViewSetsAuthorizedViewProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ authorizedViewId, parent }) {
+      const env = yield* GcpEnvironment.current;
+      const name = parent !== undefined ? resourceName(parent, authorizedViewId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const authorizedViewId = yield* toResourceId(
@@ -213,12 +261,10 @@ export const AuthorizedViewSetsAuthorizedViewProvider = () =>
       if (current === undefined) {
         const created = yield* cci
           .createProjectsLocationsAuthorizedViewSetsAuthorizedViews({
+            displayName,
+            conversationFilter: news.conversationFilter,
             parent: news.parent,
             authorizedViewId,
-            body: {
-              displayName,
-              conversationFilter: news.conversationFilter,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -236,16 +282,13 @@ export const AuthorizedViewSetsAuthorizedViewProvider = () =>
 
       if (displayChanged || filterChanged) {
         current = yield* cci.patchProjectsLocationsAuthorizedViewSetsAuthorizedViews({
+          displayName,
+          conversationFilter: news.conversationFilter,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
             filterChanged ? "conversation_filter" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            conversationFilter: news.conversationFilter,
-          },
         });
       }
 

@@ -8,6 +8,7 @@ import { adopt } from "alchemy/AdoptPolicy";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 import { CAPACITY_ZONE, withGkeClusterSlot } from "../zones.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -123,26 +124,24 @@ const withHostCluster = <A, E, R>(project: string, body: Effect.Effect<A, E, R>)
     if (existing?.status === "RUNNING") return;
     if (existing !== undefined) yield* deleteHost;
     const created = yield* container.createProjectsZonesClusters({
+      cluster: {
+        name: HOST_CLUSTER_ID,
+        ipAllocationPolicy: { useIpAliases: true },
+        nodePools: [
+          {
+            name: "default-pool",
+            initialNodeCount: 1,
+            config: {
+              machineType: "e2-medium",
+              diskSizeGb: 20,
+              diskType: "pd-standard",
+              spot: true,
+            },
+          },
+        ],
+      },
       projectId: project,
       zone: HOST_ZONE,
-      body: {
-        cluster: {
-          name: HOST_CLUSTER_ID,
-          ipAllocationPolicy: { useIpAliases: true },
-          nodePools: [
-            {
-              name: "default-pool",
-              initialNodeCount: 1,
-              config: {
-                machineType: "e2-medium",
-                diskSizeGb: 20,
-                diskType: "pd-standard",
-                spot: true,
-              },
-            },
-          ],
-        },
-      },
     });
     yield* waitClusterOp(project, HOST_ZONE, created);
   });
@@ -184,6 +183,14 @@ test.provider.skipIf(!runLifecycle)(
                 });
                 return { pool };
               }),
+            );
+            yield* expectFound(
+              GCP.Container.ClustersNodePool.lookup({
+                nodePoolId: created.pool.nodePoolId,
+                zone: created.pool.zone,
+                cluster: created.pool.clusterId,
+              }),
+              created.pool,
             );
 
             expect(created.pool.name).toContain("/nodePools/");
@@ -274,14 +281,12 @@ test.provider.skipIf(!runLifecycle)(
               .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
             if (existingForeign === undefined) {
               const op = yield* container.createProjectsZonesClustersNodePools({
-                ...poolRef,
-                body: {
-                  nodePool: {
-                    name: foreignId,
-                    initialNodeCount: POOL_NODE_COUNT,
-                    config: { machineType: "e2-medium", diskSizeGb: 20, spot: true },
-                  },
+                nodePool: {
+                  name: foreignId,
+                  initialNodeCount: POOL_NODE_COUNT,
+                  config: { machineType: "e2-medium", diskSizeGb: 20, spot: true },
                 },
+                ...poolRef,
               });
               yield* waitClusterOp(project, hostZone, op);
             }

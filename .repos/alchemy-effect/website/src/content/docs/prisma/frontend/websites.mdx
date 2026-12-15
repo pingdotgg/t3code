@@ -1,10 +1,11 @@
 ---
 title: Websites
-description: Deploy Vite, Astro, Next.js, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Vocs, or any static build to Prisma Compute.
+description: Deploy Vite, Astro, Next.js, Nuxt, React Router, SolidStart, SvelteKit, TanStack Start, Waku, Octane, Foldkit, Effect UI, Vocs, or any static build to Prisma Compute.
 sidebar:
   label: Overview
   order: 1
 ---
+import PackageManagers from "../../../../components/PackageManagers.astro";
 
 `Prisma.Website` builds your frontend with its own framework and deploys
 it to [Prisma Compute](/prisma/compute/apps). The shared
@@ -37,6 +38,7 @@ domain in that mode.
 | Waku | `Waku` | [Waku](/prisma/frontend/waku) |
 | OctaneJS | `Octane` | [Octane](/prisma/frontend/octane) |
 | Foldkit | `Foldkit` | [Foldkit](/prisma/frontend/foldkit) |
+| Effect UI | `EffectUI` | [Effect UI](/prisma/frontend/effect-ui) |
 | Vocs | `Vocs` | [Vocs](/prisma/frontend/vocs) |
 | Hugo, Zola, or any static generator | `StaticSite` | [Static sites](/prisma/frontend/static-site) |
 
@@ -71,9 +73,7 @@ that require them.
 [Set up Prisma credentials](/prisma/setup) for live deployments. Install
 the build integration in your frontend project:
 
-```sh
-bun add -d @alchemy.run/frontend-frameworks @vercel/nft
-```
+<PackageManagers dev="@alchemy.run/frontend-frameworks @vercel/nft" />
 
 Keep the framework's own dependencies and config. The integration is
 loaded from your project at build time; `@vercel/nft` traces the runtime
@@ -159,9 +159,7 @@ with its default database, Prisma supplies `DATABASE_URL` and
 
 ## Local development
 
-```sh
-bun alchemy dev
-```
+<PackageManagers run="alchemy dev" />
 
 Framework resources run their native dev servers with HMR. `dev` options
 configure the local server; the Website does not create cloud resources.

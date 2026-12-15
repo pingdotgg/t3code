@@ -1,4 +1,5 @@
-import * as Hetzner from "@distilled.cloud/hetzner";
+import * as PrimaryIpActions from "@distilled.cloud/hetzner/primary_ip_actions";
+import * as PrimaryIps from "@distilled.cloud/hetzner/primary_ips";
 import type { GetPrimaryIpResponsePrimaryIp } from "@distilled.cloud/hetzner/primary_ips";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
@@ -18,12 +19,24 @@ import {
   createInternalLabels,
   diffLabels,
   hasAlchemyLabels,
+  isReplacedGeneration,
+  keepsName,
   stripInternalLabels,
   toLabels,
 } from "./Labels.ts";
 import type { Providers } from "./Providers.ts";
 
 export type PrimaryIpType = "ipv4" | "ipv6";
+
+/**
+ * Deletion was refused because the Primary IP has delete protection on, set
+ * through `deleteProtection` or outside the stack. Turn it off and deploy (or
+ * turn it off in the Hetzner Console) before deleting it.
+ */
+export class PrimaryIpDeleteProtected extends Data.TaggedError("Hetzner.PrimaryIpDeleteProtected")<{
+  readonly id: number;
+  readonly message: string;
+}> {}
 
 export interface PrimaryIpProps {
   /**
@@ -131,8 +144,18 @@ export type PrimaryIp = Resource<
     deleteProtection: boolean;
   },
   never,
-  Providers
+  Providers,
+  PrimaryIpLookup
 >;
+
+/**
+ * Props for {@link PrimaryIp.lookup}: find a Primary IP this stack
+ * doesn't manage by its name.
+ */
+export interface PrimaryIpLookup {
+  /** Primary IP name (unique in the project). */
+  name: string;
+}
 
 /**
  * An unassigned Hetzner Cloud Primary IP. Provide `type` and either a
@@ -172,6 +195,16 @@ export type PrimaryIp = Resource<
  *   autoDelete: false,
  *   labels: { role: "mail" },
  * });
+ * ```
+ *
+ * ### Looking up an existing Primary IP
+ * `PrimaryIp.lookup` references a Primary IP Alchemy doesn't manage (created in
+ * the Hetzner Console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing Primary IP
+ * ```typescript
+ * const ip = Hetzner.PrimaryIp.lookup({ name: "web-v4" });
  * ```
  *
  * @resource
@@ -250,15 +283,15 @@ const createPrimaryIpName = (id: string, name: string | undefined, existing?: st
   });
 
 const getById = (id: number) =>
-  Hetzner.primaryIps.getPrimaryIp({ id }).pipe(
+  PrimaryIps.getPrimaryIp({ id }).pipe(
     Effect.map(({ primary_ip }) => primary_ip),
     Effect.catchTag("NotFound", () => Effect.undefined),
   );
 
 const getByName = (name: string) =>
-  Hetzner.primaryIps
-    .listPrimaryIps({ name, per_page: 50 })
-    .pipe(Effect.map(({ primary_ips }) => primary_ips[0]));
+  PrimaryIps.listPrimaryIps({ name, per_page: 50 }).pipe(
+    Effect.map(({ primary_ips }) => primary_ips[0]),
+  );
 
 const observe = Effect.fn(function* ({
   name,
@@ -283,7 +316,7 @@ const observe = Effect.fn(function* ({
 });
 
 const refresh = (id: number) =>
-  Hetzner.primaryIps.getPrimaryIp({ id }).pipe(
+  PrimaryIps.getPrimaryIp({ id }).pipe(
     Effect.map(({ primary_ip }) => primary_ip),
     Effect.retry({
       while: (e) => e._tag === "NotFound",
@@ -296,16 +329,16 @@ const refresh = (id: number) =>
   );
 
 const disableProtection = (id: number) =>
-  Hetzner.primaryIpActions
-    .changePrimaryIpProtection({ id, delete: false })
-    .pipe(Effect.flatMap(({ action }) => waitForAction(action)));
+  PrimaryIpActions.changePrimaryIpProtection({ id, delete: false }).pipe(
+    Effect.flatMap(({ action }) => waitForAction(action)),
+  );
 
 export const PrimaryIpProvider = () =>
   Provider.succeed(PrimaryIp, {
     stables: ["id", "ip", "type", "location", "locationId", "created"],
     nuke: { dependsOn: ["Hetzner.Server"] },
     list: Effect.fn(function* () {
-      const items = yield* Hetzner.primaryIps.listPrimaryIps
+      const items = yield* PrimaryIps.listPrimaryIps
         .items({ label_selector: alchemyStackSelector, per_page: 50 })
         .pipe(
           Stream.runCollect,
@@ -317,17 +350,32 @@ export const PrimaryIpProvider = () =>
       if (!isResolved(news)) return undefined;
       if (output !== undefined) {
         if (news.type !== output.type) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
         if (!samePlacement(news, output)) {
-          return { action: "replace" } as const;
+          return { action: "replace", deleteFirst: keepsName(news, output) } as const;
         }
       }
       return undefined;
     }),
-    read: Effect.fn(function* ({ id, olds, output }) {
+    lookup: Effect.fn(function* ({ name }) {
+      const found = yield* getByName(name);
+      return found === undefined ? undefined : toAttrs(found, {});
+    }),
+
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const found = yield* observe({ id, name: olds?.name ?? output?.name, outputId: output?.id });
       if (found === undefined) return undefined;
+      if (
+        isReplacedGeneration({
+          previousId: previous?.id,
+          foundId: found.id,
+          claimedName: olds?.name,
+          foundName: found.name,
+        })
+      ) {
+        return undefined;
+      }
       const attrs = toAttrs(found, { datacenter: olds?.datacenter ?? output?.datacenter });
       const owned = yield* hasAlchemyLabels(id, tagRecord(found.labels));
       return owned ? attrs : Unowned(attrs);
@@ -353,31 +401,29 @@ export const PrimaryIpProvider = () =>
           });
         }
         const location = yield* findLocation(placement);
-        const created = yield* Hetzner.primaryIps
-          .createPrimaryIp({
-            name,
-            type: news.type,
-            location: location.name,
-            labels: desiredLabels,
-            auto_delete: desiredAutoDelete,
-          })
-          .pipe(
-            Effect.catchTag("Conflict", () =>
-              observe({ id, name }).pipe(
-                Effect.flatMap((hit) =>
-                  hit !== undefined
-                    ? Effect.succeed({ primary_ip: hit, action: undefined })
-                    : Hetzner.primaryIps.createPrimaryIp({
-                        name,
-                        type: news.type,
-                        location: location.name,
-                        labels: desiredLabels,
-                        auto_delete: desiredAutoDelete,
-                      }),
-                ),
+        const created = yield* PrimaryIps.createPrimaryIp({
+          name,
+          type: news.type,
+          location: location.name,
+          labels: desiredLabels,
+          auto_delete: desiredAutoDelete,
+        }).pipe(
+          Effect.catchTag("Conflict", () =>
+            observe({ id, name }).pipe(
+              Effect.flatMap((hit) =>
+                hit !== undefined
+                  ? Effect.succeed({ primary_ip: hit, action: undefined })
+                  : PrimaryIps.createPrimaryIp({
+                      name,
+                      type: news.type,
+                      location: location.name,
+                      labels: desiredLabels,
+                      auto_delete: desiredAutoDelete,
+                    }),
               ),
             ),
-          );
+          ),
+        );
         if (created.action) {
           yield* waitForAction(created.action);
         }
@@ -394,7 +440,7 @@ export const PrimaryIpProvider = () =>
         upsert.length > 0 ||
         removed.length > 0;
       if (needsUpdate) {
-        const updated = yield* Hetzner.primaryIps.updatePrimaryIp({
+        const updated = yield* PrimaryIps.updatePrimaryIp({
           id: current.id,
           name,
           auto_delete: desiredAutoDelete,
@@ -404,7 +450,7 @@ export const PrimaryIpProvider = () =>
       }
 
       if (current.protection.delete !== desiredProtection) {
-        const { action } = yield* Hetzner.primaryIpActions.changePrimaryIpProtection({
+        const { action } = yield* PrimaryIpActions.changePrimaryIpProtection({
           id: current.id,
           delete: desiredProtection,
         });
@@ -413,18 +459,26 @@ export const PrimaryIpProvider = () =>
 
       return toAttrs(yield* refresh(current.id), { datacenter: news.datacenter });
     }),
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
       const current = yield* getById(output.id);
       if (current === undefined) return;
+      // Delete protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (current.protection.delete) {
+        if (force !== true) {
+          return yield* new PrimaryIpDeleteProtected({
+            id: current.id,
+            message: `Hetzner Primary IP '${current.id}' has delete protection on. Set \`deleteProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* disableProtection(current.id);
       }
       if (current.assignee_id !== null) {
-        const { action } = yield* Hetzner.primaryIpActions.unassignPrimaryIp({ id: current.id });
+        const { action } = yield* PrimaryIpActions.unassignPrimaryIp({ id: current.id });
         yield* waitForAction(action);
       }
-      yield* Hetzner.primaryIps
-        .deletePrimaryIp({ id: current.id })
-        .pipe(Effect.catchTag("NotFound", () => Effect.void));
+      yield* PrimaryIps.deletePrimaryIp({ id: current.id }).pipe(
+        Effect.catchTag("NotFound", () => Effect.void),
+      );
     }),
   });

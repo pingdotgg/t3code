@@ -12,12 +12,13 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { AWSEnvironment } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { parsePolicyDocument, stringifyPolicyDocument, toTagRecord } from "./common.ts";
 import { normalizePolicyDocument, type PolicyDocument, type PolicyStatement } from "./Policy.ts";
 
 export type RoleName = string;
-export type RoleArn = `arn:aws:iam::${AccountID}:role/${RoleName}`;
+export type RoleArn = `arn:${Partition}:iam::${AccountID}:role/${RoleName}`;
 
 /**
  * IAM misuses `MalformedPolicyDocument` for an eventual-consistency case: a
@@ -119,8 +120,23 @@ export interface Role extends Resource<
      */
     assumeRolePolicyStatements?: PolicyStatement[];
   },
-  Providers
+  Providers,
+  RoleLookup
 > {}
+
+/**
+ * Props for {@link Role.lookup}: find a role this stack doesn't manage, in
+ * the ambient account, by its name or ARN.
+ */
+export type RoleLookup =
+  | {
+      /** The name of the existing role. */
+      roleName: string;
+    }
+  | {
+      /** The ARN of the existing role. */
+      roleArn: string;
+    };
 
 /**
  * Name of the inline policy the role provider synthesizes from binding-supplied
@@ -219,6 +235,21 @@ const mergeBoundAssumeRolePolicy = (
  *       }],
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing role
+ * `Role.lookup` references a role Alchemy doesn't manage (created in the
+ * console or by another stack), found by `roleName` or `roleArn`. It is read
+ * during plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Pass an existing role to another resource
+ * ```typescript
+ * const deployer = AWS.IAM.Role.lookup({ roleName: "ci-deployer" });
+ *
+ * const schedule = yield* AWS.Scheduler.Schedule("Nightly", {
+ *   scheduleExpression: "cron(0 3 * * ? *)",
+ *   target: { Arn: fn.functionArn, RoleArn: deployer.roleArn },
  * });
  * ```
  *
@@ -429,6 +460,35 @@ export const RoleProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* (props) {
+          // A role ARN ends in `role/<path>/<name>`; the name is its last segment.
+          const roleName = "roleArn" in props ? props.roleArn.split("/").at(-1)! : props.roleName;
+          const role = yield* iam
+            .getRole({ RoleName: roleName })
+            .pipe(Effect.catchTag("NoSuchEntityException", () => Effect.undefined));
+          if (!role?.Role) return undefined;
+          const [managedPolicyArns, inlinePolicies, tags] = yield* Effect.all([
+            readManagedPolicies(roleName),
+            readInlinePolicies(roleName),
+            readTags(roleName),
+          ]);
+          return {
+            roleArn: role.Role.Arn as RoleArn,
+            roleName: role.Role.RoleName,
+            roleId: role.Role.RoleId,
+            path: role.Role.Path,
+            assumeRolePolicyDocument: parsePolicyDocument(role.Role.AssumeRolePolicyDocument) ?? {
+              Version: "2012-10-17",
+              Statement: [],
+            },
+            managedPolicyArns,
+            inlinePolicies,
+            description: role.Role.Description,
+            maxSessionDuration: role.Role.MaxSessionDuration,
+            permissionsBoundary: role.Role.PermissionsBoundary?.PermissionsBoundaryArn,
+            tags,
+          };
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const roleName = output?.roleName ?? (yield* toRoleName(id, olds ?? {}));
           const role = yield* iam
@@ -620,9 +680,10 @@ export const RoleProvider = () =>
 
           // Re-read for fresh attributes after all mutations.
           const liveRole = yield* iam.getRole({ RoleName: roleName });
+          const { accountId, partition } = yield* AWSEnvironment.current;
           const roleArn = (liveRole.Role?.Arn ??
             observedRole.Role?.Arn ??
-            `arn:aws:iam::${(yield* AWSEnvironment.current).accountId}:role/${roleName}`) as RoleArn;
+            `arn:${partition}:iam::${accountId}:role/${roleName}`) as RoleArn;
 
           yield* session.note(roleArn);
           return {

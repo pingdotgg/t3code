@@ -10,11 +10,12 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
 import { normalizePolicyDocument } from "../IAM/Policy.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
 export type TopicName = string;
-export type TopicArn = `arn:aws:sns:${RegionID}:${AccountID}:${TopicName}`;
+export type TopicArn = `arn:${Partition}:sns:${RegionID}:${AccountID}:${TopicName}`;
 
 export interface TopicProps {
   /**
@@ -57,8 +58,23 @@ export interface Topic extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  TopicLookup
 > {}
+
+/**
+ * Props for {@link Topic.lookup}: find a topic this stack doesn't manage, in
+ * the ambient account and region, by its name or ARN.
+ */
+export type TopicLookup =
+  | {
+      /** The name of the existing topic (a FIFO topic's ends in `.fifo`). */
+      topicName: string;
+    }
+  | {
+      /** The ARN of the existing topic. */
+      topicArn: string;
+    };
 
 /**
  * An Amazon SNS topic for fan-out messaging and notifications.
@@ -132,6 +148,20 @@ export interface Topic extends Resource<
  * );
  * ```
  *
+ * ### Looking up an existing topic
+ * `Topic.lookup` references a topic Alchemy doesn't manage (created in the
+ * console or by another stack), found by `topicName` or `topicArn`. It is
+ * read during plan/deploy and never created, updated or deleted, and binds
+ * like a declared topic.
+ *
+ * **Example:** Publish to an existing topic
+ * ```typescript
+ * const topic = SNS.Topic.lookup({ topicName: "alerts" });
+ *
+ * // init
+ * const publish = yield* SNS.Publish(topic);
+ * ```
+ *
  * @resource
  */
 export const Topic = Resource<Topic>("AWS.SNS.Topic");
@@ -168,6 +198,15 @@ export const TopicProvider = () =>
       );
 
       return rows.filter((row): row is NonNullable<typeof row> => row !== undefined);
+    }),
+    lookup: Effect.fn(function* (props) {
+      return yield* "topicArn" in props
+        ? readTopic({
+            id: "",
+            topicArn: props.topicArn,
+            topicName: props.topicArn.split(":").at(-1) ?? props.topicArn,
+          })
+        : readTopic({ id: "", topicName: props.topicName });
     }),
     read: Effect.fn(function* ({ id, olds, output }) {
       const topicName = output?.topicName ?? (yield* toTopicName(id, olds ?? {}));
@@ -418,6 +457,17 @@ const readTopic = Effect.fn(function* ({
     return undefined;
   }
 
+  const readDataProtectionPolicy = sns
+    .getDataProtectionPolicy({
+      ResourceArn: resolvedTopicArn,
+    })
+    .pipe(
+      Effect.map((response) => response.DataProtectionPolicy),
+      Effect.catchTag(
+        ["NotFoundException", "FifoTopicDataProtectionUnsupported"],
+        () => Effect.undefined,
+      ),
+    );
   const topicState = yield* Effect.all(
     [
       sns.getTopicAttributes({
@@ -426,17 +476,7 @@ const readTopic = Effect.fn(function* ({
       sns.listTagsForResource({
         ResourceArn: resolvedTopicArn,
       }),
-      sns
-        .getDataProtectionPolicy({
-          ResourceArn: resolvedTopicArn,
-        })
-        .pipe(
-          Effect.map((response) => response.DataProtectionPolicy),
-          Effect.catchTag(
-            ["NotFoundException", "FifoTopicDataProtectionUnsupported"],
-            () => Effect.undefined,
-          ),
-        ),
+      readDataProtectionPolicy,
     ],
     { concurrency: "unbounded" },
   ).pipe(

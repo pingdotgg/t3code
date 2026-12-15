@@ -7,6 +7,7 @@ import {
   usePaste,
   useStdout,
   type DOMElement,
+  type ProgramStatusKind,
 } from "@alchemy.run/sigil";
 import { stringWidth } from "@alchemy.run/sigil/ansi";
 import { useEffect, useLayoutEffect, useRef, useState } from "@alchemy.run/sigil/react";
@@ -17,6 +18,7 @@ import type { Choice, CycleChoice } from "../types.ts";
 import { useCliEnvironment, useGlyphs, useKeyGlyphs } from "./Environment.tsx";
 import { KeyBar, Spinner } from "./Feedback.tsx";
 import { Box, overflowListWindow } from "./Layout.tsx";
+import { useAlchemyStatus } from "./ProgramStatus.ts";
 import { Link, Text } from "./Typography.tsx";
 
 export interface TerminalKey {
@@ -812,6 +814,7 @@ export function BrowserLoginWait({
     return (
       <PromptFrame
         message={manualInputLabel}
+        blocked="auth"
         layout="inline"
         error={error}
         keys={[
@@ -842,6 +845,10 @@ export function BrowserLoginWait({
   return (
     <PromptFrame
       message={message}
+      blocked="auth"
+      // Flush left and soft-wrapped, so selecting the URL copies it whole:
+      // the terminal wraps it itself instead of the frame breaking its rows.
+      unindented={<Link href={url} wrap="soft" />}
       keys={[
         ...(allowManualInput ? ([[keyGlyphs.enter, "enter code manually"]] as const) : []),
         ...(onOpen === undefined ? [] : ([["o", "open browser"]] as const)),
@@ -864,7 +871,6 @@ export function BrowserLoginWait({
             {glyphs.warning} Could not open the browser. Copy and open the URL manually.
           </Text>
         ) : null}
-        <Link href={url}>{url}</Link>
       </Box>
     </PromptFrame>
   );
@@ -872,22 +878,36 @@ export function BrowserLoginWait({
 
 export type PromptFrameProps = {
   readonly message: string;
+  /**
+   * What the prompt waits for, reported as OSC 7501 `blocked` while it is
+   * shown: approvals are `permission`, logins `auth`.
+   * @default "question"
+   */
+  readonly blocked?: ProgramStatusKind;
   readonly description?: ReactNode;
   readonly children: JSX.Element;
   readonly layout?: "inline" | "stacked";
+  /**
+   * Content below the indented children, flush with the left edge: a URL or
+   * token people copy, where indentation would end up in the selection.
+   */
+  readonly unindented?: ReactNode;
   readonly error?: string;
   readonly keys?: ReadonlyArray<readonly [string, string]>;
 };
 
 export function PromptFrame({
   message,
+  blocked = "question",
   description,
   children,
   layout = "stacked",
+  unindented,
   error,
   keys,
 }: PromptFrameProps) {
   const glyphs = useGlyphs();
+  useAlchemyStatus({ state: "blocked", kind: blocked, msg: message });
   // The active-step glyph shares the heading's brand colour: `◆ question` is
   // the step being answered, `✓ question` (AnsweredPrompt) one that is done.
   const heading = (suffix = "") => (
@@ -928,6 +948,7 @@ export function PromptFrame({
           </Box>
         </>
       )}
+      {unindented === undefined ? null : <Box marginTop={1}>{unindented}</Box>}
       {error === undefined ? null : (
         <Box marginTop={1} paddingLeft={2}>
           <Text color={theme.color.danger}>

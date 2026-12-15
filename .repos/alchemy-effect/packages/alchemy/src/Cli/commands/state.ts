@@ -1,11 +1,17 @@
-import { Command, Flag } from "effect/cli";
+import * as Arr from "effect/Array";
+import { CliError, Command, Flag, Param } from "effect/cli";
 import * as Argument from "effect/cli/Argument";
 import * as Console from "effect/Console";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
+import * as Record from "effect/Record";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Alchemist from "../../Alchemist/index.ts";
-import type { StateStoreLogEntry } from "../../Contributions.ts";
+import type * as Contributions from "../../Contributions.ts";
 import * as Interaction from "../../Interaction.ts";
 import * as State from "../../State/index.ts";
 import {
@@ -24,14 +30,17 @@ const backend = Flag.String("backend").pipe(
   ),
   Flag.withDefault("configured"),
 );
-/** A provider's store other than the account's default, e.g. an S3 bucket. */
-const storeName = Flag.String("name").pipe(
-  Flag.withDescription(
-    "State store to address instead of the account's default (e.g. an S3 bucket; with --backend)",
-  ),
-  Flag.optional,
-  Flag.map(Option.getOrUndefined),
-);
+/** The store options `alchemy state` was given, shared with its subcommands. */
+class StoreOptions extends Context.Service<
+  StoreOptions,
+  {
+    /** The store options given, by option key. */
+    readonly given: Contributions.StateStoreOptions;
+    /** Options each backend can't take from the CLI, its flag left out. */
+    readonly ignored: Readonly<Record<string, ReadonlyArray<string>>>;
+  }
+>()("alchemy/Cli/state/StoreOptions") {}
+
 const config = Flag.File("config").pipe(
   Flag.withDescription("Alchemy entrypoint file (default: alchemy.run.ts)"),
   Flag.withAlias("c"),
@@ -49,46 +58,84 @@ const recursive = Flag.Boolean("recursive").pipe(
   Flag.withDescription("Operate recursively on directories"),
   Flag.withDefault(false),
 );
+const reveal = Flag.Boolean("reveal").pipe(
+  Flag.withDescription("Print decrypted secret values instead of masking them"),
+  Flag.withDefault(false),
+);
+
+/**
+ * Replace every sealed-secret value (`{ [REDACTED_MARKER]: "<plaintext>" }`,
+ * opened by the state codec) with a masked placeholder, recursively. `state
+ * read` would otherwise dump every credential in a resource's attributes to the
+ * terminal (and scrollback); masking by default keeps `--reveal` an explicit,
+ * auditable choice.
+ */
+const maskRedacted = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(maskRedacted);
+  if (value !== null && typeof value === "object") {
+    const object = value as Record<string, unknown>;
+    if (Object.hasOwn(object, State.REDACTED_MARKER)) {
+      return { [State.REDACTED_MARKER]: "<redacted>" };
+    }
+    return Object.fromEntries(
+      Object.entries(object).map(([key, inner]) => [key, maskRedacted(inner)]),
+    );
+  }
+  return value;
+};
 
 type StateArgs = {
   readonly main: string;
   readonly envFile: Option.Option<string>;
   readonly profile: string | undefined;
   readonly backend: string;
-  readonly name: string | undefined;
 };
 
-const source = (args: StateArgs): Alchemist.State.StateSource =>
-  args.backend === "local"
-    ? { type: "local" }
-    : args.backend === "configured"
-      ? {
+const source = Effect.fn(function* (args: StateArgs) {
+  if (args.backend !== "local" && args.backend !== "configured") {
+    return yield* lifecycleSource(args);
+  }
+  const { given } = yield* StoreOptions;
+  if (Record.some(given, Predicate.isNotUndefined)) {
+    return yield* new UserInputError({
+      message: "State store options need --backend with a provider's state store.",
+    });
+  }
+  const source: Alchemist.State.StateSource =
+    args.backend === "local"
+      ? { type: "local" }
+      : {
           type: "configured",
           entrypoint: args.main,
           profile: args.profile,
           envFile: Option.getOrUndefined(args.envFile),
-        }
-      : {
-          type: "provider",
-          backend: args.backend,
-          name: args.name,
-          profile: args.profile,
-          envFile: Option.getOrUndefined(args.envFile),
         };
+  return source;
+});
 
 /** Lifecycle commands act on a provider's state store. */
 const lifecycleBackend = Flag.String("backend").pipe(
   Flag.withDescription("Provider state store to act on (e.g. aws, cloudflare)"),
 );
 
-const lifecycleSource = (
-  args: Pick<StateArgs, "envFile" | "profile" | "backend" | "name">,
-): Alchemist.State.ProviderSource => ({
-  type: "provider",
-  backend: args.backend,
-  name: args.name,
-  profile: args.profile,
-  envFile: Option.getOrUndefined(args.envFile),
+const lifecycleSource = Effect.fn(function* (
+  args: Pick<StateArgs, "envFile" | "profile" | "backend">,
+) {
+  const { given, ignored } = yield* StoreOptions;
+  const unusable = (ignored[args.backend] ?? []).find((option) => given[option] !== undefined);
+  if (unusable !== undefined) {
+    return yield* new UserInputError({
+      message: `The '${args.backend}' state store's flag for '${unusable}' was left out, as warned above, so the CLI can't set it.`,
+    });
+  }
+  const source: Alchemist.State.ProviderSource = {
+    ...given,
+    type: "provider",
+    backend: args.backend,
+    profile: args.profile,
+    envFile: Option.getOrUndefined(args.envFile),
+  };
+  return source;
 });
 
 const normalizedPath = (path: string | undefined) => {
@@ -116,10 +163,10 @@ const usingStore =
 
 const listCommand = Command.make(
   "list",
-  { path: pathArgument, recursive, main: config, envFile, profile, backend, name: storeName },
+  { path: pathArgument, recursive, main: config, envFile, profile, backend },
   instrumentCommand("state.list")(
     Effect.fn(function* ({ path, recursive, ...args }) {
-      const store = yield* Alchemist.State.store(source(args));
+      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
       const items = yield* usingStore(store)(
         State.listState({
           path: yield* path.pipe(Option.getOrUndefined, normalizedPath),
@@ -133,17 +180,18 @@ const listCommand = Command.make(
 
 const readCommand = Command.make(
   "read",
-  { path: pathArgument, recursive, main: config, envFile, profile, backend, name: storeName },
+  { path: pathArgument, recursive, reveal, main: config, envFile, profile, backend },
   instrumentCommand("state.read")(
-    Effect.fn(function* ({ path, recursive, ...args }) {
-      const store = yield* Alchemist.State.store(source(args));
+    Effect.fn(function* ({ path, recursive, reveal, ...args }) {
+      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
       const requested = yield* path.pipe(Option.getOrUndefined, normalizedPath);
       const entries = yield* usingStore(store)(State.readState({ path: requested, recursive }));
+      const show = (value: unknown) => (reveal ? value : maskRedacted(value));
       yield* Console.log(
         JSON.stringify(
           entries.length === 1
-            ? entries[0]!.value
-            : Object.fromEntries(entries.map((entry) => [entry.path, entry.value])),
+            ? show(entries[0]!.value)
+            : Object.fromEntries(entries.map((entry) => [entry.path, show(entry.value)])),
           null,
           2,
         ),
@@ -161,7 +209,6 @@ const deleteCommand = Command.make(
     envFile,
     profile,
     backend,
-    name: storeName,
   },
   instrumentCommand("state.delete")(
     Effect.fn(function* ({ path, recursive, ...args }) {
@@ -169,7 +216,7 @@ const deleteCommand = Command.make(
       if (requested === "") {
         return yield* new UserInputError({ message: "cannot delete the state root" });
       }
-      const store = yield* Alchemist.State.store(source(args));
+      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
       yield* usingStore(store)(State.deleteState({ path: requested, recursive }));
       yield* Interaction.success(`Deleted state at ${requested}`);
     }),
@@ -182,7 +229,7 @@ const deleteCommand = Command.make(
 const stateExplorer = (args: StateArgs) =>
   Effect.gen(function* () {
     const cli = yield* Interaction.Interaction;
-    const store = yield* Alchemist.State.store(source(args));
+    const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
     const on = provideStore(store);
     const explorer: StateExplorerSource = {
       backend: store.id,
@@ -235,10 +282,10 @@ const stateExplorer = (args: StateArgs) =>
 
 const nukeCommand = Command.make(
   "nuke",
-  { main: config, envFile, profile, backend, name: storeName, yes },
+  { main: config, envFile, profile, backend, yes },
   instrumentCommand("state.unsafe.nuke")(
     Effect.fn(function* ({ yes, ...args }) {
-      const store = yield* Alchemist.State.store(source(args));
+      const store = yield* source(args).pipe(Effect.flatMap(Alchemist.State.store));
       const stacks = [...(yield* store.listStacks())].sort();
       if (stacks.length === 0) {
         yield* Interaction.info("Nothing to clear.");
@@ -277,7 +324,6 @@ const bootstrapCommand = Command.make(
       Flag.optional,
       Flag.map(Option.getOrUndefined),
     ),
-    name: storeName,
     force: Flag.Boolean("force").pipe(
       Flag.withDescription(
         "Redeploy an existing state store instead of adopting it (with --backend)",
@@ -288,8 +334,11 @@ const bootstrapCommand = Command.make(
   instrumentCommand("state.bootstrap")(
     Effect.fn(function* ({ force, main, backend, ...args }) {
       if (backend === undefined) {
-        if (force || args.name !== undefined) {
-          return yield* new UserInputError({ message: "--force and --name need --backend." });
+        const { given } = yield* StoreOptions;
+        if (force || Record.some(given, Predicate.isNotUndefined)) {
+          return yield* new UserInputError({
+            message: "--force and state store options need --backend.",
+          });
         }
         const { version } = yield* Alchemist.State.bootstrapConfigured({
           type: "configured",
@@ -300,10 +349,8 @@ const bootstrapCommand = Command.make(
         yield* Interaction.success(`State store configured in '${main}' is ready (v${version})`);
         return;
       }
-      const result = yield* Alchemist.State.bootstrap({
-        ...lifecycleSource({ ...args, backend }),
-        force,
-      });
+      const target = yield* lifecycleSource({ ...args, backend });
+      const result = yield* Alchemist.State.bootstrap({ ...target, force });
       yield* Interaction.success(
         `State store '${result.store}' ${result.status} (${Object.values(result.location).join(", ")})`,
       );
@@ -313,7 +360,7 @@ const bootstrapCommand = Command.make(
 
 const teardownCommand = Command.make(
   "teardown",
-  { envFile, profile, backend: lifecycleBackend, name: storeName, yes },
+  { envFile, profile, backend: lifecycleBackend, yes },
   instrumentCommand("state.teardown")(
     Effect.fn(function* ({ yes: approved, ...args }) {
       yield* confirmOrDecline({
@@ -322,7 +369,7 @@ const teardownCommand = Command.make(
         confirmLabel: "Destroy",
         cancelLabel: "Cancel",
       });
-      const result = yield* Alchemist.State.teardown(lifecycleSource(args));
+      const result = yield* lifecycleSource(args).pipe(Effect.flatMap(Alchemist.State.teardown));
       yield* Interaction.success(
         result.deleted.length === 0 ? "Nothing to delete" : `Deleted ${result.deleted.join(", ")}`,
       );
@@ -337,7 +384,6 @@ const migrateCommand = Command.make(
     envFile,
     profile,
     backend,
-    name: storeName,
     stack: Flag.String("stack").pipe(
       Flag.withDescription("Only migrate this stack's stages"),
       Flag.optional,
@@ -355,7 +401,9 @@ const migrateCommand = Command.make(
   },
   instrumentCommand("state.migrate")(
     Effect.fn(function* ({ stack, stage, rollback, ...args }) {
-      const result = yield* Alchemist.State.migrate(source(args), { stack, stage, rollback });
+      const result = yield* source(args).pipe(
+        Effect.flatMap((source) => Alchemist.State.migrate(source, { stack, stage, rollback })),
+      );
       if (result.stages.length === 0) {
         yield* Interaction.info("No stages to migrate.");
         return;
@@ -392,7 +440,6 @@ const logsCommand = Command.make(
     envFile,
     profile,
     backend: lifecycleBackend,
-    name: storeName,
     tail: Flag.Boolean("tail").pipe(
       Flag.withAlias("t"),
       Flag.withDescription("Stream logs as they happen instead of fetching past entries"),
@@ -410,8 +457,8 @@ const logsCommand = Command.make(
   },
   instrumentCommand("state.logs")(
     Effect.fn(function* ({ tail, limit, since, ...args }) {
-      const target = lifecycleSource(args);
-      const format = (entry: StateStoreLogEntry) =>
+      const target = yield* lifecycleSource(args);
+      const format = (entry: Contributions.StateStoreLogEntry) =>
         `${formatLocalTimestamp(entry.timestamp)} ${entry.message}`;
       if (tail) {
         yield* Interaction.info(`Tailing the ${args.backend} state store...`);
@@ -440,27 +487,153 @@ const unsafeCommand = Command.make("unsafe", {}).pipe(
   Command.unlisted,
 );
 
-export const stateCommand = Command.make(
-  "state",
-  { main: config, envFile, profile, backend, name: storeName },
-  instrumentCommand("state")(
-    Effect.fn(function* (args) {
-      if (!(yield* Interaction.Interaction).terminal.input) {
-        return yield* failWithHelp(["alchemy", "state"]);
+const stateFlags = { main: config, envFile, profile, backend };
+const stateSubcommands = [
+  listCommand,
+  readCommand,
+  deleteCommand,
+  bootstrapCommand,
+  teardownCommand,
+  migrateCommand,
+  logsCommand,
+  unsafeCommand,
+] as const;
+
+/**
+ * Whether a store's flag clashes with one of `alchemy state`'s own flags or
+ * its subcommands', found the way effect finds them: by building the command.
+ * Effect only checks direct subcommands, so `unsafe nuke` is listed too.
+ */
+const clashes = (flag: Flag.Flag<unknown>) => {
+  const built = Result.try(() =>
+    Command.make("state", {}).pipe(
+      Command.withSharedFlags({ flag }),
+      Command.withSubcommands([
+        Command.make("state", stateFlags),
+        ...stateSubcommands,
+        nukeCommand,
+      ]),
+    ),
+  );
+  if (Result.isSuccess(built)) return false;
+  if (Schema.is(CliError.DuplicateOption)(built.failure)) return true;
+  throw built.failure;
+};
+
+/** A store's flag, read through the combinators it is wrapped in. */
+const readFlag = (backend: string, option: string, flag: Flag.Flag<unknown>) => {
+  let param: Param.Param<"flag", unknown> = flag;
+  // A default wraps the flag in `optional`, so either means it is always set.
+  let optional = false;
+  while (!Param.isSingle(param) && Predicate.hasProperty(param, "param")) {
+    optional ||= param._tag === "Optional";
+    param = param.param as Param.Param<"flag", unknown>;
+  }
+  const single = Param.isSingle(param) ? param : undefined;
+  return {
+    backend,
+    option,
+    flag,
+    optional,
+    name: single?.name ?? option,
+    type: single?.primitiveType._tag,
+    aliases: single?.aliases ?? [],
+    description: single === undefined ? "" : Option.getOrElse(single.description, () => ""),
+  };
+};
+
+type StoreFlag = ReturnType<typeof readFlag>;
+
+/** Why a store's flag can't join the ones already accepted, if it can't. */
+const rejection = (flag: StoreFlag, accepted: ReadonlyArray<StoreFlag>) => {
+  if (flag.optional) return "state store flags can't be optional or have a default";
+  if (flag.aliases.length > 0) return "state store flags can't have aliases";
+  const shared = accepted.find((other) => other.option === flag.option);
+  if (shared !== undefined) {
+    if (shared.name !== flag.name) return `'${flag.option}' is already set with --${shared.name}`;
+    if (shared.type !== flag.type) return `another state store parses it as ${shared.type}`;
+    return undefined;
+  }
+  const sameName = accepted.find((other) => other.name === flag.name);
+  if (sameName !== undefined) return `it already sets '${sameName.option}'`;
+  if (clashes(flag.flag)) return "alchemy state already has that flag";
+  return undefined;
+};
+
+/** One optional flag for the stores sharing an option, its help listing each one. */
+const sharedFlag = (stores: Arr.NonEmptyReadonlyArray<StoreFlag>) => {
+  const help = Object.entries(Arr.groupBy(stores, (store) => store.description))
+    .map(([description, same]) =>
+      `${description} (--backend ${same.map((store) => store.backend).join(", ")})`.trim(),
+    )
+    .join("; ");
+  return stores[0].flag.pipe(
+    Flag.withDescription(help),
+    Flag.optional,
+    Flag.map(Option.getOrUndefined),
+  );
+};
+
+/**
+ * The flags of every provider's state store, such as `--name` or `--domain`,
+ * each optional so a flag not given is `undefined`. Stores that set the same
+ * option with the same flag share it. A flag that can't be added is left out
+ * with a warning, and `ignored` lists it so the CLI refuses that option for
+ * its store. Which ones a backend takes is checked when the store is opened.
+ *
+ * @internal exported for tests.
+ */
+export const storeOptionFlags = (contributions: ReadonlyArray<Contributions.Contributions>) => {
+  const accepted: Array<StoreFlag> = [];
+  // backend -> the options whose flag was left out
+  const ignored: Record<string, Array<string>> = {};
+  for (const provider of contributions) {
+    for (const [backend, store] of Object.entries(provider.stateStores ?? {})) {
+      for (const [option, flag] of Object.entries(store.flags ?? {})) {
+        const read = readFlag(backend, option, flag);
+        const problem = rejection(read, accepted);
+        if (problem === undefined) {
+          accepted.push(read);
+          continue;
+        }
+        Effect.runSync(
+          Effect.logWarning(
+            `Ignoring --${read.name} from the '${backend}' state store: ${problem}.`,
+          ),
+        );
+        ignored[backend] = [...(ignored[backend] ?? []), option];
       }
-      yield* stateExplorer(args);
-    }),
-  ),
-).pipe(
-  Command.withDescription("Inspect and manage deployment state"),
-  Command.withSubcommands([
-    listCommand,
-    readCommand,
-    deleteCommand,
-    bootstrapCommand,
-    teardownCommand,
-    migrateCommand,
-    logsCommand,
-    unsafeCommand,
-  ]),
-);
+    }
+  }
+  const flags = Record.map(
+    Arr.groupBy(accepted, (flag) => flag.option),
+    sharedFlag,
+  );
+  return { flags, ignored };
+};
+
+/**
+ * `alchemy state`, sharing a flag with every subcommand for each one the
+ * loaded providers' state stores contribute.
+ */
+export const stateCommand = (contributions: ReadonlyArray<Contributions.Contributions>) => {
+  const { flags, ignored } = storeOptionFlags(contributions);
+  return Command.make(
+    "state",
+    stateFlags,
+    instrumentCommand("state")(
+      Effect.fn(function* (args) {
+        if (!(yield* Interaction.Interaction).terminal.input) {
+          return yield* failWithHelp(["alchemy", "state"]);
+        }
+        yield* stateExplorer(args);
+      }),
+    ),
+  ).pipe(
+    Command.withDescription("Inspect and manage deployment state"),
+    Command.withSharedFlags({ storeOptions: flags }),
+    Command.withSubcommands(stateSubcommands),
+    // After the subcommands, so their handlers get the shared store options too.
+    Command.provideSync(StoreOptions, ({ storeOptions }) => ({ given: storeOptions, ignored })),
+  );
+};

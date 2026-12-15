@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -96,8 +97,36 @@ export type AppsDeployment = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AppsDeploymentLookup
 >;
+
+/**
+ * Props for {@link AppsDeployment.lookup}: find an apps deployment this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface AppsDeploymentLookup {
+  /**
+   * Deployment id.
+   */
+  deploymentId: string;
+  /**
+   * Region used when `app` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent CES app. Full name
+   * `projects/{project}/locations/{location}/apps/{app}` or the app id
+   * (combined with `location`).
+   */
+  app: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Customer Engagement Suite deployment — an immutable, queryable
@@ -116,6 +145,20 @@ export type AppsDeployment = Resource<
  *   appVersion: version.name,
  *   displayName: "prod",
  *   channelProfile: { channelType: "API", profileId: "api" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing apps deployment
+ * `AppsDeployment.lookup` references an apps deployment Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * apps deployment.
+ *
+ * **Example:** Reference an existing apps deployment
+ * ```typescript
+ * const appsDeployment = GCP.CES.AppsDeployment.lookup({
+ *   deploymentId: "my-deployment",
+ *   app: "my-app",
  * });
  * ```
  *
@@ -187,6 +230,16 @@ export const AppsDeploymentProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ deploymentId, location: lookupLocation, app: lookupApp }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const app = lookupApp ? expandApp(lookupApp, env.project, location) : undefined;
+      const name = app !== undefined ? resourceName(app, deploymentId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region, app);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -225,14 +278,12 @@ export const AppsDeploymentProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           ces.createProjectsLocationsAppsDeployments({
+            displayName,
+            channelProfile,
+            appVersion,
+            experimentConfig: news.experimentConfig,
             parent: app,
             deploymentId,
-            body: {
-              displayName,
-              channelProfile,
-              appVersion,
-              experimentConfig: news.experimentConfig,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -251,6 +302,10 @@ export const AppsDeploymentProvider = () =>
       if (displayChanged || channelChanged || versionChanged || experimentChanged) {
         current = yield* retryTransient(
           ces.patchProjectsLocationsAppsDeployments({
+            displayName,
+            channelProfile,
+            appVersion,
+            experimentConfig: news.experimentConfig,
             name: currentName,
             updateMask: updateMaskOf(
               displayChanged ? "display_name" : undefined,
@@ -258,12 +313,6 @@ export const AppsDeploymentProvider = () =>
               versionChanged ? "app_version" : undefined,
               experimentChanged ? "experiment_config" : undefined,
             ),
-            body: {
-              displayName,
-              channelProfile,
-              appVersion,
-              experimentConfig: news.experimentConfig,
-            },
           }),
         );
       }

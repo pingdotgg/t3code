@@ -1,5 +1,5 @@
 import * as AWS from "@alchemy.run/aws";
-import { ServerHost } from "alchemy/Runtime/Process";
+import { ServerHost } from "alchemy/Runtime/ServerHost";
 import * as Telemetry from "alchemy/Telemetry";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -31,9 +31,6 @@ export default class TestTask extends AWS.ECS.Task<TestTask>()(
       cpuArchitecture: "ARM64",
       operatingSystemFamily: "LINUX",
     },
-    // Docker Hub's `oven/bun` image; the public.ecr.aws default mirror
-    // aggressively rate-limits anonymous pulls (429) during local builds.
-    image: "oven/bun:1",
   },
   Effect.gen(function* () {
     const host = yield* ServerHost;

@@ -10,8 +10,16 @@ import { recordStateStoreInit } from "../Telemetry/Metrics.ts";
 import { writeFileAtomic } from "../Util/AtomicFile.ts";
 import { initialCwd } from "../Util/Node.ts";
 import { STATE_STORE_VERSION } from "./HttpStateApi.ts";
-import { State, StateStoreError, type StateService } from "./State.ts";
-import { encodeState, reviveState } from "./StateEncoding.ts";
+import { markStoredInOldForm, State, StateStoreError, type StateService } from "./State.ts";
+import { type SealingScope, stateCodec } from "./StateEncryption.ts";
+import { checkStoreFormat, currentStoreFormat, parseStoreFormat } from "./StoreFormat.ts";
+
+/**
+ * The local store's format record, kept beside the state directory rather
+ * than in it: versions from before format records list every entry of the
+ * state directory as a stack, and fail on one that isn't a directory.
+ */
+export const LOCAL_STORE_FORMAT_FILE = "state.format.json";
 
 export const localState = () =>
   Layer.effect(
@@ -32,6 +40,8 @@ export const makeLocalState = () =>
     const dotAlchemy = yield* dotAlchemyDirectory;
     // Keep the store anchored across deploy/destroy even if another task changes cwd.
     const stateDir = path.resolve(initialCwd, dotAlchemy, "state");
+    // Secrets are encrypted when a StateEncryption is provided to the store.
+    const codec = yield* stateCodec;
 
     const fail = (err: PlatformError) =>
       Effect.fail(
@@ -97,14 +107,22 @@ export const makeLocalState = () =>
     // test reading shared `.alchemy/state`) never observes a truncated,
     // mid-write file — which would otherwise surface as `JSON.parse("")` →
     // "Unexpected end of JSON input".
-    const writeAtomic = (file: string, contents: string) => writeFileAtomic(fs, file, contents);
+    //
+    // Mode 0600: a state file holds resource attributes in the clear unless a
+    // StateEncryption is configured, so it must not be world- or group-readable
+    // on a shared machine. The enclosing directories are created 0700 in
+    // `ensure`.
+    const writeAtomic = (file: string, contents: string) =>
+      writeFileAtomic(fs, file, contents, 0o600);
 
     // Parse a state file, tolerating an empty read. A zero-length file can
     // linger from a write that was interrupted before this atomic-write change
     // (or any non-atomic external writer); treat it as "absent" rather than
     // throwing a JSON parse error that would abort the whole operation.
-    const parseState = (contents: string) =>
-      contents.trim().length === 0 ? undefined : JSON.parse(contents, reviveState);
+    const parseState = <T>(scope: SealingScope, file: string, contents: string) =>
+      contents.trim().length === 0
+        ? Effect.undefined
+        : codec.decode<T>(scope, contents, `state file '${file}'`);
 
     const created = new Set<string>();
 
@@ -113,7 +131,52 @@ export const makeLocalState = () =>
         ? Effect.void
         : fs
             .makeDirectory(dir, { recursive: true })
-            .pipe(Effect.tap(() => Effect.sync(() => created.add(dir))));
+            // 0700: state directories hold possibly-plaintext secrets, so keep
+            // them owner-only on shared machines (best-effort — ignored where
+            // chmod is unsupported).
+            .pipe(
+              Effect.flatMap(() => fs.chmod(dir, 0o700).pipe(Effect.ignore)),
+              Effect.tap(() => Effect.sync(() => created.add(dir))),
+            );
+
+    // The store's format record: checked before reading, written before the
+    // first write, so a directory this version never wrote to stays as it is.
+    const formatFile = path.resolve(initialCwd, dotAlchemy, LOCAL_STORE_FORMAT_FILE);
+    const checkFormat = yield* Effect.cached(
+      fs.readFileString(formatFile).pipe(
+        recover,
+        Effect.flatMap((text) =>
+          checkStoreFormat(
+            "Local state store",
+            text === undefined ? undefined : parseStoreFormat(text)?.format,
+          ),
+        ),
+      ),
+    );
+    const stampFormat = yield* Effect.cached(
+      checkFormat.pipe(
+        Effect.andThen(
+          ensure(path.dirname(formatFile)).pipe(
+            Effect.andThen(writeAtomic(formatFile, JSON.stringify(currentStoreFormat(), null, 2))),
+            recover,
+          ),
+        ),
+      ),
+    );
+
+    /**
+     * Read a state file. One the codec calls stale (a secret in plaintext
+     * while encrypting, or sealed while turning encryption off) is marked,
+     * not written back: this store holds no lock, and other stacks and plans
+     * read it too. The stage's next deploy commits it.
+     */
+    const readState = Effect.fn(function* <T>(scope: SealingScope, file: string) {
+      yield* checkFormat;
+      const contents = yield* fs.readFileString(file).pipe(recover);
+      if (contents === undefined) return undefined;
+      const value = yield* parseState<T>(scope, file, contents);
+      return codec.stale(contents) ? markStoredInOldForm(value) : value;
+    });
 
     const state: StateService = {
       id: "local",
@@ -128,11 +191,7 @@ export const makeLocalState = () =>
           recover,
           Effect.map((files) => files ?? []),
         ),
-      get: (request) =>
-        fs.readFile(resource(request)).pipe(
-          Effect.map((file) => parseState(file.toString())),
-          recover,
-        ),
+      get: (request) => readState(request, resource(request)),
       getReplacedResources: Effect.fn(function* (request) {
         return (yield* Effect.forEach(yield* state.list(request), (fqn) =>
           state.get({
@@ -143,11 +202,14 @@ export const makeLocalState = () =>
         )).filter((r) => r?.status === "replaced");
       }),
       set: (request) =>
-        ensure(stageDir(request)).pipe(
-          Effect.flatMap(() =>
-            writeAtomic(resource(request), JSON.stringify(encodeState(request.value), null, 2)),
+        stampFormat.pipe(
+          Effect.andThen(codec.encode(request, request.value, 2)),
+          Effect.flatMap((text) =>
+            ensure(stageDir(request)).pipe(
+              Effect.flatMap(() => writeAtomic(resource(request), text)),
+              recover,
+            ),
           ),
-          recover,
           Effect.map(() => request.value),
         ),
       delete: (request) => fs.remove(resource(request)).pipe(recover),
@@ -206,20 +268,16 @@ export const makeLocalState = () =>
               .map((file) => decodeFqn(file.replace(/\.json$/, ""))),
           ),
         ),
-      getOutput: (request) =>
-        fs.readFile(outputFile(request)).pipe(
-          Effect.map((file) => parseState(file.toString())),
-          recover,
-        ),
+      getOutput: (request) => readState(request, outputFile(request)),
       setOutput: (request) =>
-        ensure(stageDir(request)).pipe(
-          Effect.flatMap(() =>
-            writeAtomic(
-              outputFile(request),
-              JSON.stringify(encodeState(request.value as any), null, 2),
+        stampFormat.pipe(
+          Effect.andThen(codec.encode(request, request.value, 2)),
+          Effect.flatMap((text) =>
+            ensure(stageDir(request)).pipe(
+              Effect.flatMap(() => writeAtomic(outputFile(request), text)),
+              recover,
             ),
           ),
-          recover,
           Effect.map(() => request.value),
         ),
     };

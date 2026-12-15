@@ -8,7 +8,9 @@ import * as Output from "alchemy/Output";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
@@ -464,6 +466,69 @@ describe("AWS.Website.Router local", { tags: ["provider:aws", "provider:aws:webs
         yield* stack.destroy();
       }),
     { tags: ["local"], timeout: 180_000 },
+  );
+
+  /**
+   * `cloudfrontUrl: false` 301s requests that arrive on the distribution's
+   * default domain to the canonical domain. That domain depends on the
+   * partition (`.cloudfront.net`, `.cloudfront.eu` in the European Sovereign
+   * Cloud, `.cloudfront.cn` in China), so each Host goes through the emulated
+   * edge, which runs the Router's generated viewer-request function.
+   */
+  test.provider(
+    "cloudfrontUrl: false redirects every partition's default domain",
+    (stack) =>
+      Effect.gen(function* () {
+        yield* stack.destroy();
+
+        const deployed = yield* stack.deploy(
+          Effect.gen(function* () {
+            const certificate = yield* AWS.ACM.Certificate("CanonicalCertificate", {
+              domainName: "app.example.com",
+            });
+            const router = yield* AWS.Website.Router("CanonicalRouter", {
+              domain: { name: "app.example.com", cert: certificate.certificateArn, dns: false },
+              cloudfrontUrl: false,
+            });
+            return { edgeUrl: router.distribution.url };
+          }),
+        );
+        const edgeUrl = deployed.edgeUrl;
+        assert(typeof edgeUrl === "string");
+
+        // Redirects are not followed, so the 301 itself is what comes back.
+        const noFollow = Layer.mergeAll(
+          FetchHttpClient.layer,
+          Layer.succeed(FetchHttpClient.RequestInit, { redirect: "manual" }),
+        );
+        const requestAs = Effect.fn("requestAs")(
+          function* (host: string) {
+            const client = yield* HttpClient.HttpClient;
+            const response = yield* client.get(`${edgeUrl}/docs/page?q=1`, { headers: { host } });
+            return { status: response.status, location: response.headers.location };
+          },
+          Effect.retry({ schedule: Schedule.exponential("500 millis"), times: 6 }),
+          Effect.provide(noFollow),
+        );
+
+        for (const host of [
+          "d111111abcdef8.cloudfront.net",
+          "d111111abcdef8.cloudfront.eu",
+          "d111111abcdef8.cloudfront.cn",
+          "e111111abcdef8.cloudfront.localhost.floci.io",
+        ]) {
+          expect({ host, ...(yield* requestAs(host)) }).toEqual({
+            host,
+            status: 301,
+            location: "https://app.example.com/docs/page?q=1",
+          });
+        }
+        // The canonical domain is served, not redirected.
+        expect((yield* requestAs("app.example.com")).status).not.toBe(301);
+
+        yield* stack.destroy();
+      }),
+    { tags: ["local"], timeout: 120_000 },
   );
 
   /**

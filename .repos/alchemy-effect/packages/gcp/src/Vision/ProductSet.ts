@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   deleteProductSet,
@@ -74,8 +75,32 @@ export type ProductSet = Resource<
       | undefined;
   },
   never,
-  Providers
+  Providers,
+  ProductSetLookup
 >;
+
+/**
+ * Props for {@link ProductSet.lookup}: find a product set this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ProductSetLookup {
+  /**
+   * Product Search location.
+   */
+  location?: string;
+  /**
+   * Product set id (the `{productSet}` segment of
+   * `projects/{project}/locations/{location}/productSets/{productSet}`). At
+   * most 128 characters; cannot contain `/`.
+   */
+  productSetId: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Vision Product Search product set.
@@ -113,6 +138,17 @@ export type ProductSet = Resource<
  *   displayName: "Fall",
  *   products: [shoe.name],
  * });
+ * ```
+ *
+ * ### Looking up an existing product set
+ * `ProductSet.lookup` references a product set Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * product set.
+ *
+ * **Example:** Reference an existing product set
+ * ```typescript
+ * const productSet = GCP.Vision.ProductSet.lookup({ productSetId: "my-product-set" });
  * ```
  *
  * @resource
@@ -175,6 +211,16 @@ export const ProductSetProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ location: lookupLocation, productSetId }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = productSetNameOf(env.project, location, productSetId ?? "");
+      const existing = yield* getProductSet(name);
+      if (existing === undefined) return undefined;
+      const products = yield* productsOf(existing.name ?? name);
+      return toAttrs(existing, env.project, products);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location);
@@ -201,9 +247,9 @@ export const ProductSetProvider = () =>
       if (current === undefined) {
         const created = yield* vision
           .createProjectsLocationsProductSets({
+            displayName,
             parent: locationParent(env.project, location),
             productSetId,
-            body: { displayName },
           })
           .pipe(Effect.catchTag("Conflict", () => getProductSet(name)));
         current = created ?? undefined;
@@ -218,9 +264,9 @@ export const ProductSetProvider = () =>
       const currentName = current.name ?? name;
       if (!sameText(current.displayName, displayName)) {
         current = yield* vision.patchProjectsLocationsProductSets({
+          displayName,
           name: currentName,
           updateMask: "display_name",
-          body: { name: currentName, displayName },
         });
       }
 

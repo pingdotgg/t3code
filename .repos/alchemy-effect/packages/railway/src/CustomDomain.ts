@@ -579,6 +579,13 @@ export const CustomDomainProvider = () =>
       const projectId = output.projectId;
       if (customDomainId.length === 0) return;
       yield* customDomainDelete(customDomainId).pipe(
+        // A domain still verifying or issuing its certificate refuses deletion
+        // with "an operation is already in progress".
+        Effect.retry({
+          while: (e) => e._tag === "RailwayOperationInProgress",
+          schedule: Schedule.spaced("3 seconds"),
+          times: 10,
+        }),
         Effect.catchTag("RailwayNotFound", () => Effect.void),
       );
       if (projectId.length > 0) {

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   defaultOrgName,
@@ -55,8 +56,31 @@ export type Envgroup = Resource<
     lastModifiedAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  EnvgroupLookup
 >;
+
+/**
+ * Props for {@link Envgroup.lookup}: find an envgroup this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface EnvgroupLookup {
+  /**
+   * Environment group id (the `{envgroup}` segment of
+   * `organizations/{org}/envgroups/{envgroup}`).
+   */
+  envgroupId: string;
+  /**
+   * Apigee organization id or `organizations/{org}`.
+   */
+  organization?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Apigee environment group that maps hostnames to one or more
@@ -82,6 +106,16 @@ export type Envgroup = Resource<
  *   envgroupId: "prod-group",
  *   hostnames: ["api.example.com", "api.example.net"],
  * });
+ * ```
+ *
+ * ### Looking up an existing envgroup
+ * `Envgroup.lookup` references an envgroup Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared envgroup.
+ *
+ * **Example:** Reference an existing envgroup
+ * ```typescript
+ * const envgroup = GCP.Apigee.Envgroup.lookup({ envgroupId: "my-envgroup" });
  * ```
  *
  * @resource
@@ -137,6 +171,15 @@ export const EnvgroupProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ envgroupId, organization: lookupOrganization }) {
+      const env = yield* GcpEnvironment.current;
+      const organization = defaultOrgName(env.project, lookupOrganization);
+      const name = resourceName(organization, envgroupId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, organization);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const organization = defaultOrgName(env.project, olds?.organization ?? output?.organization);
@@ -161,12 +204,9 @@ export const EnvgroupProvider = () =>
       if (current === undefined) {
         const operation = yield* apigee
           .createOrganizationsEnvgroups({
+            hostnames: desiredHostnames,
             parent: organization,
             name: envgroupId,
-            body: {
-              name: envgroupId,
-              hostnames: desiredHostnames,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (operation !== undefined) {
@@ -181,9 +221,9 @@ export const EnvgroupProvider = () =>
 
       if (!sameStringList(current.hostnames, desiredHostnames)) {
         const operation = yield* apigee.patchOrganizationsEnvgroups({
+          hostnames: desiredHostnames,
           name,
           updateMask: "hostnames",
-          body: { hostnames: desiredHostnames },
         });
         yield* waitForOperation(operation);
         current = (yield* getByName(name)) ?? current;

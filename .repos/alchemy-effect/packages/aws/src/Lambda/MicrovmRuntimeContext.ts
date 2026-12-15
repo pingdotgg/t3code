@@ -1,7 +1,7 @@
 import { HttpServer, type HttpEffect } from "alchemy/Http";
 import * as Output from "alchemy/Output";
 import { serveRpc } from "alchemy/Rpc";
-import type { ProcessContext } from "alchemy/Runtime/Process";
+import type { ProcessContext } from "alchemy/Runtime/ServerHost";
 import { packEnvValueKeepRedacted, unpackEnvValue } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -53,6 +53,7 @@ export const makeMicrovmRuntimeContext = (id: string): ProcessContext => {
     get: <T>(key: string) =>
       // Read straight from `process.env` — see `unpackEnvValue` for why
       // this must never resolve through `Config.String`.
+      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- must read the raw env, Config would unwrap packed values (see unpackEnvValue)
       Effect.sync(() => unpackEnvValue<T>(process.env[key]) as T),
     run: ((effect: Effect.Effect<void, never, any>) =>
       Effect.sync(() => {

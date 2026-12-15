@@ -18,11 +18,9 @@ export default S3TablesBindingsFunction.make(
     functionUrl: true,
   },
   Effect.gen(function* () {
-    // Deterministic names so a crashed previous run is reconciled (observed
-    // and reused) instead of orphaned by a fresh random instance suffix.
-    const bucket = yield* S3Tables.TableBucket("BindingsTableBucket", {
-      name: "alchemy-s3tables-bindings",
-    });
+    // The engine names the bucket: S3 keeps the name of a deleted bucket that
+    // PutRows wrote to for several minutes, so a fixed one fails the next run.
+    const bucket = yield* S3Tables.TableBucket("BindingsTableBucket", {});
     const namespace = yield* S3Tables.Namespace("BindingsNamespace", {
       tableBucket: bucket.tableBucketArn,
       namespace: "bindings",
@@ -45,6 +43,8 @@ export default S3TablesBindingsFunction.make(
     const getTableMetadataLocation = yield* S3Tables.GetTableMetadataLocation(table);
     const updateTableMetadataLocation = yield* S3Tables.UpdateTableMetadataLocation(table);
     const getTableMaintenanceJobStatus = yield* S3Tables.GetTableMaintenanceJobStatus(table);
+    const putRows = yield* S3Tables.PutRows(table);
+    const getChannel = yield* S3Tables.GetChannel(table);
 
     const bound = {
       listNamespaces,
@@ -53,6 +53,8 @@ export default S3TablesBindingsFunction.make(
       getTableMetadataLocation,
       updateTableMetadataLocation,
       getTableMaintenanceJobStatus,
+      putRows,
+      getChannel,
     };
 
     return {
@@ -139,6 +141,29 @@ export default S3TablesBindingsFunction.make(
           });
         }
 
+        if (request.method === "POST" && pathname === "/rows") {
+          const response = yield* putRows({
+            payloadFormat: "JSON",
+            payload: new TextEncoder().encode(
+              [
+                { id: 1, payload: "first" },
+                { id: 2, payload: "second" },
+              ]
+                .map((row) => JSON.stringify(row))
+                .join("\n"),
+            ),
+          });
+          return yield* HttpServerResponse.json({ acceptedRows: response.acceptedRows });
+        }
+
+        if (request.method === "GET" && pathname === "/channel") {
+          const response = yield* getChannel();
+          return yield* HttpServerResponse.json({
+            state: response.state,
+            buffered: response.approximateNumberOfBufferedRows,
+          });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -154,6 +179,8 @@ export default S3TablesBindingsFunction.make(
         S3Tables.GetTableMetadataLocationHttp,
         S3Tables.UpdateTableMetadataLocationHttp,
         S3Tables.GetTableMaintenanceJobStatusHttp,
+        S3Tables.PutRowsHttp,
+        S3Tables.GetChannelHttp,
       ),
     ),
   ),

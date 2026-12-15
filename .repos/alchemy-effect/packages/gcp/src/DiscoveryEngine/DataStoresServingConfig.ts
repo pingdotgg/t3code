@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   expandDataStore,
@@ -124,8 +125,31 @@ export type DataStoresServingConfig = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DataStoresServingConfigLookup
 >;
+
+/**
+ * Props for {@link DataStoresServingConfig.lookup}: find a data stores
+ * serving config this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface DataStoresServingConfigLookup {
+  /**
+   * Serving config id (4-63 characters, `a-zA-Z0-9`).
+   */
+  servingConfigId: string;
+  /**
+   * Parent Data Store resource name
+   * `projects/{project}/locations/{location}/dataStores/{dataStore}`.
+   */
+  dataStore: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Search ServingConfig attached to a Data Store.
@@ -154,6 +178,20 @@ export type DataStoresServingConfig = Resource<
  *   dataStore: dataStore.name,
  *   displayName: "web-search",
  *   filterControlIds: [control.controlId],
+ * });
+ * ```
+ *
+ * ### Looking up an existing data stores serving config
+ * `DataStoresServingConfig.lookup` references a data stores serving config
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared data stores serving config.
+ *
+ * **Example:** Reference an existing data stores serving config
+ * ```typescript
+ * const dataStoresServingConfig = GCP.DiscoveryEngine.DataStoresServingConfig.lookup({
+ *   servingConfigId: "my-serving-config",
+ *   dataStore: "my-data-store",
  * });
  * ```
  *
@@ -236,6 +274,15 @@ export const DataStoresServingConfigProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ servingConfigId, dataStore }) {
+      const env = yield* GcpEnvironment.current;
+      const parent = dataStore ? expandDataStore(dataStore, env.project, "global") : undefined;
+      const name = parent ? resourceName(parent, servingConfigId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, parent);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const servingConfigId = yield* toPhysical(
@@ -250,7 +297,7 @@ export const DataStoresServingConfigProvider = () =>
       const name = output?.name ?? (parent ? resourceName(parent, servingConfigId) : "");
       const existing = yield* getByName(name);
       if (existing === undefined) return undefined;
-      const attrs = toAttrs(existing, env.project);
+      const attrs = toAttrs(existing, env.project, parent ?? output?.dataStore);
       // No labels field: without prior state it may not be ours.
       return output !== undefined ? attrs : unownedUnlessPrevious(attrs, previous, "name");
     }),
@@ -273,24 +320,22 @@ export const DataStoresServingConfigProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsDataStoresServingConfigs({
+            displayName,
+            solutionType,
+            filterControlIds: news.filterControlIds,
+            boostControlIds: news.boostControlIds,
+            redirectControlIds: news.redirectControlIds,
+            synonymsControlIds: news.synonymsControlIds,
+            onewaySynonymsControlIds: news.onewaySynonymsControlIds,
+            dissociateControlIds: news.dissociateControlIds,
+            replacementControlIds: news.replacementControlIds,
+            ignoreControlIds: news.ignoreControlIds,
+            promoteControlIds: news.promoteControlIds,
+            rankingExpression: news.rankingExpression,
+            modelId: news.modelId,
+            diversityLevel: news.diversityLevel,
             parent,
             servingConfigId,
-            body: {
-              displayName,
-              solutionType,
-              filterControlIds: news.filterControlIds,
-              boostControlIds: news.boostControlIds,
-              redirectControlIds: news.redirectControlIds,
-              synonymsControlIds: news.synonymsControlIds,
-              onewaySynonymsControlIds: news.onewaySynonymsControlIds,
-              dissociateControlIds: news.dissociateControlIds,
-              replacementControlIds: news.replacementControlIds,
-              ignoreControlIds: news.ignoreControlIds,
-              promoteControlIds: news.promoteControlIds,
-              rankingExpression: news.rankingExpression,
-              modelId: news.modelId,
-              diversityLevel: news.diversityLevel,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -320,6 +365,14 @@ export const DataStoresServingConfigProvider = () =>
         synonymsChanged
       ) {
         current = yield* discoveryengine.patchProjectsLocationsDataStoresServingConfigs({
+          displayName,
+          filterControlIds: news.filterControlIds,
+          boostControlIds: news.boostControlIds,
+          redirectControlIds: news.redirectControlIds,
+          synonymsControlIds: news.synonymsControlIds,
+          rankingExpression: news.rankingExpression,
+          modelId: news.modelId,
+          diversityLevel: news.diversityLevel,
           name: current.name ?? name,
           updateMask: [
             displayChanged ? "display_name" : undefined,
@@ -333,17 +386,6 @@ export const DataStoresServingConfigProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            displayName,
-            filterControlIds: news.filterControlIds,
-            boostControlIds: news.boostControlIds,
-            redirectControlIds: news.redirectControlIds,
-            synonymsControlIds: news.synonymsControlIds,
-            rankingExpression: news.rankingExpression,
-            modelId: news.modelId,
-            diversityLevel: news.diversityLevel,
-          },
         });
       }
 

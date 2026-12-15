@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as HttpClient from "effect/http/HttpClient";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { stageHash } from "../../stageHash.ts";
 import ConsumerWorker from "./fixtures/dedicated-consumer-worker.ts";
 import ProducerWorker from "./fixtures/dedicated-producer-worker.ts";
 
@@ -224,7 +225,7 @@ const expectQueueGone = (accountId: string, queueId: string) =>
   );
 
 const queueNameFor = (stage: string, suffix: string) =>
-  `alchemy-test-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}-${suffix}`;
+  `alchemy-test-${stageHash(stage)}-${suffix}`;
 
 // #2226 — settings are sent on create and update, and a removed setting
 // goes back to the Cloudflare default.

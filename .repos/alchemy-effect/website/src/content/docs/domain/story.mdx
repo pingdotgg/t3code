@@ -44,7 +44,7 @@ it.effect("an overdraft is rejected with the evidence", () =>
   story(
     Story.given(account, opened, new MoneyDeposited({ amount: 50, balanceAfter: 50 })),
     asSam,
-    Story.when(account, new WithdrawMoney({ amount: 80 })),
+    Story.when(new WithdrawMoney({ accountId: account.id, amount: 80 })),
     Story.rejected(new InsufficientFunds({ balance: 50, requested: 80 })),
   ),
 );
@@ -63,7 +63,7 @@ It also lets a story start from any point in an account's life, including ones t
 When the command succeeds, `then` checks the events it recorded, and `replied` checks what the caller got back:
 
 ```typescript title="packages/domain/test/withdrawals.test.ts"
-Story.when(account, new WithdrawMoney({ amount: 30 })),
+Story.when(new WithdrawMoney({ accountId: account.id, amount: 30 })),
 Story.then(account, new MoneyWithdrawn({ amount: 30, balanceAfter: 70 })),
 Story.replied({ balance: 70 }),
 ```
@@ -87,7 +87,7 @@ Story.emitted(Statement, account, [
 A command rarely ends at its aggregate. A large withdrawal pushes the day's total past the fraud threshold, the fraud policy asks the scoring service, and a high score freezes the account. A story follows all of it, in order:
 
 ```typescript title="packages/domain/test/fraud.test.ts"
-Story.when(account, new WithdrawMoney({ amount: 60_000 })),
+Story.when(new WithdrawMoney({ accountId: account.id, amount: 60_000 })),
 Story.then(account, new MoneyWithdrawn({ amount: 60_000, balanceAfter: 30_000 })),
 Story.call(FraudCheck.score, { accountId: account.id, amount: 60_000 }),
 Story.succeed(FraudCheck.score, { risk: 0.95 }),
@@ -95,6 +95,74 @@ Story.then(account, new AccountFrozen({ reason: "fraud risk 0.95", by: system("F
 ```
 
 The call to the fraud service waits until the story answers it. `call` checks what the policy asked, and `succeed` gives the answer. Answer `0.1` instead, with no freeze after it, and you have the story for a withdrawal that isn't risky. Every answer the outside world could give is one line away. See [External System](/domain/external-system#test-external-system-calls).
+
+## Rewrite, compact and start a saga
+
+A [rewrite](/domain/rewrite) and a [compaction](/domain/compaction) are steps too. `rewrite` waits until every view, projection and stream reflects it, and the `then` after a `compact` sees the roll-up.
+
+```typescript title="packages/domain/test/forgetOwner.test.ts"
+Story.given(account, new AccountOpened({ customerId: sam, owner: "sam" })),
+Story.rewrite(account, new ForgetOwner({ customerId: sam })),
+Story.view(AccountSummary, account, { owner: "" }),
+```
+
+A saga that no event of the model starts is started by a step, as your own code would start it.
+
+```typescript title="packages/domain/test/erasure.test.ts"
+Story.start(EraseCustomer, sam, {}),
+Story.saga(EraseCustomer, sam, { _tag: "Completed", result: undefined }),
+```
+
+## Expect a sealed value, and shred a key
+
+A story seals with a test Vault that encrypts nothing, so a [sealed field](/domain/crypto-shredding) always holds the same box for the same value. `Domain.sealedInTest` builds the value to expect, and `Story.shred` shreds a subject's key.
+
+```typescript title="packages/domain/test/Address.test.ts"
+Story.when(new SetAddress({ customerId: sam, address: Address.plain(sam, "1 Main St") })),
+Story.then(contact, new AddressSet({ address: Domain.sealedInTest(Address, sam, "1 Main St") })),
+Story.shred(sam),
+Story.query(CustomerAddress, { customerId: sam }, { address: null }),
+```
+
+## Run every order of concurrent work
+
+Two reactions to one command can write the same stream at once: a policy and a saga's next step, say. Neither waits for the other, so on a real platform their events commit in either order.
+
+A story runs both. It runs each reaction until it finishes or waits, and when several are ready at once, it replays the story once per order of the ones that write the same stream. Every run has to pass. Reactions on different streams can't affect each other, so one order covers them.
+
+So an ordered `then` over two such events fails every time, in the order where it doesn't hold:
+
+```text
+Then: on Ledger/l-1
+  expected [{"_tag":"FeeCharged","amount":2},{"_tag":"InterestPaid","amount":1}]
+  actual   [{"_tag":"InterestPaid","amount":1},{"_tag":"FeeCharged","amount":2}]
+  The same events, in another order. 2 different commands wrote them in step 1; if the model does not order them, wrap them in Story.anyOrder(...)
+  in another order of concurrent work: saga Bank/Payout/l-1 → pay-interest ran before policy ChargeFee ← Settled (Account/a-1#2)
+```
+
+A story with more than 256 such orders fails rather than check only some of them. Split it into smaller stories.
+
+## Assert events with no defined order
+
+When the model doesn't order two events, wrap them in `anyOrder`:
+
+```typescript title="packages/domain/test/ledger.test.ts"
+Story.then(ledger, Story.anyOrder(new FeeCharged({ amount: 2 }), new InterestPaid({ amount: 1 }))),
+```
+
+Each event still has to match its whole payload, once, in every order the story runs. If a reaction records something different in one order, say a fee computed from a balance the other one changed, that order fails.
+
+`inOrder` keeps a sequence inside a group, while the group's other events may commit between its events:
+
+```typescript title="packages/domain/test/ledger.test.ts"
+Story.then(
+  ledger,
+  Story.anyOrder(
+    Story.inOrder(new HoldPlaced({ amount: 50 }), new HoldReleased({ amount: 50 })),
+    new FeeCharged({ amount: 2 }),
+  ),
+),
+```
 
 ## Move the clock
 
@@ -120,6 +188,8 @@ const story = Story.make(Bank, {
 });
 ```
 
+A command a [decision](/domain/decision) implements is sent through the decision: `Story.when(new RegisterCustomer({ customerId: Registration.id, ... }))`. What it records is asserted per instance, with `then`.
+
 Everything runs in memory, so a story that spans several aggregates, a policy and a saga still runs in milliseconds. There's no database to reset and nothing to mock: the history is the setup, and the events are the assertions.
 
 ## A passing story accounts for everything
@@ -136,4 +206,4 @@ For each command, write a story for the outcome where it succeeds, one for each 
 
 ## Where to go next
 
-You've now met every building block in the manual. To put them to work together, build the bank in the [tutorial](/domain/tutorial/part-1). For every check a story offers, answering several external calls, and asserting real ones, see [Testing a model](/domain/testing-models). To test what clients see through an Api, including middleware, see [Testing an Api](/domain/testing-apis).
+You've now met every building block in the manual. To put them to work together, build the bank in the [tutorial](/domain/tutorial/part-1). For every check a story offers, answering several external calls, and asserting real ones, see [Testing a model](/domain/testing-models). A story checks one example; to check a rule against every sequence of commands, see [Verifying a model](/domain/verifying-models). To test what clients see through an Api, including middleware, see [Testing an Api](/domain/testing-apis).

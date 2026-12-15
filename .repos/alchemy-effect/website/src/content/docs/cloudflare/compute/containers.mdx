@@ -3,6 +3,8 @@ title: Containers
 description: Cloudflare Containers run long-lived processes beside a Durable Object — declare a typed container class, implement its runtime in a separate file, and alchemy builds the image, pushes it, and wires the DO pairing.
 ---
 
+import Tree from "../../../../components/diagrams/Tree.astro";
+
 A Cloudflare Container is a long-lived process running next to a
 [Durable Object](/cloudflare/compute/durable-objects): the DO owns the
 container's lifecycle, and callers reach the container through it.
@@ -17,6 +19,25 @@ can't compile to wasm, an HTTP server listening on a port, a
 runtime Workers doesn't offer. If you only need per-entity state
 and coordination, a plain Durable Object is lighter; if you only
 need request/response compute, a Worker is.
+
+## How a Container runs
+
+A Container is a Docker image Cloudflare runs on its network, one instance per Durable Object. The Durable Object starts its container on demand, sends it requests, and stops it after a period of inactivity. Callers never reach the container directly. They call the Durable Object by name, which makes each container addressable the same way: one sandbox per user, one build runner per project.
+
+<Tree
+  nodes={[
+    { id: "ns", label: "Sandbox", type: "Durable Object class" },
+    { id: "a", label: "user-42", type: "Durable Object", parent: "ns" },
+    { id: "ca", label: "container", type: "your image · running", parent: "a", tone: "accent" },
+    { id: "b", label: "user-7", type: "Durable Object", parent: "ns" },
+    { id: "cb", label: "container", type: "stopped while idle", parent: "b", tone: "muted" },
+    { id: "c", label: "user-9", type: "Durable Object", parent: "ns" },
+    { id: "cc", label: "container", type: "your image · running", parent: "c", tone: "accent" },
+  ]}
+  caption="Each Durable Object owns one container. A Worker reaches one by name, like user-42, and that object starts its container when it's needed and lets it stop when idle."
+/>
+
+A container's filesystem lasts only as long as it runs. Keep what must survive in the Durable Object's storage, or in R2.
 
 ## Declare the container class
 
@@ -198,10 +219,16 @@ export class Echo extends Cloudflare.Container<Echo>()("Echo", {
 }) {}
 ```
 
+`context` builds `<context>/Dockerfile` unless you set `dockerfile`. A
+relative `dockerfile` path is resolved against `context`, like Docker
+Compose. A relative `context` is resolved against the working directory of
+the process that runs the stack, so build it from `import.meta.dirname` to
+keep it independent of where you run `alchemy`.
+
 Arbitrary images expose no RPC methods — the DO talks to them purely
 over their TCP port via `getTcpPort`. To build, tag, and push that
 image as part of the same Stack, see
-[Build & push images](/docker/build-and-push) in the Docker hub.
+[Build images](/docker/build-images) in the Docker hub.
 
 When `image` already references Cloudflare's managed registry —
 for example a digest reference pushed by CI, like
@@ -228,10 +255,27 @@ image and the `docker login` or `docker build` command that fixes it.
 The tag is the image's identity, so give each build its own tag to
 redeploy it.
 
+## Run containers natively under `alchemy dev`
+
+`alchemy dev` builds and pulls `linux/amd64` images too, so local
+containers match what Cloudflare runs. On an arm64 host (Apple
+silicon, arm64 Linux CI) Docker then runs them under emulation. Set
+`ALCHEMY_LOCAL_CONTAINER_PLATFORM=host` to let Docker use its own
+architecture instead:
+
+```sh
+ALCHEMY_LOCAL_CONTAINER_PLATFORM=host alchemy dev
+```
+
+Your Dockerfile then has to build for the host's architecture (use
+`ARG TARGETARCH` for per-architecture downloads). An image published
+only for amd64 still runs, emulated. Deploys always build
+`linux/amd64`.
+
 ## Cached builds by default
 
-Dockerfile builds, inline Dockerfiles, and Effect-native `main` builds use
-registry caching without extra configuration:
+Dockerfile builds, inline Dockerfiles, and Effect-native `main` builds reuse
+published images without extra configuration:
 
 ```typescript
 export class Web extends Cloudflare.Container<Web>()("Web", {
@@ -274,23 +318,15 @@ the configured account ID. With the default registry host, a build uses:
 
 ```text
 Published build: registry.cloudflare.com/<account-id>/web:<build-hash>
-Build cache:     registry.cloudflare.com/<account-id>/web:buildcache
 Deployed image:  registry.cloudflare.com/<account-id>/web@sha256:<manifest-digest>
 ```
 
 The build hash identifies the inputs; the manifest digest identifies the
 published artifact. Stages using the same repository and matching build
 inputs reuse the published image without invoking Docker. Changed inputs
-produce a new hash tag in that repository and can reuse its shared inline
-build-layer cache. Each stage still has its own Container application,
-runtime settings, and running instances; only images and build layers are shared.
-
-All builds targeting a repository import reusable layers from its
-`:buildcache` tag, even when their complete input hashes differ. That tag
-points to the latest exported inline cache, not an aggregate of every image
-ever published to the repository. A finished-image cache hit leaves the
-layer-cache tag unchanged. The Container deploys the immutable digest, not
-the mutable `buildcache` tag.
+produce a new hash tag in that repository. Each stage still has its own
+Container application, runtime settings, and running instances; only images
+are shared.
 
 For an Effect-native Container, put `publish` in the props passed to
 `.make()`, alongside `main`. Omitting `publish` keeps the default cached,
@@ -300,6 +336,49 @@ For a pre-built external `image`, `publish.repository` chooses where it is
 re-published, but does not enable finished-image cache reuse. Images already
 in the target registry keep their existing repository instead of being
 copied into the requested one.
+
+## Cache build layers
+
+A changed build reuses the layers in the local BuildKit cache of the machine
+it runs on. A builder that has never built the image, such as a fresh CI
+runner, has no layers and reruns every step. Keep the layers in the registry
+with `build.cache`:
+
+```typescript
+export class Agent extends Cloudflare.Container<Agent>()("Agent", {
+  context: `${import.meta.dirname}/context`,
+  build: { cache: true },
+}) {}
+```
+
+Builds then import and export a cache at the repository's `:buildcache` tag.
+It holds every stage's layers, so a change late in a multi-stage Dockerfile
+doesn't rerun an expensive step in an earlier stage. Exporting a cache needs
+a builder that supports it: the `docker` driver with the containerd image
+store, or a `docker-container` builder (what `docker/setup-buildx-action`
+creates in CI).
+
+For another [cache backend](https://docs.docker.com/build/cache/backends/),
+pass BuildKit's own `--cache-from` / `--cache-to` values as `from` and `to`:
+
+```typescript
+export class Agent extends Cloudflare.Container<Agent>()("Agent", {
+  context: `${import.meta.dirname}/context`,
+  build: {
+    cache: {
+      from: ["type=gha,scope=agent"],
+      to: ["type=gha,scope=agent,mode=max"],
+    },
+  },
+}) {}
+```
+
+Credentials for `gha` and `s3` come from the environment, as BuildKit
+documents; the values reach `docker`'s arguments, so never put secrets in
+them. The cache isn't part of the image's content hash, so changing it never
+rebuilds an image. Every resource that builds an image takes the same
+`cache`: `Docker.Image`, `AWS.ECS`, `GCP.Run` and `Kubernetes` workloads under
+`build`, `AWS.ECR.Image` and Lambda container images next to `buildArgs`.
 
 ## Configure the container with `env`
 
@@ -597,13 +676,13 @@ export class Node extends Cloudflare.Container<Node>()("Node", {
 
 export class Python extends Cloudflare.Container<Python>()("Python", {
   schedulingPolicy: "durable_object",
-  dockerfile: "./python/Dockerfile",
   context: "./python",
 }) {}
 ```
 
-One Container is one image: `image` copies a registry image, and
-`context`/`dockerfile` builds one. Alchemy publishes it to Cloudflare's
+One Container is one image: `image` copies a registry image,
+`context`/`dockerfile` builds one, and `main` bundles an Effect program into
+one. Alchemy publishes it to Cloudflare's
 registry and prepares it before the Worker is uploaded.
 
 Bind both in the Durable Object. Each handle's `start()` starts its own
@@ -643,6 +722,43 @@ Two Containers that declare different values fail the deploy with
 
 A Container can be bound by several Durable Object classes. Each class adds
 the image to its own application.
+
+## Effect programs in a Durable Object's images
+
+An Effect-native Container is Durable Object-managed unless it names a fleet
+policy. Alchemy bundles `main` into the Container's image:
+
+```typescript
+// src/Sandbox.runtime.ts
+export default Sandbox.make(
+  {
+    main: import.meta.url,
+    env: { WORKSPACE: "/workspace" },
+  },
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return Sandbox.of({ read: (path) => Effect.orDie(fs.readFileString(path)) });
+  }),
+);
+```
+
+The handle has the program's RPC methods next to `start`,
+`snapshotContainer`, `destroy`, and `image`, so the Durable Object can
+snapshot the program's filesystem and call it with types:
+
+```typescript
+const sandbox = yield* Sandbox;
+yield* sandbox.start({ enableInternet: false });
+const text = yield* sandbox.read("/workspace/notes.md");
+```
+
+The application has no deployment environment, so `start()` hands the
+program its `env`, the env its capabilities bind, and the account id. An
+`env` you pass to `start()` overrides them by name.
+
+Bind several Effect-native Containers to choose a program per request. As
+with any images of one class, `destroy()` the running one before you start
+another.
 
 ## Several images on an async Worker
 
@@ -712,13 +828,15 @@ the same props shape (`instanceType`, `observability`, `runtime`,
 
 ## Rollouts
 
-When a deploy changes the image or configuration, running instances
-are replaced with the new version. By default the replacement is
+Rollouts belong to fleet applications, so an Effect-native Container names
+`schedulingPolicy: "default"` to use them. When a deploy changes the image or
+configuration, running instances are replaced with the new version. By default the replacement is
 immediate — every instance at once. Set `rollout` to replace them in
 steps instead, so the application stays available through the update:
 
 ```typescript
 export class Api extends Cloudflare.Container<Api>()("Api", {
+  schedulingPolicy: "default",
   main: import.meta.url,
   instances: 4,
   maxInstances: 4,

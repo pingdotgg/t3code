@@ -1,5 +1,9 @@
 import * as AWS from "@alchemy.run/aws";
-import { runsAsGoogleServiceAccount, runsAsRole } from "@alchemy.run/aws/AWSBindings";
+import {
+  runsAsGoogleServiceAccount,
+  runsAsRole,
+  runsOnFlyMachines,
+} from "@alchemy.run/aws/AWSBindings";
 import * as GCP from "@alchemy.run/gcp";
 import { describe, expect, it } from "@alchemy.run/test";
 import * as Test from "@alchemy.run/test/Alchemy";
@@ -98,6 +102,17 @@ describe(
   },
 );
 
+describe("AWSBindings.runsOnFlyMachines", { tags: ["unit", "provider:aws", "local"] }, () => {
+  it("accepts a Fly Service", () => {
+    expect(runsOnFlyMachines(host("Fly.Service"))).toBe(true);
+  });
+
+  it("rejects Fly Sprites and other hosts", () => {
+    expect(runsOnFlyMachines(host("Fly.Sprite"))).toBe(false);
+    expect(runsOnFlyMachines(host("Cloudflare.Worker"))).toBe(false);
+  });
+});
+
 const { test: liveTest } = Test.make({
   providers: Layer.mergeAll(AWS.providers(), GCP.providers()),
 });
@@ -108,7 +123,9 @@ describe(
   "AWS bindings on a Google service account host",
   { tags: ["provider:aws", "provider:gcp", "provider:gcp:run", "live"] },
   () => {
-    liveTest.provider(
+    // The service runs on Cloud Run and can't reach an emulator on this
+    // machine, so its token would go to real STS for a role only the emulator has.
+    liveTest.provider.skipIf(!!process.env.AWS_ENDPOINT_URL)(
       "Cloud Run reaches SQS by assuming a Role with its Google ID token",
       (stack) =>
         Effect.gen(function* () {

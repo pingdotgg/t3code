@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -98,8 +99,33 @@ export type InterceptDeployment = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InterceptDeploymentLookup
 >;
+
+/**
+ * Props for {@link InterceptDeployment.lookup}: find an intercept
+ * deployment this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface InterceptDeploymentLookup {
+  /**
+   * Deployment id (the `{interceptDeployment}` segment of
+   * `projects/{project
+   * }/locations/{location}/interceptDeployments/{interceptDeployment}`).
+   */
+  interceptDeploymentId: string;
+  /**
+   * Zone of the deployment (`us-central1-a`, …). `US-CENTRAL1-A` is
+   * accepted and normalized to `us-central1-a`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A zonal intercept deployment — a GENEVE backend (typically an
@@ -122,6 +148,19 @@ export type InterceptDeployment = Resource<
  *     description: "us-central1-a interceptors",
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing intercept deployment
+ * `InterceptDeployment.lookup` references an intercept deployment Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared intercept deployment.
+ *
+ * **Example:** Reference an existing intercept deployment
+ * ```typescript
+ * const interceptDeployment = GCP.NetworkSecurity.InterceptDeployment.lookup({
+ *   interceptDeploymentId: "my-intercept-deployment",
+ * });
  * ```
  *
  * @resource
@@ -202,6 +241,15 @@ export const InterceptDeploymentProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ interceptDeploymentId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, DEFAULT_ZONE);
+      const name = resourceName(env.project, location, interceptDeploymentId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const interceptDeploymentId = yield* toPhysicalId(
@@ -255,14 +303,12 @@ export const InterceptDeploymentProvider = () =>
       if (current === undefined) {
         const created = yield* networksecurity
           .createProjectsLocationsInterceptDeployments({
+            interceptDeploymentGroup,
+            forwardingRule,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             interceptDeploymentId,
-            body: {
-              interceptDeploymentGroup,
-              forwardingRule,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({
@@ -289,13 +335,10 @@ export const InterceptDeploymentProvider = () =>
 
       if (updateMask.length > 0) {
         const operation = yield* networksecurity.patchProjectsLocationsInterceptDeployments({
+          labels: desiredLabels,
+          description: news.description,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            description: news.description,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(getByName(current.name ?? name), current.name ?? name);

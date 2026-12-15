@@ -2,6 +2,7 @@ import * as GCP from "@alchemy.run/gcp";
 import * as Effect from "effect/Effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Redacted from "effect/Redacted";
 import { ApiKey, DataKey } from "./resources.ts";
 
 /** Constant-time comparison so response timing does not leak the key. */
@@ -104,9 +105,9 @@ export default class Api extends GCP.Function<Api>()(
           if (plaintext === undefined) {
             return yield* error(400, "plaintext is required");
           }
-          const { ciphertext } = yield* encrypt({
-            body: { plaintext: yield* toBase64(plaintext) },
-          }).pipe(Effect.orDie);
+          const { ciphertext } = yield* encrypt({ plaintext: yield* toBase64(plaintext) }).pipe(
+            Effect.orDie,
+          );
           return yield* HttpServerResponse.json({ ciphertext });
         }
 
@@ -116,7 +117,7 @@ export default class Api extends GCP.Function<Api>()(
         }
         // KMS rejects ciphertext it did not produce (or that was tampered
         // with) as a bad request; that is the caller's fault, not ours.
-        const decrypted = yield* decrypt({ body: { ciphertext } }).pipe(
+        const decrypted = yield* decrypt({ ciphertext }).pipe(
           Effect.map((response) => response.plaintext),
           Effect.catchTag("BadRequest", () => Effect.succeed(null)),
           Effect.orDie,
@@ -125,7 +126,9 @@ export default class Api extends GCP.Function<Api>()(
           return yield* error(400, "ciphertext could not be decrypted");
         }
         return yield* HttpServerResponse.json({
-          plaintext: yield* fromBase64(decrypted ?? ""),
+          plaintext: yield* fromBase64(
+            Redacted.isRedacted(decrypted) ? Redacted.value(decrypted) : (decrypted ?? ""),
+          ),
         });
       }),
     };

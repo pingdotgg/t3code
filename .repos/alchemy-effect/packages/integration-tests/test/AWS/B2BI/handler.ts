@@ -9,11 +9,12 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import { stageHash } from "../../stageHash.ts";
 
 // Deterministic bucket for EDI input/output. B2BI accesses the bucket as the
 // service principal, authorized by the bucket policy below.
 const stageSuffix = process.env.ALCHEMY_TEST_STAGE
-  ? `-${process.env.ALCHEMY_TEST_STAGE.toLowerCase().replaceAll("_", "-")}`
+  ? `-${stageHash(process.env.ALCHEMY_TEST_STAGE)}`
   : "";
 export const BUCKET = `alchemy-test-b2bi-bindings${stageSuffix}`;
 const BUCKET_ARN = `arn:aws:s3:::${BUCKET}`;

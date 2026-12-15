@@ -8,6 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -112,8 +113,26 @@ export type UrlMap = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  UrlMapLookup
 >;
+
+/**
+ * Props for {@link UrlMap.lookup}: find an url map this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface UrlMapLookup {
+  /**
+   * UrlMap name (RFC1035, 1-63 characters).
+   */
+  urlMapName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine URL map.
@@ -166,6 +185,16 @@ export type UrlMap = Resource<
  * const map = yield* GCP.Compute.UrlMap("web", {
  *   defaultService: backend.selfLink,
  * });
+ * ```
+ *
+ * ### Looking up an existing url map
+ * `UrlMap.lookup` references an url map Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared url map.
+ *
+ * **Example:** Reference an existing url map
+ * ```typescript
+ * const urlMap = GCP.Compute.UrlMap.lookup({ urlMapName: "my-url-map" });
  * ```
  *
  * @resource
@@ -316,6 +345,13 @@ export const UrlMapProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ urlMapName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, urlMapName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const urlMapName = yield* toName(id, olds?.urlMapName, output?.urlMapName);
@@ -351,15 +387,10 @@ export const UrlMapProvider = () =>
       let current = yield* getByName(env.project, urlMapName);
 
       if (current === undefined) {
-        yield* compute
-          .insertUrlMaps({
-            project: env.project,
-            body: desired,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertUrlMaps({ ...desired, project: env.project }).pipe(
+          Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* getByName(env.project, urlMapName);
       }
 
@@ -370,9 +401,9 @@ export const UrlMapProvider = () =>
       if (needsUpdate(current, desired)) {
         yield* compute
           .updateUrlMaps({
+            ...toBody(urlMapName, news, ownership, current.fingerprint),
             project: env.project,
             urlMap: urlMapName,
-            body: toBody(urlMapName, news, ownership, current.fingerprint),
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, urlMapName);

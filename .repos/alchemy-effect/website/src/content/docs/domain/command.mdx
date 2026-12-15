@@ -1,13 +1,13 @@
 ---
 title: Command
-description: How a command names its target, carries its data, declares every outcome, and reaches its aggregate exactly once.
+description: How a command names the instance it is for, carries its data, declares every outcome, and is handled exactly once.
 ---
 
 import DAG from "../../../components/DAG.astro";
 
 A command asks one aggregate instance for a change. It's a request, so it can be refused, and it's named as an instruction: `OpenAccount`, `DepositMoney`, `WithdrawMoney`.
 
-A command is also a contract. Before you send one, its declaration tells you which instance it goes to, what data it carries, which events it may record, which refusals it may return, and what you get back. This chapter starts with how to find the commands in a business, then goes through the declaration one part at a time, and follows a command as it's sent.
+A command is also a contract. Before you send one, its declaration tells you which instance it goes to, what data it carries, which events it may record, which refusals it may return, and what you get back.
 
 ## Find the commands in your business
 
@@ -51,8 +51,7 @@ Here is a withdrawal from the bank in the [tutorial](/domain/tutorial/part-1).
 
 ```typescript title="src/WithdrawMoney.command.ts"
 export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
-  target: AccountId,
-  input: { amount: Schema.Int },
+  input: { accountId: AccountId, amount: Schema.Int },
   events: [MoneyWithdrawn],
   rejects: [NotOpen, InsufficientFunds],
   reply: { balance: Schema.Int },
@@ -60,6 +59,23 @@ export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
 ```
 
 The first argument is the command's name. It's how the command is identified on the wire and in the aggregate's handlers, so it must be unique within a model.
+
+## Describe it
+
+A command's last argument is its [annotations](/domain/annotations). Its `description` is what a person or an agent reads before sending it: the [MCP](/domain/mcp) tool's description, the [CLI](/domain/cli) subcommand's help, and the operation's description in the [OpenAPI document](/domain/http-api).
+
+```typescript title="src/WithdrawMoney.command.ts"
+export class WithdrawMoney extends Domain.Command(
+  "WithdrawMoney",
+  {
+    input: { accountId: AccountId, amount: Schema.Int },
+    events: [MoneyWithdrawn],
+    rejects: [NotOpen, InsufficientFunds],
+    reply: { balance: Schema.Int },
+  },
+  { description: "Take money out of an account. The amount is in cents." },
+) {}
+```
 
 ## Keep it with its events and rejections
 
@@ -85,9 +101,9 @@ export class NotOpen extends Domain.Rejection("NotOpen") {}
 
 The aggregate's file then holds only its state and how it decides and evolves, and imports each command from its file. The same goes for ids, like `AccountId`, which the commands and the aggregate share.
 
-## Address one instance
+## Name the instance it is for
 
-`target` is the schema of the id the command is addressed to. A withdrawal goes to one account, so its target is an `AccountId`.
+A command's input includes the id of the instance it is for. A withdrawal is for one account, so its input has an `accountId`.
 
 ```typescript title="src/Account.id.ts"
 export const AccountId = Schema.String.pipe(Schema.brand("AccountId"));
@@ -95,21 +111,29 @@ export const AccountId = Schema.String.pipe(Schema.brand("AccountId"));
 
 The brand makes the id its own type. A `CustomerId` is a string too, but passing one where an `AccountId` is expected is a type error, so a command can't be sent to the wrong kind of instance.
 
-The target must be the id of the aggregate that lists the command. If `Account` lists a command whose target is a `CustomerId`, or a plain `Schema.String`, that entry in `Account`'s `commands` is a type error that names the command.
+The aggregate that handles the command says which field that is, with `keyOf`. The model routes the command to that one instance.
 
-The target isn't part of the command's data. You pass it alongside the command when you send it, and the model uses it to route the command to that one instance.
+```typescript title="src/Account.aggregate.ts"
+keyOf: (cmd) => cmd.accountId,
+```
+
+`keyOf` receives any of the aggregate's commands, so they share the field's name. It must return the aggregate's own id: returning a `CustomerId`, or a plain string, from `Account`'s `keyOf` is a type error.
+
+A command that involves several instances names each of them in its input, and a [decision](/domain/decision) implements it.
 
 ## Carry the request's data
 
 `input` lists the fields the caller provides, each as a schema. You create the command with them, and the aggregate reads them in `decide`.
 
 ```typescript title="src/Account.aggregate.ts"
-WithdrawMoney: (s, cmd) =>
-  s._tag !== "Open"
-    ? new NotOpen()
-    : cmd.amount > s.balance
-      ? new InsufficientFunds({ balance: s.balance, requested: cmd.amount })
-      : [new MoneyWithdrawn({ amount: cmd.amount, balanceAfter: s.balance - cmd.amount })],
+decide: {
+  WithdrawMoney: (account, cmd) =>
+    account._tag !== "Open"
+      ? new NotOpen()
+      : cmd.amount > account.balance
+        ? new InsufficientFunds({ balance: account.balance, requested: cmd.amount })
+        : [new MoneyWithdrawn({ amount: cmd.amount, balanceAfter: account.balance - cmd.amount })],
+},
 ```
 
 The schemas also decode the command when it arrives from a client, so `decide` only ever sees well-formed input. A command with no input, like a request to close an account, leaves `input` out.
@@ -145,12 +169,13 @@ export class NotOwner extends Domain.Rejection(
 ) {}
 ```
 
+These are the rejection's [annotations](/domain/annotations) too, so `NotOwner.annotations.description` reads the description back.
+
 `rejects` takes any tagged error class, so a `Schema.TaggedError` of your own, or one of Effect's `HttpApiError` classes, works as a rejection too:
 
 ```typescript
 class WithdrawMoney extends Domain.Command("WithdrawMoney", {
-  target: AccountId,
-  input: { amount: Cents },
+  input: { accountId: AccountId, amount: Cents },
   events: [MoneyWithdrawn],
   rejects: [InsufficientFunds, HttpApiError.Forbidden],
 }) {}
@@ -162,8 +187,7 @@ Some commands don't ask permission. They tell the model about something that alr
 
 ```typescript title="packages/domain/src/Account/RecordSettlement.command.ts"
 export class RecordSettlement extends Domain.Command("RecordSettlement", {
-  target: AccountId,
-  input: { settlementId: Schema.String, amount: Cents },
+  input: { accountId: AccountId, settlementId: Schema.String, amount: Cents },
   events: [SettlementReceived, SettlementOnClosedAccount],
 }) {}
 ```
@@ -191,36 +215,77 @@ Before a command reaches its aggregate, it can pass through middleware. In the f
 
 ```typescript title="packages/domain/src/Account/WithdrawMoney.command.ts"
 export class WithdrawMoney extends Domain.Command("WithdrawMoney", {
-  target: AccountId,
   middleware: [Session, MfaChallenge],
-  input: { amount: Cents },
+  input: { accountId: AccountId, amount: Cents },
   events: [MoneyWithdrawn],
   rejects: [NotOpen, NotOwner, Frozen, InsufficientFunds, DailyLimitExceeded],
   reply: { balance: Cents },
-  // Recorded on every span the withdrawal passes through; nothing else from it is.
-  attributes: (cmd) => ({ "bank.amount": cmd.amount }),
 }) {}
 ```
 
-`attributes` chooses what its spans record; see [Observability](/domain/observability).
+Nothing from its input reaches a trace unless its `decide` annotates it; see [Observability](/domain/observability).
 
-Middleware runs in order, and any of it can stop the command with its own error, like `Unauthorized`. What it provides, such as who the caller is, travels with the command to the aggregate, where `decide` reads it to authorize the change. See [Sessions and middleware](/domain/sessions).
+Middleware runs in list order, so `Session` authenticates before `MfaChallenge` challenges, and any of it can stop the command with its own error, like `Unauthorized`. What it provides, such as who the caller is, travels with the command to the aggregate, where `decide` reads it to authorize the change. See [Sessions and middleware](/domain/sessions).
 
 A client can run the same `decide` with `Account.predict` when it provides what the middleware would, from a client-side Layer. See [Optimistic updates](/domain/optimistic-updates#bound-this-pattern).
 
 ## Send it
 
-Inside a hosted model, you send a command through the aggregate's client, with the target id first.
+Inside a hosted model, you send a command through the client of the aggregate that handles it.
 
 ```typescript title="src/MainAccountProvisioning.policy.ts"
 yield* accounts
-  .send(AccountId.make(`${source.id}-main`), new OpenAccount({ owner: source.id }))
+  .send(new OpenAccount({ accountId: AccountId.make(`${source.id}-main`), owner: source.id }))
   .pipe(Effect.catchTag("AlreadyOpen", () => Effect.void));
 ```
 
-From a client of an [Api](/domain/api), each command is a method that takes the target, the input, and optional call options: `bank.WithdrawMoney(accountId, { amount: 2_000 })`.
+From a client of an [Api](/domain/api), each command is a method that takes the input and optional call options: `bank.WithdrawMoney({ accountId, amount: 2_000 })`.
 
 Either way, `send` succeeds once the events have committed, with a receipt. It holds the stream and the version the instance committed at, the events it recorded, and the reply.
+
+## Choose when it answers
+
+A command answers as soon as its events are committed. The [views](/domain/view) apply them a moment later, so a read straight after the answer can miss the command. A read that must include it passes the receipt as [`atLeast`](/domain/view#views-catch-up-after-the-commit).
+
+```typescript title="packages/server/test/depositThenRead.ts"
+const receipt = yield* bank.DepositMoney({ accountId, amount: 500 });
+const summary = yield* bank.AccountSummary.get(accountId, { atLeast: receipt });
+```
+
+That is `consistency: "eventual"`, the default. A command sent through an Api with `consistency: "strong"` answers once every view its events reach has applied them. Whoever reads a view after the answer, this client or any other, sees the command.
+
+```typescript title="packages/server/test/depositStrong.ts"
+yield* bank.DepositMoney({ accountId, amount: 500 }, { consistency: "strong" });
+const summary = yield* bank.AccountSummary.get(accountId); // includes the deposit
+```
+
+If a view hasn't applied the events within 10 seconds, a strong command fails with `ConsistencyTimeout`. The command did not fail: its events are committed, and the error carries the `stream` and `version` they were committed at. Send it again under the same [command id](#send-it-exactly-once) to get its receipt.
+
+Strong consistency covers the model's views. A [projection](/domain/projection) writes to a store of your own, often in batches, so a command doesn't wait for it: a [query](/domain/query#read-your-own-write) over that store takes the receipt. A view that a deploy is still filling with history is not waited for either.
+
+A command sent from inside the model, by a policy or a saga through an aggregate's client, always answers at the commit.
+
+### Set it for a whole client
+
+A client reads `Domain.DefaultConsistency` once, when it is built, and uses it for every command sent without a `consistency`. Provide `"strong"` to a client whose callers read views after they write and carry no receipt between the two, such as an agent's tools.
+
+```typescript title="packages/server/src/strongBank.ts"
+export const strongBank = CustomerApi.clientHttp("https://bank.example.com/api").pipe(
+  Effect.provideService(Domain.DefaultConsistency, "strong"),
+);
+```
+
+A call on that client can still pass `consistency: "eventual"`.
+
+### What the wait costs
+
+An eventual command is one call to the aggregate. A strong command also waits for each view to receive the events, so it takes longer with every view they reach.
+
+On Cloudflare, with the model near its callers, an eventual command answers in 30 to 100 milliseconds. A strong one usually answers in 100 to 400 milliseconds, and within a second 99 times in 100.
+
+The first command to an instance is slower, because the platform creates its object and one for each view: about half a second eventual, and 1 to 2.5 seconds strong. An instance nobody has used for a while pays part of that again.
+
+Ask for `"strong"` when the next thing the caller does is read a view and it has no receipt to pass. Keep the default when the caller shows the result from the receipt, [predicts it](/domain/optimistic-updates), or passes the receipt to its read.
 
 ## Send it exactly once
 
@@ -229,12 +294,23 @@ Networks fail after a command commits but before its receipt arrives. A client t
 Every command has an id to prevent that. The instance stores each receipt under its command's id, and when the same id arrives again, it returns the stored receipt without deciding again. Pass your own `commandId` when you might retry:
 
 ```typescript title="packages/server/test/withdrawOnce.ts"
-const first = yield* bank.WithdrawMoney(accountId, { amount: 2_000 }, { commandId: requestId, ...mfa });
-const retry = yield* bank.WithdrawMoney(accountId, { amount: 2_000 }, { commandId: requestId, ...mfa });
+const first = yield* bank.WithdrawMoney({ accountId, amount: 2_000 }, { commandId: requestId, ...mfa });
+const retry = yield* bank.WithdrawMoney({ accountId, amount: 2_000 }, { commandId: requestId, ...mfa });
 first.version === retry.version; // true
 ```
 
 Both calls return the same receipt, and the money leaves the account once. Without a `commandId`, each send gets a fresh one.
+
+An id names one command. A send that reuses an id with another input fails with `CommandIdReused` and applies nothing:
+
+```typescript title="packages/server/test/withdrawOnce.ts"
+const other = yield* bank
+  .WithdrawMoney({ accountId, amount: 500 }, { commandId: requestId, ...mfa })
+  .pipe(Effect.flip);
+other._tag; // "CommandIdReused"
+```
+
+A front end that restores old state can repeat an id it already sent. Send each new command under a new id.
 
 Commands sent by a [policy](/domain/policy) get ids derived from the event that caused them, so a policy that runs twice for the same event sends the same commands, and each takes effect once.
 
@@ -243,11 +319,9 @@ Commands sent by a [policy](/domain/policy) get ids derived from the event that 
 A command can also be scheduled to arrive at a later time, which is how deadlines work: "expire this transfer if nobody approves it within a day". Only commands that can't be refused can be scheduled, because there's no caller waiting to handle a rejection. See [Deadlines](/domain/deadlines).
 
 ```typescript title="packages/domain/src/Transfer/TransferApprovalDeadline.policy.ts"
-yield* transfers.schedule(source, new ExpireTransfer(), { after: APPROVAL_WINDOW }).pipe(
-  Effect.catchTag("AlreadyExecuted", () => Effect.void),
-);
+yield* transfers.schedule(new ExpireTransfer({ transferId: source.id }), { after: APPROVAL_WINDOW });
 ```
 
-Scheduling fails with `AlreadyExecuted` when the transfer already handled a command with that id.
+Scheduling again under the same command id replaces the earlier command, even one that already ran.
 
 Next, [Event](/domain/event): what a command records when it succeeds.

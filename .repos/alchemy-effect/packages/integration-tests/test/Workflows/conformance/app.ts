@@ -8,6 +8,7 @@ import { Journal } from "./journal.ts";
 import {
   Approval,
   Approve,
+  Branches,
   Checkout,
   Crash,
   Fanout,
@@ -58,6 +59,7 @@ export const app = Effect.gen(function* () {
     Suspends: yield* Workflows.RunWorkflow(Suspends),
     Recover: yield* Workflows.RunWorkflow(Recover),
     Fanout: yield* Workflows.RunWorkflow(Fanout),
+    Branches: yield* Workflows.RunWorkflow(Branches),
     ParentOfFailing: yield* Workflows.RunWorkflow(ParentOfFailing),
   };
   return {

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -103,8 +104,26 @@ export type HttpsHealthCheckResource = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  HttpsHealthCheckResourceLookup
 >;
+
+/**
+ * Props for {@link HttpsHealthCheck.lookup}: find a https health check
+ * resource this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface HttpsHealthCheckResourceLookup {
+  /**
+   * Health check name (RFC1035, 1-63 chars).
+   */
+  httpsHealthCheckName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A legacy global Compute Engine HTTPS health check.
@@ -128,6 +147,19 @@ export type HttpsHealthCheckResource = Resource<
  *   requestPath: "/health",
  *   checkIntervalSec: 10,
  *   timeoutSec: 5,
+ * });
+ * ```
+ *
+ * ### Looking up an existing https health check resource
+ * `HttpsHealthCheckResource.lookup` references a https health check
+ * resource Alchemy doesn't manage (created in the console or by another
+ * stack). It is read during plan/deploy, never created, updated or deleted,
+ * and binds like a declared https health check resource.
+ *
+ * **Example:** Reference an existing https health check resource
+ * ```typescript
+ * const httpsHealthCheckResource = GCP.Compute.HttpsHealthCheckResource.lookup({
+ *   httpsHealthCheckName: "my-https-health-check",
  * });
  * ```
  *
@@ -306,6 +338,13 @@ export const HttpsHealthCheckProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ httpsHealthCheckName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, httpsHealthCheckName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const httpsHealthCheckName = yield* toName(
@@ -349,15 +388,10 @@ export const HttpsHealthCheckProvider = () =>
       let current = yield* getByName(env.project, httpsHealthCheckName);
 
       if (current === undefined) {
-        yield* compute
-          .insertHttpsHealthChecks({
-            project: env.project,
-            body: desired,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertHttpsHealthChecks({ ...desired, project: env.project }).pipe(
+          Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* awaitResource(env.project, httpsHealthCheckName);
       }
 
@@ -370,9 +404,9 @@ export const HttpsHealthCheckProvider = () =>
       if (needsUpdate(current, desired)) {
         yield* compute
           .patchHttpsHealthChecks({
+            ...desired,
             project: env.project,
             httpsHealthCheck: httpsHealthCheckName,
-            body: desired,
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, httpsHealthCheckName);

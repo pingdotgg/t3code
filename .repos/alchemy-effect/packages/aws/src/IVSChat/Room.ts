@@ -7,6 +7,7 @@ import { createInternalTags, hasAlchemyTags } from "alchemy/Tags";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { AWSEnvironment } from "../Environment.ts";
 import type { Providers } from "../Providers.ts";
 import {
   retryWhileHandlerPermissionPropagating,
@@ -93,10 +94,27 @@ export interface Room extends Resource<
      * Unique ID of the room.
      */
     roomId: string;
+    /**
+     * The WebSocket URL chat clients connect to with a token from
+     * `CreateChatToken`, passed as the connection's subprotocol:
+     * `wss://edge.ivschat.<region>.amazonaws.com` on AWS, and the
+     * emulator's messaging endpoint on the local emulator.
+     */
+    messagingEndpoint: string;
   },
   RoomBinding,
-  Providers
+  Providers,
+  RoomLookup
 > {}
+
+/**
+ * Props for {@link Room.lookup}: find a room this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface RoomLookup {
+  /** The ARN of the existing room. */
+  roomArn: string;
+}
 
 /**
  * An Amazon IVS Chat room — a virtual space where chat participants
@@ -134,6 +152,22 @@ export interface Room extends Resource<
  * });
  * ```
  *
+ * ### Connecting Chat Clients
+ * **Example:** Mint a Token and Hand Out the Endpoint
+ * ```typescript
+ * // inside a Lambda Function's effect
+ * const room = yield* IVSChat.Room("LiveChat");
+ * const createChatToken = yield* IVSChat.CreateChatToken(room);
+ * const endpoint = yield* room.messagingEndpoint;
+ *
+ * // per request: the client opens `new WebSocket(url, token)`
+ * const { token } = yield* createChatToken({
+ *   userId: "viewer-1",
+ *   capabilities: ["SEND_MESSAGE"],
+ * });
+ * const url = yield* endpoint;
+ * ```
+ *
  * ### Message Review
  * **Example:** Review Messages with a Lambda Handler
  * ```typescript
@@ -149,6 +183,16 @@ export interface Room extends Resource<
  * );
  * // on the Function effect:
  * // .pipe(Effect.provide(Lambda.RoomMessageReviewEventSource))
+ * ```
+ *
+ * ### Looking up an existing room
+ * `Room.lookup` references a room Alchemy doesn't manage (created in the
+ * console or by another stack), found by `roomArn`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing room
+ * ```typescript
+ * const existing = AWS.IVSChat.Room.lookup({ roomArn: "..." });
  * ```
  *
  * @resource
@@ -213,6 +257,29 @@ type RoomState = {
   loggingConfigurationIdentifiers?: string[] | undefined;
 };
 
+/**
+ * The messaging WebSocket of a room's Region. The local emulator serves it at
+ * `edge.ivschat.<region>.localhost.floci.io` (public DNS resolves that name to
+ * 127.0.0.1) on its gateway port, or at `/_floci/ivschat/<region>` on an
+ * emulator that isn't on this machine.
+ */
+const messagingEndpointOf = Effect.fn(function* (roomArn: string) {
+  const region = roomArn.split(":")[3] ?? "";
+  const env = yield* AWSEnvironment.current;
+  if (env.endpoint !== undefined && (yield* AWSEnvironment.isLocalEmulator)) {
+    const endpoint = env.endpoint;
+    return yield* Effect.sync(() => {
+      const url = new URL(endpoint);
+      const scheme = url.protocol === "https:" ? "wss" : "ws";
+      const port = url.port ? `:${url.port}` : "";
+      return ["localhost", "127.0.0.1"].includes(url.hostname)
+        ? `${scheme}://edge.ivschat.${region}.localhost.floci.io${port}`
+        : `${scheme}://${url.host}/_floci/ivschat/${region}`;
+    });
+  }
+  return `wss://edge.ivschat.${region}.amazonaws.com${region.startsWith("cn-") ? ".cn" : ""}`;
+});
+
 export const RoomProvider = () =>
   Provider.effect(
     Room,
@@ -232,6 +299,7 @@ export const RoomProvider = () =>
           roomName: room.name,
           roomArn: room.arn,
           roomId: room.id,
+          messagingEndpoint: yield* messagingEndpointOf(room.arn),
         };
       });
 
@@ -255,6 +323,13 @@ export const RoomProvider = () =>
 
       return {
         stables: ["roomArn", "roomId"],
+
+        lookup: Effect.fn(function* ({ roomArn }) {
+          const room = yield* getByIdentifier(roomArn);
+          if (room === undefined) return undefined;
+          const attrs = yield* toAttrs(room);
+          return attrs;
+        }),
 
         read: Effect.fn(function* ({ id, olds, output }) {
           const room = output?.roomArn

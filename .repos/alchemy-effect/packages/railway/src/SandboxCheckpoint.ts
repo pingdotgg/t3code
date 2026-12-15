@@ -3,7 +3,7 @@ import {
   Railway,
   type SandboxCheckpoint as RailwaySandboxCheckpoint,
 } from "@distilled.cloud/railway";
-import { OwnedBySomeoneElse, Unowned } from "alchemy/AdoptPolicy";
+import { OwnedBySomeoneElse, unownedUnlessPrevious } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
@@ -189,7 +189,7 @@ export const SandboxCheckpointProvider = () =>
       }
     }),
 
-    read: Effect.fn(function* ({ id, olds, output }) {
+    read: Effect.fn(function* ({ id, olds, output, previous }) {
       const environmentId = output?.environmentId ?? olds?.sandbox?.environmentId;
       if (environmentId === undefined) return;
       const items = yield* listCheckpoints(environmentId);
@@ -206,7 +206,10 @@ export const SandboxCheckpointProvider = () =>
       const found = items.find((item) => item.key === name);
       if (found === undefined) return;
       const attrs = toAttrs(found, olds?.sandbox?.sandboxId);
-      return found.key === generatedName ? attrs : Unowned(attrs);
+      // A delete-first replacement that keeps its name finds the generation it replaces.
+      return found.key === generatedName
+        ? attrs
+        : unownedUnlessPrevious(attrs, previous, "sandboxCheckpointId");
     }),
 
     list: Effect.fn(function* () {

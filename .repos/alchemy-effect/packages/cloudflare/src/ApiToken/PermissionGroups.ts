@@ -32,25 +32,28 @@ export const PERMISSION_GROUPS = [
     id: "9ac97d58e2634cfcbd4f2481e849f3dd",
     name: "AI Gateway Metadata Read",
     description:
-      "Grants read access to AI Gateway configuration without access to provider config secrets",
+      "Grants read access to the settings and log metadata of every AI Gateway in the account, without log request and response bodies or provider keys.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "4dc8917b4b40457d88d3035d5dadb054",
     name: "AI Gateway Read",
-    description: "Grants access to reading AI Gateways",
+    description:
+      "Grants read access to every AI Gateway in the account, including log request and response bodies and provider keys. Also grants access to run inference through them.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "644535f4ed854494a59cb289d634b257",
     name: "AI Gateway Run",
-    description: "Grants access to run AI Gateways",
+    description:
+      "Grants access to run inference through every AI Gateway in the account, without access to gateway settings or logs.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
     id: "6c8a3737f07f46369c1ea1f22138daaf",
     name: "AI Gateway Write",
-    description: "Grants access to reading and editing AI Gateways",
+    description:
+      "Grants access to create, read, edit, delete and run inference through every AI Gateway in the account, including log request and response bodies and provider keys. Also grants access to store provider keys in Secrets Store.",
     scopes: ["com.cloudflare.api.account"],
   },
   {
@@ -624,6 +627,12 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account"],
   },
   {
+    id: "477938ebf30f4bc781d5cb94a8710606",
+    name: "Audit Logs Read",
+    description: "Grants read access to Audit Logs",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
     id: "d7887c7a417e4cf2a69f1d01c1a1dc3b",
     name: "Auto Rag Read",
     description: "Grants access to reading data from Auto Rag",
@@ -640,6 +649,19 @@ export const PERMISSION_GROUPS = [
     name: "Auto Rag Write Run Engine",
     description: "Grants access to run Auto RAG engine",
     scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "cf92514d52864f11b91c2536618b643a",
+    name: "Basin Catalog Object Editor",
+    description:
+      "Grants read, write and delete access to selected Basin Catalog namespaces, tables and views.",
+    scopes: ["com.cloudflare.edge.basin-catalog.object"],
+  },
+  {
+    id: "c7bf234bfc6d4ec58c2159414082daaa",
+    name: "Basin Catalog Object Reader",
+    description: "Grants read access to selected Basin Catalog namespaces, tables and views.",
+    scopes: ["com.cloudflare.edge.basin-catalog.object"],
   },
   {
     id: "7cf72faf220841aabcfdfab81c43c4f6",
@@ -962,6 +984,18 @@ export const PERMISSION_GROUPS = [
     id: "7c81856725af47ce89a790d5fb36f362",
     name: "Constellation Write",
     description: "Grants write access to Constellation configuration and models",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "ce47b3e926ba4fb2804528f59d5bf680",
+    name: "Custom Dashboards Read",
+    description: "Grants read access to custom dashboards",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "38b7f891b5544f11a9598417b683f443",
+    name: "Custom Dashboards Write",
+    description: "Grants read and write access to custom dashboards",
     scopes: ["com.cloudflare.api.account"],
   },
   {
@@ -1357,6 +1391,13 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account.zone"],
   },
   {
+    id: "8403be883cd24643a746fba96c37ec0b",
+    name: "Hyperdrive PlanetScale Setup",
+    description:
+      "Grants access to create Cloudflare-billed PlanetScale databases through Hyperdrive",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
     id: "4d62ccf834df44808bc9283d65c4e4e9",
     name: "Hyperdrive Read",
     description: "Grants read access to Hyperdrive configuration",
@@ -1422,6 +1463,27 @@ export const PERMISSION_GROUPS = [
     name: "Images Write",
     description: "Grants write access to upload Images",
     scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "d958e06591ec488ea0c53c99c22e1946",
+    name: "Individual AI Gateway Read",
+    description:
+      "Grants read access to the selected AI Gateways, including log request and response bodies and provider keys. Does not grant access to run inference through them.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
+  },
+  {
+    id: "23a2a0372ea7403c9e214ea3ab54b65a",
+    name: "Individual AI Gateway Run",
+    description:
+      "Grants access to run inference through the selected AI Gateways, without access to their settings or logs.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
+  },
+  {
+    id: "38dd31a5fe9341f98b32e042ceec0438",
+    name: "Individual AI Gateway Write",
+    description:
+      "Grants access to read, edit and delete the selected AI Gateways, including log request and response bodies and provider keys. Does not grant access to run inference through them or to store provider keys in Secrets Store.",
+    scopes: ["com.cloudflare.api.account.aig.gateway"],
   },
   {
     id: "2b6a25981e554979888aeeed4464018a",
@@ -1802,6 +1864,20 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account"],
   },
   {
+    id: "42ef6300d09f4177b9b2ca522c418847",
+    name: "Observability Read",
+    description:
+      "Grants read access to Cloudflare Observability (Logs, Traces, Analytics, Export, Alerts, and more)",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
+    id: "1982acf44b5d462ca473fefc753f1809",
+    name: "Observability Write",
+    description:
+      "Grants read and write access to Cloudflare Observability (Logs, Traces, Analytics, Export, Alerts, and more)",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
     id: "7b32a91ece3140d4b3c2c56f23fc8e35",
     name: "Origin Read",
     description: "Grants read access to origin phase",
@@ -2146,6 +2222,12 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account"],
   },
   {
+    id: "c555ff8502d24839a02d9d5a2e24d01f",
+    name: "Trust API Assessments Write",
+    description: "Grants write access to submit Trust API assessments via the API",
+    scopes: ["com.cloudflare.api.account"],
+  },
+  {
     id: "f0ba3733e746429182fcd40ec648c066",
     name: "Trust and Safety Read",
     description: "Grants access to read abuse reports and abuse actions",
@@ -2345,6 +2427,33 @@ export const PERMISSION_GROUPS = [
     scopes: ["com.cloudflare.api.account"],
   },
   {
+    id: "537766c66ad34162923ea0ad55b8bb00",
+    name: "Workers Namespace Admin",
+    description:
+      "Full access to Workers in a namespace, including adding, updating, deploying, and removing Workers.",
+    scopes: ["com.cloudflare.edge.worker.namespace"],
+  },
+  {
+    id: "85a82dfabf6149af99e476124d2113e2",
+    name: "Workers Namespace Content Read-Only",
+    description: "Read metadata and script source content for Workers in a namespace.",
+    scopes: ["com.cloudflare.edge.worker.namespace"],
+  },
+  {
+    id: "bd1de57b3f9b4f798763af3038d03324",
+    name: "Workers Namespace Editor",
+    description:
+      "Add, update, deploy, and remove Workers in a namespace. Does not include managing the namespace itself.",
+    scopes: ["com.cloudflare.edge.worker.namespace"],
+  },
+  {
+    id: "7cbeb5fa8da14e8d826910736f8c775e",
+    name: "Workers Namespace Metadata Read-Only",
+    description:
+      "Read metadata and settings for Workers in a namespace. Does not include script source content.",
+    scopes: ["com.cloudflare.edge.worker.namespace"],
+  },
+  {
     id: "66c1ed49f4ed46098b75696a6d4ee3c9",
     name: "Workers Observability Read",
     description: "Grants read access to Cloudflare Workers Observability",
@@ -2365,14 +2474,14 @@ export const PERMISSION_GROUPS = [
   {
     id: "45db74139a62490b9b60eb7c4f34994b",
     name: "Workers R2 Data Catalog Read",
-    description: "Grants read access to R2 Data Catalog",
-    scopes: ["com.cloudflare.api.account"],
+    description: "Grants read access to Basin Catalog",
+    scopes: ["com.cloudflare.api.account", "com.cloudflare.edge.r2.bucket"],
   },
   {
     id: "d229766a2f7f4d299f20eaa8c9b1fde9",
     name: "Workers R2 Data Catalog Write",
-    description: "Grants write access to R2 Data Catalog",
-    scopes: ["com.cloudflare.api.account"],
+    description: "Grants write access to Basin Catalog",
+    scopes: ["com.cloudflare.api.account", "com.cloudflare.edge.r2.bucket"],
   },
   {
     id: "f45430d92e2b4a6cb9f94f2594c141b8",

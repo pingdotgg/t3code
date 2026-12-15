@@ -7,6 +7,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import { parentBefore, parseResourceName, sameStringList, servingConfigId } from "./internal.ts";
 
@@ -92,8 +93,32 @@ export type CollectionsEnginesServingConfig = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CollectionsEnginesServingConfigLookup
 >;
+
+/**
+ * Props for {@link CollectionsEnginesServingConfig.lookup}: find a
+ * collections engines serving config this stack doesn't manage by its
+ * identifiers, in the ambient project unless `project` names another.
+ */
+export interface CollectionsEnginesServingConfigLookup {
+  /**
+   * Serving config id (4-63 alphanumeric characters).
+   */
+  servingConfigId: string;
+  /**
+   * Parent Engine resource name
+   * `projects/{project}/locations/{location}/col
+   * lections/{collection}/engines/{engine}`.
+   */
+  engine: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Discovery Engine ServingConfig on a collection Engine.
@@ -123,6 +148,20 @@ export type CollectionsEnginesServingConfig = Resource<
  *     engine: engine.name,
  *     displayName: "primary-prod",
  *   });
+ * ```
+ *
+ * ### Looking up an existing collections engines serving config
+ * `CollectionsEnginesServingConfig.lookup` references a collections engines
+ * serving config Alchemy doesn't manage (created in the console or by
+ * another stack). It is read during plan/deploy, never created, updated or
+ * deleted, and binds like a declared collections engines serving config.
+ *
+ * **Example:** Reference an existing collections engines serving config
+ * ```typescript
+ * const collectionsEnginesServingConfig = GCP.DiscoveryEngine.CollectionsEnginesServingConfig.lookup({
+ *   servingConfigId: "my-serving-config",
+ *   engine: "my-engine",
+ * });
  * ```
  *
  * @resource
@@ -221,6 +260,15 @@ export const CollectionsEnginesServingConfigProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ servingConfigId, engine }) {
+      const env = yield* GcpEnvironment.current;
+      const name = engine !== undefined ? resourceName(engine, servingConfigId) : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const engine = olds?.engine ?? output?.engine;
@@ -247,19 +295,17 @@ export const CollectionsEnginesServingConfigProvider = () =>
       if (current === undefined) {
         const created = yield* discoveryengine
           .createProjectsLocationsCollectionsEnginesServingConfigs({
+            displayName,
+            solutionType,
+            rankingExpression: news.rankingExpression,
+            modelId: news.modelId,
+            diversityLevel: news.diversityLevel,
+            boostControlIds: news.boostControlIds,
+            filterControlIds: news.filterControlIds,
+            synonymsControlIds: news.synonymsControlIds,
+            redirectControlIds: news.redirectControlIds,
             parent: news.engine,
             servingConfigId: idValue,
-            body: {
-              displayName,
-              solutionType,
-              rankingExpression: news.rankingExpression,
-              modelId: news.modelId,
-              diversityLevel: news.diversityLevel,
-              boostControlIds: news.boostControlIds,
-              filterControlIds: news.filterControlIds,
-              synonymsControlIds: news.synonymsControlIds,
-              redirectControlIds: news.redirectControlIds,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(fallbackName)));
         current = created ?? undefined;
@@ -292,6 +338,14 @@ export const CollectionsEnginesServingConfigProvider = () =>
         redirectChanged
       ) {
         current = yield* discoveryengine.patchProjectsLocationsCollectionsEnginesServingConfigs({
+          displayName,
+          rankingExpression: news.rankingExpression,
+          modelId: news.modelId,
+          diversityLevel: news.diversityLevel,
+          boostControlIds: news.boostControlIds,
+          filterControlIds: news.filterControlIds,
+          synonymsControlIds: news.synonymsControlIds,
+          redirectControlIds: news.redirectControlIds,
           name,
           updateMask: [
             displayNameChanged ? "display_name" : undefined,
@@ -305,17 +359,6 @@ export const CollectionsEnginesServingConfigProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name,
-            displayName,
-            rankingExpression: news.rankingExpression,
-            modelId: news.modelId,
-            diversityLevel: news.diversityLevel,
-            boostControlIds: news.boostControlIds,
-            filterControlIds: news.filterControlIds,
-            synonymsControlIds: news.synonymsControlIds,
-            redirectControlIds: news.redirectControlIds,
-          },
         });
       }
 

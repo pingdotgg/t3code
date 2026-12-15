@@ -6,6 +6,7 @@ import * as compute from "@distilled.cloud/gcp/compute_v1";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -60,9 +61,10 @@ const ensureTargetPool = () =>
     if (existing !== undefined) return existing;
     yield* compute
       .insertTargetPools({
+        name: poolName,
+        description: "alchemy forwarding-rule test",
         project,
         region,
-        body: { name: poolName, description: "alchemy forwarding-rule test" },
       })
       .pipe(
         Effect.flatMap(waitOp),
@@ -104,6 +106,13 @@ test.provider(
             labels: { env: "test" },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.Compute.ForwardingRule.lookup({
+          forwardingRuleName: created.forwardingRuleName,
+          region: created.region,
+        }),
+        created,
       );
 
       expect(created.forwardingRuleName).toEqual(expect.any(String));

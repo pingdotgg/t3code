@@ -8,6 +8,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
+import { reveal } from "../internal/SdkSecret.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 
@@ -298,8 +300,35 @@ export type Connection = Resource<
     configuration: ConnectorConfiguration | undefined;
   },
   never,
-  Providers
+  Providers,
+  ConnectionLookup
 >;
+
+/**
+ * Props for {@link Connection.lookup}: find a connection this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ConnectionLookup {
+  /**
+   * Connection id (the `{connection}` segment of
+   * `projects/{project}/locations/{location}/connections/{connection}`).
+   * Must contain only letters, numbers, and underscores, start with a
+   * letter or underscore, and be at most 64 characters.
+   */
+  connectionId: string;
+  /**
+   * BigQuery connection location (`us-central1`, `US`, `EU`,
+   * `aws-us-east-1`, …). Regional ids are lowercased; multi-regions `US` /
+   * `EU` stay uppercase.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A BigQuery Connection to an external data source.
@@ -352,6 +381,19 @@ export type Connection = Resource<
  *     type: "POSTGRES",
  *     credential: { username: "app", password: "secret" },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing connection
+ * `Connection.lookup` references a connection Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * connection.
+ *
+ * **Example:** Reference an existing connection
+ * ```typescript
+ * const connection = GCP.BigQueryConnection.Connection.lookup({
+ *   connectionId: "my-connection",
  * });
  * ```
  *
@@ -542,7 +584,7 @@ const toSecret = (
   secret: bigqueryconnection.ConnectorConfigurationSecret | undefined,
 ): ConnectorSecret | undefined => {
   if (secret === undefined) return undefined;
-  return secret.plaintext !== undefined ? { plaintext: secret.plaintext } : undefined;
+  return secret.plaintext !== undefined ? { plaintext: reveal(secret.plaintext) } : undefined;
 };
 
 const toParameterMap = (
@@ -794,6 +836,15 @@ export const ConnectionProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ connectionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, connectionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const connectionId = yield* toId(id, olds?.connectionId, output?.connectionId);
@@ -839,9 +890,9 @@ export const ConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* bigqueryconnection
           .createProjectsLocationsConnections({
+            ...toCreateBody(news, ownership),
             parent,
             connectionId,
-            body: toCreateBody(news, ownership),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -939,18 +990,14 @@ export const ConnectionProvider = () =>
 
       if (updateMask.length > 0) {
         const patched = yield* bigqueryconnection
-          .patchProjectsLocationsConnections({
-            name,
-            updateMask: updateMask.join(","),
-            body,
-          })
+          .patchProjectsLocationsConnections({ ...body, name, updateMask: updateMask.join(",") })
           .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
         if (patched === undefined) {
           const created = yield* bigqueryconnection
             .createProjectsLocationsConnections({
+              ...toCreateBody(news, ownership),
               parent,
               connectionId,
-              body: toCreateBody(news, ownership),
             })
             .pipe(Effect.catchTag("Conflict", () => getByName(name)));
           current = created ?? undefined;

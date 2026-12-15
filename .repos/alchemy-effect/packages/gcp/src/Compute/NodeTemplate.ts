@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitRegionOperation } from "./operations.ts";
@@ -122,8 +123,31 @@ export type NodeTemplate = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NodeTemplateLookup
 >;
+
+/**
+ * Props for {@link NodeTemplate.lookup}: find a node template this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface NodeTemplateLookup {
+  /**
+   * Template name (RFC1035, 1-63 characters).
+   */
+  nodeTemplateName: string;
+  /**
+   * Region the template lives in. `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine sole-tenant node template.
@@ -149,6 +173,19 @@ export type NodeTemplate = Resource<
  * const template = yield* GCP.Compute.NodeTemplate("SoleTenant", {
  *   nodeTypeFlexibility: { cpus: "80", memory: "640GB" },
  *   cpuOvercommitType: "ENABLED",
+ * });
+ * ```
+ *
+ * ### Looking up an existing node template
+ * `NodeTemplate.lookup` references a node template Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * node template.
+ *
+ * **Example:** Reference an existing node template
+ * ```typescript
+ * const nodeTemplate = GCP.Compute.NodeTemplate.lookup({
+ *   nodeTemplateName: "my-node-template",
  * });
  * ```
  *
@@ -354,6 +391,14 @@ export const NodeTemplateProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ nodeTemplateName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, nodeTemplateName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output, previous }) {
       const env = yield* GcpEnvironment.current;
       const nodeTemplateName = yield* toName(id, olds?.nodeTemplateName, output?.nodeTemplateName);
@@ -398,19 +443,17 @@ export const NodeTemplateProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertNodeTemplates({
+            name: nodeTemplateName,
+            description: desiredDescription,
+            nodeType: news.nodeType,
+            nodeTypeFlexibility: news.nodeTypeFlexibility,
+            cpuOvercommitType: news.cpuOvercommitType,
+            nodeAffinityLabels: news.nodeAffinityLabels,
+            disks: news.disks,
+            accelerators: news.accelerators,
+            serverBinding: news.serverBinding,
             project: env.project,
             region,
-            body: {
-              name: nodeTemplateName,
-              description: desiredDescription,
-              nodeType: news.nodeType,
-              nodeTypeFlexibility: news.nodeTypeFlexibility,
-              cpuOvercommitType: news.cpuOvercommitType,
-              nodeAffinityLabels: news.nodeAffinityLabels,
-              disks: news.disks,
-              accelerators: news.accelerators,
-              serverBinding: news.serverBinding,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>

@@ -6,14 +6,16 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
-import type { AccountID } from "../Environment.ts";
+import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 
 export type { EndpointState } from "@distilled.cloud/aws/eventbridge";
 
 export type EndpointName = string;
-export type EndpointArn = `arn:aws:events:${RegionID}:${AccountID}:endpoint/${EndpointName}`;
+export type EndpointArn =
+  `arn:${Partition}:events:${RegionID}:${AccountID}:endpoint/${EndpointName}`;
 
 export interface EndpointFailoverConfig {
   /**
@@ -219,15 +221,37 @@ export interface Endpoint extends Resource<
     eventBusArns: string[];
   },
   never,
-  Providers
+  Providers,
+  EndpointLookup
 > {}
+
+/**
+ * Props for {@link Endpoint.lookup}: find an endpoint this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface EndpointLookup {
+  /** The name of the existing endpoint. *
+   * ### Looking up an existing endpoint
+   * `Endpoint.lookup` references an endpoint Alchemy doesn't manage (created in the
+   * console or by another stack), found by `endpointName`. It is read during
+   * plan/deploy and never created, updated or deleted.
+   *
+   * **Example:** Reference an existing endpoint
+   * ```typescript
+   * const existing = AWS.EventBridge.Endpoint.lookup({ endpointName: "..." });
+   * ```
+   */
+  endpointName: string;
+}
 export const Endpoint = Resource<Endpoint>("AWS.EventBridge.Endpoint");
 
 type EndpointAttrs = Endpoint["Attributes"];
 
 /** The ARN EventBridge expects for a Route 53 health check, from its ID or ARN. */
-const toHealthCheckArn = (healthCheck: string) =>
-  healthCheck.startsWith("arn:") ? healthCheck : `arn:aws:route53:::healthcheck/${healthCheck}`;
+const toHealthCheckArn = (partition: Partition, healthCheck: string) =>
+  healthCheck.startsWith("arn:")
+    ? healthCheck
+    : `arn:${partition}:route53:::healthcheck/${healthCheck}`;
 
 const toAttrs = (endpoint: eventbridge.DescribeEndpointResponse): EndpointAttrs => ({
   endpointName: endpoint.Name!,
@@ -355,6 +379,13 @@ export const EndpointProvider = () =>
             return { action: "replace" } as const;
           }
         }),
+        lookup: Effect.fn(function* ({ endpointName: name }) {
+          const described = yield* describe(name);
+          if (!described?.Name || !described.Arn) {
+            return undefined;
+          }
+          return toAttrs(described);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           // Endpoints don't support tags; the deterministic physical name is
           // the ownership signal (it embeds app/stage/logical id).
@@ -380,12 +411,13 @@ export const EndpointProvider = () =>
             return attrs;
           }),
         reconcile: Effect.fn(function* ({ id, news, output, session }) {
+          const { partition } = yield* AWSEnvironment.current;
           const name = output?.endpointName ?? (yield* createEndpointName(id, news));
           const desired = {
             Description: news.description,
             RoutingConfig: {
               FailoverConfig: {
-                Primary: { HealthCheck: toHealthCheckArn(news.failover.healthCheck) },
+                Primary: { HealthCheck: toHealthCheckArn(partition, news.failover.healthCheck) },
                 Secondary: { Route: news.failover.secondaryRegion },
               },
             },

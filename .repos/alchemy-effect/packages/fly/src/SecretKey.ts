@@ -64,8 +64,20 @@ export type SecretKey = Resource<
     updatedAt: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  SecretKeyLookup
 >;
+
+/**
+ * Props for {@link SecretKey.lookup}: find a secret key this stack
+ * doesn't manage by its App and name.
+ */
+export interface SecretKeyLookup {
+  /** Fly App name the key belongs to. */
+  appName: string;
+  /** Secret key name. */
+  name: string;
+}
 
 const resolveSecretKeyProps = (
   props: SecretKeyProps | Effect.Effect<SecretKeyProps, never, Providers>,
@@ -173,6 +185,17 @@ const SecretKeyResource = Resource<SecretKey>("Fly.SecretKey");
  * const { valid } = yield* verify({ plaintext, signature });
  * ```
  *
+ * ### Looking up an existing key
+ * `SecretKey.lookup` references a key Alchemy doesn't manage (created with
+ * `fly secrets keys` or by another stack). It is read during plan/deploy,
+ * never generated or deleted. Bind it like a declared key.
+ *
+ * **Example:** Verify with an existing key
+ * ```typescript
+ * const Signing = Fly.SecretKey.lookup({ appName: "my-site", name: "signing" });
+ * const verify = yield* Fly.Verify(Signing);
+ * ```
+ *
  * @resource
  * @product Secret Key
  */
@@ -237,13 +260,19 @@ const putKey = (input: {
   type: string | undefined;
   value: ReadonlyArray<number> | undefined;
 }) => {
-  if (input.value !== undefined) {
-    return machines.setSecretKey({
-      app_name: input.appName,
-      secret_name: input.secretName,
-      type: input.type,
-      value: [...input.value],
-    });
+  const bytes = input.value;
+  if (bytes !== undefined) {
+    // Fly takes the key material base64-encoded.
+    return Effect.sync(() => Buffer.from(bytes).toString("base64")).pipe(
+      Effect.flatMap((value) =>
+        machines.setSecretKey({
+          app_name: input.appName,
+          secret_name: input.secretName,
+          type: input.type,
+          value,
+        }),
+      ),
+    );
   }
   return machines.generateSecretKey({
     app_name: input.appName,
@@ -283,6 +312,11 @@ export const SecretKeyProvider = () =>
         };
       }
       return undefined;
+    }),
+
+    lookup: Effect.fn(function* ({ appName, name }) {
+      const found = yield* getByName(appName, name);
+      return found === undefined ? undefined : toAttrs(appName, found, name);
     }),
 
     read: Effect.fn(function* ({ id, olds, output }) {

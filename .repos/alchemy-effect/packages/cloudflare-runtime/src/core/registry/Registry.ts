@@ -15,6 +15,8 @@ import * as Paths from "../internal/Paths.ts";
 import * as System from "../internal/System.ts";
 import { SystemError } from "../RuntimeError.shared.ts";
 import {
+  DEFAULT_STALE_AFTER_MS,
+  electStorageOwner,
   resolvedTargetKey,
   type RegistryEntry,
   type ResolvedTargetMap,
@@ -43,7 +45,13 @@ export class Registry extends Context.Service<
   }
 >()("cloudflare-runtime/registry/Registry") {}
 
-const STALE_AFTER_MS = 300_000;
+/**
+ * How often the registry is re-read even without a filesystem event, so an
+ * entry whose process died without removing it (an exited `pid`, or no more
+ * heartbeats) expires on time. Storage candidates rely on this to hand
+ * ownership over.
+ */
+const REFRESH_INTERVAL = "2 seconds";
 
 /**
  * Effect's Node `FileSystem.stat` uses `{ bigint: true }` and then converts
@@ -60,42 +68,50 @@ const readMtime = (entryPath: string) =>
     });
   });
 
+/**
+ * Whether process `pid` is still running. Signal 0 only checks it exists;
+ * `EPERM` means it exists but belongs to another user.
+ */
+const isRunning = (pid: number) =>
+  Effect.sync(() => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM";
+    }
+  });
+
 export const RegistryLive = Layer.effect(
   Registry,
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* Paths.state("alchemy", "registry");
-
-    const isNonStale = (entryPath: string) =>
-      Effect.zip(readMtime(entryPath), DateTime.nowAsDate, {
-        concurrent: true,
-      }).pipe(
-        Effect.map(([mtime, now]) => !!mtime && mtime.getTime() > now.getTime() - STALE_AFTER_MS),
-      );
+    const heartbeatInterval = yield* System.registryHeartbeat;
 
     const readEntry = (entry: string) => {
       const entryPath = path.join(directory, entry);
-      return isNonStale(entryPath).pipe(
-        Effect.flatMap((valid) =>
-          valid
-            ? fs.readFileString(entryPath).pipe(
-                Effect.flatMap((content) =>
-                  // Other processes (including older runtimes) may expose
-                  // a partial write. A parse failure must leave refresh alive.
-                  Effect.try(
-                    () =>
-                      [
-                        decodeURIComponent(path.basename(entry, ".json")),
-                        JSON.parse(content),
-                      ] as const,
-                  ),
-                ),
-              )
-            : fs.remove(entryPath).pipe(Effect.as(undefined)),
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
+      return Effect.gen(function* () {
+        const [mtime, now] = yield* Effect.zip(readMtime(entryPath), DateTime.nowAsDate, {
+          concurrent: true,
+        });
+        if (!mtime) return undefined;
+        const stale = mtime.getTime() <= now.getTime() - DEFAULT_STALE_AFTER_MS;
+        const content = yield* fs.readFileString(entryPath);
+        // Other processes (including older runtimes) may expose a partial
+        // write. A parse failure must leave refresh alive, and an entry that
+        // never parses is still reaped once stale.
+        const value = yield* Effect.try(() => JSON.parse(content) as RegistryEntry).pipe(
+          Effect.tapError(() => (stale ? fs.remove(entryPath) : Effect.void)),
+        );
+        const exited = value.pid !== undefined && !(yield* isRunning(value.pid));
+        if (stale || exited) {
+          yield* fs.remove(entryPath);
+          return undefined;
+        }
+        return [decodeURIComponent(path.basename(entry, ".json")), value] as const;
+      }).pipe(Effect.orElseSucceed(() => undefined));
     };
 
     const readAll = fs.readDirectory(directory).pipe(
@@ -139,14 +155,24 @@ export const RegistryLive = Layer.effect(
             // subscription. `mapEffect` runs the reads sequentially, so a
             // watcher-triggered read cannot be overwritten by an older one.
             Stream.merge(Stream.succeed(undefined)),
+            Stream.merge(
+              Stream.fromEffect(Effect.void).pipe(Stream.repeat(Schedule.spaced(REFRESH_INTERVAL))),
+            ),
             Stream.mapEffect(() => refresh),
           )
         : Stream.fromEffect(refresh).pipe(Stream.repeat(Schedule.spaced(100)))
     ).pipe(Stream.runDrain, Effect.forkScoped);
 
     return Registry.of({
+      // Re-read the disk first: an entry another process wrote moments ago
+      // (a storage candidate that started first) may not have reached the
+      // watcher yet, and the initial push must elect the right owner.
       read: (subscribers) =>
-        SubscriptionRef.get(ref).pipe(Effect.map(pickSubscriberServices(subscribers))),
+        refresh.pipe(
+          Effect.ignore,
+          Effect.andThen(SubscriptionRef.get(ref)),
+          Effect.map(pickSubscriberServices(subscribers)),
+        ),
       subscribe: (subscribers) =>
         SubscriptionRef.changes(ref).pipe(
           Stream.map(pickSubscriberServices(subscribers)),
@@ -157,7 +183,7 @@ export const RegistryLive = Layer.effect(
         const serialized = JSON.stringify(entry, null, 2);
         // Publish complete files atomically so other registry processes never
         // observe a truncated entry during creation or replacement.
-        return Effect.scoped(
+        const publish = Effect.scoped(
           Effect.gen(function* () {
             const temporaryPath = yield* fs.makeTempFileScoped({
               directory,
@@ -173,6 +199,22 @@ export const RegistryLive = Layer.effect(
             SubscriptionRef.update(ref, (map) => MutableHashMap.set(map, entry.scriptName, entry)),
           ),
           updateLock.withPermits(1),
+        );
+        // Refresh the `mtime` so readers don't reap the entry as stale. Timers
+        // don't run while the host sleeps, so after a long sleep another
+        // process may already have reaped the entry; publish it again rather
+        // than letting `utimes` fail with ENOENT. A failed beat is logged and
+        // the next one retries, so the entry is never abandoned.
+        const heartbeat = DateTime.nowAsDate.pipe(
+          Effect.flatMap((now) => fs.utimes(entryPath, now, now)),
+          Effect.catchTag("PlatformError", (error) =>
+            error.reason._tag === "NotFound" ? publish : Effect.fail(error),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`Failed to refresh registry entry ${entry.scriptName}`, cause),
+          ),
+        );
+        return publish.pipe(
           // Remove the entry from the filesystem when the scope closes — but
           // only while the file still holds THIS write's content. A
           // replacement instance of the same script re-registers under the
@@ -186,16 +228,31 @@ export const RegistryLive = Layer.effect(
                   current === serialized ? fs.remove(entryPath) : Effect.void,
                 ),
                 Effect.ignore,
+                // Drop the entry from memory too, rather than waiting for the
+                // watcher or the next poll to notice the file is gone: a
+                // storage owner stopping after its replacement started
+                // (make-before-break) would otherwise stay elected, and the
+                // replacement's storage calls would go to a dead runtime.
+                Effect.andThen(
+                  SubscriptionRef.update(ref, (map) => {
+                    const current = MutableHashMap.get(map, entry.scriptName);
+                    // A refresh re-reads entries from disk, so match this
+                    // write's content rather than its object identity.
+                    return current._tag === "Some" &&
+                      JSON.stringify(current.value, null, 2) === serialized
+                      ? MutableHashMap.remove(map, entry.scriptName)
+                      : map;
+                  }),
+                ),
+                // One step under the lock `publish` and `refresh` hold: a
+                // replacement's publish can't land between the check and the
+                // removal, and a refresh either sees the file or the drop.
+                updateLock.withPermits(1),
               ),
             ),
           ),
           Effect.tap(() =>
-            // Update the `mtime` every 30 seconds so the entry is not considered stale.
-            DateTime.nowAsDate.pipe(
-              Effect.flatMap((now) => fs.utimes(entryPath, now, now)),
-              Effect.schedule(Schedule.spaced("30 seconds")),
-              Effect.forkScoped,
-            ),
+            heartbeat.pipe(Effect.delay(heartbeatInterval), Effect.forever, Effect.forkScoped),
           ),
           Effect.mapError((error) =>
             SystemError.make({
@@ -218,6 +275,28 @@ const pickSubscriberServices =
   (registry: MutableHashMap.MutableHashMap<string, RegistryEntry>) => {
     const resolved: ResolvedTargetMap = {};
     for (const subscriber of subscribers) {
+      if (subscriber.kind === "storage-owner") {
+        const owner = electStorageOwner(
+          [...MutableHashMap.values(registry)].flatMap((entry) =>
+            entry.services
+              .filter(
+                (service): service is RegistryEntry.StorageOwner =>
+                  service.kind === "storage-owner" && service.scope === subscriber.scope,
+              )
+              .map((service) => [entry, service] as const),
+          ),
+        );
+        if (owner) {
+          const [entry, service] = owner;
+          resolved[resolvedTargetKey(subscriber)] = {
+            ...service,
+            scriptName: entry.scriptName,
+            debugPortAddress: entry.debugPortAddress,
+            instanceId: entry.instanceId,
+          };
+        }
+        continue;
+      }
       for (const entry of MutableHashMap.values(registry)) {
         const service = extractSubscriberService(subscriber, entry);
         if (service) {
@@ -237,7 +316,9 @@ const pickSubscriberServices =
 const extractSubscriberService = (subscriber: Subscriber, entry: RegistryEntry) => {
   switch (subscriber.kind) {
     case "worker":
-      return entry.scriptName === subscriber.scriptName ? entry.services[0] : undefined;
+      return entry.scriptName === subscriber.scriptName
+        ? entry.services.find((service) => service.kind === "worker")
+        : undefined;
     case "durable-object":
       return entry.scriptName === subscriber.scriptName
         ? entry.services.find(
@@ -257,5 +338,8 @@ const extractSubscriberService = (subscriber: Subscriber, entry: RegistryEntry) 
               service.kind === "workflow" && service.workflowName === subscriber.workflowName,
           )
         : undefined;
+    case "storage-owner":
+      // Elected across all entries in `pickSubscriberServices`.
+      return undefined;
   }
 };

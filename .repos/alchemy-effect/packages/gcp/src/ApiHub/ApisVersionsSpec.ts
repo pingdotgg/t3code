@@ -5,6 +5,7 @@ import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   ApihubNotResolved,
@@ -127,8 +128,32 @@ export type ApisVersionsSpec = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ApisVersionsSpecLookup
 >;
+
+/**
+ * Props for {@link ApisVersionsSpec.lookup}: find an apis versions spec
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface ApisVersionsSpecLookup {
+  /**
+   * Spec id (the `{spec}` segment of
+   * `.../versions/{version}/specs/{spec}`).
+   */
+  specId: string;
+  /**
+   * Parent version. Full name
+   * `projects/{project}/locations/{location}/apis/{api}/versions/{version}`.
+   */
+  version: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A spec attached to an API Hub version. Adding an OpenAPI spec parses
@@ -148,6 +173,20 @@ export type ApisVersionsSpec = Resource<
  *     contents: "openapi: 3.0.0\ninfo:\n  title: pets\n  version: 1.0.0\npaths: {}\n",
  *     mimeType: "application/yaml",
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing apis versions spec
+ * `ApisVersionsSpec.lookup` references an apis versions spec Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared apis versions spec.
+ *
+ * **Example:** Reference an existing apis versions spec
+ * ```typescript
+ * const apisVersionsSpec = GCP.ApiHub.ApisVersionsSpec.lookup({
+ *   specId: "my-spec",
+ *   version: "my-version",
  * });
  * ```
  *
@@ -209,6 +248,15 @@ export const ApisVersionsSpecProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ specId, version: lookupVersion }) {
+      const env = yield* GcpEnvironment.current;
+      const version = lookupVersion ?? "";
+      const name = resourceName(version, specId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const version = olds?.version ?? output?.version ?? "";
@@ -258,17 +306,15 @@ export const ApisVersionsSpecProvider = () =>
       if (current === undefined) {
         const created = yield* apihub
           .createProjectsLocationsApisVersionsSpecs({
+            displayName,
+            sourceUri: news.sourceUri,
+            contents: encodedContents,
+            specType,
+            parsingMode: news.parsingMode,
+            documentation: news.documentation,
+            attributes: news.attributes,
             parent: version,
             specId,
-            body: {
-              displayName,
-              sourceUri: news.sourceUri,
-              contents: encodedContents,
-              specType,
-              parsingMode: news.parsingMode,
-              documentation: news.documentation,
-              attributes: news.attributes,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -294,6 +340,11 @@ export const ApisVersionsSpecProvider = () =>
         attributesChanged
       ) {
         current = yield* apihub.patchProjectsLocationsApisVersionsSpecs({
+          displayName,
+          sourceUri: news.sourceUri,
+          contents: contentsChanged ? encodedContents : undefined,
+          specType: contentsChanged || typeChanged ? specType : undefined,
+          attributes: news.attributes,
           name: currentName,
           updateMask: updateMaskOf(
             displayChanged ? "display_name" : undefined,
@@ -302,14 +353,6 @@ export const ApisVersionsSpecProvider = () =>
             contentsChanged || typeChanged ? "spec_type" : undefined,
             attributesChanged ? "attributes" : undefined,
           ),
-          body: {
-            name: currentName,
-            displayName,
-            sourceUri: news.sourceUri,
-            contents: contentsChanged ? encodedContents : undefined,
-            specType: contentsChanged || typeChanged ? specType : undefined,
-            attributes: news.attributes,
-          },
         });
       }
 

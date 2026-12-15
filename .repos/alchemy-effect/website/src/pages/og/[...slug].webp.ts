@@ -88,16 +88,17 @@ function renderWithLookahead(entry: Entry) {
 const MARKETING_PAGES: Record<string, Omit<Entry, "slug" | "kind">> = {
   index: {
     title: jsx("span", {
+      // Smaller than the card's 96px so the tagline fits on two lines.
+      style: { fontSize: 72 },
       children: [
-        "Reach for the ",
+        "Build, verify and deploy ",
         jsx("span", {
           style: { fontStyle: "italic", color: "#a8c47a" },
-          children: "better primitives.",
+          children: "production-ready software.",
         }),
       ],
     }),
-    description:
-      "Snap together cloud resources and let Alchemy take care of the wiring so you can focus on your product.",
+    description: "Your domain model, AI processes and infrastructure in one typed program.",
     eyebrow: "infrastructure as effects",
   },
   compare: {

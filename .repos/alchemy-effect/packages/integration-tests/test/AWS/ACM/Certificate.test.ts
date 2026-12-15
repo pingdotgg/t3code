@@ -16,6 +16,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
+import { stageHash } from "../../stageHash.ts";
 
 // ACM certificates for CloudFront are provider-pinned to us-east-1; every
 // out-of-band ACM call in this file must target the same region.
@@ -273,7 +274,7 @@ const cloudflareZoneName = process.env.CLOUDFLARE_TEST_DNS_ZONE_NAME ?? "alchemy
 // One delegated subdomain per test stage (`test_$USER` by default), so
 // concurrent runs by different developers never share NS records.
 const wildcardDomainFor = (stage: string) =>
-  `acm-wildcard-${stage.toLowerCase().replace(/[^a-z0-9-]/g, "-")}.${cloudflareZoneName}`;
+  `acm-wildcard-${stageHash(stage)}.${cloudflareZoneName}`;
 
 const delegatedZone = (wildcardDomain: string) =>
   Effect.gen(function* () {

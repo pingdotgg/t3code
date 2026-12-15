@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -110,8 +111,30 @@ export type GoldengateConnection = Resource<
     createTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  GoldengateConnectionLookup
 >;
+
+/**
+ * Props for {@link GoldengateConnection.lookup}: find a goldengate
+ * connection this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface GoldengateConnectionLookup {
+  /**
+   * Connection id.
+   */
+  goldengateConnectionId: string;
+  /**
+   * Region.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An Oracle GoldenGate connection on Google Cloud.
@@ -132,6 +155,19 @@ export type GoldengateConnection = Resource<
  *       technologyType: "GENERIC",
  *     },
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing goldengate connection
+ * `GoldengateConnection.lookup` references a goldengate connection Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared goldengate connection.
+ *
+ * **Example:** Reference an existing goldengate connection
+ * ```typescript
+ * const goldengateConnection = GCP.OracleDatabase.GoldengateConnection.lookup({
+ *   goldengateConnectionId: "my-goldengate-connection",
  * });
  * ```
  *
@@ -233,6 +269,15 @@ export const GoldengateConnectionProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ goldengateConnectionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation ?? env.region);
+      const name = resourceNameOf(env.project, location, COLLECTION, goldengateConnectionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const goldengateConnectionId = yield* toPhysicalId(
@@ -277,9 +322,9 @@ export const GoldengateConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* oracle
           .createProjectsLocationsGoldengateConnections({
+            ...toCreateBody(news, desiredLabels),
             parent: parentOf(env.project, location),
             goldengateConnectionId,
-            body: toCreateBody(news, desiredLabels),
           })
           .pipe(
             retryQuota,

@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   ApihubNotResolved,
@@ -101,8 +102,31 @@ export type ExternalApi = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ExternalApiLookup
 >;
+
+/**
+ * Props for {@link ExternalApi.lookup}: find an external api this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface ExternalApiLookup {
+  /**
+   * External API id (the `{externalApi}` segment of
+   * `projects/{project}/locations/{location}/externalApis/{externalApi}`).
+   */
+  externalApiId: string;
+  /**
+   * Location of the API Hub instance (`us-central1`, …).
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * An API Hub External API — a third-party API modeled so it can be
@@ -140,6 +164,19 @@ export type ExternalApi = Resource<
  *   displayName: "Stripe",
  *   description: "payments (updated)",
  *   paths: ["/v1/charges", "/v1/customers"],
+ * });
+ * ```
+ *
+ * ### Looking up an existing external api
+ * `ExternalApi.lookup` references an external api Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * external api.
+ *
+ * **Example:** Reference an existing external api
+ * ```typescript
+ * const externalApi = GCP.ApiHub.ExternalApi.lookup({
+ *   externalApiId: "my-external-api",
  * });
  * ```
  *
@@ -206,6 +243,15 @@ export const ExternalApiProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ externalApiId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, externalApiId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const externalApiId = yield* toPhysicalId(
@@ -248,16 +294,14 @@ export const ExternalApiProvider = () =>
       if (current === undefined) {
         const created = yield* apihub
           .createProjectsLocationsExternalApis({
+            displayName,
+            description,
+            documentation: news.documentation,
+            endpoints: news.endpoints,
+            paths: news.paths,
+            attributes: news.attributes,
             parent,
             externalApiId,
-            body: {
-              displayName,
-              description,
-              documentation: news.documentation,
-              endpoints: news.endpoints,
-              paths: news.paths,
-              attributes: news.attributes,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? (yield* getByName(name));
@@ -285,16 +329,13 @@ export const ExternalApiProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* apihub.patchProjectsLocationsExternalApis({
+          displayName,
+          description,
+          documentation: news.documentation,
+          endpoints: news.endpoints,
+          paths: news.paths,
           name: currentName,
           updateMask,
-          body: {
-            name: currentName,
-            displayName,
-            description,
-            documentation: news.documentation,
-            endpoints: news.endpoints,
-            paths: news.paths,
-          },
         });
       }
 

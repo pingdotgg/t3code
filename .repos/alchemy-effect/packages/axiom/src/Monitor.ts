@@ -1,19 +1,31 @@
 import * as Axiom from "@distilled.cloud/axiom";
+import * as AxiomPreview from "@distilled.cloud/axiom/unstable/v2";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import type { Providers } from "./Providers.ts";
 
-export type MonitorProps = Axiom.CreateMonitorRequest;
+export type MonitorProps = AxiomPreview.CreateMonitorRequest;
 
 export type Monitor = Resource<
   "Axiom.Monitor",
   MonitorProps,
-  Axiom.CreateMonitorResponse,
+  // The stable read type: its open enums also hold what the preview create returns.
+  Axiom.GetMonitorResponse,
   never,
-  Providers
+  Providers,
+  MonitorLookup
 >;
+
+/**
+ * Props for {@link Monitor.lookup}: find a monitor this stack
+ * doesn't manage by its id.
+ */
+export interface MonitorLookup {
+  /** Axiom monitor id. */
+  id: string;
+}
 
 /**
  * An Axiom monitor — a scheduled APL/MPL query that evaluates on a fixed
@@ -79,6 +91,16 @@ export type Monitor = Resource<
  * });
  * ```
  *
+ * ### Looking up an existing monitor
+ * `Monitor.lookup` references a monitor Alchemy doesn't manage (created in
+ * the Axiom console or by another stack). It is read during plan/deploy,
+ * never created, updated or deleted.
+ *
+ * **Example:** Reference an existing monitor
+ * ```typescript
+ * const ref = Axiom.Monitor.lookup({ id: "m_abc123" });
+ * ```
+ *
  * @resource
  * @product Monitor
  */
@@ -88,11 +110,11 @@ export const MonitorProvider = () =>
   Provider.effect(
     Monitor,
     Effect.gen(function* () {
-      const create = yield* Axiom.createMonitor;
-      const update = yield* Axiom.updateMonitor;
+      const create = yield* AxiomPreview.createMonitor;
+      const update = yield* AxiomPreview.updateMonitor;
       const get = yield* Axiom.getMonitor;
-      const list = yield* Axiom.getMonitors;
-      const del = yield* Axiom.deleteMonitor;
+      const list = yield* AxiomPreview.getMonitors;
+      const del = yield* AxiomPreview.deleteMonitor;
 
       return {
         stables: ["id"],
@@ -137,6 +159,10 @@ export const MonitorProvider = () =>
         delete: Effect.fn(function* ({ output }) {
           yield* del({ id: output.id }).pipe(Effect.catchTag("NotFound", () => Effect.void));
         }),
+        lookup: Effect.fn(function* ({ id }) {
+          return yield* get({ id }).pipe(Effect.catchTag("NotFound", () => Effect.undefined));
+        }),
+
         read: Effect.fn(function* ({ output }) {
           if (!output?.id) return undefined;
           return yield* get({ id: output.id }).pipe(

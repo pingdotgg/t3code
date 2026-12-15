@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -91,8 +92,35 @@ export type FeaturestoresEntityType = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  FeaturestoresEntityTypeLookup
 >;
+
+/**
+ * Props for {@link FeaturestoresEntityType.lookup}: find a featurestores
+ * entity type this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface FeaturestoresEntityTypeLookup {
+  /**
+   * Entity type id. Valid characters `[a-z0-9_]`, must start with a letter,
+   * max 60.
+   */
+  entityTypeId: string;
+  /**
+   * Region used when `featurestore` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent Featurestore resource name or id.
+   */
+  featurestore: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Vertex AI Feature Store Entity Type — a class of objects (for
@@ -108,6 +136,20 @@ export type FeaturestoresEntityType = Resource<
  *   featurestore: store.name,
  *   description: "end users",
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing featurestores entity type
+ * `FeaturestoresEntityType.lookup` references a featurestores entity type
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared featurestores entity type.
+ *
+ * **Example:** Reference an existing featurestores entity type
+ * ```typescript
+ * const featurestoresEntityType = GCP.AIPlatform.FeaturestoresEntityType.lookup({
+ *   entityTypeId: "my-entity-type",
+ *   featurestore: "my-featurestore",
  * });
  * ```
  *
@@ -231,6 +273,20 @@ export const FeaturestoresEntityTypeProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({ entityTypeId, location: lookupLocation, featurestore }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      // A create interrupted before its parent resolved has nothing to find.
+      if (typeof featurestore !== "string") {
+        return undefined;
+      }
+      const parent = parentOf(env.project, location, featurestore ?? "");
+      const name = resourceName(parent, entityTypeId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -298,14 +354,12 @@ export const FeaturestoresEntityTypeProvider = () =>
       if (current === undefined) {
         const created = yield* aiplatform
           .createProjectsLocationsFeaturestoresEntityTypes({
+            description: news.description,
+            labels: desiredLabels,
+            monitoringConfig: news.monitoringConfig,
+            offlineStorageTtlDays: news.offlineStorageTtlDays,
             parent,
             entityTypeId,
-            body: {
-              description: news.description,
-              labels: desiredLabels,
-              monitoringConfig: news.monitoringConfig,
-              offlineStorageTtlDays: news.offlineStorageTtlDays,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -339,15 +393,12 @@ export const FeaturestoresEntityTypeProvider = () =>
 
         current = yield* aiplatform
           .patchProjectsLocationsFeaturestoresEntityTypes({
+            labels: desiredLabels,
+            description: news.description,
+            offlineStorageTtlDays: news.offlineStorageTtlDays,
+            monitoringConfig: news.monitoringConfig,
             name,
             updateMask: updateMask.join(","),
-            body: {
-              name,
-              labels: desiredLabels,
-              description: news.description,
-              offlineStorageTtlDays: news.offlineStorageTtlDays,
-              monitoringConfig: news.monitoringConfig,
-            },
           })
           .pipe(
             Effect.retry({

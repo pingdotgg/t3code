@@ -36,9 +36,21 @@ const eventually = async <T>(read: () => Promise<T>, done: (value: T) => boolean
   return read();
 };
 
+// A fresh workers.dev route still answers Cloudflare's placeholder 404 from
+// some edge locations after others serve the Worker, so one ready response
+// doesn't mean the next request lands. Retry through that window.
+const fetchReady = async (url: string) => {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url);
+    if ((res.status !== 404 && res.status < 500) || attempt === 20) return res;
+    await res.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+};
+
 /** The SPA shell from `index.html` and a static asset from `public/`. */
 export const checkAssets = async (url: string) => {
-  const html = await (await fetch(url)).text();
+  const html = await (await fetchReady(url)).text();
   expect(html).toContain(`<div id="root"></div>`);
   // Static assets can take a few seconds to propagate after a deploy.
   const asset = await eventually(
@@ -61,7 +73,9 @@ export const checkCallables = async (url: string) => {
     );
     expect(agent.state?.count).toBe(5);
     // The same instance over plain HTTP (`onRequest`).
-    const state = (await (await fetch(`${url}/agents/counter/${name}`)).json()) as CounterState;
+    const state = (await (
+      await fetchReady(`${url}/agents/counter/${name}`)
+    ).json()) as CounterState;
     expect(state.count).toBe(5);
   } finally {
     agent.close();
@@ -78,7 +92,7 @@ export const checkSchedule = async (url: string) => {
     agent.close();
   }
   const state = await eventually(
-    async () => (await (await fetch(`${url}/agents/counter/${name}`)).json()) as CounterState,
+    async () => (await (await fetchReady(`${url}/agents/counter/${name}`)).json()) as CounterState,
     (state) => state.reminders === 1,
   );
   expect(state.reminders).toBe(1);

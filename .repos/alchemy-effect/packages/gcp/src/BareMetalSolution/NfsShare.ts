@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -155,8 +156,32 @@ export type NfsShare = Resource<
     state: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  NfsShareLookup
 >;
+
+/**
+ * Props for {@link NfsShare.lookup}: find a nfs share this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface NfsShareLookup {
+  /**
+   * NFS share id (the `{nfsshare}` segment of
+   * `projects/{project}/locations/{location}/nfsShares/{nfsshare}`).
+   */
+  nfsShareId: string;
+  /**
+   * Region (`us-central1`, `us-east1`, …). `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Bare Metal Solution NFS share — file storage attached to BMS
@@ -215,6 +240,18 @@ export type NfsShare = Resource<
  *     },
  *   ],
  *   labels: { env: "prod", team: "storage" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing nfs share
+ * `NfsShare.lookup` references a nfs share Alchemy doesn't manage (created
+ * in the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared nfs share.
+ *
+ * **Example:** Reference an existing nfs share
+ * ```typescript
+ * const nfsShare = GCP.BareMetalSolution.NfsShare.lookup({
+ *   nfsShareId: "my-nfs-share",
  * });
  * ```
  *
@@ -316,6 +353,15 @@ export const NfsShareProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ nfsShareId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, nfsShareId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const nfsShareId = yield* toPhysicalId(id, olds?.nfsShareId, output?.nfsShareId, "nfsshare");
@@ -359,15 +405,13 @@ export const NfsShareProvider = () =>
       if (current === undefined) {
         const created = yield* baremetalsolution
           .createProjectsLocationsNfsShares({
+            name,
+            requestedSizeGib: size,
+            storageType,
+            pod: news.pod,
+            allowedClients: desiredClients,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
-            body: {
-              name,
-              requestedSizeGib: size,
-              storageType,
-              pod: news.pod,
-              allowedClients: desiredClients,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -409,14 +453,11 @@ export const NfsShareProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* baremetalsolution.patchProjectsLocationsNfsShares({
+          labels: desiredLabels,
+          allowedClients: desiredClients,
+          requestedSizeGib: size,
           name: ready.name ?? name,
           updateMask: mask,
-          body: {
-            name: ready.name ?? name,
-            labels: desiredLabels,
-            allowedClients: desiredClients,
-            requestedSizeGib: size,
-          },
         });
         yield* waitForOperation(operation);
         const patched = yield* waitUntilReady(

@@ -17,6 +17,7 @@ import { copyTree, hashExtraFiles } from "alchemy/Util/extraFiles";
 import { isPathWithin } from "alchemy/Util/isPathWithin";
 import { PlatformServices } from "alchemy/Util/PlatformServices";
 import { sha256 } from "alchemy/Util/sha256";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -43,8 +44,9 @@ const inWorkerLifecycle =
           bindings: {},
           actions: {},
         }),
+        // The standalone fallback, pinned so an `ALCHEMY_DIR` in the shell can't change it.
         dotAlchemy === undefined
-          ? Layer.empty
+          ? ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))
           : Layer.succeed(AlchemyContext, { dotAlchemy, dev: false, adopt: false }),
       ]),
     );
@@ -72,7 +74,15 @@ layer(PlatformServices)("runtime directory", (it) => {
     "preserves the relative fallback and configured roots",
     () =>
       Effect.gen(function* () {
-        expect(yield* dotAlchemyDirectory).toBe(".alchemy");
+        // Pinned so an `ALCHEMY_DIR` in the shell can't change the fallback.
+        expect(
+          yield* dotAlchemyDirectory.pipe(
+            Effect.provideService(
+              ConfigProvider.ConfigProvider,
+              ConfigProvider.fromEnv({ env: {} }),
+            ),
+          ),
+        ).toBe(".alchemy");
         expect(
           yield* dotAlchemyDirectory.pipe(
             Effect.provideService(AlchemyContext, {
@@ -91,7 +101,7 @@ layer(PlatformServices)("runtime directory", (it) => {
   );
 
   it.effect(
-    "ignores runtime watch events using the caller base rather than the watched directory",
+    "ignores runtime watch events and unchanged bundles",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -100,15 +110,22 @@ layer(PlatformServices)("runtime directory", (it) => {
         const runtime = path.join(root, "runtime");
         const main = path.join(root, "worker.py");
         yield* fs.writeFileString(main, "class Default: pass");
-        for (const [eventPath, expected] of [
-          ["runtime/state.json", ["Success"]],
-          ["worker.py", ["Success", "Start", "Success"]],
+        for (const [eventPath, hashes, expected] of [
+          ["runtime/state.json", ["a", "b"], ["Success"]],
+          ["worker.py", ["a", "b"], ["Success", "Start", "Success"]],
+          // A watch event that leaves the bundle unchanged (e.g. macOS's late
+          // event for a just-created directory) does not re-serve it (#3214).
+          ["worker.py", ["a", "a"], ["Success"]],
         ] as const) {
+          let reads = 0;
           const events = yield* watchBundleDirectory({
             main,
-            read: Effect.succeed({
-              files: [{ path: "worker.py", content: "class Default: pass", hash: "test" }],
-              hash: "test",
+            read: Effect.sync(() => {
+              const hash = hashes[Math.min(reads++, hashes.length - 1)];
+              return {
+                files: [{ path: "worker.py", content: "class Default: pass", hash }],
+                hash,
+              };
             }),
           }).pipe(
             Stream.runCollect,
@@ -335,7 +352,7 @@ layer(PlatformServices)("runtime directory", (it) => {
         const runtime = path.join(root, "runtime");
         yield* fs.makeDirectory(runtime);
         yield* fs.writeFileString(path.join(root, "app.js"), "export default 42;");
-        const provider = yield* nextjsSource.make({ root });
+        const provider = yield* nextjsSource.make({}, { rootDir: root });
         const context = {
           id: "test",
           workerName: "test",

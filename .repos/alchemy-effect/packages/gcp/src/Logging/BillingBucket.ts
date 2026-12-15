@@ -126,8 +126,33 @@ export type BillingBucket = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BillingBucketLookup
 >;
+
+/**
+ * Props for {@link BillingBucket.lookup}: find a billing bucket this stack
+ * doesn't manage by its identifiers.
+ */
+export interface BillingBucketLookup {
+  /**
+   * Bucket id (the `{bucket}` segment of
+   * `billingAccounts/{billingAccount}/l
+   * ocations/{location}/buckets/{bucket}`). Limited to 100 characters:
+   * letters, digits, underscores, hyphens, periods; first character must be
+   * alphanumeric.
+   */
+  bucketId: string;
+  /**
+   * Location that stores log entries. `global` leaves placement
+   * unspecified.
+   */
+  location?: string;
+  /**
+   * Billing account id (`XXXXXX-XXXXXX-XXXXXX` or `billingAccounts/{id}`).
+   */
+  billingAccountId?: string;
+}
 
 /**
  * A Cloud Logging log bucket owned by a billing account.
@@ -165,6 +190,19 @@ export type BillingBucket = Resource<
  *   location: "global",
  *   description: "retained application logs",
  *   retentionDays: 60,
+ * });
+ * ```
+ *
+ * ### Looking up an existing billing bucket
+ * `BillingBucket.lookup` references a billing bucket Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * billing bucket.
+ *
+ * **Example:** Reference an existing billing bucket
+ * ```typescript
+ * const billingBucket = GCP.Logging.BillingBucket.lookup({
+ *   bucketId: "my-bucket",
  * });
  * ```
  *
@@ -346,6 +384,20 @@ export const BillingBucketProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({
+      bucketId,
+      location: lookupLocation,
+      billingAccountId: lookupBillingAccountId,
+    }) {
+      const billingAccountId = yield* resolveBillingAccountId(lookupBillingAccountId, undefined);
+      const location = lookupLocation ?? DEFAULT_LOCATION;
+      const name = resourceName(billingAccountId, location, bucketId);
+      const existing = yield* getByName(name);
+      if (isDeleted(existing)) return undefined;
+      const attrs = toAttrs(existing, billingAccountId, location);
+      return attrs;
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const billingAccountId = yield* resolveBillingAccountId(
         olds?.billingAccountId,
@@ -404,9 +456,9 @@ export const BillingBucketProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createBillingAccountsLocationsBuckets({
+            ...toCreateBody(news, desiredDescription),
             parent: `${billingAccountParent(billingAccountId)}/locations/${location}`,
             bucketId,
-            body: toCreateBody(news, desiredDescription),
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -474,9 +526,9 @@ export const BillingBucketProvider = () =>
           body.cmekSettings = { kmsKeyName: news.cmekSettings?.kmsKeyName };
         }
         current = yield* logging.patchBillingAccountsLocationsBuckets({
+          ...body,
           name: current.name ?? name,
           updateMask: syncMask.join(","),
-          body,
         });
         if (isPending(current.lifecycleState)) {
           current = yield* waitUntilActive(current.name ?? name);
@@ -485,9 +537,9 @@ export const BillingBucketProvider = () =>
 
       if (lockedChanged) {
         current = yield* logging.patchBillingAccountsLocationsBuckets({
+          locked: true,
           name: current.name ?? name,
           updateMask: "locked",
-          body: { locked: true },
         });
         if (isPending(current.lifecycleState)) {
           current = yield* waitUntilActive(current.name ?? name);

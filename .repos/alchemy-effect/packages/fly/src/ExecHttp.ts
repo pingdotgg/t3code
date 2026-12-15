@@ -2,7 +2,7 @@ import * as sprites from "@distilled.cloud/fly-io/sprites";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
-import { CredentialsFromAmbientOrEnv } from "./Credentials.ts";
+import { SpritesCredentialsFromAmbientOrEnv } from "./Credentials.ts";
 import { Exec, type ExecRequest } from "./Exec.ts";
 import { makeHttpSpriteBinding } from "./SpriteHttp.ts";
 
@@ -44,4 +44,4 @@ export const ExecHttp = Layer.effect(
         }),
     }),
   ),
-).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(CredentialsFromAmbientOrEnv));
+).pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(SpritesCredentialsFromAmbientOrEnv));

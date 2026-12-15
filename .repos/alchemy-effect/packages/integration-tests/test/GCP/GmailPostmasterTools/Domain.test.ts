@@ -4,6 +4,7 @@ import * as Test from "@alchemy.run/test/Alchemy";
 import * as gmailpostmastertools from "@distilled.cloud/gcp/gmailpostmastertools_v2";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 import { logLevel, runLifecycle } from "./common.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
@@ -47,9 +48,7 @@ test.provider.skipIf(runLifecycle)(
       yield* stack.destroy();
 
       const error = yield* Effect.flip(
-        gmailpostmastertools.createDomains({
-          body: { domainId: "alchemy-probe.example.com" },
-        }),
+        gmailpostmastertools.createDomains({ domainId: "alchemy-probe.example.com" }),
       );
       expect(error._tag).toEqual("InsufficientScopes");
 
@@ -71,6 +70,10 @@ test.provider.skipIf(!runLifecycle)(
         Effect.gen(function* () {
           return yield* GCP.GmailPostmasterTools.Domain("Mail", {});
         }),
+      );
+      yield* expectFound(
+        GCP.GmailPostmasterTools.Domain.lookup({ domainId: created.domainId }),
+        created,
       );
 
       expect(created.name.startsWith("domains/")).toEqual(true);

@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -164,8 +165,31 @@ export type ServiceConnectionPolicy = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ServiceConnectionPolicyLookup
 >;
+
+/**
+ * Props for {@link ServiceConnectionPolicy.lookup}: find a service
+ * connection policy this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+export interface ServiceConnectionPolicyLookup {
+  /**
+   * Policy id (the `{service_connection_policy}` segment).
+   */
+  serviceConnectionPolicyId: string;
+  /**
+   * Location (`us-central1`, …). `US-CENTRAL1` is accepted and normalized
+   * to `us-central1`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A PSC Service Connection Policy that allows a consumer VPC to connect
@@ -214,6 +238,19 @@ export type ServiceConnectionPolicy = Resource<
  *     labels: { env: "prod", role: "psc" },
  *   },
  * );
+ * ```
+ *
+ * ### Looking up an existing service connection policy
+ * `ServiceConnectionPolicy.lookup` references a service connection policy
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared service connection policy.
+ *
+ * **Example:** Reference an existing service connection policy
+ * ```typescript
+ * const serviceConnectionPolicy = GCP.NetworkConnectivity.ServiceConnectionPolicy.lookup({
+ *   serviceConnectionPolicyId: "my-service-connection-policy",
+ * });
  * ```
  *
  * @resource
@@ -317,6 +354,15 @@ export const ServiceConnectionPolicyProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ serviceConnectionPolicyId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, serviceConnectionPolicyId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const serviceConnectionPolicyId = yield* toPhysicalId(
@@ -370,6 +416,11 @@ export const ServiceConnectionPolicyProvider = () =>
       if (current === undefined) {
         const created = yield* networkconnectivity
           .createProjectsLocationsServiceConnectionPolicies({
+            network,
+            serviceClass: news.serviceClass,
+            pscConfig,
+            description: news.description,
+            labels: desiredLabels,
             parent: parentOf(env.project, location),
             serviceConnectionPolicyId,
             subnetworkMode: news.subnetworkMode,
@@ -378,13 +429,6 @@ export const ServiceConnectionPolicyProvider = () =>
             "autoSubnetworkConfig.allocRangeSpace": news.autoSubnetworkConfig?.allocRangeSpace
               ? [...news.autoSubnetworkConfig.allocRangeSpace]
               : undefined,
-            body: {
-              network,
-              serviceClass: news.serviceClass,
-              pscConfig,
-              description: news.description,
-              labels: desiredLabels,
-            },
           })
           .pipe(
             Effect.retry({
@@ -442,16 +486,13 @@ export const ServiceConnectionPolicyProvider = () =>
       if (updateMask.length > 0) {
         const operation =
           yield* networkconnectivity.patchProjectsLocationsServiceConnectionPolicies({
+            labels: desiredLabels,
+            description: news.description,
+            serviceClass: news.serviceClass,
+            pscConfig,
+            etag: current.etag,
             name: current.name ?? name,
             updateMask: updateMask.join(","),
-            body: {
-              name: current.name ?? name,
-              labels: desiredLabels,
-              description: news.description,
-              serviceClass: news.serviceClass,
-              pscConfig,
-              etag: current.etag,
-            },
           });
         yield* waitForOperation(operation);
         current = yield* waitUntilPresent(getByName(current.name ?? name), current.name ?? name);

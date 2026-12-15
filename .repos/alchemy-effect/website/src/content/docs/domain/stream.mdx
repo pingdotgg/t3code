@@ -5,7 +5,7 @@ description: How a stream keeps a keyed, append-only log that a projection write
 
 import DAG from "../../../components/DAG.astro";
 
-A stream is a keyed, append-only log: one ordered list of entries per key, kept for good and readable from any point. A [projection](/domain/projection) writes it; clients read it through an [Api](/domain/api), with the same middleware and `validate` as a view.
+A stream is a keyed, append-only log: one ordered list of entries per key, kept for good and readable from any point. A [projection](/domain/projection) writes it; clients read it through an [Api](/domain/api), guarded like a view.
 
 Its latest entry is its current value. So one stream answers both "what is it now?" and "tell me every change", which is what a client syncing state needs: the current value first, then everything after it.
 
@@ -56,6 +56,18 @@ export class AccountCard extends Domain.Stream("AccountCard", {
 Add it to the model's `streams`.
 
 A stream can also be keyed by a string Schema, like an org id, with one log per value. Its writer is then keyed by the same Schema, and reads take the value: `bank.OrgFeed.peek(orgId)`. See [Key a view by a value](/domain/view#key-a-view-by-a-value).
+
+## Describe it
+
+A stream's last argument is its [annotations](/domain/annotations). The read tools, CLI subcommand and OpenAPI operations an [Api](/domain/api) builds for the stream show its `description` after the sentence that says what the call does.
+
+```typescript title="packages/domain/src/Account/AccountCard.stream.ts"
+export class AccountCard extends Domain.Stream(
+  "AccountCard",
+  { key: Account, entries: [CardChanged] },
+  { description: "An account's card, with an entry each time it changes." },
+) {}
+```
 
 ## Write it from a projection
 
@@ -111,6 +123,33 @@ writes: [AccountCard],
 
 The model checks this when it's built: a stream listed in two projections' `writes`, or written by a projection keyed differently, is a definition error.
 
+## Rewrite what was appended
+
+A [rewrite](/domain/rewrite) can change an event a stream's entries were made from. In the writer's `rewrite` handler, `rewrite` replaces what was appended for that input: each entry passed takes the place of one appended before and keeps its `seq`, and passing none removes them.
+
+```typescript title="packages/domain/src/Account/AccountCards.projection.ts"
+rewrite: Effect.fn(function* (batch) {
+  for (const input of batch) {
+    const summary = input.state;
+    if (input.after === undefined || !summary?.customerId || !summary.owner) {
+      yield* cards.rewrite(input);
+      continue;
+    }
+    yield* cards.rewrite(
+      input,
+      new CardChanged({
+        customerId: summary.customerId,
+        owner: summary.owner,
+        balance: summary.balance,
+        frozen: summary.frozen,
+      }),
+    );
+  }
+}),
+```
+
+The whole projection is in [Erasing personal data](/domain/erasing-personal-data#say-what-a-rewrite-means-for-each-projection).
+
 ## Read it
 
 Exposed on an Api, a stream offers four reads for a key.
@@ -133,19 +172,25 @@ export const cardReads = Effect.fn(function* (bank: CustomerClient, accountId: A
 });
 ```
 
-Over `Domain.protocolWebSocket`, `watch` and `events` are WebSockets to the Durable Object that owns the key, which pushes each new entry as it's appended.
+Over `Domain.protocolWebSocket`, `watch` and `events` are WebSockets to the instance that owns the key (on Cloudflare, its Durable Object), which pushes each new entry as it's appended.
 
 `peek` also takes `atLeast`, a `stream` and `version`, and waits until the stream's writer has handled that commit. It only covers sources the writer consumes directly. `AccountCards` reads accounts through the `AccountSummary` view, so an account command's receipt is not one its stream can wait for.
 
 ## Decide who may read it
 
-`validate` judges every read against the key's latest entry, and runs again on each new entry while a client watches.
+The declaration lists the `middleware` and `rejects` of its reads. Its Layer's `validate` judges every read against the key's latest entry, and runs again on each new entry while a client watches.
 
 ```typescript title="packages/domain/src/Account/AccountCard.stream.ts"
-validate: Effect.fn(function* (_request, latest) {
-  yield* mustOwn(latest?.event.customerId ?? null);
-}),
+export const AccountCardLive = AccountCard.toLayer(
+  Effect.succeed(
+    Effect.fn(function* (_request, latest) {
+      yield* mustOwn(latest?.event.customerId ?? null);
+    }),
+  ),
+);
 ```
+
+A stream that declares either needs its Layer, provided with the model's handlers.
 
 ## Use it as a value
 
@@ -169,4 +214,4 @@ streamed(
 ),
 ```
 
-Next, [Policy](/domain/policy): the consumer that acts on the world rather than recording it.
+Next, [Query](/domain/query) serves a store a projection writes, across keys.

@@ -422,12 +422,14 @@ test.provider(
           yield* r2.resumeSuperSlurperJob(job).pipe(Retry.none, Effect.ignore);
         }
       }).pipe(
+        // An account-wide subscription takes up to a minute or more to start
+        // delivering under load.
         Effect.repeat({
           schedule: Schedule.spaced("5 seconds"),
-          times: 10,
+          times: 16,
           until: delivered,
         }),
-        Effect.timeout("60 seconds"),
+        Effect.timeout("90 seconds"),
       );
       expect(delivered()).toBe(true);
       yield* stack.deploy(program({ job: true, paused: true }));
@@ -450,7 +452,7 @@ test.provider(
       "provider:cloudflare:r2",
       "live",
     ],
-    timeout: 120_000,
+    timeout: 240_000,
     exclusive: "cloudflare:event-subscriptions",
   },
 );

@@ -6,6 +6,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import { createName, retryConcurrent } from "./common.ts";
 
@@ -15,7 +16,7 @@ export class DashboardUnexpectedResponse extends Data.TaggedError("DashboardUnex
 }> {}
 
 export type DashboardName = string;
-export type DashboardArn = `arn:aws:cloudwatch::${AccountID}:dashboard/${string}`;
+export type DashboardArn = `arn:${Partition}:cloudwatch::${AccountID}:dashboard/${string}`;
 
 export type DashboardPeriodOverride = "inherit" | "auto";
 export type DashboardMetricRow = (string | number | boolean | null)[];
@@ -142,8 +143,18 @@ export interface Dashboard extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  DashboardLookup
 > {}
+
+/**
+ * Props for {@link Dashboard.lookup}: find a dashboard this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface DashboardLookup {
+  /** The dashboard name of the existing dashboard. */
+  dashboardName: string;
+}
 
 /**
  * An Amazon CloudWatch dashboard. The `DashboardBody` is a structured,
@@ -196,6 +207,16 @@ export interface Dashboard extends Resource<
  * const body = JSON.parse(result.DashboardBody ?? "{}");
  * ```
  *
+ * ### Looking up an existing dashboard
+ * `Dashboard.lookup` references a dashboard Alchemy doesn't manage (created in the
+ * console or by another stack), found by `dashboardName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing dashboard
+ * ```typescript
+ * const existing = AWS.CloudWatch.Dashboard.lookup({ dashboardName: "my-dashboard" });
+ * ```
+ *
  * @resource
  */
 export const Dashboard = Resource<Dashboard>("AWS.CloudWatch.Dashboard");
@@ -220,7 +241,7 @@ export const DashboardProvider = () =>
         AWSEnvironment.current.pipe(
           Effect.map(
             (env) =>
-              `arn:aws:cloudwatch::${env.accountId}:dashboard/${dashboardName}` as DashboardArn,
+              `arn:${env.partition}:cloudwatch::${env.accountId}:dashboard/${dashboardName}` as DashboardArn,
           ),
         );
 
@@ -253,6 +274,9 @@ export const DashboardProvider = () =>
           if (oldName !== newName) {
             return { action: "replace" } as const;
           }
+        }),
+        lookup: Effect.fn(function* ({ dashboardName: name }) {
+          return yield* readDashboard(name);
         }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.dashboardName ?? (yield* createDashboardName(id, olds ?? {}));

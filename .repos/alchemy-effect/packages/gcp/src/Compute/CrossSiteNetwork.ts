@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { waitGlobalOperation } from "./operations.ts";
@@ -48,8 +49,26 @@ export type CrossSiteNetwork = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  CrossSiteNetworkLookup
 >;
+
+/**
+ * Props for {@link CrossSiteNetwork.lookup}: find a cross site network this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface CrossSiteNetworkLookup {
+  /**
+   * Cross-site network name (RFC1035, 1-63 chars).
+   */
+  crossSiteNetworkName: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A global Compute Engine cross-site network.
@@ -70,6 +89,19 @@ export type CrossSiteNetwork = Resource<
  * const network = yield* GCP.Compute.CrossSiteNetwork("backbone", {
  *   crossSiteNetworkName: "prod-backbone",
  *   description: "cross-cloud interconnect fabric",
+ * });
+ * ```
+ *
+ * ### Looking up an existing cross site network
+ * `CrossSiteNetwork.lookup` references a cross site network Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * cross site network.
+ *
+ * **Example:** Reference an existing cross site network
+ * ```typescript
+ * const crossSiteNetwork = GCP.Compute.CrossSiteNetwork.lookup({
+ *   crossSiteNetworkName: "my-cross-site-network",
  * });
  * ```
  *
@@ -191,6 +223,13 @@ export const CrossSiteNetworkProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ crossSiteNetworkName }) {
+      const env = yield* GcpEnvironment.current;
+      const existing = yield* getByName(env.project, crossSiteNetworkName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const crossSiteNetworkName = yield* toName(
@@ -236,11 +275,9 @@ export const CrossSiteNetworkProvider = () =>
       if (current === undefined) {
         yield* compute
           .insertCrossSiteNetworks({
+            name: crossSiteNetworkName,
+            description,
             project: env.project,
-            body: {
-              name: crossSiteNetworkName,
-              description,
-            },
           })
           .pipe(
             Effect.flatMap((operation) =>
@@ -262,13 +299,11 @@ export const CrossSiteNetworkProvider = () =>
       if ((current.description ?? "") !== description) {
         yield* compute
           .patchCrossSiteNetworks({
+            name: crossSiteNetworkName,
+            description,
             project: env.project,
             crossSiteNetwork: crossSiteNetworkName,
             updateMask: "description",
-            body: {
-              name: crossSiteNetworkName,
-              description,
-            },
           })
           .pipe(Effect.flatMap((operation) => waitGlobalOperation(env.project, operation)));
         current = yield* getByName(env.project, crossSiteNetworkName);

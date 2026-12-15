@@ -7,6 +7,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   instanceIdOf,
@@ -73,8 +74,45 @@ export type InstancesMaterializedView = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  InstancesMaterializedViewLookup
 >;
+
+/**
+ * Props for {@link InstancesMaterializedView.lookup}: find an instances
+ * materialized view this stack doesn't manage by its identifiers, in the
+ * ambient project unless `project` names another.
+ */
+/**
+ * Deletion was refused because the Bigtable materialized view has deletion protection on, set
+ * through `deletionProtection` or outside the stack. Turn it off and deploy (or turn it
+ * off in the console) before deleting it.
+ */
+export class MaterializedViewDeletionProtected extends Data.TaggedError(
+  "GCP.Bigtable.MaterializedViewDeletionProtected",
+)<{
+  readonly resourceName: string;
+  readonly message: string;
+}> {}
+
+export interface InstancesMaterializedViewLookup {
+  /**
+   * Materialized view id (the `{materialized_view}` segment of
+   * `.../instances/{instance}/materializedViews/{materialized_view}`). Must
+   * be unique among table ids and view ids in the instance.
+   */
+  materializedViewId: string;
+  /**
+   * Parent instance. Full name `projects/{project}/instances/{instance}` or
+   * the instance id.
+   */
+  instance: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Bigtable continuous materialized view — a SQL SELECT whose
@@ -99,6 +137,20 @@ export type InstancesMaterializedView = Resource<
  * const view = yield* GCP.Bigtable.InstancesMaterializedView("Counts", {
  *   instance: instance.name,
  *   query: "SELECT '*' AS _key, COUNT(*) AS row_count FROM events GROUP BY _key",
+ * });
+ * ```
+ *
+ * ### Looking up an existing instances materialized view
+ * `InstancesMaterializedView.lookup` references an instances materialized
+ * view Alchemy doesn't manage (created in the console or by another stack).
+ * It is read during plan/deploy, never created, updated or deleted, and
+ * binds like a declared instances materialized view.
+ *
+ * **Example:** Reference an existing instances materialized view
+ * ```typescript
+ * const instancesMaterializedView = GCP.Bigtable.InstancesMaterializedView.lookup({
+ *   materializedViewId: "my-materialized-view",
+ *   instance: "my-instance",
  * });
  * ```
  *
@@ -178,9 +230,10 @@ const waitUntilGone = (name: string) =>
 const unprotect = (name: string, etag: string | undefined) =>
   Effect.gen(function* () {
     const patched = yield* bigtable.patchProjectsInstancesMaterializedViews({
+      deletionProtection: false,
+      etag,
       name,
       updateMask: "deletion_protection",
-      body: { deletionProtection: false, etag },
     });
     yield* waitForOperation(patched);
   });
@@ -208,6 +261,17 @@ export const InstancesMaterializedViewProvider = () =>
       }
       return undefined;
     }),
+
+    lookup: Effect.fn(function* ({ materializedViewId, instance }) {
+      const env = yield* GcpEnvironment.current;
+      const name = instance
+        ? materializedViewName(env.project, instanceIdOf(instance), materializedViewId)
+        : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
 
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
@@ -269,12 +333,10 @@ export const InstancesMaterializedViewProvider = () =>
       if (current === undefined) {
         const created = yield* bigtable
           .createProjectsInstancesMaterializedViews({
+            query: news.query,
+            deletionProtection: desiredProtection,
             parent,
             materializedViewId,
-            body: {
-              query: news.query,
-              deletionProtection: desiredProtection,
-            },
           })
           .pipe(
             // A just-created source table rejects views for a short while.
@@ -294,12 +356,10 @@ export const InstancesMaterializedViewProvider = () =>
       if ((current.deletionProtection === true) !== desiredProtection) {
         const patched = yield* bigtable
           .patchProjectsInstancesMaterializedViews({
+            deletionProtection: desiredProtection,
+            etag: current.etag,
             name,
             updateMask: "deletion_protection",
-            body: {
-              deletionProtection: desiredProtection,
-              etag: current.etag,
-            },
           })
           .pipe(
             Effect.retry({
@@ -318,10 +378,18 @@ export const InstancesMaterializedViewProvider = () =>
       return toAttrs(current, env.project);
     }),
 
-    delete: Effect.fn(function* ({ output }) {
+    delete: Effect.fn(function* ({ output, force }) {
       const current = yield* getByName(output.name);
       if (current === undefined) return;
+      // Deletion protection, set by this stack or outside it, refuses the
+      // delete. Only an account-wide nuke (`force`) lifts it.
       if (current.deletionProtection === true) {
+        if (force !== true) {
+          return yield* new MaterializedViewDeletionProtected({
+            resourceName: output.name,
+            message: `Bigtable materialized view '${output.name}' has deletion protection on. Set \`deletionProtection: false\` and deploy (or turn it off outside the stack) before deleting it.`,
+          });
+        }
         yield* unprotect(output.name, current.etag);
       }
       yield* bigtable

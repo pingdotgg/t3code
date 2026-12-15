@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 /** The kind of contact: a person, an escalation plan, or an on-call schedule. */
@@ -82,8 +83,23 @@ export interface Contact extends Resource<
     displayName: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  ContactLookup
 > {}
+
+/**
+ * Props for {@link Contact.lookup}: find a contact this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type ContactLookup =
+  | {
+      /** The ARN of the existing contact. */
+      contactArn: string;
+    }
+  | {
+      /** The alias of the existing contact. */
+      alias: string;
+    };
 
 /**
  * An Incident Manager contact — a person Incident Manager engages during an
@@ -124,6 +140,17 @@ export interface Contact extends Resource<
  *   },
  * });
  * ```
+ *
+ * ### Looking up an existing contact
+ * `Contact.lookup` references a contact Alchemy doesn't manage (created in the
+ * console or by another stack), found by `contactArn` or `alias`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing contact
+ * ```typescript
+ * const oncall = AWS.SSMContacts.Contact.lookup({ alias: "oncall" });
+ * const contactArn = oncall.contactArn;
+ * ```
  */
 const ContactResource = Resource<Contact>("AWS.SSMContacts.Contact");
 
@@ -156,7 +183,7 @@ const parsePolicy = (policy: string): unknown => {
 /** Builds the ARN of a contact from its alias in the ambient account/region. */
 export const contactArn = Effect.fn(function* (alias: string) {
   const { accountId, region } = yield* AWSEnvironment.current;
-  return `arn:aws:ssm-contacts:${region}:${accountId}:contact/${alias}`;
+  return `arn:${partitionOf(region)}:ssm-contacts:${region}:${accountId}:contact/${alias}`;
 });
 
 export const ContactProvider = () =>
@@ -212,6 +239,11 @@ export const ContactProvider = () =>
             ),
           ),
 
+        lookup: Effect.fn(function* (props) {
+          const arn = "contactArn" in props ? props.contactArn : yield* contactArn(props.alias);
+          const found = yield* getContact(arn);
+          return found === undefined ? undefined : buildAttrs(found);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const alias = output?.alias ?? (yield* createAlias(id, olds ?? {}));
           const arn = output?.contactArn ?? (yield* contactArn(alias));

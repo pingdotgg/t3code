@@ -38,6 +38,7 @@ import { startFlociForTests } from "./floci-container.ts";
 import { provisionFlociStandingFixtures } from "./floci-fixtures.ts";
 import { preferLocalFlociImage } from "./floci-image.ts";
 import { resolveFlociDefaultNetwork } from "./floci-network.ts";
+import { defaultTestStage } from "./test-stage.ts";
 
 const LABEL = "test:aws:floci";
 
@@ -63,6 +64,29 @@ const extraDirs: Record<string, ReadonlyArray<string>> = {
   SecretsManager: ["Secret"],
 };
 
+/**
+ * Services with bindings but no resources, so nothing in Providers.ts names
+ * them. Their suites deploy a Lambda (which runs on floci) that calls the
+ * service, so they run once floci emulates it.
+ */
+const bindingOnlyServices = [
+  "AICapabilities",
+  "Comprehend",
+  "ComprehendMedical",
+  "ExternalHost",
+  "Geo",
+  "GeoMaps",
+  "GeoPlaces",
+  "GeoRoutes",
+  "Pricing",
+  "RDSData",
+  "RedshiftData",
+  "Rekognition",
+  "Route53Domains",
+  "SageMakerRuntime",
+  "Transcribe",
+];
+
 // Opt-in gates whose tests are gated only for live-AWS cost, quota, slow
 // provisioning, or preview access. Floci emulates all of them, so enable them
 // here unless the caller set them explicitly. Gates that need standing
@@ -70,18 +94,28 @@ const extraDirs: Record<string, ReadonlyArray<string>> = {
 const flociOptInGates = [
   "ALCHEMY_TEST_IDENTITY_CENTER",
   "AWS_LAMBDA_TEST_SHUTDOWN",
+  "AWS_TEST_ACMPCA",
+  "AWS_TEST_AIOPS",
   "AWS_ORG_MANAGEMENT_ACCOUNT",
   "AWS_TEST_APIGWV2_VPCLINK",
+  "AWS_TEST_APPREGISTRY",
+  "AWS_TEST_APPRUNNER_SERVICES",
   "AWS_TEST_APPSYNC_CACHE",
+  "AWS_TEST_AUDITMANAGER",
+  "AWS_TEST_BACKUP_SEARCH",
+  "AWS_TEST_BEDROCK_AGENTS",
   "AWS_TEST_CLOUDHSM",
-  "AWS_TEST_CLOUDTRAIL_LAKE",
   "AWS_TEST_CLOUDMAP_PUBLIC",
+  "AWS_TEST_CLOUDTRAIL_LAKE",
   "AWS_TEST_CODEARTIFACT_EVENTS",
   "AWS_TEST_CONFIG_RECORDER",
   "AWS_TEST_EFS_MULTI_AZ",
+  "AWS_TEST_FRAUDDETECTOR",
+  "AWS_TEST_LOCATION_API_KEYS",
   "AWS_TEST_METRICSTREAM",
   "AWS_TEST_NAT_GATEWAY",
   "AWS_TEST_NETWORKFIREWALL",
+  "AWS_TEST_OBJECT_LAMBDA",
   "AWS_TEST_ORG_MANAGEMENT",
   "AWS_TEST_POLICY_STORE_ALIAS",
   "AWS_TEST_RDS_DBCLUSTER",
@@ -96,6 +130,7 @@ const flociOptInGates = [
   "AWS_TEST_SES_DEDICATED_IP",
   "AWS_TEST_SLOW",
   "AWS_TEST_TRANSFER_TRANSITIONS",
+  "AWS_TEST_TRANSLATE_PARALLEL_DATA",
   "AWS_TEST_WAF_ASSOCIATION",
   "AWS_TEST_WAF_CLOUDFRONT",
   "CLOUDFRONT_TEST_VPC_ORIGIN",
@@ -118,12 +153,72 @@ const flociFixedValues: Record<string, string> = {
   AWS_TEST_SNS_PLATFORM: "1",
   AWS_TEST_SNS_PLATFORM_NAME: "GCM",
   // Floci accepts GCM credentials of 24+ chars without "invalid"/"fake"/"probe".
+  // Floci's knowledge bases need no vector store or embedding model: any
+  // well-formed role, collection, and model ARNs are accepted.
+  BEDROCK_KB_ROLE_ARN: "arn:aws:iam::000000000000:role/alchemy-floci-bedrock-kb",
+  BEDROCK_KB_COLLECTION_ARN: "arn:aws:aoss:us-east-1:000000000000:collection/alchemyflocikb",
+  BEDROCK_KB_INDEX_NAME: "bedrock-index",
+  BEDROCK_KB_EMBEDDING_MODEL_ARN:
+    "arn:aws:bedrock:us-east-1::foundation-model/amazon.titan-embed-text-v2:0",
   AWS_TEST_SNS_PLATFORM_CREDENTIAL: "alchemy-floci-gcm-server-key-000000000000",
   AWS_TEST_SNS_PLATFORM_TOKEN: "alchemy-floci-device-token-0001",
   // Floci's AgentCore control plane records the artifact without pulling it.
   AWS_TEST_AGENTCORE: "1",
   AWS_TEST_AGENTCORE_IMAGE:
     "000000000000.dkr.ecr.us-east-1.amazonaws.com/alchemy-floci-agentcore:latest",
+  // Every Floci account starts with one Slack workspace and one Microsoft Teams team onboarded.
+  AWS_TEST_CHATBOT: "1",
+  AWS_CHATBOT_SLACK_TEAM_ID: "TFLOCI00001",
+  AWS_CHATBOT_SLACK_CHANNEL_ID: "C0FLOCI0001",
+  AWS_CHATBOT_TEAMS_TEAM_ID: "f10c1000-0000-4000-8000-000000000001",
+  AWS_CHATBOT_TEAMS_TENANT_ID: "f10c1000-0000-4000-8000-0000000000aa",
+  AWS_CHATBOT_TEAMS_CHANNEL_ID: "19%3afloci%40thread.tacv2",
+  // Every Floci account and Region has an AVAILABLE demo GitHub connection with a linked
+  // repository (floci-demo/app); its handshake happens outside the API on AWS.
+  AWS_TEST_CODECONNECTIONS_CONNECTION_ARN:
+    "arn:aws:codeconnections:us-east-1:000000000000:connection/f10c1000-0000-4000-8000-0000000000c1",
+  AWS_TEST_CODECONNECTIONS_OWNER_ID: "floci-demo",
+  AWS_TEST_CODECONNECTIONS_REPOSITORY_NAME: "alchemy",
+  AWS_TEST_CODECONNECTIONS_REPO_LINK_ID: "f10c1000-0000-4000-8000-0000000000c2",
+  AWS_TEST_CODECONNECTIONS_SYNC_ROLE_ARN: "arn:aws:iam::000000000000:role/alchemy-floci-git-sync",
+  // Every Floci account holds the entitled "AWS Data Exchange Heartbeat" data set; event
+  // actions on it export each hourly revision to the bucket.
+  AWS_TEST_DATAEXCHANGE_ENTITLED_DATASET_ID: "f10c1000000040008000000000000ea7",
+  AWS_TEST_DATAEXCHANGE_EXPORT_BUCKET: "alchemy-floci-dataexchange-exports",
+  // floci serves Deadline Cloud farms, fleets and jobs without an entitled account.
+  AWS_TEST_DEADLINE: "1",
+  // floci provisions Managed Microsoft AD directories in seconds; Simple AD stays closed to new
+  // customers, as on AWS, so its lifecycle (AWS_TEST_DIRECTORY_SIMPLE_AD) stays off.
+  AWS_TEST_DIRECTORY: "1",
+  AWS_TEST_DIRECTORY_MSAD: "1",
+  // floci runs Entity Resolution matching and ID mapping jobs over the Glue tables' S3 data in
+  // seconds, where AWS takes several minutes even for a few rows.
+  AWS_TEST_ENTITYRESOLUTION_RUN: "1",
+  // floci onboards an organization to Firewall Manager in seconds, where AWS keeps it onboarding
+  // (and refusing to offboard) for over ten minutes.
+  AWS_TEST_FMS: "1",
+  AWS_TEST_FORECAST: "1",
+  AWS_TEST_GLACIER: "1",
+  // floci treats its accounts as existing Kendra customers and provisions indexes in seconds.
+  AWS_TEST_KENDRA: "1",
+  AWS_TEST_LICENSE_MANAGER_CREATE: "1",
+  AWS_TEST_MAILMANAGER: "1",
+  AWS_TEST_MAILMANAGER_ADDONS: "1",
+  AWS_TEST_MEDIACONNECT: "1",
+  AWS_TEST_MEDIALIVE: "1",
+  AWS_TEST_MEDICAL_IMAGING: "1",
+  AWS_TEST_OMICS: "1",
+  AWS_TEST_PINPOINT_SMS: "1",
+  AWS_TEST_QBUSINESS: "1",
+  AWS_TEST_INCIDENT_MANAGER: "1",
+  AWS_TEST_REPOSTSPACE: "1",
+  AWS_TEST_SECURITYLAKE: "1",
+  // Floci checks the instance ARN's form; its bootstrap Identity Center instance.
+  QBUSINESS_IDC_INSTANCE_ARN: "arn:aws:sso:::instance/ssoins-7223b02a5d9f7c8e",
+  AWS_TEST_GRAFANA: "1",
+  AWS_TEST_HEALTHLAKE: "1",
+  AWS_TEST_IOTFLEETWISE: "1",
+  AWS_TEST_IOT_MI: "1",
   // Floci stores authorizer URIs without resolving the function.
   ALCHEMY_TEST_AUTHORIZER_URI:
     "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:000000000000:function:alchemy-floci-standing-authorizer/invocations",
@@ -134,12 +229,10 @@ const flociFixedValues: Record<string, string> = {
  * (registered without `flociDual` in Providers.ts). This runner points every
  * AWS client at the emulator, so they cannot reach the AWS service they test.
  */
-const liveOnlySuites = new Set([
-  // Floci does not emulate Lambda Web Functions.
-  "Lambda/WebFunction.test.ts",
-  "Lambda/WebFunctionEndpoint.test.ts",
-  "Lambda/WebFunctionPermission.test.ts",
-]);
+const liveOnlySuites = new Set<string>([]);
+
+/** Suites outside `test/AWS` that also drive AWS through the emulator. */
+const extraSuites = ["test/Convex/aws/Backend.floci.test.ts"];
 
 /** alchemy-test flags whose next argument is their value. */
 const flagsWithValue = new Set([
@@ -192,7 +285,7 @@ const splitArgs = (args: ReadonlyArray<string>) => {
 const dualizedServices = Effect.fn(function* (providersFile: string) {
   const fs = yield* FileSystem.FileSystem;
   const source = yield* fs.readFileString(providersFile);
-  const names = new Set<string>(["Local"]);
+  const names = new Set<string>(["Local", ...bindingOnlyServices]);
   const pattern = /(?:flociDual|ProviderLayer\.dual)\(\s*([A-Za-z0-9]+)\./g;
   for (const match of source.matchAll(pattern)) {
     const service = match[1]!;
@@ -215,6 +308,29 @@ const findTestFiles = Effect.fn(function* (root: string) {
 });
 
 const optionalEnv = (name: string) => Config.String(name).pipe(Config.withDefault(""));
+
+/**
+ * Removes `stage`'s local state (`<stateDir>/<stack>/<stage>`) from every
+ * stack: the records of an emulator that no longer has the resources.
+ */
+const clearLocalStageState = Effect.fn(function* (stateDir: string, stage: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  if (!(yield* fs.exists(stateDir))) return;
+  let cleared = 0;
+  for (const stack of yield* fs.readDirectory(stateDir)) {
+    const dir = path.join(stateDir, stack, stage);
+    if (yield* fs.exists(dir)) {
+      yield* fs.remove(dir, { recursive: true });
+      cleared++;
+    }
+  }
+  if (cleared > 0) {
+    yield* Console.log(
+      `${LABEL}: cleared ${cleared} stale local state stack(s) for stage ${stage}`,
+    );
+  }
+});
 
 const command = Command.make(
   "test-aws-floci",
@@ -283,7 +399,7 @@ const command = Command.make(
     const requestedRoots =
       paths.length > 0 ? paths.map((p) => path.resolve(testPackageRoot, p)) : allowedRoots;
 
-    const files: string[] = [];
+    const files: string[] = paths.length > 0 ? [] : [...extraSuites];
     for (const root of requestedRoots) {
       const info = yield* fs.stat(root).pipe(Effect.option);
       if (info._tag === "None" || info.value.type !== "Directory") {
@@ -349,9 +465,19 @@ const command = Command.make(
     const setEnv = (values: Record<string, string>, overwrite: boolean) =>
       Effect.sync(() => {
         for (const [name, value] of Object.entries(values)) {
+          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- writes the real env so in-process helpers and the child inherit it
           if (overwrite || process.env[name] === undefined) process.env[name] = value;
         }
       });
+    // Floci runs deploy under their own stage. Everything such a stage
+    // describes lives only in the emulator, so its local state (stacks that
+    // use `Alchemy.localState()`) is dropped whenever the emulator starts
+    // fresh; sharing the live stage would let a live run and an emulated one
+    // read each other's records. An explicit ALCHEMY_TEST_STAGE is kept and
+    // never cleared.
+    const explicitStage = yield* optionalEnv("ALCHEMY_TEST_STAGE");
+    const flociStage = explicitStage !== "" ? undefined : `${yield* defaultTestStage()}_floci`;
+    if (flociStage !== undefined) yield* setEnv({ ALCHEMY_TEST_STAGE: flociStage }, true);
     yield* setEnv(
       {
         ALCHEMY_TEST_DEV: "1",
@@ -371,17 +497,22 @@ const command = Command.make(
       false,
     );
 
+    // Every in-process `ensureFloci` below gets this image too: without it they
+    // fall back to the pinned release and recreate the container.
+    const image = external ? undefined : yield* preferLocalFlociImage(LABEL);
     if (external) {
       yield* Console.log(`${LABEL}: using the existing Floci server (no Docker fallback)`);
     } else {
-      yield* preferLocalFlociImage(LABEL);
-      yield* startFlociForTests(LABEL).pipe(
+      const instance = yield* startFlociForTests(LABEL, image).pipe(
         Effect.catch((error) =>
           fail(
             `could not start the Floci container: ${errorMessage(error)}; tests were not started`,
           ),
         ),
       );
+      if (instance.managed && flociStage !== undefined) {
+        yield* clearLocalStageState(path.join(testPackageRoot, ".alchemy", "state"), flociStage);
+      }
     }
 
     // Suites that take subnet/security-group IDs from the environment (e.g.
@@ -390,7 +521,7 @@ const command = Command.make(
     const subnetIds = yield* optionalEnv("AWS_TEST_SUBNET_IDS");
     const securityGroupIds = yield* optionalEnv("AWS_TEST_SECURITY_GROUP_IDS");
     if ((yield* optionalEnv("AWS_TEST_SLOW")) !== "" && (!subnetIds || !securityGroupIds)) {
-      const network = yield* resolveFlociDefaultNetwork(external).pipe(
+      const network = yield* resolveFlociDefaultNetwork(external, image).pipe(
         Effect.catch((error) =>
           fail(
             `could not resolve the emulator's default VPC network: ${errorMessage(error)}; tests were not started`,
@@ -424,7 +555,7 @@ const command = Command.make(
 
     // Provisioned after any reset so the reset cannot wipe them. Interrupting
     // provisioning (Ctrl-C) removes already-created fixtures first.
-    const fixtures = yield* provisionFlociStandingFixtures(external, { files }).pipe(
+    const fixtures = yield* provisionFlociStandingFixtures(external, { files, image }).pipe(
       Effect.catch((error) =>
         fail(
           `could not provision standing fixtures: ${errorMessage(error)}; tests were not started`,

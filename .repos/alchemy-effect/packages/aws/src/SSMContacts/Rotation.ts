@@ -14,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 
 export interface RotationProps {
@@ -68,8 +69,23 @@ export interface Rotation extends Resource<
     startTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RotationLookup
 > {}
+
+/**
+ * Props for {@link Rotation.lookup}: find a rotation this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type RotationLookup =
+  | {
+      /** The ARN of the existing rotation. */
+      rotationArn: string;
+    }
+  | {
+      /** The name of the existing rotation. */
+      name: string;
+    };
 
 /**
  * An Incident Manager on-call rotation — a recurring schedule that rotates
@@ -89,6 +105,17 @@ export interface Rotation extends Resource<
  *     DailySettings: [{ HourOfDay: 9, MinuteOfHour: 0 }],
  *   },
  * });
+ * ```
+ *
+ * ### Looking up an existing rotation
+ * `Rotation.lookup` references a rotation Alchemy doesn't manage (created in the
+ * console or by another stack), found by `rotationArn` or `name`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing rotation
+ * ```typescript
+ * const oncall = AWS.SSMContacts.Rotation.lookup({ name: "oncall" });
+ * const rotationArn = oncall.rotationArn;
  * ```
  */
 const RotationResource = Resource<Rotation>("AWS.SSMContacts.Rotation");
@@ -120,7 +147,7 @@ export const RotationProvider = () =>
 
       const rotationArn = Effect.fn(function* (name: string) {
         const { accountId, region } = yield* AWSEnvironment.current;
-        return `arn:aws:ssm-contacts:${region}:${accountId}:rotation/${name}`;
+        return `arn:${partitionOf(region)}:ssm-contacts:${region}:${accountId}:rotation/${name}`;
       });
 
       const getRotation = (arn: string) =>
@@ -172,6 +199,11 @@ export const RotationProvider = () =>
             ),
           ),
 
+        lookup: Effect.fn(function* (props) {
+          const arn = "rotationArn" in props ? props.rotationArn : yield* rotationArn(props.name);
+          const found = yield* getRotation(arn);
+          return found === undefined ? undefined : buildAttrs(found);
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.name ?? (yield* createName(id, olds ?? {}));
           const arn = output?.rotationArn ?? (yield* rotationArn(name));
@@ -196,7 +228,11 @@ export const RotationProvider = () =>
           const arn = output?.rotationArn ?? (yield* rotationArn(name));
           const internalTags = yield* createInternalTags(id);
           const desiredTags = { ...news.tags, ...internalTags };
-          const desiredStart = news.startTime !== undefined ? new Date(news.startTime) : undefined;
+          const desiredStart =
+            news.startTime !== undefined
+              ? // oxlint-disable-next-line effecttsgo/global-date-in-effect -- `new Date` reads timezone-less date-times as local time; `DateTime.makeUnsafe` would read them as UTC
+                new Date(news.startTime)
+              : undefined;
 
           // 1. OBSERVE
           let rotation = yield* getRotation(arn);

@@ -1,6 +1,6 @@
 {
   "name": "@alchemy.run/doppler",
-  "version": "2.0.0-beta.85",
+  "version": "2.0.0-beta.88",
   "description": "Doppler secrets and auth for Alchemy.",
   "keywords": [
     "alchemy",

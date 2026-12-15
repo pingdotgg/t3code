@@ -72,6 +72,13 @@ export interface RepositoryProps {
   hasWiki?: boolean;
 
   /**
+   * Whether the Pull requests tab is enabled. `false` prevents anyone from
+   * opening a pull request.
+   * @default true
+   */
+  hasPullRequests?: boolean;
+
+  /**
    * Whether GitHub Discussions are enabled.
    * @default false
    */
@@ -118,6 +125,35 @@ export interface RepositoryProps {
    * @default false
    */
   allowAutoMerge?: boolean;
+
+  /**
+   * Default title of a squash merge commit:
+   * - `PR_TITLE` — the pull request's title.
+   * - `COMMIT_OR_PR_TITLE` — the commit's title when the pull request has
+   *   one commit, otherwise the pull request's title.
+   *
+   * GitHub requires this prop whenever `squashMergeCommitMessage` is set, and
+   * accepts only these combinations:
+   * - `PR_TITLE` with `PR_BODY`, `COMMIT_MESSAGES`, or `BLANK`.
+   * - `COMMIT_OR_PR_TITLE` with `COMMIT_MESSAGES`.
+   *
+   * GitHub rejects any other combination, and the deploy fails with
+   * `UnprocessableEntity`.
+   * @default "COMMIT_OR_PR_TITLE"
+   */
+  squashMergeCommitTitle?: "PR_TITLE" | "COMMIT_OR_PR_TITLE";
+
+  /**
+   * Default message (body) of a squash merge commit:
+   * - `PR_BODY` — the pull request's body.
+   * - `COMMIT_MESSAGES` — the branch's commit messages.
+   * - `BLANK` — an empty message.
+   *
+   * Set `squashMergeCommitTitle` too: GitHub rejects this prop on its own.
+   * See `squashMergeCommitTitle` for the accepted combinations.
+   * @default "COMMIT_MESSAGES"
+   */
+  squashMergeCommitMessage?: "PR_BODY" | "COMMIT_MESSAGES" | "BLANK";
 
   /**
    * Whether head branches are automatically deleted after a pull request is
@@ -215,8 +251,25 @@ export interface Repository extends Resource<
     updatedAt: string;
   },
   never,
-  GitHub.Providers
+  GitHub.Providers,
+  RepositoryLookup
 > {}
+
+/**
+ * Props for {@link Repository.lookup}: find a repository this
+ * stack doesn't manage by its owner and name.
+ */
+export interface RepositoryLookup {
+  /** Repository owner (user or organization). */
+  owner: string;
+  /** Repository name. */
+  name: string;
+  /**
+   * GitHub Enterprise Server URL.
+   * @default `https://github.com`
+   */
+  baseUrl?: string;
+}
 
 /**
  * A GitHub repository.
@@ -282,6 +335,23 @@ export interface Repository extends Resource<
  *   allowRebaseMerge: false,
  *   allowSquashMerge: true,
  *   allowAutoMerge: true,
+ * });
+ * ```
+ *
+ * **Example:** Squash-Only with the PR Title as the Commit
+ * Each squash merge on the default branch gets the pull request's title as
+ * its subject and an empty body, so a conventional-commit PR title becomes
+ * the commit. GitHub requires `squashMergeCommitTitle` whenever
+ * `squashMergeCommitMessage` is set.
+ * ```typescript
+ * const repo = yield* GitHub.Repository("app", {
+ *   owner: "my-org",
+ *   name: "app",
+ *   allowMergeCommit: false,
+ *   allowRebaseMerge: false,
+ *   allowSquashMerge: true,
+ *   squashMergeCommitTitle: "PR_TITLE",
+ *   squashMergeCommitMessage: "BLANK",
  * });
  * ```
  *
@@ -365,6 +435,17 @@ export interface Repository extends Resource<
  * }).pipe(destroy());
  * ```
  *
+ * ### Looking up an existing repository
+ * `Repository.lookup` references a repository Alchemy doesn't manage (created on
+ * GitHub or by another stack). It is read during plan/deploy, never created,
+ * updated or deleted.
+ *
+ * **Example:** Reference an existing repository
+ * ```typescript
+ * const repo = GitHub.Repository.lookup({ owner: "alchemy-run", name: "alchemy" });
+ * const cloneUrl = repo.cloneUrl;
+ * ```
+ *
  * @resource
  * @product Repository
  */
@@ -393,6 +474,16 @@ export const RepositoryProvider = () =>
         return { action: "replace" };
       }
     }),
+
+    lookup: Effect.fn(
+      function* ({ owner, name }) {
+        return yield* Repos.get({ owner, repo: name }).pipe(
+          Effect.map(attrsOf),
+          Effect.catchTag("NotFound", () => Effect.undefined),
+        );
+      },
+      (effect, { baseUrl }) => effect.pipe(withBaseUrl(baseUrl)),
+    ),
 
     reconcile: Effect.fn(
       function* ({ news, olds }) {
@@ -431,6 +522,10 @@ export const RepositoryProvider = () =>
             allow_rebase_merge: news.allowRebaseMerge,
             allow_auto_merge: news.allowAutoMerge,
             delete_branch_on_merge: news.deleteBranchOnMerge,
+            // The squash commit title/message are set by the sync PATCH below:
+            // an invalid pair 422s here, and the create-race handler would
+            // swallow it and fail with "Failed to create or locate" instead
+            // of the validation error.
           };
 
           observed = yield* (
@@ -479,12 +574,15 @@ export const RepositoryProvider = () =>
           has_issues: news.hasIssues,
           has_projects: news.hasProjects,
           has_wiki: news.hasWiki,
+          has_pull_requests: news.hasPullRequests,
           has_discussions: news.hasDiscussions,
           is_template: news.isTemplate,
           allow_squash_merge: news.allowSquashMerge,
           allow_merge_commit: news.allowMergeCommit,
           allow_rebase_merge: news.allowRebaseMerge,
           allow_auto_merge: news.allowAutoMerge,
+          squash_merge_commit_title: news.squashMergeCommitTitle,
+          squash_merge_commit_message: news.squashMergeCommitMessage,
           delete_branch_on_merge: news.deleteBranchOnMerge,
           // Only set the default branch when it actually differs from the
           // observed branch. GitHub returns 422 if the branch does not yet

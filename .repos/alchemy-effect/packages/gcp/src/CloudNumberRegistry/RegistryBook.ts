@@ -1,4 +1,4 @@
-import * as cnr from "@distilled.cloud/gcp/cloudnumberregistry_v1alpha";
+import * as cnr from "@distilled.cloud/gcp/unstable/cloudnumberregistry_v1alpha";
 import { Unowned } from "alchemy/AdoptPolicy";
 import { isResolved } from "alchemy/Diff";
 import * as Provider from "alchemy/Provider";
@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -92,8 +93,32 @@ export type RegistryBook = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegistryBookLookup
 >;
+
+/**
+ * Props for {@link RegistryBook.lookup}: find a registry book this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface RegistryBookLookup {
+  /**
+   * Registry book id (the `{registryBook}` segment of
+   * `projects/{project}/locations/{location}/registryBooks/{registryBook}`).
+   */
+  registryBookId: string;
+  /**
+   * Location of the registry book. Cloud Number Registry is global —
+   * `global` is the only supported value.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Cloud Number Registry book — a container for IP address management
@@ -124,6 +149,19 @@ export type RegistryBook = Resource<
  * const book = yield* GCP.CloudNumberRegistry.RegistryBook("Inventory", {
  *   registryBookId: "inventory",
  *   labels: { env: "prod", role: "ipam" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing registry book
+ * `RegistryBook.lookup` references a registry book Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * registry book.
+ *
+ * **Example:** Reference an existing registry book
+ * ```typescript
+ * const registryBook = GCP.CloudNumberRegistry.RegistryBook.lookup({
+ *   registryBookId: "my-registry-book",
  * });
  * ```
  *
@@ -193,6 +231,15 @@ export const RegistryBookProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ registryBookId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, COLLECTION, registryBookId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const registryBookId = yield* toPhysicalId(
@@ -237,12 +284,10 @@ export const RegistryBookProvider = () =>
       if (current === undefined) {
         const created = yield* cnr
           .createProjectsLocationsRegistryBooks({
+            labels: desiredLabels,
+            claimedScopes: claimedScopes.length > 0 ? claimedScopes : undefined,
             parent: parentOf(env.project, location),
             registryBookId,
-            body: {
-              labels: desiredLabels,
-              claimedScopes: claimedScopes.length > 0 ? claimedScopes : undefined,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -266,13 +311,10 @@ export const RegistryBookProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* cnr.patchProjectsLocationsRegistryBooks({
+          labels: desiredLabels,
+          claimedScopes,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            name: current.name ?? name,
-            labels: desiredLabels,
-            claimedScopes,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -9,13 +9,11 @@ import * as Schema from "effect/Schema";
 class Deposited extends Domain.Event("Deposited", { amount: Schema.Number }) {}
 class Withdrawn extends Domain.Event("Withdrawn", { amount: Schema.Number }) {}
 class Deposit extends Domain.Command("Deposit", {
-  target: Schema.String,
-  input: { amount: Schema.Number },
+  input: { id: Schema.String, amount: Schema.Number },
   events: [Deposited],
 }) {}
 class Withdraw extends Domain.Command("Withdraw", {
-  target: Schema.String,
-  input: { amount: Schema.Number },
+  input: { id: Schema.String, amount: Schema.Number },
   events: [Withdrawn],
 }) {}
 class Account extends Domain.Aggregate("Account", {
@@ -23,6 +21,7 @@ class Account extends Domain.Aggregate("Account", {
   state: Schema.Struct({ balance: Schema.Number }),
   initial: { balance: 0 },
   commands: [Deposit, Withdraw],
+  keyOf: (command) => command.id,
   decide: {
     Deposit: (_, cmd) => [new Deposited({ amount: cmd.amount })],
     Withdraw: (_, cmd) => [new Withdrawn({ amount: cmd.amount })],
@@ -104,6 +103,58 @@ class BankV1 extends Domain.Model("Bank", {
   views: [SummaryV1, TotalsV1, LatestOfV1],
 }) {}
 
+class Line extends Domain.Event("Line", { amount: Schema.Number }) {}
+/** Each account's movements, as its statement projection wrote them. */
+class Lines extends Domain.Stream("Lines", { key: Account, entries: [Line] }) {}
+
+/** Writes a line for every deposit and withdrawal. */
+class Statement extends Domain.Projection("Statement", {
+  from: [Account],
+  key: Account,
+  on: [Deposited, Withdrawn],
+  writes: [Lines],
+}) {}
+/** Deposits only, at version 1: rebuilt from a history that now gives it fewer inputs. */
+class StatementV1 extends Domain.Projection("Statement", {
+  from: [Account],
+  key: Account,
+  on: [Deposited],
+  writes: [Lines],
+}) {}
+
+const StatementLive = Statement.toLayer(
+  Effect.gen(function* () {
+    const lines = yield* Lines;
+    return Effect.fn(function* (batch) {
+      for (const input of batch) {
+        const amount = input.event._tag === "Withdrawn" ? -input.event.amount : input.event.amount;
+        yield* lines.append(input, new Line({ amount }));
+      }
+    });
+  }),
+);
+const StatementV1Live = StatementV1.toLayer(
+  Effect.gen(function* () {
+    const lines = yield* Lines;
+    return Effect.fn(function* (batch) {
+      for (const input of batch)
+        yield* lines.append(input, new Line({ amount: input.event.amount }));
+    });
+  }),
+  { version: 1 },
+);
+
+class Statements extends Domain.Model("Statements", {
+  aggregates: [Account],
+  projections: [Statement],
+  streams: [Lines],
+}) {}
+class StatementsV1 extends Domain.Model("Statements", {
+  aggregates: [Account],
+  projections: [StatementV1],
+  streams: [Lines],
+}) {}
+
 /**
  * An in-memory platform that outlives the models built on it, as storage
  * outlives a deploy. It delivers only when drained.
@@ -120,29 +171,30 @@ const platform = () => {
   return {
     settle,
     deploy: <A, E, R>(
-      model: { readonly layer: (policies: any) => Layer.Layer<any, any, any> },
+      model: { readonly layer: (handlers: any) => Layer.Layer<any, any, any> },
       effect: Effect.Effect<A, E, R>,
+      handlers?: Layer.Layer<any, any, any>,
     ) =>
       effect.pipe(
         Effect.tap(() => settle),
-        Effect.provide(model.layer(Layer.empty).pipe(Layer.provide(hosted.layer))),
+        Effect.provide(model.layer(handlers ?? Layer.empty).pipe(Layer.provide(hosted.layer))),
       ),
   };
 };
 
-const send = (id: string, command: Deposit | Withdraw) =>
+const send = (command: Deposit | Withdraw) =>
   Effect.gen(function* () {
     const accounts = yield* Account;
-    yield* accounts.send(Account.ref(id), command);
+    yield* accounts.send(command);
   });
 
 const history = [
-  send("a-1", new Deposit({ amount: 10 })),
-  send("a-1", new Withdraw({ amount: 4 })),
-  send("a-2", new Deposit({ amount: 3 })),
+  send(new Deposit({ id: "a-1", amount: 10 })),
+  send(new Withdraw({ id: "a-1", amount: 4 })),
+  send(new Deposit({ id: "a-2", amount: 3 })),
 ];
 
-describe("Domain view versions", () => {
+describe("Domain view versions", { tags: ["unit", "local"] }, () => {
   it.live(
     "a view keyed by its aggregate is rebuilt in place: each key reads its events again",
     () =>
@@ -155,8 +207,8 @@ describe("Domain view versions", () => {
             const view = yield* SummaryV1;
             // Nothing to wait for, before anything is delivered.
             const { complete } = yield* view.history;
-            const a1 = Option.getOrUndefined(yield* view.query(Account.ref("a-1")));
-            const a2 = Option.getOrUndefined(yield* view.query(Account.ref("a-2")));
+            const a1 = Option.getOrUndefined(yield* view.get(Account.ref("a-1")));
+            const a2 = Option.getOrUndefined(yield* view.get(Account.ref("a-2")));
             return [complete, a1, a2] as const;
           }),
         );
@@ -180,7 +232,7 @@ describe("Domain view versions", () => {
           return [
             before,
             (yield* view.history).complete,
-            Option.getOrUndefined(yield* view.query("all")),
+            Option.getOrUndefined(yield* view.get("all")),
           ] as const;
         }),
       );
@@ -200,7 +252,7 @@ describe("Domain view versions", () => {
           bank.settle.pipe(
             Effect.andThen(
               Effect.gen(function* () {
-                return yield* (yield* Latest).query(Account.ref("a-1"));
+                return yield* (yield* Latest).get(Account.ref("a-1"));
               }),
             ),
           ),
@@ -212,7 +264,7 @@ describe("Domain view versions", () => {
         BankV1,
         Effect.gen(function* () {
           yield* bank.settle;
-          return Option.getOrUndefined(yield* (yield* LatestOfV1).query(Account.ref("a-1")));
+          return Option.getOrUndefined(yield* (yield* LatestOfV1).get(Account.ref("a-1")));
         }),
       );
       expect(top).toEqual({ net: 6 });
@@ -225,13 +277,49 @@ describe("Domain view versions", () => {
       const fresh = yield* bank.deploy(
         BankV1,
         Effect.gen(function* () {
-          yield* send("a-9", new Deposit({ amount: 7 }));
-          yield* send("a-9", new Withdraw({ amount: 2 }));
+          yield* send(new Deposit({ id: "a-9", amount: 7 }));
+          yield* send(new Withdraw({ id: "a-9", amount: 2 }));
           yield* bank.settle;
-          return Option.getOrUndefined(yield* (yield* SummaryV1).query(Account.ref("a-9")));
+          return Option.getOrUndefined(yield* (yield* SummaryV1).get(Account.ref("a-9")));
         }),
       );
       expect(fresh).toEqual({ net: 5 });
+    }),
+  );
+});
+
+describe("Domain projection versions", { tags: ["unit", "local"] }, () => {
+  it.live("a rebuilt projection keeps its stream, and appends what follows the bump", () =>
+    Effect.gen(function* () {
+      const bank = platform();
+      const lines = Effect.gen(function* () {
+        yield* bank.settle;
+        const { entries } = yield* (yield* Lines).list(Account.ref("a-1"));
+        return entries.map((entry) => entry.event.amount);
+      });
+      const before = yield* bank.deploy(
+        Statements,
+        Effect.all([
+          send(new Deposit({ id: "a-1", amount: 10 })),
+          send(new Withdraw({ id: "a-1", amount: 4 })),
+          send(new Deposit({ id: "a-1", amount: 3 })),
+        ]).pipe(Effect.andThen(lines)),
+        StatementLive,
+      );
+      expect(before).toEqual([10, -4, 3]);
+      // Rebuilt, it replays two deposits where it handled three inputs before.
+      const after = yield* bank.deploy(
+        StatementsV1,
+        Effect.gen(function* () {
+          yield* bank.settle;
+          yield* send(new Deposit({ id: "a-1", amount: 5 }));
+          yield* send(new Deposit({ id: "a-1", amount: 7 }));
+          return yield* lines;
+        }),
+        StatementV1Live,
+      );
+      // The replay appends nothing again, and nothing after the bump is lost.
+      expect(after).toEqual([10, -4, 3, 5, 7]);
     }),
   );
 });

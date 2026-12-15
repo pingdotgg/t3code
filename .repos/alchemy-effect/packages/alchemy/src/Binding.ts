@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { guardClient, recordAcquisition } from "./CapabilityGraph.ts";
 import type { Input } from "./Input.ts";
 import * as Output from "./Output.ts";
 import { describeDataPlane, type DataPlaneResolution } from "./Provider.ts";
@@ -89,6 +90,21 @@ export interface Service<
     : never;
 }
 
+/** What a bind's arguments are bound to, as `Type(logicalId)`. A resource given in a list counts each. */
+const acquisitionTargets = (
+  args: ReadonlyArray<unknown>,
+  resolved: ReadonlyArray<unknown>,
+): ReadonlyArray<string> =>
+  args.flatMap((arg, index) => {
+    for (const candidate of [arg, resolved[index]]) {
+      const found = (Array.isArray(candidate) ? candidate : [candidate])
+        .filter(isResource)
+        .map((resource) => `${resource.Type}(${resource.LogicalId})`);
+      if (found.length > 0) return found;
+    }
+    return [];
+  });
+
 /**
  * Build a combined tag+callable binding (see {@link Service}). The returned
  * value forwards the Effect/Tag protocol to its Context tag (via `taggedFunction`)
@@ -107,11 +123,22 @@ export const Service = <
   const tag = Context.Service<Self, (...args: any[]) => Effect.Effect<any>>(id);
   const callable = (...args: any[]) =>
     tag.use((f: (...a: any[]) => Effect.Effect<any>) =>
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- binding services are generic over any capability; clients are typed per Self
       Effect.forEach(args, (arg) => (Effect.isEffect(arg) ? arg : Effect.succeed(arg)), {
         concurrency: "unbounded",
       }).pipe(
-        Effect.flatMap((resolved) =>
-          f(...resolved).pipe(
+        Effect.flatMap((resolved) => {
+          // A deployed runtime only holds the client to what the plan listed.
+          if (globalThis.__ALCHEMY_RUNTIME__) {
+            return Effect.flatMap(f(...resolved), (client) =>
+              guardClient(id, () => acquisitionTargets(args, resolved), client),
+            );
+          }
+          // The permission: this capability, over these targets, acquired by
+          // whichever frame is current (see CapabilityGraph.ts).
+          const targets = acquisitionTargets(args, resolved);
+          return recordAcquisition({ binding: id, targets }).pipe(
+            Effect.andThen(f(...resolved)),
             // Deploy-time data-plane routing: the client's calls must target
             // whatever data plane the bound resource actually lives on. In an
             // `alchemy dev` run a local-mode resource exists only on the
@@ -119,8 +146,10 @@ export const Service = <
             // cloud environment would miss it — or worse, mutate the real
             // cloud. See {@link routeClientDataPlane}.
             Effect.flatMap((client) => routeClientDataPlane(resolved, client)),
-          ),
-        ),
+            // A policy given by hand holds the client here too.
+            Effect.flatMap((client) => guardClient(id, () => targets, client)),
+          );
+        }),
       ),
     );
   // Plan-time invoke (see the `execute` doc on `Service`): bind hostless —
@@ -129,6 +158,7 @@ export const Service = <
   // Output the planner resolves with the stack's services.
   (callable as any).execute = (...args: any[]) =>
     Output.fromEffect(
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- binding services are generic over any capability; clients are typed per Self
       callable(...args).pipe(
         Effect.flatMap((client: any) => client()),
         Effect.orDie,
@@ -179,6 +209,7 @@ const routeClientDataPlane = (
       for (const resource of resources) {
         planes.push(yield* describeDataPlane(resource));
       }
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
       const local = [...new Set(planes.flatMap((p) => (p.kind === "local" ? [p.layer] : [])))];
       if (local.length > 0) {
         if (local.length > 1 || planes.some((p) => p.kind !== "local")) {
@@ -198,6 +229,7 @@ const routeClientDataPlane = (
               "all through Alchemy.remote(), or none).",
           );
         }
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
         return wrapClientInvocations(client, local[0]!);
       }
       // Live-mode / `Alchemy.remote()`: ambient in a `dev` run is the
@@ -205,9 +237,11 @@ const routeClientDataPlane = (
       // closest (the inverse of the local wrap above).
       const live = [
         ...new Set(
+          // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
           planes.flatMap((p) => (p.kind === "live" && p.layer !== undefined ? [p.layer] : [])),
         ),
       ];
+      // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- data-plane layers are provider-registered Layer<any, any, never>
       if (live.length === 1) return wrapClientInvocations(client, live[0]!);
       return client;
     });
@@ -238,7 +272,9 @@ const describeResolution = (plane: DataPlaneResolution): string => {
  */
 const wrapClientInvocations = (client: unknown, layer: Layer.Layer<any, any, never>): unknown => {
   const provide = (value: unknown): unknown =>
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- client Effects come in any shape; each binding's own types carry them
     Effect.isEffect(value) ? Effect.provide(value as Effect.Effect<any, any, any>, layer) : value;
+  // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- client Effects come in any shape; each binding's own types carry them
   if (Effect.isEffect(client)) return provide(client);
   if (typeof client === "function") {
     return new Proxy(client, {

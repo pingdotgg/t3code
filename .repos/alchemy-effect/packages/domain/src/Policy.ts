@@ -1,10 +1,15 @@
+import { framed } from "alchemy/CapabilityGraph";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schedule from "effect/Schedule";
 import type * as Aggregate from "./Aggregate.ts";
+import type { Annotations } from "./Annotations.ts";
 import type * as Event from "./Event.ts";
+import * as Implemented from "./Implemented.ts";
 import type * as Key from "./Key.ts";
+import { memo, type Thunk } from "./Thunk.ts";
 import type * as View from "./View.ts";
 
 /** One source, or several. */
@@ -42,16 +47,19 @@ export interface Options {
 /**
  * A policy's handler. It runs after the triggering event commits, at least
  * once, in order per source instance. Every failure must be handled: send a
- * command or ignore it. It requires nothing: resolve aggregate clients, Ports
- * and views while building it, in `toLayer`.
+ * command or ignore it. Resolve aggregate clients, external systems and
+ * views while building it, in `toLayer`. It runs inside the platform's
+ * runtime, so it may call what needs the runtime context: an external
+ * system's operation, or a binding.
  */
-export type Handler<T> = (trigger: T) => Effect.Effect<void>;
+export type Handler<T> = (trigger: T) => Effect.Effect<void, never, RuntimeContext>;
 
 /**
  * Structural constraint satisfied by every policy class.
  */
 export interface Any extends Context.Key<unknown, unknown> {
   readonly kind: "Policy";
+  readonly annotations: Annotations;
   readonly policyName: string;
   readonly definition: {
     readonly from: From;
@@ -146,7 +154,7 @@ export interface PolicyKey<Name extends string> {
  *     const accounts = yield* Account;
  *     return Effect.fn(function* ({ source }) {
  *       yield* accounts
- *         .send(AccountId.make(`${source.id}-main`), new OpenAccount({ owner: source.id }))
+ *         .send(new OpenAccount({ accountId: AccountId.make(`${source.id}-main`), owner: source.id }))
  *         .pipe(Effect.catchTag("AlreadyOpen", () => Effect.void));
  *     });
  *   }),
@@ -177,6 +185,23 @@ export interface PolicyKey<Name extends string> {
  * );
  * ```
  *
+ * ### Annotating policies
+ * The last argument is its annotations: data for what is built on the
+ * model, read back as `X.annotations`. Add your own keys by augmenting
+ * `Domain.Annotations`.
+ *
+ * Nothing a client calls shows it; it is for the people and the tools that
+ * read the model, as `X.annotations`.
+ *
+ * **Example:** A description
+ * ```typescript
+ * export class MainAccountProvisioning extends Domain.Policy(
+ *   "MainAccountProvisioning",
+ *   { from: Customer, on: [CustomerRegistered] },
+ *   { description: "Opens a main account for every new customer." },
+ * ) {}
+ * ```
+ *
  * @primitive
  */
 export const make = <
@@ -186,33 +211,43 @@ export const make = <
   Key extends Key.Any | undefined = undefined,
 >(
   name: Name,
-  definition: Definition<F, On, Key>,
+  definition: Thunk<Definition<F, On, Key>>,
+  annotations: Annotations = {},
 ): PolicyClass<Name, F, On, Key extends Key.Any ? Key : View.SourceKey<SourcesOf<F>>> => {
+  const given = memo(definition);
   const Tag = Context.Service<PolicyKey<Name>, Handler<unknown>>()(`alchemy/Domain/Policy/${name}`);
   return class extends Tag {
     static readonly kind = "Policy" as const;
+    static readonly annotations: Annotations = annotations;
     static readonly policyName: Name = name;
-    static readonly definition = definition;
+    static get definition() {
+      return given();
+    }
     static toLayer<Self extends Any, E, R>(
       this: Self,
       build: Effect.Effect<Handler<TriggerOf<Self>>, E, R>,
       options: Options = {},
     ): Layer.Layer<Identifier<Self>, E, R> {
       const retry = options.retry;
-      return Layer.effect(
-        this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
-        retry
-          ? Effect.map(
-              build,
-              (handle): Handler<TriggerOf<Self>> =>
-                (trigger) =>
-                  handle(trigger).pipe(
-                    Effect.catchDefect((defect) => Effect.fail(defect)),
-                    Effect.retry(retry),
-                    Effect.orDie,
-                  ),
-            )
-          : build,
+      return Implemented.at(
+        "Policy",
+        name,
+        Layer.effect(
+          this as unknown as Context.Key<Identifier<Self>, Handler<TriggerOf<Self>>>,
+          // Built as a term of its own: what the policy binds is recorded under it.
+          retry
+            ? Effect.map(
+                framed("Policy", name, { hosted: false })(build),
+                (handle): Handler<TriggerOf<Self>> =>
+                  (trigger) =>
+                    handle(trigger).pipe(
+                      Effect.catchDefect((defect) => Effect.fail(defect)),
+                      Effect.retry(retry),
+                      Effect.orDie,
+                    ),
+              )
+            : framed("Policy", name, { hosted: false })(build),
+        ),
       );
     }
   } as unknown as PolicyClass<
@@ -237,6 +272,7 @@ export interface PolicyClass<
   Handler<Trigger<F, Aggregate.InstanceOf<On[number]>, Key>>
 > {
   readonly kind: "Policy";
+  readonly annotations: Annotations;
   readonly policyName: Name;
   readonly definition: {
     readonly from: F;

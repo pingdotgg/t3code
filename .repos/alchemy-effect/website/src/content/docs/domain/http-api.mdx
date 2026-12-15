@@ -3,7 +3,9 @@ title: Plain HTTP and OpenAPI
 description: Publish an Api as a plain HTTP JSON API, with an OpenAPI document, from the same Api.
 ---
 
-An Api's typed client speaks Effect RPC. A partner, a script or a public API client often wants plain HTTP and JSON instead, with an OpenAPI document to generate its client from. `toHttpApi` from `@alchemy.run/domain/Http` gives you both from the Api you already have: an Effect `HttpApi` group with one endpoint per call the Api serves, the Layer that serves it, and the OpenAPI document of it.
+An Api's typed client speaks Effect RPC. A script or an internal tool often wants plain HTTP and JSON instead, with an OpenAPI document to generate its client from. `toHttpApi` from `@alchemy.run/domain/Http` gives you both from the Api you already have: an Effect `HttpApi` group with one endpoint per call you expose, the Layer that serves it, and the OpenAPI document of it.
+
+`toHttpApi` is a convenience for internal tools. It publishes the domain's own replies and states as they are, so a field one of them gains later is published too. For a public or partner API, write your own `HttpApi` with its own response schemas (see [Shape a public API](#shape-a-public-api)).
 
 ## Publish an Api
 
@@ -11,10 +13,12 @@ An Api's typed client speaks Effect RPC. A partner, a script or a public API cli
 import * as DomainHttp from "@alchemy.run/domain/Http";
 import { CustomerApi } from "@bank/domain/CustomerApi.api";
 
-export const BankHttp = DomainHttp.toHttpApi(CustomerApi);
+export const BankHttp = DomainHttp.toHttpApi(CustomerApi, {
+  expose: ["DepositMoney", "AccountSummary.get", "AccountSummary.watch"],
+});
 ```
 
-Every call the Api serves becomes an endpoint. The Api is already the list of what a client may reach, so to publish less over HTTP, give HTTP clients their own, smaller Api, as in [Give each kind of client its own Api](/domain/api#give-each-kind-of-client-its-own-api).
+Nothing is published unless `expose` lists it: a command or a query by its name, and a read as `<Name>.<operation>`. A call the Api serves but `expose` leaves out has no endpoint, and a name the Api does not serve is a type error.
 
 `BankHttp` has:
 
@@ -66,25 +70,62 @@ Each published call becomes one endpoint, by one rule:
 
 | Call                           | Endpoint                    | Input                                                    |
 | ------------------------------ | --------------------------- | -------------------------------------------------------- |
-| A command                      | `POST /<Command>`           | A JSON body: `target`, an optional `commandId`, and the input |
+| A command                      | `POST /<Command>`           | A JSON body: an optional `commandId`, the `input`, and an optional `consistency` |
+| A query                        | `QUERY /<Query>`            | A JSON body: the `input`, and an optional `atLeast`, `after` and `take` |
 | A view's or aggregate's `get`, a stream's `peek` | `GET /<Name>/{key}`        | `?stream=&version=` (from a receipt) waits for that write |
 | A view's `snapshot`            | `GET /<Name>/{key}/snapshot` | `?stream=&version=` waits for that write               |
 | A view's or stream's `list`    | `GET /<Name>/{key}/list`   | `?order=&take=&after=`                                   |
 | `watch`                        | `GET /<Name>/{key}/watch`  | None. Answers with Server-Sent Events                    |
 | `events`                       | `GET /<Name>/{key}/events` | `?after=` a cursor. Answers with Server-Sent Events      |
 
-A command's body is the same JSON as its RPC payload, and every answer is the same JSON the typed client receives: a command answers with its receipt (`reply`, `stream`, `version`), and a read with the key's state (`null` for a key with nothing in it) or a page. The key of a read is in the path, because a read takes no body. `GET /AccountSummary/c-1-main?stream=…&version=3` reads your own write after a deposit. `stream` and `version` go together.
+A command's body is the same JSON as its RPC payload, and every answer is the same JSON the typed client receives: a command answers with its receipt (`reply`, `stream`, `version`), a query with its result (`{ entries, cursor }` when it is paged), and a read with the key's state (`null` for a key with nothing in it) or a page. The key of a read is in the path, because a read takes no body. `GET /AccountSummary/c-1-main?stream=…&version=3` reads your own write after a deposit. `stream` and `version` go together.
+
+Every answer carries `cache-control: private, no-store`. It is for one caller, since middleware reads their session and a query's handler scopes its rows, and it is stale after the next write, so neither a CDN nor the browser keeps it.
+
+A query or a read whose answer may be kept says so with the `httpApiCacheControl` [annotation](/domain/annotations). Its successful answers carry that header; its failures, live reads and every command keep `private, no-store`:
+
+```typescript title="src/Rates.query.ts"
+export class Rates extends Domain.Query("Rates", {
+  input: { base: Schema.String },
+  success: Rate,
+}, { httpApiCacheControl: "public, max-age=60" }) {}
+```
+
+Use `public` only when the answer is the same for every caller. A shared cache does not know the middleware read a session, so it would hand one caller's answer to the next. `private, max-age=5` lets each caller's browser keep its own answer.
 
 ```shellsession
 $ curl -X POST https://bank.example.com/DepositMoney \
     -H 'content-type: application/json' -H 'cookie: session=…' \
-    -d '{"target":"c-1-main","input":{"amount":500}}'
+    -d '{"input":{"accountId":"c-1-main","amount":500}}'
 {"reply":{"balance":1500},"stream":"Account/c-1-main","version":3}
+```
+
+A query's input can be any schema, so it goes in a body too. A query is a read, so it uses the `QUERY` method, which is safe and idempotent like a `GET` but carries a body:
+
+```shellsession
+$ curl -X QUERY https://bank.example.com/AccountLedger \
+    -H 'content-type: application/json' -H 'cookie: session=…' \
+    -d '{"input":{"account":"c-1-main"},"take":20}'
+{"entries":[{"id":"…","amount":500}],"cursor":null}
+```
+
+## Descriptions in the OpenAPI document
+
+Each endpoint's OpenAPI `description` is the `description` in the [annotations](/domain/annotations) of the declaration it serves, and the document's `info.description` is the Api's. A command's description says what it does, a query's what it answers; a view's, stream's or aggregate's says what it holds.
+
+```typescript title="src/openapi.ts"
+import * as DomainHttp from "@alchemy.run/domain/Http";
+import * as OpenApi from "effect/http-api/OpenApi";
+import { CustomerApi } from "./CustomerApi.api.ts";
+
+const spec = OpenApi.fromApi(DomainHttp.toHttpApi(CustomerApi, { expose: ["DepositMoney"] }).api);
+spec.paths["/DepositMoney"].post.description;
+// "Put money into an account. The amount is in cents."
 ```
 
 ## Live reads
 
-`watch` and `events` answer with Server-Sent Events. Each value the typed client would receive is one event, its JSON in `data`: `{ state, cursor }` for `watch`, then one per change, and for `events` each entry, a `CaughtUp` frame, then live entries. A browser reads them with `EventSource`:
+`watch` and `events` answer with Server-Sent Events. Each value the typed client would receive is one event, its JSON in `data`: `{ state, cursor, position }` for a view's `watch` (`{ state, cursor }` for a stream's), then one per change, and for `events` each entry, a `CaughtUp` frame, then live entries. A browser reads them with `EventSource`:
 
 ```typescript
 const summary = new EventSource(`/AccountSummary/${accountId}/watch`);
@@ -113,26 +154,33 @@ Every call goes through the Api's own handlers, in process, with the HTTP reques
 
 ## Limits
 
-A read's `where` filter is not published, since a filter does not fit in a URL. An endpoint's input and answer are the call's own JSON. To shape a public API differently, write your own `HttpApi` group and call the Api's client from its handlers:
+A read's `where` filter is not published, since a filter does not fit in a URL. An endpoint's input and answer are the call's own JSON.
+
+## Shape a public API
+
+A public or partner API declares each endpoint's response next to it, and its handlers call the Api in process. A field reaches the outside only when you add it here:
 
 ```typescript
-const Partner = HttpApi.make("Partner").add(
-  HttpApiGroup.make("accounts").add(
-    HttpApiEndpoint.get("balance", "/balance/:id", {
-      params: { id: AccountId },
-      success: Schema.Struct({ balance: Schema.Number }),
-    }),
-  ),
-);
+export const Balance = Schema.Struct({ balance: Schema.Number });
 
-const PartnerLive = HttpApiBuilder.group(Partner, "accounts", (handlers) =>
-  handlers.handle("balance", ({ params, request }) =>
-    Effect.gen(function* () {
+export const GetBalance = HttpApiEndpoint.get("GetBalance", "/balance/:id", {
+  params: { id: AccountId },
+  success: Balance,
+});
+
+export class Accounts extends HttpApiGroup.make("Accounts").add(GetBalance) {}
+
+export class PartnerApi extends HttpApi.make("PartnerApi").add(Accounts) {}
+
+export const AccountsLive = HttpApiBuilder.group(PartnerApi, "Accounts", (handlers) =>
+  handlers.handle(
+    "GetBalance",
+    Effect.fn(function* ({ params, request }) {
       const bank = yield* CustomerApi.clientInProcess;
       // the caller's headers, so the view's middleware sees who is asking
       const summary = yield* bank.AccountSummary.get(params.id, { headers: request.headers });
       return { balance: summary?.balance ?? 0 };
-    }).pipe(Effect.scoped, Effect.orDie),
+    }, Effect.scoped, Effect.orDie),
   ),
 );
 ```

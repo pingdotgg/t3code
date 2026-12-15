@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { alchemyLabelKeys, createInternalLabels, hasAlchemyLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import type {
@@ -143,8 +144,31 @@ export type RegionHealthCheck = Resource<
     kind: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  RegionHealthCheckLookup
 >;
+
+/**
+ * Props for {@link RegionHealthCheck.lookup}: find a region health check
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface RegionHealthCheckLookup {
+  /**
+   * Health check name (RFC1035, 1-63 chars).
+   */
+  healthCheckName: string;
+  /**
+   * Region the health check lives in. `US-CENTRAL1` is accepted and
+   * normalized to `us-central1`.
+   */
+  region?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A regional Compute Engine health check.
@@ -180,6 +204,19 @@ export type RegionHealthCheck = Resource<
  * const check = yield* GCP.Compute.RegionHealthCheck("tcp", {
  *   type: "TCP",
  *   tcpHealthCheck: { port: 8080 },
+ * });
+ * ```
+ *
+ * ### Looking up an existing region health check
+ * `RegionHealthCheck.lookup` references a region health check Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared region health check.
+ *
+ * **Example:** Reference an existing region health check
+ * ```typescript
+ * const regionHealthCheck = GCP.Compute.RegionHealthCheck.lookup({
+ *   healthCheckName: "my-health-check",
  * });
  * ```
  *
@@ -579,6 +616,14 @@ export const RegionHealthCheckProvider = () =>
       return undefined;
     }),
 
+    lookup: Effect.fn(function* ({ healthCheckName, region: lookupRegion }) {
+      const env = yield* GcpEnvironment.current;
+      const region = normalizeRegion(lookupRegion, env.region);
+      const existing = yield* getByName(env.project, region, healthCheckName);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const healthCheckName = yield* toName(id, olds?.healthCheckName, output?.healthCheckName);
@@ -622,16 +667,10 @@ export const RegionHealthCheckProvider = () =>
       let current = yield* getByName(env.project, region, healthCheckName);
 
       if (current === undefined) {
-        yield* compute
-          .insertRegionHealthChecks({
-            project: env.project,
-            region,
-            body: desired,
-          })
-          .pipe(
-            Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),
-            Effect.catchTag("Conflict", () => Effect.undefined),
-          );
+        yield* compute.insertRegionHealthChecks({ ...desired, project: env.project, region }).pipe(
+          Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)),
+          Effect.catchTag("Conflict", () => Effect.undefined),
+        );
         current = yield* awaitResource(env.project, region, healthCheckName);
       }
 
@@ -645,10 +684,10 @@ export const RegionHealthCheckProvider = () =>
       if (needsUpdate(current, desired)) {
         yield* compute
           .patchRegionHealthChecks({
+            ...desired,
             project: env.project,
             region,
             healthCheck: healthCheckName,
-            body: desired,
           })
           .pipe(Effect.flatMap((operation) => waitRegionOperation(env.project, region, operation)));
         current = yield* getByName(env.project, region, healthCheckName);

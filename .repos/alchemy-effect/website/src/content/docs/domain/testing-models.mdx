@@ -3,7 +3,7 @@ title: Testing a model
 description: Test your model's rules, views, policies and deadlines with stories that run it in memory.
 ---
 
-Your model is tested with [stories](/domain/story): given some history, when a command is sent, then these events are recorded. This page sets up a story runner and covers what a story can check.
+Your model is tested with [stories](/domain/story): given some history, when a command is sent, then these events are recorded.
 
 ## Create a story runner
 
@@ -41,7 +41,7 @@ it.effect("a withdrawal replies with the balance and updates the views", () =>
   story(
     Story.given(account, opened, new MoneyDeposited({ amount: 100, balanceAfter: 100 })),
     asSam,
-    Story.when(account, new WithdrawMoney({ amount: 30 })),
+    Story.when(new WithdrawMoney({ accountId: account.id, amount: 30 })),
     Story.then(account, new MoneyWithdrawn({ amount: 30, balanceAfter: 70 })),
     Story.replied({ balance: 70 }),
     Story.view(AccountSummary, account, { balance: 70 }),
@@ -56,7 +56,7 @@ it.effect("an overdraft is rejected with the evidence", () =>
   story(
     Story.given(account, opened, new MoneyDeposited({ amount: 50, balanceAfter: 50 })),
     asSam,
-    Story.when(account, new WithdrawMoney({ amount: 80 })),
+    Story.when(new WithdrawMoney({ accountId: account.id, amount: 80 })),
     Story.rejected(new InsufficientFunds({ balance: 50, requested: 80 })),
   ),
 );
@@ -68,11 +68,31 @@ Run stories with Vitest and `@effect/vitest`: each story is an Effect, so `it.ef
 
 The test above uses most of the checks. `then` checks the next events recorded on an instance; with no events, it checks that nothing new was recorded. Every recorded event needs a `then`, on every instance, including the ones a policy writes. `replied` checks the last command's reply, and `rejected` checks that it was refused with exactly this rejection. `state` checks an instance's current state directly, or part of it.
 
-Views and streams are checked as a client would read them. `view` checks a view key's state, or part of it, and `emitted` checks every event a view key has emitted. `streamed` checks the next entries a projection appended to a stream key.
+Views and streams are checked as a client would read them. `view` checks a view key's state, or part of it, and `emitted` checks every event a view key has emitted. `streamed` checks the next entries a projection appended to a stream key. `query` asks a [query](/domain/query) and checks its rows, each a partial match; asked with no expectation, it must be rejected, and `rejected` checks how.
+
+```typescript title="packages/domain/test/Bank.story.test.ts"
+as(alex),
+query(AccountLedger, { account: a1.id }),
+rejected(new NotOwner()),
+```
 
 Commands run as whoever `provide` says, as their middleware would. Here `asSam` provides `CurrentActor`, so the account's ownership check passes.
 
 The checks after a `when` are type-checked against its command. `rejected` takes only a rejection the command declares, and `replied` only its reply type. A `when` needs a `provide` step before it for every service its command's middleware provides, so without `asSam` the story does not compile.
+
+### A service computed for each command
+
+`provide` gives every later command the same value. When the rule under test depends on which instance a command is for, one value can't exercise it. `Story.provideWith` computes the service at each `when`, as a middleware computes it for each request. Here each account's own customer withdraws from it:
+
+```typescript
+const owners: Record<string, string> = { "a-1": "c-1", "a-2": "c-2" };
+
+Story.provideWith(CurrentActor, ({ refs }) => Effect.succeed(customer(owners[refs[0]!.id]!))),
+Story.when(new WithdrawMoney({ accountId: "a-1", amount: 30 })),
+Story.when(new WithdrawMoney({ accountId: "a-2", amount: 30 })),
+```
+
+`refs` are the instances the model routes the command to: the one its aggregate targets, or each one its decision reads. `command` is the command itself, for a service scoped to one command, like a stamp naming the command it authorizes. If the function fails, so does the `when`, naming the service. A later `provide` or `provideWith` of the same service replaces it. A `query` step does not run it, so give a query its service with `provide`.
 
 ## Answer outside systems
 
@@ -110,7 +130,7 @@ it.effect("a risky withdrawal freezes the account", () =>
       new MoneyDeposited({ amount: 90_000, balanceAfter: 90_000 }),
     ),
     Story.provide(CurrentActor, customer("c-1")),
-    Story.when(account, new WithdrawMoney({ amount: 60_000 })),
+    Story.when(new WithdrawMoney({ accountId: account.id, amount: 60_000 })),
     Story.then(account, new MoneyWithdrawn({ amount: 60_000, balanceAfter: 30_000 })),
     Story.call(FraudCheck.score, { accountId: account.id, amount: 60_000 }),
     Story.succeed(FraudCheck.score, { risk: 0.95 }),
@@ -164,7 +184,7 @@ const story = Story.make(Bank, {
 
 it.effect("refunds through the real payments adapter", () =>
   story(
-    Story.when(account, new RecordSettlement({ settlementId: "st_1", amount: 500 })),
+    Story.when(new RecordSettlement({ accountId: account.id, settlementId: "st_1", amount: 500 })),
     Story.then(account, new SettlementOnClosedAccount({ settlementId: "st_1", amount: 500 })),
     Story.call(Payments.refund, { settlementId: "st_1", amount: 500 }),
     Story.returned(Payments.refund, { refundId: "re_st_1" }),

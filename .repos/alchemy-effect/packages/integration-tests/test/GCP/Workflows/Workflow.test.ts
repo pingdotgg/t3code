@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({
   providers: GCP.providers() as Layer.Layer<GCP.ProviderRequirements, never, StackServices>,
@@ -66,6 +67,13 @@ test.provider(
           });
         }),
       );
+      yield* expectFound(
+        GCP.Workflows.Workflow.lookup({
+          workflowId: created.workflowId,
+          location: created.location,
+        }),
+        created,
+      );
 
       expect(created.workflowId).toEqual(expect.any(String));
       expect(created.name).toContain("/workflows/");
@@ -95,7 +103,6 @@ test.provider(
 
       const execution = yield* workflowexecutions.createProjectsLocationsWorkflowsExecutions({
         parent: created.name,
-        body: {},
       });
       expect(execution.name).toEqual(expect.any(String));
       const finished = yield* waitUntilSucceeded(execution.name!);

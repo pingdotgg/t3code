@@ -130,6 +130,10 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
       includeImports,
       viewSecretValue: true,
       expandSecretReferences: true,
+      // Without it the API leaves personal secrets out. With it, the API
+      // returns one secret per key in each folder, the user's personal one
+      // when it exists.
+      includePersonalOverrides: true,
     });
   }).pipe(
     Retry.none,
@@ -149,11 +153,11 @@ const downloadSecrets = Effect.fn("downloadInfisicalSecrets")(function* (
   const env: Record<string, string> = {};
   for (const imported of response.imports ?? []) {
     for (const secret of imported.secrets) {
-      env[text(secret.secretKey)] = secret.secretValue;
+      env[text(secret.secretKey)] = text(secret.secretValue);
     }
   }
   for (const secret of response.secrets) {
-    env[text(secret.secretKey)] = secret.secretValue;
+    env[text(secret.secretKey)] = text(secret.secretValue);
   }
   return env;
 });

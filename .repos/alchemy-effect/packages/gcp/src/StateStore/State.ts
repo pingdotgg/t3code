@@ -7,6 +7,7 @@ import * as Provisioning from "alchemy/State/Provisioning";
 import { State, StateStoreError } from "alchemy/State/State";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import { globalLogs } from "alchemy/Util/LogRecord";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
@@ -148,7 +149,7 @@ export const state = (options: GcsStateOptions = {}) =>
     State,
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
-      const context = yield* Effect.context<GcsDeps | GcpEnvironment>();
+      const context = yield* Effect.context<GcsDeps | GcpEnvironment | SecureRandom.SecureRandom>();
 
       // Bind the lease to this layer's scope. The cached effect runs on the
       // first state operation, which may sit in a shorter scope.
@@ -170,7 +171,7 @@ export const state = (options: GcsStateOptions = {}) =>
  */
 export const makeGcsState = (options: GcsStateOptions = {}) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<GcsDeps | GcpEnvironment>();
+    const context = yield* Effect.context<GcsDeps | GcpEnvironment | SecureRandom.SecureRandom>();
 
     const toError = (cause: unknown) =>
       new StateStoreError({
@@ -190,13 +191,20 @@ export const makeGcsState = (options: GcsStateOptions = {}) =>
       const { project, region } = yield* GcpEnvironment.current;
       if (options.name !== undefined) yield* Provisioning.storeName(options.name);
       const bucketName = options.bucketName ?? createStateBucketName(project, options.name);
-      const ensure = ensureStateBucket(bucketName, project, options.location ?? region);
+      const ensure = ensureStateBucket(
+        bucketName,
+        project,
+        options.location ?? region,
+        // Only guard the engine-derived name against global-namespace squatting;
+        // an explicitly-configured bucketName is the user's own choice.
+        options.bucketName === undefined,
+      );
       yield* (yield* stateBucketExists(bucketName))
         ? ensure
         : Provisioning.deployMissing(
             {
               backend: "gcp",
-              name: options.name,
+              flags: { name: options.name },
               label: `Cloud Storage state bucket '${bucketName}'`,
               configured: options.bucketName !== undefined,
             },
@@ -328,17 +336,15 @@ const syncStateBucketAccess = (bucket: string, project: string) =>
     const missing = members.filter((member) => !(existing?.members ?? []).includes(member));
     if (missing.length === 0) return;
     yield* storage.setIamPolicyBuckets({
+      ...policy,
+      bindings: existing
+        ? bindings.map((binding) =>
+            binding === existing
+              ? { ...binding, members: [...(binding.members ?? []), ...missing] }
+              : binding,
+          )
+        : [...bindings, { role: STATE_OBJECT_ROLE, members }],
       bucket,
-      body: {
-        ...policy,
-        bindings: existing
-          ? bindings.map((binding) =>
-              binding === existing
-                ? { ...binding, members: [...(binding.members ?? []), ...missing] }
-                : binding,
-            )
-          : [...bindings, { role: STATE_OBJECT_ROLE, members }],
-      },
     });
   }).pipe(
     Effect.retry({
@@ -353,43 +359,111 @@ const syncStateBucketAccess = (bucket: string, project: string) =>
   );
 
 /**
+ * Our own project's number, resolved from the Google Cloud Storage service
+ * account (`service-<NUMBER>@gs-project-accounts.iam.gserviceaccount.com`).
+ * Unlike Resource Manager's `projects.get`, the Storage API is necessarily
+ * enabled wherever the state store runs, so a failure here is anomalous — the
+ * caller fails closed rather than adopt a bucket it cannot verify.
+ */
+const ownProjectNumber = (project: string) =>
+  Effect.gen(function* () {
+    const account = yield* storage.getProjectsServiceAccount({ projectId: project }).pipe(
+      Effect.mapError(
+        (cause) =>
+          new StateStoreError({
+            message:
+              `Cloud Storage state store: could not resolve the project number for ${project} ` +
+              `to verify state-bucket ownership (${cause._tag}). Grant the deploy identity Storage ` +
+              `access, or use a different state bucket name.`,
+          }),
+      ),
+    );
+    const number = /^service-(\d+)@/.exec(account.email_address ?? "")?.[1];
+    if (number === undefined) {
+      return yield* new StateStoreError({
+        message:
+          `Cloud Storage state store: unexpected GCS service account "${account.email_address ?? ""}" ` +
+          `for ${project}; cannot verify state-bucket ownership.`,
+      });
+    }
+    return number;
+  });
+
+/**
+ * Refuse to adopt a state bucket owned by a different project. Cloud Storage
+ * bucket names are a single global namespace, so an attacker can pre-create
+ * `alchemy-state-<project>` in their own project and grant the victim access;
+ * the victim would then observe the bucket, adopt it, and write their state
+ * where the attacker can read it. The bucket's `projectNumber` is the owning
+ * project: resolve ours and fail closed unless they match (or either side
+ * can't be verified). Only applied to the engine-derived bucket name; an
+ * explicitly-configured `bucketName` is the user's own choice and may point at
+ * another project.
+ */
+const assertBucketOwnership = (bucket: string, project: string, ownerNumber: string | undefined) =>
+  Effect.gen(function* () {
+    const ours = yield* ownProjectNumber(project);
+    if (ownerNumber === undefined || ownerNumber === "") {
+      return yield* new StateStoreError({
+        message:
+          `Refusing to use Cloud Storage bucket "${bucket}": it reports no owning project, so ` +
+          `ownership by ${project} (${ours}) cannot be verified. Use a different state bucket name, ` +
+          `or remove the bucket.`,
+      });
+    }
+    if (ours !== ownerNumber) {
+      return yield* new StateStoreError({
+        message:
+          `Refusing to use Cloud Storage bucket "${bucket}": it is owned by project ${ownerNumber}, ` +
+          `not ${ours} (${project}). Bucket names are a global namespace, so another project may have ` +
+          `created it. Use a different state bucket name, or remove the foreign bucket.`,
+      });
+    }
+  });
+
+/**
  * Observe-then-ensure the state bucket: create it if missing (tolerating
  * create races), then converge uniform access, public access prevention,
  * versioning, and object access for project owners and editors.
  */
-const ensureStateBucket = (bucket: string, project: string, location: string) =>
+const ensureStateBucket = (
+  bucket: string,
+  project: string,
+  location: string,
+  enforceOwnership: boolean,
+) =>
   Effect.gen(function* () {
     const observed = yield* storage
       .getBuckets({ bucket })
       .pipe(Effect.catchTag("NotFound", () => Effect.undefined));
     if (observed === undefined) {
       yield* Effect.logInfo(`Cloud Storage state store: creating bucket ${bucket} in ${location}`);
-      yield* storage
-        .insertBuckets({
-          project,
-          body: {
-            name: bucket,
-            location,
-            iamConfiguration: desiredIamConfiguration,
-            versioning: { enabled: true },
-          },
-        })
-        .pipe(
-          // A concurrent first use created it first.
-          Effect.catchTag("Conflict", () => Effect.void),
-        );
+      // A lost create race surfaces as `Conflict`; let it propagate to the
+      // outer retry, which re-observes (the bucket now exists) and runs the
+      // else-branch below — so a bucket we didn't create is still ownership-
+      // checked instead of adopted straight into IAM sync.
+      yield* storage.insertBuckets({
+        name: bucket,
+        location,
+        iamConfiguration: desiredIamConfiguration,
+        versioning: { enabled: true },
+        project,
+      });
     } else {
+      // Adopting an existing bucket: prove it is ours before writing state
+      // (only for the engine-derived name; an explicit bucketName is trusted).
+      if (enforceOwnership) {
+        yield* assertBucketOwnership(bucket, project, observed.projectNumber);
+      }
       const drifted =
         observed.iamConfiguration?.uniformBucketLevelAccess?.enabled !== true ||
         observed.iamConfiguration?.publicAccessPrevention !== "enforced" ||
         observed.versioning?.enabled !== true;
       if (drifted) {
         yield* storage.patchBuckets({
+          iamConfiguration: desiredIamConfiguration,
+          versioning: { enabled: true },
           bucket,
-          body: {
-            iamConfiguration: desiredIamConfiguration,
-            versioning: { enabled: true },
-          },
         });
       }
     }
@@ -420,11 +494,16 @@ export const provisionStateBucket = (
   project: string,
   location: string,
 ): Effect.Effect<void, StateStoreError, GcsDeps> =>
-  ensureStateBucket(bucket, project, location).pipe(
-    Effect.mapError(
-      (cause) =>
-        new StateStoreError({
-          message: `Could not provision state bucket ${bucket}: ${cause._tag}`,
-        }),
+  // `bootstrapStateBucket` always passes the engine-derived name, so enforce
+  // the ownership guard here too.
+  ensureStateBucket(bucket, project, location, true).pipe(
+    Effect.mapError((cause) =>
+      cause._tag === "StateStoreError"
+        ? // Keep the ownership/permission explanation instead of flattening it
+          // to the tag name.
+          cause
+        : new StateStoreError({
+            message: `Could not provision state bucket ${bucket}: ${cause._tag}`,
+          }),
     ),
   );

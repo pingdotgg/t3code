@@ -22,6 +22,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -40,6 +41,9 @@ import {
   getWorkerTags,
   waitForWorkerToBeDeleted,
 } from "../Utils/Worker.ts";
+import { requestWorker } from "../Utils/WorkerRequest.ts";
+import ClassNameHostLive, { ClassNameHost } from "./fixtures/do-class-name/host.ts";
+import ClassNameReader from "./fixtures/do-class-name/reader.ts";
 import type { Counter, Meter } from "./fixtures/do-counter-worker.ts";
 import InitConfigWorker from "./fixtures/init-config-worker.ts";
 import InternalWorker from "./fixtures/internal-worker.ts";
@@ -105,11 +109,80 @@ const logLevel = Effect.provideService(MinimumLogLevel, process.env.DEBUG ? "Deb
 
 const main = pathe.resolve(import.meta.dirname, "fixtures/worker.ts");
 const doMain = pathe.resolve(import.meta.dirname, "fixtures/do-counter-worker.ts");
+const buildPluginMain = pathe.resolve(import.meta.dirname, "fixtures/build-plugin/worker.mjs");
+const classNameAsyncMain = pathe.resolve(
+  import.meta.dirname,
+  "fixtures/do-class-name/async-host.ts",
+);
 
 describe.concurrent(
   "Cloudflare.Worker",
   { tags: ["provider:cloudflare", "provider:cloudflare:worker"] },
   () => {
+    test.provider(
+      "redeploys a Worker whose build plugins carry functions and RegExp filters",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+
+          // A virtual module resolved by a rolldown plugin. The diff hashes
+          // the bundle on every redeploy, so the plugin must survive it.
+          const program = (answer: number) =>
+            Cloudflare.Worker("BuildPluginWorker", {
+              main: buildPluginMain,
+              workersDev: true,
+              build: {
+                input: {
+                  plugins: [
+                    {
+                      name: "answer",
+                      resolveId: {
+                        filter: { id: /^virtual:answer$/ },
+                        handler: (id: string) => `\0${id}`,
+                      },
+                      load: {
+                        filter: { id: /^\0virtual:answer$/ },
+                        handler: () => `export default ${answer};`,
+                      },
+                    },
+                  ],
+                },
+              },
+            });
+          const answerOf = (url: string, expected: string) =>
+            requestWorker(
+              HttpClientRequest.get(url).pipe(HttpClientRequest.setHeader("connection", "close")),
+            ).pipe(
+              Effect.flatMap((response) => response.text),
+              Effect.repeat({
+                schedule: Schedule.spaced("2 seconds"),
+                until: (text) => text === expected,
+                times: 15,
+              }),
+            );
+          const actionOf = (plan: any) =>
+            (Object.values(plan.resources) as any[]).find(
+              (node: any) => node.resource.LogicalId === "BuildPluginWorker",
+            )?.action;
+
+          const v1 = yield* stack.deploy(program(42));
+          expect(yield* answerOf(v1.url!, "42")).toBe("42");
+
+          // An unchanged plugin hashes to the deployed bundle.
+          expect(actionOf(yield* stack.plan(program(42)))).toBe("noop");
+
+          // A changed plugin output updates the Worker.
+          expect(actionOf(yield* stack.plan(program(43)))).toBe("update");
+          const v2 = yield* stack.deploy(program(43));
+          expect(yield* answerOf(v2.url!, "43")).toBe("43");
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(v1.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"] },
+    );
+
     test.provider(
       "create, update, delete worker",
       (stack) =>
@@ -1115,6 +1188,65 @@ describe.concurrent(
       { tags: ["live"], timeout: 120_000 },
     );
 
+    // #3590: precreate reused an adopted Worker that hosted no Durable
+    // Objects, then waited (for hours) for namespaces nothing would create.
+    test.provider(
+      "cyclic precreate adopts a Worker without Durable Objects into one hosting them",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+          yield* stack.destroy();
+          const original = yield* stack.deploy(
+            Cloudflare.Worker("CyclicDoOriginal", {
+              script: `export default { fetch() { return new Response("original"); } };\n`,
+              workersDev: false,
+            }),
+          );
+          yield* Effect.gen(function* () {
+            const state = yield* yield* State;
+            yield* state.delete({ stack: stack.name, stage: stack.stage, fqn: "CyclicDoOriginal" });
+          }).pipe(Effect.provide(stack.state));
+
+          const program = Effect.gen(function* () {
+            const kv = yield* Cloudflare.KV.Namespace("CyclicDoKv");
+            const worker = yield* Cloudflare.Worker("CyclicDoAdopt", {
+              script: `import { DurableObject } from "cloudflare:workers";
+export class Counter extends DurableObject {}
+export default { fetch() { return new Response("adopted"); } };
+`,
+              name: original.workerName,
+              workersDev: false,
+              env: {
+                KV: kv,
+                Counter: Cloudflare.DurableObject("Counter", { className: "Counter" }),
+              },
+            }).pipe(adopt(true));
+            yield* worker.bind`SELF_NAME`({
+              bindings: [{ type: "plain_text", name: "SELF_NAME", text: worker.workerName }],
+            });
+            return worker;
+          });
+          const adopted = yield* stack.deploy(program);
+          expect(adopted.workerName).toBe(original.workerName);
+          expect(adopted.durableObjectNamespaces.Counter).toBeTruthy();
+          const settings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: adopted.workerName,
+          });
+          expect(settings.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "durable_object_namespace",
+              name: "Counter",
+              className: "Counter",
+              namespaceId: adopted.durableObjectNamespaces.Counter,
+            }),
+          );
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(adopted.workerName, accountId);
+        }).pipe(adopt(false), logLevel),
+      { tags: ["live"], timeout: 120_000 },
+    );
+
     /**
      * A cyclic Worker named `name` in `namespace`. A KV namespace created in
      * the same deploy keeps its props unresolved, so `read` cannot run before
@@ -1544,6 +1676,68 @@ describe.concurrent(
           yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
         }).pipe(logLevel),
       { tags: ["live"] },
+    );
+
+    // #3720: `read` must reproduce the preview URLs a deploy recorded in
+    // `urls`, or the Worker reports drift on every check.
+    test.provider(
+      "previews-only Worker does not drift",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const worker = yield* stack.deploy(
+            Cloudflare.Worker("PreviewDriftWorker", {
+              main,
+              workersDev: { enabled: false, previewsEnabled: true },
+              compatibility: { date: "2024-01-01" },
+            }),
+          );
+          expect(worker.urls).toHaveLength(1);
+
+          const detected = yield* Drift.detect(stack).pipe(Effect.provide(stack.state));
+          expect(detected.resources.PreviewDriftWorker?.action).toBe("unchanged");
+          expect(detected.resources.PreviewDriftWorker?.attr.urls).toEqual(worker.urls);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"] },
+    );
+
+    test.provider(
+      "gradual rollout with an aliased preview URL does not drift",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          const program = (marker: string, version?: { traffic: number; alias: string }) =>
+            Cloudflare.Worker("RolloutPreviewWorker", {
+              script: `export default { fetch() { return new Response(${JSON.stringify(marker)}); } };`,
+              workersDev: { enabled: true, previewsEnabled: true },
+              version,
+            });
+
+          // A greenfield gradual rollout takes 100% of traffic, so deploy a
+          // stable version first.
+          yield* stack.deploy(program("stable"));
+          const worker = yield* stack.deploy(program("canary", { traffic: 50, alias: "canary" }));
+          expect(worker.urls).toContainEqual(
+            expect.stringMatching(new RegExp(`^https://canary-${worker.workerName}\\.`)),
+          );
+
+          const detected = yield* Drift.detect(stack).pipe(Effect.provide(stack.state));
+          expect(detected.resources.RolloutPreviewWorker?.action).toBe("unchanged");
+          expect(detected.resources.RolloutPreviewWorker?.attr.urls).toEqual(worker.urls);
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(worker.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 120_000 },
     );
 
     // Dev mode: no workers.dev or custom-domain URLs exist, so the local dev
@@ -3031,6 +3225,117 @@ export default {
           yield* stack.destroy();
         }).pipe(logLevel),
       { tags: ["provider:cloudflare:alerting", "live"], timeout: 360_000 },
+    );
+
+    test.provider(
+      "class-form Durable Object with a distinct className converts in place from the async form",
+      (stack) =>
+        Effect.gen(function* () {
+          const { accountId } = yield* yield* CloudflareEnvironment;
+
+          yield* stack.destroy();
+
+          // Both fixtures answer `{ form, value }`; a fresh connection per
+          // request avoids an edge still pinned to the previous deployment.
+          const lens = (request: HttpClientRequest.HttpClientRequest) =>
+            requestWorker(request.pipe(HttpClientRequest.setHeader("connection", "close"))).pipe(
+              Effect.flatMap((response) => response.json),
+              Effect.map((body) => body as { form: string; value: string | null }),
+            );
+
+          const actionOf = (plan: any, logicalId: string) =>
+            (Object.values(plan.resources) as any[]).find(
+              (node: any) => node.resource.LogicalId === logicalId,
+            )?.action;
+
+          // Async form: the `LENS_DO` binding's physical class is `LensServer`.
+          const asyncForm = yield* stack.deploy(
+            Effect.gen(function* () {
+              return yield* Cloudflare.Worker("ClassNameHost", {
+                main: classNameAsyncMain,
+                env: {
+                  LENS_DO: Cloudflare.DurableObject("LENS_DO", {
+                    className: "LensServer",
+                  }),
+                },
+              });
+            }),
+          );
+          const namespaceId = asyncForm.durableObjectNamespaces.LensServer;
+          expect(namespaceId).toBeDefined();
+          expect(yield* lens(HttpClientRequest.post(`${asyncForm.url!}?value=kept`))).toEqual({
+            form: "async",
+            value: "kept",
+          });
+
+          // Class form with the same logical id and className, plus a
+          // cross-script reader bound through `LensObject.from(ClassNameHost)`.
+          const classForm = () =>
+            Effect.gen(function* () {
+              const host = yield* ClassNameHost;
+              const reader = yield* ClassNameReader;
+              return { host, reader };
+            }).pipe(Effect.provide(ClassNameHostLive));
+
+          const conversionPlan = yield* stack.plan(classForm());
+          expect(actionOf(conversionPlan, "ClassNameHost")).toBe("update");
+          expect(actionOf(conversionPlan, "ClassNameReader")).toBe("create");
+
+          const { host, reader } = yield* stack.deploy(classForm());
+
+          // Same script, same class, same namespace: a delete plus create, or a
+          // rename to the logical id, would change this map.
+          expect(host.workerName).toBe(asyncForm.workerName);
+          expect(host.durableObjectNamespaces).toEqual({
+            LensServer: namespaceId,
+          });
+
+          // Both the local and the cross-script binding carry the physical
+          // class.
+          const hostSettings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: host.workerName,
+          });
+          expect(hostSettings.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "durable_object_namespace",
+              name: "LENS_DO",
+              className: "LensServer",
+            }),
+          );
+          const readerSettings = yield* workers.getScriptScriptAndVersionSetting({
+            accountId,
+            scriptName: reader.workerName,
+          });
+          expect(readerSettings.bindings).toContainEqual(
+            expect.objectContaining({
+              type: "durable_object_namespace",
+              name: "LENS_DO",
+              className: "LensServer",
+              scriptName: host.workerName,
+            }),
+          );
+
+          // Real requests through both workers reach the object and read the
+          // value the async form stored before the conversion.
+          const viaHost = yield* lens(HttpClientRequest.get(host.url!)).pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("1 second"),
+              times: 30,
+              until: (body) => body.form === "class",
+            }),
+          );
+          expect(viaHost).toEqual({ form: "class", value: "kept" });
+          expect(yield* lens(HttpClientRequest.get(reader.url!))).toEqual({
+            form: "class",
+            value: "kept",
+          });
+
+          yield* stack.destroy();
+          yield* waitForWorkerToBeDeleted(reader.workerName, accountId);
+          yield* waitForWorkerToBeDeleted(host.workerName, accountId);
+        }).pipe(logLevel),
+      { tags: ["live"], timeout: 360_000 },
     );
 
     test.provider(

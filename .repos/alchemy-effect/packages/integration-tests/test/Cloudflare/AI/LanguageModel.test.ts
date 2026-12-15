@@ -293,11 +293,11 @@ const normalize = (text: string) => text.toLowerCase().replace(/[^a-z]/g, "");
 
 // Workers AI models disagree on where a streamed fragment lives. Text can be
 // mirrored in both the native `response` field and
-// `choices[0].delta.content` of one chunk (llama, qwen3, mistral), set only
-// in the OpenAI delta (kimi, gpt-oss), or set only in `response` (qwq,
-// deepseek-r1-distill). Reasoning arrives as `reasoning_content`,
-// `reasoning`, both mirrored, or inline in the text inside `<think>` tags.
-// Each shape must yield every fragment exactly once, in the right part.
+// `choices[0].delta.content` of one chunk (llama, mistral), or set only in
+// the OpenAI delta (gpt-oss, glm). Reasoning arrives as `reasoning_content`,
+// `reasoning`, or both mirrored. Each shape must yield every fragment exactly
+// once, in the right part. Inline `<think>` models (deepseek-r1-distill,
+// qwq) were retired on 2026-11-20; the unit suite keeps that shape covered.
 const NON_REASONING_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
@@ -305,20 +305,12 @@ const NON_REASONING_MODELS = [
 ];
 
 const REASONING_MODELS = [
-  // inline `<think>…</think>` in the native `response` text
-  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
-  // inline, but the chat template pre-opens `<think>`: only `</think>` streams
-  "@cf/qwen/qwq-32b",
   // `reasoning` and `reasoning_content` mirrored
-  "@cf/qwen/qwen3-30b-a3b-fp8",
   "@cf/openai/gpt-oss-120b",
   "@cf/openai/gpt-oss-20b",
   "@cf/zai-org/glm-4.7-flash",
-  // `reasoning_content` only
-  "@cf/moonshotai/kimi-k2.6",
-  "@cf/moonshotai/kimi-k2.5",
   "@cf/zai-org/glm-5.3",
-  "@cf/deepseek-ai/deepseek-v4-flash-0731",
+  "@cf/thinkingmachines/inkling-2-small",
   // `reasoning` only
   "@cf/google/gemma-4-26b-a4b-it",
 ];
@@ -330,12 +322,11 @@ const TOOL_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
   "@cf/mistralai/mistral-small-3.1-24b-instruct",
-  "@cf/qwen/qwen3-30b-a3b-fp8",
   "@cf/openai/gpt-oss-120b",
   "@cf/openai/gpt-oss-20b",
   "@cf/zai-org/glm-4.7-flash",
-  "@cf/moonshotai/kimi-k2.6",
-  "@cf/deepseek-ai/deepseek-v4-flash-0731",
+  "@cf/zai-org/glm-5.3",
+  "@cf/thinkingmachines/inkling-2-small",
   "@cf/google/gemma-4-26b-a4b-it",
 ];
 

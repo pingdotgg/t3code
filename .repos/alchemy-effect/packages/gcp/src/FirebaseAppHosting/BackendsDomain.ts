@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import {
@@ -131,8 +132,36 @@ export type BackendsDomain = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BackendsDomainLookup
 >;
+
+/**
+ * Props for {@link BackendsDomain.lookup}: find a backends domain this
+ * stack doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface BackendsDomainLookup {
+  /**
+   * Domain id — a valid domain name (for example `www.example.com`).
+   */
+  domainId: string;
+  /**
+   * Region used when `backend` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent backend. Full name
+   * `projects/{project}/locations/{location}/backends/{backend}` or the
+   * backend id (combined with `location`).
+   */
+  backend: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A domain name linked to a Firebase App Hosting backend. Default
@@ -170,6 +199,20 @@ export type BackendsDomain = Resource<
  *   backend: backend.name,
  *   disabled: true,
  *   labels: { env: "prod" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing backends domain
+ * `BackendsDomain.lookup` references a backends domain Alchemy doesn't
+ * manage (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * backends domain.
+ *
+ * **Example:** Reference an existing backends domain
+ * ```typescript
+ * const backendsDomain = GCP.FirebaseAppHosting.BackendsDomain.lookup({
+ *   domainId: "my-domain",
+ *   backend: "my-backend",
  * });
  * ```
  *
@@ -264,6 +307,19 @@ export const BackendsDomainProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ domainId, location: lookupLocation, backend: lookupBackend }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const backend = lookupBackend
+        ? expandParent(lookupBackend, env.project, location, "backends")
+        : undefined;
+      const name = backend ? resourceName(backend, domainId) : undefined;
+      if (name === undefined) return undefined;
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const domainId = yield* toDomainId(id, olds?.domainId, output?.domainId);
@@ -304,15 +360,13 @@ export const BackendsDomainProvider = () =>
       if (current === undefined) {
         const created = yield* firebaseapphosting
           .createProjectsLocationsBackendsDomains({
+            serve: news.serve,
+            displayName: news.displayName,
+            disabled: desiredDisabled,
+            annotations: desiredAnnotations,
+            labels: desiredLabels,
             parent: backend,
             domainId,
-            body: {
-              serve: news.serve,
-              displayName: news.displayName,
-              disabled: desiredDisabled,
-              annotations: desiredAnnotations,
-              labels: desiredLabels,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -338,16 +392,14 @@ export const BackendsDomainProvider = () =>
 
       if (mask.length > 0) {
         const operation = yield* firebaseapphosting.patchProjectsLocationsBackendsDomains({
+          etag: current.etag,
+          serve: news.serve,
+          displayName: news.displayName,
+          disabled: desiredDisabled,
+          annotations: desiredAnnotations,
+          labels: desiredLabels,
           name: current.name ?? name,
           updateMask: mask,
-          body: {
-            etag: current.etag,
-            serve: news.serve,
-            displayName: news.displayName,
-            disabled: desiredDisabled,
-            annotations: desiredAnnotations,
-            labels: desiredLabels,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);

@@ -7,6 +7,7 @@ import { tagRecord } from "alchemy/Tags";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import { createInternalLabels, diffLabels, hasAlchemyLabels, toLabels } from "../Labels.ts";
 import type { Providers } from "../Providers.ts";
 import { listAlchemyDataProducts } from "./DataProduct.ts";
@@ -87,8 +88,31 @@ export type DataProductsDataAsset = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  DataProductsDataAssetLookup
 >;
+
+/**
+ * Props for {@link DataProductsDataAsset.lookup}: find a data products data
+ * asset this stack doesn't manage by its identifiers, in the ambient
+ * project unless `project` names another.
+ */
+export interface DataProductsDataAssetLookup {
+  /**
+   * Data asset id. Must match `^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$`.
+   */
+  dataAssetId: string;
+  /**
+   * Parent Data Product resource name
+   * (`projects/{project}/locations/{location}/dataProducts/{dataProduct}`).
+   */
+  parent: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Dataplex Data Asset packaged inside a Data Product.
@@ -104,6 +128,20 @@ export type DataProductsDataAsset = Resource<
  *   resource:
  *     "//bigquery.googleapis.com/projects/my-project/datasets/sales/tables/orders",
  *   labels: { env: "test" },
+ * });
+ * ```
+ *
+ * ### Looking up an existing data products data asset
+ * `DataProductsDataAsset.lookup` references a data products data asset
+ * Alchemy doesn't manage (created in the console or by another stack). It
+ * is read during plan/deploy, never created, updated or deleted, and binds
+ * like a declared data products data asset.
+ *
+ * **Example:** Reference an existing data products data asset
+ * ```typescript
+ * const dataProductsDataAsset = GCP.Dataplex.DataProductsDataAsset.lookup({
+ *   dataAssetId: "my-data-asset",
+ *   parent: "my-parent",
  * });
  * ```
  *
@@ -183,6 +221,14 @@ export const DataProductsDataAssetProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ dataAssetId, parent }) {
+      const env = yield* GcpEnvironment.current;
+      const name = parent ? resourceNameOf(parent, dataAssetId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const dataAssetId = yield* toPhysicalId(
@@ -232,13 +278,11 @@ export const DataProductsDataAssetProvider = () =>
       if (current === undefined) {
         const created = yield* retryQuota(
           dataplex.createProjectsLocationsDataProductsDataAssets({
+            labels: desiredLabels,
+            resource: news.resource,
+            accessGroupConfigs: news.accessGroupConfigs,
             parent: news.parent,
             dataAssetId,
-            body: {
-              labels: desiredLabels,
-              resource: news.resource,
-              accessGroupConfigs: news.accessGroupConfigs,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => Effect.undefined));
         if (created !== undefined) {
@@ -259,6 +303,9 @@ export const DataProductsDataAssetProvider = () =>
 
       if (labelsChanged || configsChanged) {
         const operation = yield* dataplex.patchProjectsLocationsDataProductsDataAssets({
+          etag: current.etag,
+          labels: desiredLabels,
+          accessGroupConfigs: news.accessGroupConfigs,
           name: current.name ?? name,
           updateMask: [
             labelsChanged ? "labels" : undefined,
@@ -266,12 +313,6 @@ export const DataProductsDataAssetProvider = () =>
           ]
             .filter((field): field is string => field !== undefined)
             .join(","),
-          body: {
-            name: current.name ?? name,
-            etag: current.etag,
-            labels: desiredLabels,
-            accessGroupConfigs: news.accessGroupConfigs,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilExists(getByName(current.name ?? name), current.name ?? name);
@@ -281,20 +322,22 @@ export const DataProductsDataAssetProvider = () =>
     }),
 
     delete: Effect.fn(function* ({ output }) {
-      const operation = yield* dataplex
-        // No etag: the recorded one goes stale as the server settles an
-        // update ("Provided etag is out of date"), and delete is unconditional.
-        .deleteProjectsLocationsDataProductsDataAssets({
-          name: output.name,
-        })
-        .pipe(
-          Effect.retry({
-            while: (error) => error._tag === "Conflict",
-            times: 8,
-            schedule: Schedule.spaced("2 seconds"),
-          }),
-          Effect.catchTag("NotFound", () => Effect.undefined),
-        );
+      const operation = yield* (
+        dataplex
+          // No etag: the recorded one goes stale as the server settles an
+          // update ("Provided etag is out of date"), and delete is unconditional.
+          .deleteProjectsLocationsDataProductsDataAssets({
+            name: output.name,
+          })
+          .pipe(
+            Effect.retry({
+              while: (error) => error._tag === "Conflict",
+              times: 8,
+              schedule: Schedule.spaced("2 seconds"),
+            }),
+            Effect.catchTag("NotFound", () => Effect.undefined),
+          )
+      );
       if (operation !== undefined) {
         yield* waitForOperation(operation, { notFoundOk: true });
       }

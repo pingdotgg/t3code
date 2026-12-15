@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   collectPages,
@@ -106,8 +107,36 @@ export type AppsToolset = Resource<
     etag: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  AppsToolsetLookup
 >;
+
+/**
+ * Props for {@link AppsToolset.lookup}: find an apps toolset this stack
+ * doesn't manage by its identifiers, in the ambient project unless
+ * `project` names another.
+ */
+export interface AppsToolsetLookup {
+  /**
+   * Toolset id.
+   */
+  toolsetId: string;
+  /**
+   * Region used when `app` is a bare id.
+   */
+  location?: string;
+  /**
+   * Parent CES app. Full name
+   * `projects/{project}/locations/{location}/apps/{app}` or the app id
+   * (combined with `location`).
+   */
+  app: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Customer Engagement Suite toolset — a dynamically managed group of
@@ -139,6 +168,20 @@ export type AppsToolset = Resource<
  *       },
  *     }),
  *   },
+ * });
+ * ```
+ *
+ * ### Looking up an existing apps toolset
+ * `AppsToolset.lookup` references an apps toolset Alchemy doesn't manage
+ * (created in the console or by another stack). It is read during
+ * plan/deploy, never created, updated or deleted, and binds like a declared
+ * apps toolset.
+ *
+ * **Example:** Reference an existing apps toolset
+ * ```typescript
+ * const appsToolset = GCP.CES.AppsToolset.lookup({
+ *   toolsetId: "my-toolset",
+ *   app: "my-app",
  * });
  * ```
  *
@@ -216,6 +259,16 @@ export const AppsToolsetProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ toolsetId, location: lookupLocation, app: lookupApp }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const app = lookupApp ? expandApp(lookupApp, env.project, location) : undefined;
+      const name = app !== undefined ? resourceName(app, toolsetId) : "";
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region, app);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -258,17 +311,15 @@ export const AppsToolsetProvider = () =>
       if (current === undefined) {
         const created = yield* retryTransient(
           ces.createProjectsLocationsAppsToolsets({
+            displayName,
+            description,
+            executionType: news.executionType,
+            toolFakeConfig: news.toolFakeConfig,
+            openApiToolset,
+            mcpToolset: news.mcpToolset,
+            connectorToolset: news.connectorToolset,
             parent: app,
             toolsetId,
-            body: {
-              displayName,
-              description,
-              executionType: news.executionType,
-              toolFakeConfig: news.toolFakeConfig,
-              openApiToolset,
-              mcpToolset: news.mcpToolset,
-              connectorToolset: news.connectorToolset,
-            },
           }),
         ).pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -299,6 +350,13 @@ export const AppsToolsetProvider = () =>
       ) {
         current = yield* retryTransient(
           ces.patchProjectsLocationsAppsToolsets({
+            displayName,
+            description,
+            executionType: news.executionType,
+            toolFakeConfig: news.toolFakeConfig,
+            openApiToolset,
+            mcpToolset: news.mcpToolset,
+            connectorToolset: news.connectorToolset,
             name: currentName,
             updateMask: updateMaskOf(
               displayChanged ? "display_name" : undefined,
@@ -313,15 +371,6 @@ export const AppsToolsetProvider = () =>
                     : "connector_toolset"
                 : undefined,
             ),
-            body: {
-              displayName,
-              description,
-              executionType: news.executionType,
-              toolFakeConfig: news.toolFakeConfig,
-              openApiToolset,
-              mcpToolset: news.mcpToolset,
-              connectorToolset: news.connectorToolset,
-            },
           }),
         );
       }

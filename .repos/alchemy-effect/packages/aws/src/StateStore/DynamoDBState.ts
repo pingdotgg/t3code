@@ -11,20 +11,31 @@ import {
   type StateService,
   StateStoreError,
 } from "alchemy/State/State";
-import { encodeState, reviveState } from "alchemy/State/StateEncoding";
+import {
+  isSealed,
+  makeSealingCodec,
+  type SealingScope,
+  StateEncryption,
+} from "alchemy/State/StateEncryption";
+import { checkStoreFormat, STATE_STORE_FORMAT } from "alchemy/State/StoreFormat";
 import { recordStateStoreInit } from "alchemy/Telemetry/Metrics";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Data from "effect/Data";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { HttpClient } from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment } from "../Environment.ts";
+import { bucketEncryptionMatches, syncBucketEncryption } from "../S3/Bucket.ts";
+import { customerKeyArn, kmsKeyring, resolveStateKey, StateKmsKey } from "./Key.ts";
 import {
   fenceLegacyStage,
   HELD_PREFIX,
@@ -40,6 +51,7 @@ import { type CatalogStatus, migrateToDynamoDB, ownsStage, rollbackToS3 } from "
 import {
   createStateBucketName,
   provisionStateBucket,
+  stateBucketEncryption,
   stateBucketExists,
   stateEnvironment,
   withoutSdkDebugLogs,
@@ -79,13 +91,6 @@ export interface DynamoDBStateOptions {
    * @default the S3 store of the same name, `alchemy-state-<name>-<accountId>-<region>-an`
    */
   migrateFrom?: { readonly bucketName?: string; readonly prefix?: string } | false;
-  /**
-   * A customer-managed KMS key (id, ARN or alias) that encrypts the table
-   * and the overflow bucket. Applied when the store creates them.
-   *
-   * @default AWS-owned keys
-   */
-  kmsKeyId?: string;
   /**
    * Size in bytes of a record's encoded state above which it is stored in
    * the overflow bucket, with the DynamoDB item holding a reference to it.
@@ -134,6 +139,9 @@ const OUTPUT = "OUTPUT";
 const LEASE = "LEASE";
 /** Partition key of the stage catalog. */
 const CATALOG = "CATALOG";
+/** Partition and sort key of the store's format record. */
+const STORE = "STORE";
+const FORMAT = "FORMAT";
 
 /** Escape the key separator out of a stack or stage name. */
 const part = (name: string) => name.replaceAll("%", "%25").replaceAll("#", "%23");
@@ -146,6 +154,8 @@ const catalogSk = (stack: string, stage: string) => `${catalogPrefix(stack)}${pa
 const S = (value: string): dynamodb.AttributeValue => ({ S: value });
 const N = (value: number): dynamodb.AttributeValue => ({ N: String(value) });
 const str = (item: Item | undefined, name: string) => item?.[name]?.S;
+
+const FORMAT_KEY = { PK: S(STORE), SK: S(FORMAT) };
 
 /**
  * Build the default table name. Table names are unique per account and
@@ -254,7 +264,7 @@ export const dynamoDBState = (options: DynamoDBStateOptions = {}) =>
     State,
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
-      const context = yield* Effect.context<AwsDeps | AWSEnvironment>();
+      const context = yield* Effect.context<AwsDeps | AWSEnvironment | SecureRandom.SecureRandom>();
 
       // Bind the leases to this layer's scope. The cached effect runs on
       // the first state operation, which may sit in a shorter scope.
@@ -288,17 +298,12 @@ const amortizeCheck = (
   ttlMs: number,
   lastOkAt: number | undefined,
 ): Effect.Effect<void, StateStoreError> =>
-  Effect.suspend(() => {
-    if (lastOkAt !== undefined && Date.now() - lastOkAt < ttlMs) {
-      return Effect.void;
+  Effect.gen(function* () {
+    if (lastOkAt !== undefined && (yield* Clock.currentTimeMillis) - lastOkAt < ttlMs) {
+      return;
     }
-    return checkLive.pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          lastOkAt = Date.now();
-        }),
-      ),
-    );
+    yield* checkLive;
+    lastOkAt = yield* Clock.currentTimeMillis;
   });
 
 /**
@@ -346,6 +351,7 @@ export const makeDynamoDBState = (options: DynamoDBStateOptions = {}) =>
   makeStore(options).pipe(withoutSdkDebugLogs);
 
 const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
+  const random = yield* SecureRandom.SecureRandom;
   const leaseScope = yield* Effect.scope;
   // Captured under `withoutSdkDebugLogs` (below), so every store call runs
   // with the raised floor: request payloads are state, and state holds
@@ -355,12 +361,9 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     effect.pipe(Effect.provideContext(context), Effect.mapError(toError));
 
   const threshold = options.overflowThreshold ?? DEFAULT_OVERFLOW_THRESHOLD;
-  // Only the stack's config describes a store with its own names or key, so
+  // Only the stack's config describes a store with its own names, so
   // `--backend aws` can't bootstrap it.
-  const configured =
-    options.tableName !== undefined ||
-    options.overflowBucketName !== undefined ||
-    options.kmsKeyId !== undefined;
+  const configured = options.tableName !== undefined || options.overflowBucketName !== undefined;
   const label = "DynamoDB";
 
   // The table, overflow bucket and S3 store this store addresses.
@@ -384,14 +387,84 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
   );
 
-  const provision = (table: string, bucket: string, region: string) =>
-    Effect.all(
+  // The KMS key of the AWS.stateEncryption() provided to the store, or else
+  // the store's own; it encrypts the table and overflow bucket at rest.
+  const encryption = yield* Effect.serviceOption(StateEncryption);
+  const kmsKey = yield* Effect.serviceOption(StateKmsKey);
+  if (Option.isSome(kmsKey)) yield* kmsKey.value.forStore(options.name);
+  const storeKey = (table: string) =>
+    Option.isSome(kmsKey)
+      ? kmsKey.value.arn
+      : resolveStateKey({
+          name: options.name,
+          store: { ...storeRef, label: `DynamoDB state table '${table}'` },
+        });
+
+  const provision = (table: string, bucket: string, region: string, keyArn: string) =>
+    Effect.all([ensureStateTable(table, keyArn), provisionStateBucket(bucket, region, keyArn)], {
+      concurrency: 2,
+      discard: true,
+    });
+
+  const storeRef = {
+    backend: DYNAMODB_STATE_BACKEND,
+    flags: { name: options.name },
+    configured,
+  };
+
+  /**
+   * Move an existing table and overflow bucket to SSE-KMS under `keyArn`.
+   * Outside CI only (or with `--yes`): the store works without it, and a
+   * CI role may not be allowed to change the table.
+   */
+  const convergeAtRest = Effect.fn(function* (
+    table: string,
+    observed: dynamodb.TableDescription,
+    bucket: string,
+    keyArn: string,
+    bucketCreated: boolean,
+  ) {
+    const encryption = stateBucketEncryption(keyArn);
+    const [tableEncrypted, bucketEncrypted] = yield* Effect.all(
       [
-        ensureStateTable(table, options.kmsKeyId),
-        provisionStateBucket(bucket, region, options.kmsKeyId),
+        Effect.succeed(tableUsesKey(observed, keyArn)),
+        // A bucket this run just created already has the key.
+        bucketCreated ? Effect.succeed(true) : bucketEncryptionMatches(bucket, encryption),
       ],
-      { concurrency: 2, discard: true },
+      { concurrency: 2 },
     );
+    if (tableEncrypted && bucketEncrypted) return;
+    yield* Provisioning.convergeSettings(
+      {
+        ...storeRef,
+        label: `DynamoDB state table '${table}'`,
+        problem: `is not encrypted at rest with the state store's KMS key`,
+      },
+      Effect.all(
+        [
+          tableEncrypted ? Effect.void : encryptTable(table, observed, keyArn),
+          bucketEncrypted ? Effect.void : syncBucketEncryption(bucket, encryption),
+        ],
+        { concurrency: 2, discard: true },
+      ),
+    );
+  });
+
+  /**
+   * The store's format record, checked on the first operation: a newer
+   * format is refused before anything changes.
+   */
+  const readFormat = Effect.fn(function* (table: string) {
+    const existing = yield* dynamodb.getItem({
+      TableName: table,
+      Key: FORMAT_KEY,
+      ConsistentRead: true,
+    });
+    const observed =
+      existing.Item?.format?.N === undefined ? undefined : Number(existing.Item.format.N);
+    yield* checkStoreFormat(`DynamoDB state table '${table}'`, observed);
+    return observed;
+  });
 
   // Ensure the table and overflow bucket exist on the first operation, so a
   // missing one fails the run before it changes anything.
@@ -402,32 +475,28 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         [describeStateTable(table), stateBucketExists(bucket)],
         { concurrency: 2 },
       );
+      // A table an earlier version created under a customer-managed key
+      // (its `kmsKeyId` option) keeps that key, unless a layer picks one.
+      const existingKey = Option.isNone(kmsKey) ? yield* tableCustomerKey(observed) : undefined;
+      const keyArn = existingKey ?? (yield* storeKey(table));
       if (observed === undefined) {
         yield* Provisioning.deployMissing(
-          {
-            backend: DYNAMODB_STATE_BACKEND,
-            name: options.name,
-            configured,
-            label: `DynamoDB state table '${table}'`,
-          },
-          provision(table, bucket, region),
+          { ...storeRef, label: `DynamoDB state table '${table}'` },
+          provision(table, bucket, region, keyArn),
         );
       } else {
         yield* validateKeySchema(observed);
         if (observed.TableStatus !== "ACTIVE") yield* waitForTableActive(table);
         if (!bucketExists) {
           yield* Provisioning.deployMissing(
-            {
-              backend: DYNAMODB_STATE_BACKEND,
-              name: options.name,
-              configured,
-              label: `DynamoDB state overflow bucket '${bucket}'`,
-            },
-            provisionStateBucket(bucket, region, options.kmsKeyId),
+            { ...storeRef, label: `DynamoDB state overflow bucket '${bucket}'` },
+            provisionStateBucket(bucket, region, keyArn),
           );
         }
+        yield* convergeAtRest(table, observed, bucket, keyArn, !bucketExists);
       }
-      return { table, bucket, region, legacy };
+      const format = yield* readFormat(table);
+      return { table, bucket, region, legacy, keyArn, format };
     }).pipe(Effect.provideContext(context), Effect.mapError(toError)),
   );
 
@@ -439,6 +508,30 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       legacy: LegacyLocation | undefined;
     }) => Effect.Effect<A, E, AwsDeps>,
   ): Effect.Effect<A, StateStoreError> => target.pipe(Effect.flatMap((t) => run(f(t))));
+
+  // Write this version's format record before the store's first write. Every
+  // write holds a stage's lease, so taking one is where it happens, and a
+  // store that is only read (a stack reference's `getOutput`) stays as it was.
+  const stampFormat = yield* Effect.cached(
+    target.pipe(
+      Effect.flatMap(({ table, format }) =>
+        format === STATE_STORE_FORMAT
+          ? Effect.void
+          : run(
+              dynamodb
+                .putItem({
+                  TableName: table,
+                  Item: { ...FORMAT_KEY, format: N(STATE_STORE_FORMAT) },
+                  ConditionExpression: "attribute_not_exists(PK) OR #format < :format",
+                  ExpressionAttributeNames: { "#format": "format" },
+                  ExpressionAttributeValues: { ":format": N(STATE_STORE_FORMAT) },
+                })
+                // Another first caller wrote it.
+                .pipe(Effect.catchTag("ConditionalCheckFailedException", () => Effect.void)),
+            ),
+      ),
+    ),
+  );
 
   const hashFqn = (fqn: string) =>
     Effect.sync(() => createHash("sha256").update(fqn).digest("hex"));
@@ -477,15 +570,16 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     return text;
   });
 
-  const parse = <T>(text: string, what: string) =>
-    Effect.try({
-      try: () => JSON.parse(text, reviveState) as T,
-      catch: (cause) =>
-        new StateStoreError({
-          message: `Failed to parse DynamoDB state ${what}`,
-          cause: cause instanceof Error ? cause : undefined,
-        }),
-    });
+  // Secrets are encrypted with the StateEncryption provided to the store,
+  // and otherwise with data keys from the store's KMS key.
+  const codec = makeSealingCodec(
+    Option.getOrElse(encryption, () =>
+      kmsKeyring(target.pipe(Effect.map(({ keyArn }) => keyArn)), run),
+    ),
+  );
+
+  const parse = <T>(scope: SealingScope, text: string, what: string) =>
+    codec.decode<T>(scope, text, `DynamoDB state ${what}`);
 
   /**
    * Write an item holding `value`, inline or as an overflow reference.
@@ -502,7 +596,8 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     if (bytes > threshold) {
       // A fresh key per write, so the committed item's object is never
       // overwritten in place.
-      const ref = `${blobPrefix(key.stack, key.stage)}${encodeURIComponent(key.SK)}-${yield* Effect.sync(() => crypto.randomUUID())}.json`;
+      const suffix = yield* random.uuidV4();
+      const ref = `${blobPrefix(key.stack, key.stage)}${encodeURIComponent(key.SK)}-${suffix}.json`;
       yield* use(({ bucket }) =>
         s3.putObject({
           Bucket: bucket,
@@ -634,7 +729,8 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
 
   /** Take the stage's lease, held until `scope` closes. */
   const acquireLease = Effect.fn(function* (stack: string, stage: string, scope: Scope.Scope) {
-    const token = yield* Effect.sync(() => crypto.randomUUID());
+    yield* stampFormat;
+    const token = yield* random.uuidV4();
     const now = yield* Clock.currentTimeMillis;
     // Take the lease when nobody holds it or the holder let it expire.
     const acquired = yield* putLease(stack, stage, token, now + LEASE_TTL_MS, {
@@ -744,7 +840,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     // The conditional put just proved the lease, so the first check is free.
     return {
       token,
-      checkLive: amortizeCheck(verify, LEASE_CHECK_TTL_MS, Date.now()),
+      checkLive: amortizeCheck(verify, LEASE_CHECK_TTL_MS, yield* Clock.currentTimeMillis),
     } satisfies HeldLease;
   });
 
@@ -864,7 +960,29 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         }),
       { concurrency: 16 },
     );
-    return { records: new Map<string, StoredRecord>(records), status } satisfies Snapshot;
+    // Rewrite records the codec calls stale: seal secrets written before the
+    // store encrypted them, or open them while encryption is being turned
+    // off. A stage converts when it loads, not when each resource changes.
+    // The caller holds the stage's lease.
+    const scope = { stack, stage };
+    const resealed = yield* Effect.forEach(
+      records,
+      ([fqn, record]) =>
+        codec.stale(record.text)
+          ? Effect.gen(function* () {
+              const value = yield* parse<unknown>(scope, record.text, `record '${fqn}'`);
+              const text = yield* codec.encode(scope, value);
+              yield* putPayload(
+                { PK: stagePk(stack, stage), SK: yield* recordSk(fqn), stack, stage },
+                text,
+                { fqn: S(fqn) },
+              );
+              return [fqn, { text }] as const;
+            })
+          : Effect.succeed([fqn, record] as const),
+      { concurrency: 16 },
+    );
+    return { records: new Map<string, StoredRecord>(resealed), status } satisfies Snapshot;
   });
 
   // One lease per (stack, stage), taken on the first operation and held
@@ -1089,19 +1207,19 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         const record = records.get(request.fqn);
         return record === undefined
           ? Effect.undefined
-          : parse<PersistedState>(record.text, `record '${request.fqn}'`);
+          : parse<PersistedState>(request, record.text, `record '${request.fqn}'`);
       }),
     getReplacedResources: (request) =>
       guarded(request, ({ records }) =>
         Effect.forEach(Array.from(records), ([fqn, record]) =>
-          parse<PersistedState>(record.text, `record '${fqn}'`),
+          parse<PersistedState>(request, record.text, `record '${fqn}'`),
         ).pipe(Effect.map((values) => values.filter((value) => value.status === "replaced"))),
       ) as ReturnType<StateService["getReplacedResources"]>,
     set: (request) =>
       guarded(request, (snapshot, lease) =>
         Effect.gen(function* () {
           yield* register(request.stack, request.stage, snapshot, lease);
-          const text = JSON.stringify(encodeState(request.value));
+          const text = yield* codec.encode(request, request.value);
           yield* putPayload(
             {
               PK: stagePk(request.stack, request.stage),
@@ -1156,14 +1274,14 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
         }),
       );
       if (result.Item !== undefined) {
-        return yield* parse<unknown>(yield* itemText(result.Item), "stack output");
+        return yield* parse<unknown>(request, yield* itemText(result.Item), "stack output");
       }
       // A stage that hasn't moved yet keeps its output in the S3 store.
       // Reading it takes no lease, so a reference to it still resolves.
       const { legacy } = yield* names;
       if (legacy === undefined) return undefined;
       if (ownsStage(yield* catalogStatus(request.stack, request.stage))) return undefined;
-      return yield* use(() => readLegacyOutput(legacy, request.stack, request.stage));
+      return yield* use(() => readLegacyOutput(legacy, request.stack, request.stage, codec));
     }),
     setOutput: (request) =>
       guarded(request, (snapshot, lease) =>
@@ -1187,7 +1305,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
               stack: request.stack,
               stage: request.stage,
             },
-            JSON.stringify(encodeState(request.value)),
+            yield* codec.encode(request, request.value),
             {},
           );
           return request.value;
@@ -1266,7 +1384,7 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
       });
     }
     yield* beforeCommit;
-    const migratedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+    const migratedAt = DateTime.formatIso(yield* DateTime.now);
     yield* writeUnderLease(stack, stage, lease, (table) => ({
       Put: {
         TableName: table,
@@ -1303,12 +1421,63 @@ const makeStore = Effect.fn(function* (options: DynamoDBStateOptions) {
     migration: {
       names,
       provision: names.pipe(
-        Effect.tap((resolved) => run(provision(resolved.table, resolved.bucket, resolved.region))),
+        Effect.tap((resolved) =>
+          storeKey(resolved.table).pipe(
+            Effect.flatMap((keyArn) =>
+              provision(resolved.table, resolved.bucket, resolved.region, keyArn),
+            ),
+            Effect.provideContext(context),
+            Effect.mapError(toError),
+          ),
+        ),
       ),
       catalog: () => catalog(),
       status: catalogStatus,
       exclusive,
       readStage,
+      openStage: (stack, stage, contents) =>
+        Effect.gen(function* () {
+          const scope = { stack, stage };
+          const records = yield* Effect.forEach(
+            Array.from(contents.records),
+            ([fqn, text]) =>
+              codec.open(scope, text).pipe(Effect.map((open) => [fqn, open] as const)),
+            { concurrency: 16 },
+          );
+          return {
+            records: new Map(records),
+            output:
+              contents.output === undefined ? undefined : yield* codec.open(scope, contents.output),
+          } satisfies StageContents;
+        }),
+      sealStage: (stack, stage, contents) =>
+        Effect.gen(function* () {
+          const scope = { stack, stage };
+          const seal = (text: string, what: string) =>
+            codec.stale(text)
+              ? parse<unknown>(scope, text, what).pipe(
+                  Effect.flatMap((value) => codec.encode(scope, value)),
+                )
+              : isSealed(text)
+                ? // Sealed already, and kept as it is. Opening it first fails
+                  // the stage while S3 still holds it, if this store's
+                  // encryption can't read what the S3 store's wrote.
+                  parse<unknown>(scope, text, what).pipe(Effect.as(text))
+                : Effect.succeed(text);
+          const records = yield* Effect.forEach(
+            Array.from(contents.records),
+            ([fqn, text]) =>
+              seal(text, `record '${fqn}'`).pipe(Effect.map((sealed) => [fqn, sealed] as const)),
+            { concurrency: 16 },
+          );
+          return {
+            records: new Map(records),
+            output:
+              contents.output === undefined
+                ? undefined
+                : yield* seal(contents.output, "stack output"),
+          } satisfies StageContents;
+        }),
       commitStage,
       markRolledBack,
       deleteStageItems: (stack, stage, lease) =>
@@ -1345,7 +1514,7 @@ export interface DynamoDBStateService extends StateService {
       { table: string; bucket: string; region: string; legacy: LegacyLocation | undefined },
       StateStoreError
     >;
-    /** {@link names}, after creating the table and overflow bucket if missing. */
+    /** {@link names}, after creating the table, overflow bucket and key if missing. */
     readonly provision: Effect.Effect<
       { table: string; bucket: string; region: string; legacy: LegacyLocation | undefined },
       StateStoreError
@@ -1366,6 +1535,24 @@ export interface DynamoDBStateService extends StateService {
     readonly readStage: (
       stack: string,
       stage: string,
+    ) => Effect.Effect<StageContents, StateStoreError>;
+    /**
+     * The stage's contents with every sealed secret opened, for an S3 store
+     * written for a version of alchemy from before sealing.
+     */
+    readonly openStage: (
+      stack: string,
+      stage: string,
+      contents: StageContents,
+    ) => Effect.Effect<StageContents, StateStoreError>;
+    /**
+     * The stage's contents with its secrets sealed as this store seals them,
+     * for a stage moving in from an S3 store that kept them in plaintext.
+     */
+    readonly sealStage: (
+      stack: string,
+      stage: string,
+      contents: StageContents,
     ) => Effect.Effect<StageContents, StateStoreError>;
     readonly commitStage: (
       stack: string,
@@ -1392,7 +1579,7 @@ export interface DynamoDBStateService extends StateService {
 const describeStateTable = (table: string) =>
   dynamodb.describeTable({ TableName: table }).pipe(
     Effect.map((result) => result.Table),
-    Effect.catchTag("ResourceNotFoundException", () => Effect.void),
+    Effect.catchTag("ResourceNotFoundException", () => Effect.undefined),
   );
 
 const validateKeySchema = (table: dynamodb.TableDescription) => {
@@ -1432,38 +1619,86 @@ const waitForTableActive = (table: string) =>
   );
 
 /**
- * Observe-then-ensure the state table: create it if missing (tolerating
- * create races), with deletion protection and, given `kmsKeyId`, that KMS
- * key; wait for it to become ACTIVE, and enable point-in-time recovery.
+ * The enabled customer-managed key a table is encrypted at rest with, or
+ * `undefined` for a table that is missing, or under a key DynamoDB owns or
+ * AWS manages.
  */
-const ensureStateTable = Effect.fn(function* (table: string, kmsKeyId?: string) {
+const tableCustomerKey = (observed: dynamodb.TableDescription | undefined) =>
+  observed?.SSEDescription?.SSEType === "KMS" &&
+  observed.SSEDescription.KMSMasterKeyArn !== undefined
+    ? customerKeyArn(observed.SSEDescription.KMSMasterKeyArn)
+    : Effect.succeed(undefined);
+
+/**
+ * The customer-managed key a state table already uses, which first use and
+ * `alchemy state bootstrap` both keep rather than move the table to the
+ * store's own key.
+ */
+export const stateTableCustomerKey = (table: string) =>
+  describeStateTable(table).pipe(Effect.flatMap(tableCustomerKey));
+
+/** Whether the table is encrypted at rest with `keyArn`. */
+const tableUsesKey = (table: dynamodb.TableDescription, keyArn: string) =>
+  table.SSEDescription?.SSEType === "KMS" && table.SSEDescription.KMSMasterKeyArn === keyArn;
+
+/**
+ * Move a table to SSE-KMS under `keyArn`. DynamoDB re-encrypts it in the
+ * background, and it keeps serving reads and writes meanwhile.
+ */
+const encryptTable = (table: string, observed: dynamodb.TableDescription, keyArn: string) =>
+  // Already moving to a key. The move takes minutes, and DynamoDB reports
+  // no key until it finishes.
+  observed.SSEDescription?.Status === "UPDATING"
+    ? Effect.void
+    : dynamodb
+        .updateTable({
+          TableName: table,
+          SSESpecification: { Enabled: true, SSEType: "KMS", KMSMasterKeyId: keyArn },
+        })
+        .pipe(
+          Effect.tap(() =>
+            Effect.logInfo(`DynamoDB state store: encrypting table ${table} with ${keyArn}`),
+          ),
+          Effect.asVoid,
+          // Another first caller is updating it.
+          Effect.catchTag("ResourceInUseException", () => Effect.void),
+        );
+
+/**
+ * Observe-then-ensure the state table: create it if missing (tolerating
+ * create races), with deletion protection and SSE-KMS under `keyArn`; move
+ * an existing table to that key; wait for it to become ACTIVE, and enable
+ * point-in-time recovery.
+ */
+const ensureStateTable = Effect.fn(function* (table: string, keyArn: string) {
   const observed = yield* describeStateTable(table);
   if (observed === undefined) {
     yield* Effect.logInfo(`DynamoDB state store: creating table ${table}`);
-    yield* dynamodb
-      .createTable({
-        TableName: table,
-        AttributeDefinitions: [
-          { AttributeName: "PK", AttributeType: "S" },
-          { AttributeName: "SK", AttributeType: "S" },
-        ],
-        KeySchema: [
-          { AttributeName: "PK", KeyType: "HASH" },
-          { AttributeName: "SK", KeyType: "RANGE" },
-        ],
-        BillingMode: "PAY_PER_REQUEST",
-        // The table holds the state of every stack on the account.
-        DeletionProtectionEnabled: true,
-        ...(kmsKeyId === undefined
-          ? {}
-          : { SSESpecification: { Enabled: true, SSEType: "KMS", KMSMasterKeyId: kmsKeyId } }),
-      })
-      // Another first caller is creating it.
-      .pipe(Effect.catchTag("ResourceInUseException", () => Effect.void));
+    yield* (
+      dynamodb
+        .createTable({
+          TableName: table,
+          AttributeDefinitions: [
+            { AttributeName: "PK", AttributeType: "S" },
+            { AttributeName: "SK", AttributeType: "S" },
+          ],
+          KeySchema: [
+            { AttributeName: "PK", KeyType: "HASH" },
+            { AttributeName: "SK", KeyType: "RANGE" },
+          ],
+          BillingMode: "PAY_PER_REQUEST",
+          // The table holds the state of every stack on the account.
+          DeletionProtectionEnabled: true,
+          SSESpecification: { Enabled: true, SSEType: "KMS", KMSMasterKeyId: keyArn },
+        })
+        // Another first caller is creating it.
+        .pipe(Effect.catchTag("ResourceInUseException", () => Effect.void))
+    );
   } else {
     yield* validateKeySchema(observed);
   }
-  yield* waitForTableActive(table);
+  const active = yield* waitForTableActive(table);
+  if (!tableUsesKey(active, keyArn)) yield* encryptTable(table, active, keyArn);
 
   const backups = yield* dynamodb.describeContinuousBackups({ TableName: table });
   if (
@@ -1492,9 +1727,9 @@ const ensureStateTable = Effect.fn(function* (table: string, kmsKeyId?: string) 
  */
 export const provisionStateTable = (
   table: string,
-  kmsKeyId?: string,
+  keyArn: string,
 ): Effect.Effect<void, StateStoreError, AwsDeps> =>
-  ensureStateTable(table, kmsKeyId).pipe(Effect.mapError(toError));
+  ensureStateTable(table, keyArn).pipe(Effect.mapError(toError));
 
 /** Whether a state table exists. */
 export const stateTableExists = (table: string) =>

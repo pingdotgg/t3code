@@ -1,3 +1,571 @@
+## v2.0.0-beta.88
+
+### &nbsp;&nbsp;&nbsp;🚨 Breaking Changes
+
+- Pin distilled to main (156659ace, every SDK from its latest spec) &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3802 [<samp>(a5e4c)</samp>](https://github.com/alchemy-run/alchemy/commit/a5e4cfb036)
+- Harden telemetry, state, and dev-mode handling &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3829 [<samp>(a168e)</samp>](https://github.com/alchemy-run/alchemy/commit/a168edb0fd)
+- Release hardening (2026-11-29) &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3869 [<samp>(4ebd8)</samp>](https://github.com/alchemy-run/alchemy/commit/4ebd87b030)
+- **ai**:
+  - Code mode on Pi and OpenCode; OpenCode 2 in the Durable Object &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3620 [<samp>(fda69)</samp>](https://github.com/alchemy-run/alchemy/commit/fda69f5324)
+  - AI.Process, work as prose that runs on any harness &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3661 [<samp>(7914a)</samp>](https://github.com/alchemy-run/alchemy/commit/7914ae884f)
+  - Host a process on Rivet and Effect Cluster; object hosts in platform packages &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3835 [<samp>(c948e)</samp>](https://github.com/alchemy-run/alchemy/commit/c948e5fd4c)
+  - List what each tool binds in the plan, and hold it to that at runtime &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3752 [<samp>(67689)</samp>](https://github.com/alchemy-run/alchemy/commit/67689ddc7c)
+  - Say what an LLM can take on the model's Layer &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3855 [<samp>(d744e)</samp>](https://github.com/alchemy-run/alchemy/commit/d744e01efd)
+- **alchemy**:
+  - Callbacks service with per-backend layers; AWS schedule writes bind their target &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3215 [<samp>(97ff0)</samp>](https://github.com/alchemy-run/alchemy/commit/97ff09fcaa)
+- **aws,gcp,hetzner**:
+  - Refuse to delete a resource with deletion protection on &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3249 [<samp>(73071)</samp>](https://github.com/alchemy-run/alchemy/commit/73071a8b4b)
+- **azure**:
+  - Distilled main; remove Azure.Portal.Dashboard &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3649 [<samp>(21e22)</samp>](https://github.com/alchemy-run/alchemy/commit/21e225a4fb)
+- **cloudflare**:
+  - **container**: Effect-native containers default to Durable Object scheduling &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3257 [<samp>(48865)</samp>](https://github.com/alchemy-run/alchemy/commit/4886524a0f)
+  - **containers**: Resolve a relative dockerfile against context &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3326 [<samp>(68e65)</samp>](https://github.com/alchemy-run/alchemy/commit/68e65e3d8d)
+- **convex**:
+  - Write Convex functions with Effect &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3563 [<samp>(78449)</samp>](https://github.com/alchemy-run/alchemy/commit/784490fdc7)
+- **deps**:
+  - Upgrade to Effect 4.2 &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3964 [<samp>(77ea8)</samp>](https://github.com/alchemy-run/alchemy/commit/77ea84d3af)
+- **docker**:
+  - Choose each container's runtime and version, Node.js 26 by default &nbsp;-&nbsp; by **Tadas Varanauskas** and **sam** in https://github.com/alchemy-run/alchemy/issues/3558 [<samp>(2541d)</samp>](https://github.com/alchemy-run/alchemy/commit/2541d43b8c)
+- **domain**:
+  - Run middleware lists in declaration order &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3413 [<samp>(6c184)</samp>](https://github.com/alchemy-run/alchemy/commit/6c184fcb49)
+  - Decision, a command decided across several aggregates &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3420 [<samp>(dbda8)</samp>](https://github.com/alchemy-run/alchemy/commit/dbda8cc16b)
+  - A command can wait until its views have applied it &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3469 [<samp>(bc002)</samp>](https://github.com/alchemy-run/alchemy/commit/bc0024fafa)
+  - Remove Domain.verify; the model's Layer dies with every definition problem &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3569 [<samp>(60fea)</samp>](https://github.com/alchemy-run/alchemy/commit/60fea5338a)
+  - Check read access after waiting for your write, not before &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3814 [<samp>(bfe4b)</samp>](https://github.com/alchemy-run/alchemy/commit/bfe4b64b76)
+  - A command id sent again with another input fails with CommandIdReused &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3810 [<samp>(ac465)</samp>](https://github.com/alchemy-run/alchemy/commit/ac4651f74e)
+- **effect-cluster**:
+  - Keep a GCP cluster's secrets in Secret Manager, not instance metadata &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3766 [<samp>(7cf8e)</samp>](https://github.com/alchemy-run/alchemy/commit/7cf8e82ebf)
+- **planetscale**:
+  - Set the required ttl on service tokens and rotate before expiry &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3962 [<samp>(559a5)</samp>](https://github.com/alchemy-run/alchemy/commit/559a52cfaa)
+- **runtime**:
+  - Read env strings that look like JSON unchanged in runtime Config &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3518 [<samp>(dbfd0)</samp>](https://github.com/alchemy-run/alchemy/commit/dbfd0ddb9c)
+  - Deploy env values as the same string on every host &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3523 [<samp>(38042)</samp>](https://github.com/alchemy-run/alchemy/commit/38042a75ae)
+- **state**:
+  - Pluggable StateEncryption; AWS stores on SSE-KMS &nbsp;-&nbsp; by **sam** and **Nicu Chiciuc** in https://github.com/alchemy-run/alchemy/issues/3167 [<samp>(60d1e)</samp>](https://github.com/alchemy-run/alchemy/commit/60d1eab63c)
+
+### &nbsp;&nbsp;&nbsp;🚀 Features
+
+- **ai**:
+  - Pi and OpenCode harnesses on a shared AI base &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3499 [<samp>(bb54c)</samp>](https://github.com/alchemy-run/alchemy/commit/bb54c488af)
+  - Host a process's sessions with a Layer; Domain props as thunks &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3771 [<samp>(dec98)</samp>](https://github.com/alchemy-run/alchemy/commit/dec9839b9a)
+  - AI.Model Layers for Anthropic and OpenAI &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3844 [<samp>(6d186)</samp>](https://github.com/alchemy-run/alchemy/commit/6d18621ced)
+- **alchemy**:
+  - Update retry policies to optimize for deployment &nbsp;-&nbsp; by **Michael K** [<samp>(b50f3)</samp>](https://github.com/alchemy-run/alchemy/commit/b50f3f5140)
+  - Recurring callbacks with every and cron &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3580 [<samp>(c3bdf)</samp>](https://github.com/alchemy-run/alchemy/commit/c3bdf89da3)
+- **aws**:
+  - Derive ARN partition and endpoint suffix from the region &nbsp;-&nbsp; by **gegi ⏾** and **sam** in https://github.com/alchemy-run/alchemy/issues/2895 [<samp>(69e23)</samp>](https://github.com/alchemy-run/alchemy/commit/69e23d9091)
+  - Authenticate with named AWS CLI profiles &nbsp;-&nbsp; by **Jason Kuhrt** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3356 [<samp>(7fe5c)</samp>](https://github.com/alchemy-run/alchemy/commit/7fe5c7feee)
+  - **glue**:
+    - Glossary, GlossaryTerm and their bindings &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3911 [<samp>(37189)</samp>](https://github.com/alchemy-run/alchemy/commit/371898e591)
+  - **lambda**:
+    - Lambda Managed Instances and GPU-accelerated functions &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3588 [<samp>(9474b)</samp>](https://github.com/alchemy-run/alchemy/commit/9474b67a7f)
+    - Customer-managed runtimes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3664 [<samp>(4b0ad)</samp>](https://github.com/alchemy-run/alchemy/commit/4b0ade64ce)
+    - Run customer-managed runtimes on floci in dev &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3668 [<samp>(9298a)</samp>](https://github.com/alchemy-run/alchemy/commit/9298a2f012)
+    - Nodejs26.x runtime &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3710 [<samp>(4411c)</samp>](https://github.com/alchemy-run/alchemy/commit/4411cc71f0)
+  - **local**:
+    - Every AWS service runs on floci &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3208 [<samp>(03575)</samp>](https://github.com/alchemy-run/alchemy/commit/03575fd618)
+    - Forward FLOCI_* settings to the emulator &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3916 [<samp>(29465)</samp>](https://github.com/alchemy-run/alchemy/commit/29465efa64)
+  - **s3tables**:
+    - PutRows and GetChannel bindings &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3905 [<samp>(7232c)</samp>](https://github.com/alchemy-run/alchemy/commit/7232c17e3c)
+    - Add StorageLensConfiguration for S3 Storage Lens for Tables &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3918 [<samp>(95e5e)</samp>](https://github.com/alchemy-run/alchemy/commit/95e5ed434f)
+  - **sqs**:
+    - FIFO batches up to 10,000 in provisioned mode &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3632 [<samp>(3d686)</samp>](https://github.com/alchemy-run/alchemy/commit/3d6863f959)
+- **azure**:
+  - Add Azure provider &nbsp;-&nbsp; by **Michael K** and **sam** in https://github.com/alchemy-run/alchemy/issues/1912 [<samp>(8555c)</samp>](https://github.com/alchemy-run/alchemy/commit/8555cbce63)
+- **cloudflare**:
+  - Inbound TCP connect handlers and Spectrum Worker origins &nbsp;-&nbsp; by **sam** and **Michael K** in https://github.com/alchemy-run/alchemy/issues/3587 [<samp>(1641f)</samp>](https://github.com/alchemy-run/alchemy/commit/1641ff3307)
+  - Build Vite sites in a chosen mode so .env.<mode> files load &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3792 [<samp>(e1c3e)</samp>](https://github.com/alchemy-run/alchemy/commit/e1c3e6d6ef)
+  - **ai-gateway**: Add workersAiBillingMode &nbsp;-&nbsp; by **gabriel-astraaria** and **sam** in https://github.com/alchemy-run/alchemy/issues/3306 [<samp>(7e0c1)</samp>](https://github.com/alchemy-run/alchemy/commit/7e0c161ec9)
+  - **cloud-connector**: Route to OCI Object Storage &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3636 [<samp>(013b1)</samp>](https://github.com/alchemy-run/alchemy/commit/013b15c394)
+  - **domain**: Host each Domain model in one Durable Object class, moving deployed data in one deploy &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3049 [<samp>(f244e)</samp>](https://github.com/alchemy-run/alchemy/commit/f244e1b7f3)
+  - **r2**: Expose R2's error code on R2Error &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3654 [<samp>(ec8ee)</samp>](https://github.com/alchemy-run/alchemy/commit/ec8ee6aca1)
+  - **state-store**: Let users turn off the state store's invocation logs &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3524 [<samp>(08fbb)</samp>](https://github.com/alchemy-run/alchemy/commit/08fbb788b2)
+  - **workers-for-platforms**: Outbound Worker on the dispatch binding &nbsp;-&nbsp; by **Zach Bimson** and **sam** in https://github.com/alchemy-run/alchemy/issues/3768 [<samp>(0cd42)</samp>](https://github.com/alchemy-run/alchemy/commit/0cd4236547)
+- **cloudflare-runtime**:
+  - Update workerd and sync with upstream miniflare &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3341 [<samp>(869d0)</samp>](https://github.com/alchemy-run/alchemy/commit/869d090aad)
+  - Allow running local containers natively on arm64 &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3676 [<samp>(3ccbc)</samp>](https://github.com/alchemy-run/alchemy/commit/3ccbc168dc)
+- **convex**:
+  - Add Convex Cloud and self-hosted AWS &nbsp;-&nbsp; by **Christian Stamati** and **sam** in https://github.com/alchemy-run/alchemy/issues/2925 [<samp>(771eb)</samp>](https://github.com/alchemy-run/alchemy/commit/771ebc2f74)
+- **core**:
+  - Move the project's .alchemy directory with ALCHEMY_DIR &nbsp;-&nbsp; by **Yuzu** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3438 [<samp>(5d978)</samp>](https://github.com/alchemy-run/alchemy/commit/5d97811eaf)
+  - Record what each part of a runtime binds, and list it in the plan &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3820 [<samp>(18ff5)</samp>](https://github.com/alchemy-run/alchemy/commit/18ff533c02)
+- **digitalocean**:
+  - Droplet, SshKey and Firewall resources &nbsp;-&nbsp; by **Ricardo** and **sam** in https://github.com/alchemy-run/alchemy/issues/2034 [<samp>(c6703)</samp>](https://github.com/alchemy-run/alchemy/commit/c6703f2cde)
+  - Full DigitalOcean provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3229 [<samp>(cbea8)</samp>](https://github.com/alchemy-run/alchemy/commit/cbea844aeb)
+- **domain**:
+  - Verify proves and searches a model's rules &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3260 [<samp>(e4adb)</samp>](https://github.com/alchemy-run/alchemy/commit/e4adb720c6)
+  - Verify reads effect/Match &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3503 [<samp>(d123c)</samp>](https://github.com/alchemy-run/alchemy/commit/d123c318d3)
+  - Verify suggests rules, locks them, and checks its reading &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3560 [<samp>(639ef)</samp>](https://github.com/alchemy-run/alchemy/commit/639ef3e5fe)
+  - Import already-decided events into an aggregate &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3457 [<samp>(36aef)</samp>](https://github.com/alchemy-run/alchemy/commit/36aef35de1)
+  - A schema with no JSON form fails the model &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/2814 [<samp>(93e5e)</samp>](https://github.com/alchemy-run/alchemy/commit/93e5e720df)
+  - Imported events keep their commit times; import conformance cases &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3571 [<samp>(73973)</samp>](https://github.com/alchemy-run/alchemy/commit/7397367bd9)
+  - End a live read when its middleware's verdict runs out &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3458 [<samp>(90788)</samp>](https://github.com/alchemy-run/alchemy/commit/907881e026)
+  - Verify reads named packages, opaque helpers and Event.make &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3638 [<samp>(a2056)</samp>](https://github.com/alchemy-run/alchemy/commit/a20561ccfc)
+  - Time rules are read, and the clock in decide is the command's time &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3659 [<samp>(4524a)</samp>](https://github.com/alchemy-run/alchemy/commit/4524aee292)
+  - The prover reads Effect's library: effects, Result, decimals, hash sets, streams &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3660 [<samp>(c08b5)</samp>](https://github.com/alchemy-run/alchemy/commit/c08b5cecf2)
+  - Rewrites and compaction &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3652 [<samp>(b7318)</samp>](https://github.com/alchemy-run/alchemy/commit/b7318bba2a)
+  - The prover reads structured ids, tagged union guards and opaque results, and chooses optional fields lazily &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3702 [<samp>(6d517)</samp>](https://github.com/alchemy-run/alchemy/commit/6d51781600)
+  - Verify retries, time limits, every dual function both ways, and more ways to import &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3707 [<samp>(102d3)</samp>](https://github.com/alchemy-run/alchemy/commit/102d3cbed7)
+  - Verify Deferred, Queue, Semaphore, Latch and Schedule.recurs, and test the docs page line by line &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3738 [<samp>(1181d)</samp>](https://github.com/alchemy-run/alchemy/commit/1181d87ec4)
+  - Sealed fields and a Vault for crypto-shredding &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3705 [<samp>(f1695)</samp>](https://github.com/alchemy-run/alchemy/commit/f1695c7d04)
+  - The prover skips sides of a test no input reaches, and reads a default as one value &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3742 [<samp>(21596)</samp>](https://github.com/alchemy-run/alchemy/commit/215969e9ae)
+  - Story.provideWith, a service computed for each command &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3697 [<samp>(e1bb2)</samp>](https://github.com/alchemy-run/alchemy/commit/e1bb2758f6)
+  - Add an Effect UI adapter &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3798 [<samp>(39753)</samp>](https://github.com/alchemy-run/alchemy/commit/397538bdca)
+  - A view's snapshot and watch say which event they reflect &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3693 [<samp>(32b47)</samp>](https://github.com/alchemy-run/alchemy/commit/32b476f549)
+  - Verify handlers that sleep, race, time out and run fibers &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3743 [<samp>(6bc1e)</samp>](https://github.com/alchemy-run/alchemy/commit/6bc1e4ae7c)
+  - Sign receipts so a refused read waits only for its own write &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3894 [<samp>(8f450)</samp>](https://github.com/alchemy-run/alchemy/commit/8f450dd0e9)
+  - **effect-cluster**: Retention for receipts, delivery marks, cancelled timers and processed messages &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3221 [<samp>(3304b)</samp>](https://github.com/alchemy-run/alchemy/commit/3304bc3434)
+- **ecs**:
+  - Opt out of the stable wait &nbsp;-&nbsp; by **Rohan Godha** in https://github.com/alchemy-run/alchemy/issues/3777 [<samp>(1e146)</samp>](https://github.com/alchemy-run/alchemy/commit/1e14644da4)
+- **effect-cluster**:
+  - Run in your own VPC, and serve AWS gateways over HTTPS, internally or through CloudFront &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3722 [<samp>(d43ab)</samp>](https://github.com/alchemy-run/alchemy/commit/d43ab749a3)
+- **github**:
+  - Squash merge commit title and message on Repository &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3502 [<samp>(7387b)</samp>](https://github.com/alchemy-run/alchemy/commit/7387badd6b)
+  - Tag patterns in an Environment's deployment branch policy &nbsp;-&nbsp; by **gabriel-astraaria** and **sam** in https://github.com/alchemy-run/alchemy/issues/3735 [<samp>(d8c2a)</samp>](https://github.com/alchemy-run/alchemy/commit/d8c2af8c47)
+  - Turn pull requests off with Repository hasPullRequests &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3805 [<samp>(26ccc)</samp>](https://github.com/alchemy-run/alchemy/commit/26cccb1d42)
+- **hetzner**:
+  - Opt a Server out of the bootstrap script and deploy key &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3830 [<samp>(0a0fd)</samp>](https://github.com/alchemy-run/alchemy/commit/0a0fd1c436)
+- **infisical**:
+  - Manage OIDC project identities and shared secrets &nbsp;-&nbsp; by **Jason Kuhrt** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3082 [<samp>(29399)</samp>](https://github.com/alchemy-run/alchemy/commit/293994fceb)
+- **kubernetes**:
+  - LocalCluster on free host ports; local suites run side by side &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3704 [<samp>(0862b)</samp>](https://github.com/alchemy-run/alchemy/commit/0862b8a2b1)
+- **railway**:
+  - Name a website's Railway Service &nbsp;-&nbsp; by **Mikkel** in https://github.com/alchemy-run/alchemy/issues/3534 [<samp>(5426f)</samp>](https://github.com/alchemy-run/alchemy/commit/5426f07e07)
+- **rivet**:
+  - Durable Object keys, sleep and destroy, and at-least-once alarms &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3455 [<samp>(03174)</samp>](https://github.com/alchemy-run/alchemy/commit/03174d39c3)
+  - Rolling restarts, secrets and private networking for GCP pools &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3456 [<samp>(2f7ad)</samp>](https://github.com/alchemy-run/alchemy/commit/2f7ad2ae93)
+  - Host and call Durable Objects from any process with Rivet.Node &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3396 [<samp>(2495e)</samp>](https://github.com/alchemy-run/alchemy/commit/2495e0e80d)
+  - Set a pool's node version &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3584 [<samp>(62919)</samp>](https://github.com/alchemy-run/alchemy/commit/6291940f5f)
+  - DurableObjectCallbacks for Alchemy.makeCallback &nbsp;-&nbsp; by **Manoel Neto**, **sam** and **Yorizel** in https://github.com/alchemy-run/alchemy/issues/3285 [<samp>(0f078)</samp>](https://github.com/alchemy-run/alchemy/commit/0f0780e76b)
+  - Nodes run the RivetKit your program resolves, on engine 3.1.1 &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3575 [<samp>(175d2)</samp>](https://github.com/alchemy-run/alchemy/commit/175d269588)
+  - LayerWorkflowEngine for Effect workflows on Rivet &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3594 [<samp>(2fce1)</samp>](https://github.com/alchemy-run/alchemy/commit/2fce15a489)
+  - Run a prebuilt image as a Durable Object &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3332 [<samp>(0ac78)</samp>](https://github.com/alchemy-run/alchemy/commit/0ac78adebb)
+  - AgentOS Sandbox with SandboxTemplate and CreateSandbox &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3603 [<samp>(75696)</samp>](https://github.com/alchemy-run/alchemy/commit/7569633cfe)
+  - Set a Durable Object class's sleepTimeout, sleepGracePeriod and onMigrateTimeout &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3464 [<samp>(a82ad)</samp>](https://github.com/alchemy-run/alchemy/commit/a82ad6d146)
+  - Reach a Rivet.ControlPlane at a private address from pools on its network &nbsp;-&nbsp; by **sam** and **Dallen Pyrah** in https://github.com/alchemy-run/alchemy/issues/3724 [<samp>(d9d62)</samp>](https://github.com/alchemy-run/alchemy/commit/d9d62aa792)
+- **secrets**:
+  - Add 1Password provider &nbsp;-&nbsp; by **Max Newcomer**, **sam** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/2749 [<samp>(3ff34)</samp>](https://github.com/alchemy-run/alchemy/commit/3ff34b94f6)
+- **stripe**:
+  - Fill option gaps; add EventDestination, TaxId, BalanceSettings, TrialOffer &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3302 [<samp>(1c2b7)</samp>](https://github.com/alchemy-run/alchemy/commit/1c2b7e83d5)
+  - Thin events and EventBridge delivery for consumeEvents &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3418 [<samp>(47f42)</samp>](https://github.com/alchemy-run/alchemy/commit/47f423b35b)
+- **website**:
+  - Effect UI websites on every provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3834 [<samp>(7efd4)</samp>](https://github.com/alchemy-run/alchemy/commit/7efd4297a0)
+- **workflows**:
+  - Store dying compensations, add Workflows.OnResult &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3599 [<samp>(3ca72)</samp>](https://github.com/alchemy-run/alchemy/commit/3ca7211985)
+
+### &nbsp;&nbsp;&nbsp;🐞 Bug Fixes
+
+- Stop any/unknown from erasing typed Effect errors &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3222 [<samp>(615d8)</samp>](https://github.com/alchemy-run/alchemy/commit/615d87516f)
+- Accept secrets the distilled SDKs now return as Redacted &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3643 [<samp>(9c09f)</samp>](https://github.com/alchemy-run/alchemy/commit/9c09f92dbf)
+- Build distilled credentials that do not fail with ConfigError &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3793 [<samp>(47954)</samp>](https://github.com/alchemy-run/alchemy/commit/479549536f)
+- **action**:
+  - Remove dangling editor symlink from archives &nbsp;-&nbsp; by **Yuzu** in https://github.com/alchemy-run/alchemy/issues/3447 [<samp>(fe4c5)</samp>](https://github.com/alchemy-run/alchemy/commit/fe4c5abe28)
+- **alchemy**:
+  - Publish Runtime/Bootstrap and ManagedHttpShutdown as built JavaScript &nbsp;-&nbsp; by **Mikkel** in https://github.com/alchemy-run/alchemy/issues/3532 [<samp>(d56fa)</samp>](https://github.com/alchemy-run/alchemy/commit/d56faa2527)
+- **archil,e2b**:
+  - Build distilled credentials that cannot fail &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3665 [<samp>(7de49)</samp>](https://github.com/alchemy-run/alchemy/commit/7de4935fbf)
+- **auth**:
+  - Keep the rotated OAuth refresh token when a command is interrupted mid-refresh &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3827 [<samp>(ec845)</samp>](https://github.com/alchemy-run/alchemy/commit/ec845d393b)
+- **aws**:
+  - Detect Effect-native ECS Task and Service source changes &nbsp;-&nbsp; by **William Blazer** and **sam** in https://github.com/alchemy-run/alchemy/issues/3567 [<samp>(64cc7)</samp>](https://github.com/alchemy-run/alchemy/commit/64cc7b881f)
+  - Re-upload website assets when their metadata changes &nbsp;-&nbsp; by **Altay** and **sam** in https://github.com/alchemy-run/alchemy/issues/2994 [<samp>(faf0b)</samp>](https://github.com/alchemy-run/alchemy/commit/faf0b9a02c)
+  - Escape * in AssetDeployment fileOptions globs &nbsp;-&nbsp; by **Altay** and **sam** in https://github.com/alchemy-run/alchemy/issues/2968 [<samp>(4277b)</samp>](https://github.com/alchemy-run/alchemy/commit/4277b1b4a1)
+  - **cloudfront**:
+    - Derive alias hosted zone and default-domain redirect from partition &nbsp;-&nbsp; by **gegi ⏾** and **sam** in https://github.com/alchemy-run/alchemy/issues/3914 [<samp>(eb7d0)</samp>](https://github.com/alchemy-run/alchemy/commit/eb7d0a2b4d)
+  - **lambda**:
+    - Keep secret env values out of the function's configuration &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3741 [<samp>(20b6b)</samp>](https://github.com/alchemy-run/alchemy/commit/20b6b0b00d)
+    - Keep a WebFunction's secret env out of its revisions, and load secrets before Config reads them &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3744 [<samp>(155bf)</samp>](https://github.com/alchemy-run/alchemy/commit/155bf9ee85)
+    - Key durable workflow operations by name &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3963 [<samp>(02355)</samp>](https://github.com/alchemy-run/alchemy/commit/023550fa72)
+  - **sqs**:
+    - Cap the server consumer's receive wait at 20s &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3633 [<samp>(dec2b)</samp>](https://github.com/alchemy-run/alchemy/commit/dec2b484b2)
+- **axiom**:
+  - Deploy datasets with a token that can't read them &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3824 [<samp>(0f67e)</samp>](https://github.com/alchemy-run/alchemy/commit/0f67e977b7)
+- **bundle**:
+  - Same bundle hash wherever the checkout and the package store sit &nbsp;-&nbsp; by **Yannic Charlon** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3535 [<samp>(5e54b)</samp>](https://github.com/alchemy-run/alchemy/commit/5e54b66d13)
+- **cli**:
+  - Avoid extra blank lines from split CRLF &nbsp;-&nbsp; by **Ibrahim Elkamali** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/2299 [<samp>(f057a)</samp>](https://github.com/alchemy-run/alchemy/commit/f057ab555c)
+  - Alchemy drift exits 3 when an interrupted deploy left a resource unchecked &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3561 [<samp>(8b2e2)</samp>](https://github.com/alchemy-run/alchemy/commit/8b2e29afc2)
+  - Stop workerd and the sidecar when alchemy dev is SIGKILLed &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3821 [<samp>(a63fd)</samp>](https://github.com/alchemy-run/alchemy/commit/a63fd1d261)
+  - Flush piped output before process exit &nbsp;-&nbsp; by **Yuzu** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3436 [<samp>(f2f6e)</samp>](https://github.com/alchemy-run/alchemy/commit/f2f6ed42e5)
+  - Hide previous plaintext when a property becomes secret &nbsp;-&nbsp; by **Isak Wang Gustavsen** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3482 [<samp>(4bc74)</samp>](https://github.com/alchemy-run/alchemy/commit/4bc7454bce)
+- **cloudflare**:
+  - Preserve undeclared container instance counts &nbsp;-&nbsp; by **Yannic Charlon** and **sam** in https://github.com/alchemy-run/alchemy/issues/3095 [<samp>(b207c)</samp>](https://github.com/alchemy-run/alchemy/commit/b207c63289)
+  - Export telemetry from Durable Object fibers outside an event &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3268 [<samp>(876a0)</samp>](https://github.com/alchemy-run/alchemy/commit/876a0e2276)
+  - Declare missing Durable Objects when precreate adopts a Worker &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3592 [<samp>(fa77e)</samp>](https://github.com/alchemy-run/alchemy/commit/fa77ed778f)
+  - Accept a Redacted destinationConf from distilled &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3642 [<samp>(331f6)</samp>](https://github.com/alchemy-run/alchemy/commit/331f6aa5f4)
+  - Accept a Redacted API token value from distilled &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3644 [<samp>(a33a4)</samp>](https://github.com/alchemy-run/alchemy/commit/a33a436043)
+  - Accept Redacted SCIM and TSIG secrets from distilled &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3647 [<samp>(25de7)</samp>](https://github.com/alchemy-run/alchemy/commit/25de702f36)
+  - Recover the state store after a workers.dev subdomain rename &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3666 [<samp>(83ade)</samp>](https://github.com/alchemy-run/alchemy/commit/83ade02bec)
+  - Let Worker rules upload JSON imports as modules &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3729 [<samp>(99919)</samp>](https://github.com/alchemy-run/alchemy/commit/99919bead5)
+  - Read back a previews-only Worker's preview URL &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3730 [<samp>(27bf1)</samp>](https://github.com/alchemy-run/alchemy/commit/27bf1345c5)
+  - Fail before uploading a Worker over the 100-entry exports limit &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2979 [<samp>(058d3)</samp>](https://github.com/alchemy-run/alchemy/commit/058d36c298)
+  - Surface native fetch errors as typed server failures &nbsp;-&nbsp; by **Yuzu** in https://github.com/alchemy-run/alchemy/issues/3435 [<samp>(991b6)</samp>](https://github.com/alchemy-run/alchemy/commit/991b69dbff)
+  - Sync API token permission groups &nbsp;-&nbsp; in https://github.com/alchemy-run/alchemy/issues/3882 [<samp>(95e23)</samp>](https://github.com/alchemy-run/alchemy/commit/95e232ee45)
+  - Declare @cloudflare/workers-types in peerDependencies &nbsp;-&nbsp; by **Jason Kuhrt** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3880 [<samp>(ee285)</samp>](https://github.com/alchemy-run/alchemy/commit/ee2854b66b)
+  - Send a streamed request body once instead of cloning it &nbsp;-&nbsp; by **gabriel-astraaria** and **sam** in https://github.com/alchemy-run/alchemy/issues/3966 [<samp>(834e7)</samp>](https://github.com/alchemy-run/alchemy/commit/834e7fd1ed)
+  - **containers**:
+    - Create no application in a cycle's precreate &nbsp;-&nbsp; by **Doga Genc**, **sam** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3265 [<samp>(73d95)</samp>](https://github.com/alchemy-run/alchemy/commit/73d957c4df)
+    - Publish to each application's own repository &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3655 [<samp>(1c40d)</samp>](https://github.com/alchemy-run/alchemy/commit/1c40d72720)
+  - **foldkit**:
+    - Serve deep links in dev &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3225 [<samp>(cd178)</samp>](https://github.com/alchemy-run/alchemy/commit/cd178852dd)
+  - **website**:
+    - R2.S3Credentials on a site's env &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3625 [<samp>(fface)</samp>](https://github.com/alchemy-run/alchemy/commit/fface23b9c)
+  - **workers**:
+    - No live Email Routing for a local Worker in alchemy dev &nbsp;-&nbsp; by **Michael K** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/1375 [<samp>(cf5b5)</samp>](https://github.com/alchemy-run/alchemy/commit/cf5b59e325)
+    - Protect durable object classes during updates &nbsp;-&nbsp; by **Yuzu** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3450 [<samp>(daf6b)</samp>](https://github.com/alchemy-run/alchemy/commit/daf6b131f3)
+- **cloudflare-runtime**:
+  - Bump capnp-es to 0.0.17, fixing 50s+ preview startup on large builds &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3462 [<samp>(6787d)</samp>](https://github.com/alchemy-run/alchemy/commit/6787d18001)
+  - Stop SQLITE_BUSY when dev workers share D1, R2 and KV &nbsp;-&nbsp; by **Rahul Mishra** and **sam** in https://github.com/alchemy-run/alchemy/issues/3003 [<samp>(eaf1f)</samp>](https://github.com/alchemy-run/alchemy/commit/eaf1f8f409)
+  - Forward loopback ports passed to a container's start() on Linux &nbsp;-&nbsp; by **Robbert Van Cauteren** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3323 [<samp>(c6714)</samp>](https://github.com/alchemy-run/alchemy/commit/c6714c26f6)
+  - Dispose platform proxy RPC results &nbsp;-&nbsp; by **Isak Wang Gustavsen** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3483 [<samp>(adf9b)</samp>](https://github.com/alchemy-run/alchemy/commit/adf9b1b0ed)
+- **command**:
+  - Hash single-file build outputs by their contents &nbsp;-&nbsp; by **Ibrahim Elkamali** in https://github.com/alchemy-run/alchemy/issues/3157 [<samp>(2451e)</samp>](https://github.com/alchemy-run/alchemy/commit/2451eb5d2e)
+- **core**:
+  - ALCHEMY_DEV reads true in Test.make({ dev: true }) stacks &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3328 [<samp>(d1f36)</samp>](https://github.com/alchemy-run/alchemy/commit/d1f364a0d7)
+  - Run each Output.mapEffect once per deploy &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3645 [<samp>(5f190)</samp>](https://github.com/alchemy-run/alchemy/commit/5f190f51db)
+  - Keep the plan to resources and bindings &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3975 [<samp>(2c421)</samp>](https://github.com/alchemy-run/alchemy/commit/2c42160abe)
+- **docker**:
+  - Roll a Service onto an image rebuilt under the same tag &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3559 [<samp>(9495a)</samp>](https://github.com/alchemy-run/alchemy/commit/9495a1695e)
+  - Report a published port Swarm assigns &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3640 [<samp>(cf89d)</samp>](https://github.com/alchemy-run/alchemy/commit/cf89def113)
+  - Roll a bundled service onto a code change in a module it imports &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3639 [<samp>(fb81a)</samp>](https://github.com/alchemy-run/alchemy/commit/fb81a2d4ff)
+- **domain**:
+  - A story no longer hangs on a run that waits on several things &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3253 [<samp>(a1251)</samp>](https://github.com/alchemy-run/alchemy/commit/a125160c1e)
+  - Retry InstanceNotFound right after a backfill instance starts &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3379 [<samp>(2d57c)</samp>](https://github.com/alchemy-run/alchemy/commit/2d57c6bc34)
+  - Type Event and Rejection make as the class it is called on &nbsp;-&nbsp; by **Maguire Krist** and **sam** in https://github.com/alchemy-run/alchemy/issues/3357 [<samp>(663f7)</samp>](https://github.com/alchemy-run/alchemy/commit/663f78894a)
+  - Re-arm an InMemory timer that wakes before it is due &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3376 [<samp>(538fd)</samp>](https://github.com/alchemy-run/alchemy/commit/538fd9a46d)
+  - List a new instance in the directory after its first commit &nbsp;-&nbsp; by **Riordan** and **sam** in https://github.com/alchemy-run/alchemy/issues/3373 [<samp>(e596b)</samp>](https://github.com/alchemy-run/alchemy/commit/e596b32781)
+  - Rivet commits no longer deadlock on the backfill job &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3415 [<samp>(1f15f)</samp>](https://github.com/alchemy-run/alchemy/commit/1f15f3e5cf)
+  - CaughtUp waits for projections fed by a view &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3380 [<samp>(ca753)</samp>](https://github.com/alchemy-run/alchemy/commit/ca7535707a)
+  - Validate before disclosing reads, redact defects to Api clients &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3414 [<samp>(79455)</samp>](https://github.com/alchemy-run/alchemy/commit/7945576192)
+  - Type middleware lists in declaration order &nbsp;-&nbsp; by **Dallen Pyrah** in https://github.com/alchemy-run/alchemy/issues/3454 [<samp>(6182c)</samp>](https://github.com/alchemy-run/alchemy/commit/6182c0625d)
+  - A queue drain stuck on a dead drain's lease, with crash tests for the Effect Cluster host &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3220 [<samp>(ca729)</samp>](https://github.com/alchemy-run/alchemy/commit/ca729f2021)
+  - A rebuilt projection keeps appending to its stream &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3579 [<samp>(39b2d)</samp>](https://github.com/alchemy-run/alchemy/commit/39b2d9ed9f)
+  - A command scheduled and run on beta.85 does not run again after an upgrade &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3601 [<samp>(faeb7)</samp>](https://github.com/alchemy-run/alchemy/commit/faeb71dbaa)
+  - Resending a command delivers what its first commit left staged &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3609 [<samp>(fc5c1)</samp>](https://github.com/alchemy-run/alchemy/commit/fc5c1806eb)
+  - Run each policy hop as its own Durable Object event &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3656 [<samp>(995bb)</samp>](https://github.com/alchemy-run/alchemy/commit/995bbec54c)
+  - The first Domain call in an isolate no longer waits for the runs it starts &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3614 [<samp>(770aa)</samp>](https://github.com/alchemy-run/alchemy/commit/770aab9f49)
+  - An Effect Cluster runner begins a deploy's new runs once it joins &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3424 [<samp>(dc9e8)</samp>](https://github.com/alchemy-run/alchemy/commit/dc9e8df415)
+  - Drain counts a woken run as running, not waiting &nbsp;-&nbsp; by **Stvya** and **sam** in https://github.com/alchemy-run/alchemy/issues/3667 [<samp>(b0d7f)</samp>](https://github.com/alchemy-run/alchemy/commit/b0d7f64b35)
+  - Say which uncompared paths are a hash set's order, and what to write for each line of a report &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3739 [<samp>(fa1c2)</samp>](https://github.com/alchemy-run/alchemy/commit/fa1c22f23c)
+  - Prune receipts, delivery marks and cancelled names on Durable Objects &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3712 [<samp>(3191c)</samp>](https://github.com/alchemy-run/alchemy/commit/3191c32f03)
+  - Per-source cursor rows for projection keys, so one key's cost doesn't grow with its sources &nbsp;-&nbsp; by **Qcho** and **sam** in https://github.com/alchemy-run/alchemy/issues/3716 [<samp>(33a9f)</samp>](https://github.com/alchemy-run/alchemy/commit/33a9f8ab2e)
+  - A new projection's first read no longer waits 5s for a poll &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3748 [<samp>(b952e)</samp>](https://github.com/alchemy-run/alchemy/commit/b952e9a51f)
+  - A runner frozen past its shard lock no longer commits over another runner's command &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3711 [<samp>(5ecef)</samp>](https://github.com/alchemy-run/alchemy/commit/5ecef6bb1c)
+  - A projection batch that merges flows names every flow it serves &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3759 [<samp>(c1fd7)</samp>](https://github.com/alchemy-run/alchemy/commit/c1fd78e8e8)
+  - Durable Object drains run only as their callbacks, in passes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3762 [<samp>(2d949)</samp>](https://github.com/alchemy-run/alchemy/commit/2d949c05f0)
+  - A scheduled command that ran stays AlreadyExecuted after its receipt is pruned &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3689 [<samp>(e9eb0)</samp>](https://github.com/alchemy-run/alchemy/commit/e9eb0a9c69)
+  - A Worker yielded twice still exports its models' classes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3865 [<samp>(449ba)</samp>](https://github.com/alchemy-run/alchemy/commit/449ba5c01d)
+  - Declare only the model's one class; fix the first-deploy backfill hang and a Worker that never converged &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3977 [<samp>(d9810)</samp>](https://github.com/alchemy-run/alchemy/commit/d9810c1f74)
+  - Verify reads the implementations the story's Layer holds &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3989 [<samp>(11810)</samp>](https://github.com/alchemy-run/alchemy/commit/11810314c2)
+  - **cloudflare**:
+    - The migration Workflow follows the model's jurisdiction &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3891 [<samp>(b843e)</samp>](https://github.com/alchemy-run/alchemy/commit/b843e4a567)
+  - **effect-cluster**:
+    - A saga step that runs again sends the same commands &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/3252 [<samp>(68699)</samp>](https://github.com/alchemy-run/alchemy/commit/68699a9589)
+    - No retention sweep on the Durable Object pool &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3573 [<samp>(dba03)</samp>](https://github.com/alchemy-run/alchemy/commit/dba03cce26)
+    - Live reads on the Durable Object pool &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3600 [<samp>(53912)</samp>](https://github.com/alchemy-run/alchemy/commit/5391271ef6)
+- **e2b**:
+  - Call a project on its own control-plane domain &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3903 [<samp>(1543e)</samp>](https://github.com/alchemy-run/alchemy/commit/1543edbaa3)
+- **effect-cluster**:
+  - Runner pools accept Database.fromUrl &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3446 [<samp>(d2826)</samp>](https://github.com/alchemy-run/alchemy/commit/d28269ca46)
+  - One Domain storage pool per runner, and a pool setting for its database connections &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3422 [<samp>(9cd71)</samp>](https://github.com/alchemy-run/alchemy/commit/9cd71453f7)
+  - Durable Object pool classes read their deployed Config &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3612 [<samp>(05a75)</samp>](https://github.com/alchemy-run/alchemy/commit/05a75cd155)
+  - Bundle a pool's program once per deploy &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3621 [<samp>(792e4)</samp>](https://github.com/alchemy-run/alchemy/commit/792e47497b)
+  - Keep EcsPool's database URL and gateway token out of the task definition &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3618 [<samp>(f3a22)</samp>](https://github.com/alchemy-run/alchemy/commit/f3a2220c75)
+- **examples**:
+  - Reference alchemy-test so its types build first &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3484 [<samp>(21d1c)</samp>](https://github.com/alchemy-run/alchemy/commit/21d1c3e6f1)
+- **gcp**:
+  - Pin distilled to main (f0b37d720) and send the body values it unblocks &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3630 [<samp>(69caa)</samp>](https://github.com/alchemy-run/alchemy/commit/69caa78419)
+  - Compare Chrome connector keys by plain value &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3648 [<samp>(65986)</samp>](https://github.com/alchemy-run/alchemy/commit/65986e9e87)
+  - Keep Redacted env of Cloud Run, Cloud Functions and website hosts in Secret Manager &nbsp;-&nbsp; by **Jeremie Dayan** and **sam** in https://github.com/alchemy-run/alchemy/issues/3765 [<samp>(fad63)</samp>](https://github.com/alchemy-run/alchemy/commit/fad63cf74d)
+  - **cloudfunctions**: Default to nodejs26 now that GCP rejects nodejs20 &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3767 [<samp>(88349)</samp>](https://github.com/alchemy-run/alchemy/commit/88349c1824)
+- **gcp,cloudflare**:
+  - Accept Redacted secrets from distilled &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3804 [<samp>(4602a)</samp>](https://github.com/alchemy-run/alchemy/commit/4602a54fd8)
+- **kubernetes**:
+  - Keep Redacted env in a workload's own Secret &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3581 [<samp>(4af24)</samp>](https://github.com/alchemy-run/alchemy/commit/4af240738e)
+  - An unchanged context image source plans noop &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3760 [<samp>(27132)</samp>](https://github.com/alchemy-run/alchemy/commit/27132fac81)
+- **modal**:
+  - Accept the connect token the SDK now returns as Redacted &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3670 [<samp>(29b9c)</samp>](https://github.com/alchemy-run/alchemy/commit/29b9c7ac5d)
+- **neon**:
+  - Project no longer fails on the free plan when history retention is unset &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3675 [<samp>(253c1)</samp>](https://github.com/alchemy-run/alchemy/commit/253c15452a)
+- **pkg**:
+  - Stop preview publishes failing on GitHub lag and transient errors &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3677 [<samp>(bdf30)</samp>](https://github.com/alchemy-run/alchemy/commit/bdf306fe71)
+  - Publish @alchemy.run/ai, pi, opencode and test preview packages &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3952 [<samp>(97058)</samp>](https://github.com/alchemy-run/alchemy/commit/970583fb52)
+- **plan**:
+  - Keep binding edges between separate cycles so deletes stay ordered &nbsp;-&nbsp; by **Ibrahim Elkamali** in https://github.com/alchemy-run/alchemy/issues/3159 [<samp>(58cff)</samp>](https://github.com/alchemy-run/alchemy/commit/58cffdc9e8)
+  - Keep protection after a failed unprotect update &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3412 [<samp>(e957e)</samp>](https://github.com/alchemy-run/alchemy/commit/e957e64cb4)
+  - Fail the plan on props that reference each other instead of hanging &nbsp;-&nbsp; by **Zach Bimson** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3428 [<samp>(f77bd)</samp>](https://github.com/alchemy-run/alchemy/commit/f77bdfe1e1)
+- **planetscale**:
+  - Propagate forbidden role errors &nbsp;-&nbsp; by **Yuzu** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3443 [<samp>(14455)</samp>](https://github.com/alchemy-run/alchemy/commit/14455ea6c1)
+- **railway**:
+  - Stop the context upload from following pnpm symlink cycles &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3501 [<samp>(f9edf)</samp>](https://github.com/alchemy-run/alchemy/commit/f9edf0f289)
+  - Clear a service's start command with startCommand: null &nbsp;-&nbsp; by **Mikkel** in https://github.com/alchemy-run/alchemy/issues/3533 [<samp>(5c719)</samp>](https://github.com/alchemy-run/alchemy/commit/5c7190922b)
+  - Keep undefined RPC arguments undefined &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3637 [<samp>(734c2)</samp>](https://github.com/alchemy-run/alchemy/commit/734c27af0d)
+  - Unwrap the Redacted variables map from distilled &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3803 [<samp>(0c165)</samp>](https://github.com/alchemy-run/alchemy/commit/0c16532d9e)
+- **rivet**:
+  - Keep the token and object storage keys out of Kubernetes pod templates &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3582 [<samp>(2e67e)</samp>](https://github.com/alchemy-run/alchemy/commit/2e67efdeb3)
+  - Keep secrets a class reads as config out of pool nodes' config &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3586 [<samp>(de0bd)</samp>](https://github.com/alchemy-run/alchemy/commit/de0bdeda2f)
+  - Answer a call cut off by its actor stopping with 503 &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3576 [<samp>(0afa7)</samp>](https://github.com/alchemy-run/alchemy/commit/0afa7bedc0)
+  - Keep the token and class secrets out of Fly, AWS and Hetzner pool nodes' config &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3604 [<samp>(311ce)</samp>](https://github.com/alchemy-run/alchemy/commit/311ceb6aee)
+  - Wait for an engine Railway is still starting &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3619 [<samp>(e1077)</samp>](https://github.com/alchemy-run/alchemy/commit/e10778de73)
+- **rpc**:
+  - Keep undefined arguments undefined across JSON transports &nbsp;-&nbsp; by **digicoder** and **sam** in https://github.com/alchemy-run/alchemy/issues/3382 [<samp>(c3ba4)</samp>](https://github.com/alchemy-run/alchemy/commit/c3ba4b415d)
+- **skills**:
+  - Install alchemy-domain with skills add again &nbsp;-&nbsp; by **benknab** in https://github.com/alchemy-run/alchemy/issues/3819 [<samp>(651e4)</samp>](https://github.com/alchemy-run/alchemy/commit/651e4a8920)
+- **sql**:
+  - Declare @types/pg as an optional peer dependency &nbsp;-&nbsp; by **Alex**, **agcty** and **Claude Fable 5.2** in https://github.com/alchemy-run/alchemy/issues/3481 [<samp>(48689)</samp>](https://github.com/alchemy-run/alchemy/commit/486897855f)
+- **stripe**:
+  - Pass Stripe idempotency keys as input members &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3339 [<samp>(39de2)</samp>](https://github.com/alchemy-run/alchemy/commit/39de206fc2)
+- **test**:
+  - Fail a plain test whose body returns an Effect &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3616 [<samp>(126d8)</samp>](https://github.com/alchemy-run/alchemy/commit/126d8ca1d3)
+
+### &nbsp;&nbsp;&nbsp;🏎 Performance
+
+- **cloudflare**: Hash Worker assets concurrently &nbsp;-&nbsp; by **Yuzu** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3442 [<samp>(4c40f)</samp>](https://github.com/alchemy-run/alchemy/commit/4c40f9226e)
+- **state**: Read recursive state entries concurrently &nbsp;-&nbsp; by **Yuzu** in https://github.com/alchemy-run/alchemy/issues/3419 [<samp>(bda01)</samp>](https://github.com/alchemy-run/alchemy/commit/bda01ada97)
+
+##### &nbsp;&nbsp;&nbsp;&nbsp;[View changes on GitHub](https://github.com/alchemy-run/alchemy/compare/v2.0.0-beta.87...HEAD)
+
+---
+
+## v2.0.0-beta.87
+
+### &nbsp;&nbsp;&nbsp;🚀 Features
+
+- **docker**:
+  - **container**: Configure network endpoints and runtime creation options &nbsp;-&nbsp; by **Yuzu** and **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3262 [<samp>(b221b)</samp>](https://github.com/alchemy-run/alchemy/commit/b221b57c6)
+- **rivet**:
+  - Actor WebSockets; Domain live reads pushed on every platform &nbsp;-&nbsp; by **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3294 [<samp>(97106)</samp>](https://github.com/alchemy-run/alchemy/commit/97106685d)
+- **stripe**:
+  - Product tax code and tiered, tax-behavior Prices &nbsp;-&nbsp; by **Maximilian Schwarzmüller** and **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3298 [<samp>(21c60)</samp>](https://github.com/alchemy-run/alchemy/commit/21c601276)
+
+### &nbsp;&nbsp;&nbsp;🐞 Bug Fixes
+
+- **aws**:
+  - **eventbridge**: Match event patterns against array fields &nbsp;-&nbsp; by **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3299 [<samp>(23b68)</samp>](https://github.com/alchemy-run/alchemy/commit/23b6813dc)
+- **boat**:
+  - Wait out in-progress snapshot saves &nbsp;-&nbsp; by **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3292 [<samp>(6737d)</samp>](https://github.com/alchemy-run/alchemy/commit/6737d8fe6)
+- **cli**:
+  - Stop Bun TUI text inputs from swallowing all keypresses &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3296 [<samp>(3f5f7)</samp>](https://github.com/alchemy-run/alchemy/commit/3f5f71b4b)
+- **cloudflare**:
+  - Delete a Durable Object container application's snapshot images on destroy &nbsp;-&nbsp; by **Dallen Pyrah**, **Sam Goodwin** and **Michael K (Pear)** in https://github.com/alchemy-run/alchemy/issues/3179 [<samp>(034b0)</samp>](https://github.com/alchemy-run/alchemy/commit/034b02f1b)
+  - Delete a Durable Object class its Worker still binds without the namespace listing &nbsp;-&nbsp; by **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3301 [<samp>(c48c8)</samp>](https://github.com/alchemy-run/alchemy/commit/c48c827e7)
+- **cloudflare-runtime**:
+  - Re-register reaped registry entries &nbsp;-&nbsp; by **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3280 [<samp>(6bea4)</samp>](https://github.com/alchemy-run/alchemy/commit/6bea4c5f5)
+  - **vite**: Stop 502s under load by proxying to workerd over a Unix socket &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3226 [<samp>(58807)</samp>](https://github.com/alchemy-run/alchemy/commit/58807222a)
+- **docker**:
+  - **volume**: Guard ownership and destructive replacement &nbsp;-&nbsp; by **Yuzu** and **Sam Goodwin** in https://github.com/alchemy-run/alchemy/issues/3271 [<samp>(86132)</samp>](https://github.com/alchemy-run/alchemy/commit/86132971b)
+- **domain**:
+  - Type an empty command or query input as a JSON object &nbsp;-&nbsp; by **Jeremie Dayan** in https://github.com/alchemy-run/alchemy/issues/3291 [<samp>(21a33)</samp>](https://github.com/alchemy-run/alchemy/commit/21a33a2c2)
+
+##### &nbsp;&nbsp;&nbsp;&nbsp;[View changes on GitHub](https://github.com/alchemy-run/alchemy/compare/v2.0.0-beta.86...HEAD)
+
+---
+
+## v2.0.0-beta.86
+
+### &nbsp;&nbsp;&nbsp;🚨 Breaking Changes
+
+- Adopt distilled's latest-spec regeneration &nbsp;-&nbsp; by **Michael K** and **sam** in https://github.com/alchemy-run/alchemy/issues/1106 and https://github.com/alchemy-run/alchemy/issues/3201 [<samp>(9c8ed)</samp>](https://github.com/alchemy-run/alchemy/commit/9c8edcaf3)
+- **archil**:
+  - Catch Archil errors by their error code &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3154 [<samp>(88b63)</samp>](https://github.com/alchemy-run/alchemy/commit/88b63c9df)
+  - Drop errors that only checked for missing ids &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3170 [<samp>(089ea)</samp>](https://github.com/alchemy-run/alchemy/commit/089ea4667)
+  - Remove Archil.Website &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3199 [<samp>(10b88)</samp>](https://github.com/alchemy-run/alchemy/commit/10b88f9d6)
+- **cloudflare**:
+  - Resource.lookup for every referenceable Cloudflare resource &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3002 [<samp>(b47ee)</samp>](https://github.com/alchemy-run/alchemy/commit/b47eea722)
+  - Nest DO transactions instead of joining the outer one &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3110 [<samp>(65208)</samp>](https://github.com/alchemy-run/alchemy/commit/652089d34)
+  - Migrate Domain classes with renamedFrom &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3165 [<samp>(f6455)</samp>](https://github.com/alchemy-run/alchemy/commit/f64559ee7)
+  - **hyperdrive**: Connection.lookup on the generic Resource.lookup &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2991 [<samp>(c7606)</samp>](https://github.com/alchemy-run/alchemy/commit/c76061b78)
+  - **logpush**: Accept a Redacted destinationConf and keep the echo redacted &nbsp;-&nbsp; by **Henry Marks** and **sam** in https://github.com/alchemy-run/alchemy/issues/2840 [<samp>(e6978)</samp>](https://github.com/alchemy-run/alchemy/commit/e69781958)
+  - **ssl**: Drop issuance status from CertificatePack attributes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3108 [<samp>(32eac)</samp>](https://github.com/alchemy-run/alchemy/commit/32eacdfdf)
+- **core**:
+  - Type Provider lifecycle errors instead of any &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3200 [<samp>(b2151)</samp>](https://github.com/alchemy-run/alchemy/commit/b21513bdc)
+- **docker**:
+  - Opt-in build.cache for every container image build &nbsp;-&nbsp; by **sam** and **Malcolm Navarro** in https://github.com/alchemy-run/alchemy/issues/3111 [<samp>(70da7)</samp>](https://github.com/alchemy-run/alchemy/commit/70da73738)
+- **domain**:
+  - ToHttpApi, toMcp and toCli expose nothing unless listed &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2950 [<samp>(ba694)</samp>](https://github.com/alchemy-run/alchemy/commit/ba694ed25)
+  - Queries on HTTP, CLI and MCP, and a receipt per command &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3012 [<samp>(554a5)</samp>](https://github.com/alchemy-run/alchemy/commit/554a5dd73)
+  - Pure declarations, handlers on Layers, no aggregate reads &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3078 [<samp>(8cf77)</samp>](https://github.com/alchemy-run/alchemy/commit/8cf77e86d)
+  - Host the platform adapters in @alchemy.run/domain &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3161 [<samp>(73809)</samp>](https://github.com/alchemy-run/alchemy/commit/738096754)
+- **fly**:
+  - Authorize RPC callers by their signed Fly-Src App, drop the RPC token &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3042 [<samp>(78305)</samp>](https://github.com/alchemy-run/alchemy/commit/78305d2e8)
+- **github**:
+  - GitHub.fromApp credentials; honest GitHub errors &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3132 [<samp>(a0d28)</samp>](https://github.com/alchemy-run/alchemy/commit/a0d282b19)
+- **prisma**:
+  - Resolve PrismaEnvironment on every request &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3122 [<samp>(ab9a1)</samp>](https://github.com/alchemy-run/alchemy/commit/ab9a138aa)
+  - Allow a caller-built PrismaEnvironment without a service token &nbsp;-&nbsp; by **Will Madden** and **sam** in https://github.com/alchemy-run/alchemy/issues/3101 [<samp>(3c5e3)</samp>](https://github.com/alchemy-run/alchemy/commit/3c5e3aef1)
+- **runtime**:
+  - Every bootstrap exports telemetry; drop resolveProgram's telemetry option &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3202 [<samp>(ab599)</samp>](https://github.com/alchemy-run/alchemy/commit/ab599afa8)
+- **sql**:
+  - Build real SQL clients at Construction phase and remove proxyChain &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3209 [<samp>(4d9bd)</samp>](https://github.com/alchemy-run/alchemy/commit/4d9bdb259)
+
+### &nbsp;&nbsp;&nbsp;🚀 Features
+
+- Resource.lookup for every remaining provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3124 [<samp>(1f64a)</samp>](https://github.com/alchemy-run/alchemy/commit/1f64a56c3)
+- **alchemy**:
+  - Resource.lookup finds resources a stack doesn't manage &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2974 [<samp>(f807b)</samp>](https://github.com/alchemy-run/alchemy/commit/f807b8215)
+- **archil**:
+  - Archil provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2933 [<samp>(c877f)</samp>](https://github.com/alchemy-run/alchemy/commit/c877f7d18)
+  - Set up a sandbox at deploy with run; sandbox tutorials start from a built base &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3171 [<samp>(94c0e)</samp>](https://github.com/alchemy-run/alchemy/commit/94c0efad0)
+- **aws**:
+  - Fly Services assume their AWS role with Fly OIDC tokens &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3034 [<samp>(abda2)</samp>](https://github.com/alchemy-run/alchemy/commit/abda2e738)
+  - Resource.lookup for referenceable AWS resources &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3076 [<samp>(e312f)</samp>](https://github.com/alchemy-run/alchemy/commit/e312f31c3)
+  - Nitro Sandboxes on ECS, EKS and EC2 &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3205 [<samp>(2f979)</samp>](https://github.com/alchemy-run/alchemy/commit/2f9792c1a)
+  - **ecs**: Sandboxes on ECS with Nitro Sandboxes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3242 [<samp>(13419)</samp>](https://github.com/alchemy-run/alchemy/commit/13419d9ba)
+  - **lambda**: Floci 2.4.0-alchemy.1 and Web Functions under alchemy dev &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3163 [<samp>(9d57e)</samp>](https://github.com/alchemy-run/alchemy/commit/9d57ead7e)
+  - **local**: Every floci-runnable AWS test passes on floci &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3198 [<samp>(8960e)</samp>](https://github.com/alchemy-run/alchemy/commit/8960eba6e)
+- **boat**:
+  - Boat sandbox provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3156 [<samp>(929a2)</samp>](https://github.com/alchemy-run/alchemy/commit/929a2447b)
+  - Work in an organization &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/1112 and https://github.com/alchemy-run/alchemy/issues/3206 [<samp>(6e082)</samp>](https://github.com/alchemy-run/alchemy/commit/6e0821ae7)
+  - Credential profiles and the AI credentials proxy &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3231 [<samp>(a089a)</samp>](https://github.com/alchemy-run/alchemy/commit/a089ab2ca)
+- **cli**:
+  - Give nuke its own 60s scan timeout &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2958 [<samp>(7ff23)</samp>](https://github.com/alchemy-run/alchemy/commit/7ff239db2)
+  - Update sigil to alpha.3 and report program status &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2887 [<samp>(7bf77)</samp>](https://github.com/alchemy-run/alchemy/commit/7bf77d7b5)
+  - State stores contribute their CLI flags, add --domain for Cloudflare &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2966 [<samp>(1723a)</samp>](https://github.com/alchemy-run/alchemy/commit/1723adef5)
+  - Show total deploy time &nbsp;-&nbsp; by **gegi ⏾**, **Claude Opus 5.5** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3057 [<samp>(f4665)</samp>](https://github.com/alchemy-run/alchemy/commit/f4665273f)
+- **cloudflare**:
+  - Let a class-form Durable Object keep a distinct class name &nbsp;-&nbsp; by **Alex** and **sam** in https://github.com/alchemy-run/alchemy/issues/1499 [<samp>(98ba7)</samp>](https://github.com/alchemy-run/alchemy/commit/98ba7630e)
+  - Rename a Durable Object class with renamedFrom &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3164 [<samp>(19d1f)</samp>](https://github.com/alchemy-run/alchemy/commit/19d1fce66)
+  - ActivityStepConfig sets an Activity's step.do timeout and retries &nbsp;-&nbsp; by **Alessandro Cheli** and **sam** in https://github.com/alchemy-run/alchemy/issues/3186 [<samp>(d5675)</samp>](https://github.com/alchemy-run/alchemy/commit/d5675fbbc)
+  - **access**: Passkeys identity provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3116 [<samp>(4f21e)</samp>](https://github.com/alchemy-run/alchemy/commit/4f21e3f4a)
+  - **workers**: Cloudflare.Telemetry() turns on Workers Logs &nbsp;-&nbsp; by **Jordan** and **sam** in https://github.com/alchemy-run/alchemy/issues/2622 [<samp>(fd95f)</samp>](https://github.com/alchemy-run/alchemy/commit/fd95f89b8)
+- **cloudflare-runtime**:
+  - Report workerd lifecycle events and free a closed proxy's port &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3203 [<samp>(40c2e)</samp>](https://github.com/alchemy-run/alchemy/commit/40c2e7ddf)
+- **core**:
+  - RemovalPolicy.protect() refuses plans that would replace or delete a resource &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3074 [<samp>(39f7c)</samp>](https://github.com/alchemy-run/alchemy/commit/39f7c80b9)
+  - Shared bases for sandbox providers — BuildPlan, Mount, Sandbox &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2928 [<samp>(e0fc1)</samp>](https://github.com/alchemy-run/alchemy/commit/e0fc14542)
+- **daytona**:
+  - Daytona provider — sandboxes, snapshots, volumes, secrets and runtime bindings &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2931 [<samp>(c8ab7)</samp>](https://github.com/alchemy-run/alchemy/commit/c8ab7f5f4)
+- **docker**:
+  - **network**: Support network configuration and IPAM &nbsp;-&nbsp; by **Yuzu** and **sam** in https://github.com/alchemy-run/alchemy/issues/3190 [<samp>(ed866)</samp>](https://github.com/alchemy-run/alchemy/commit/ed86605bf)
+- **domain**:
+  - Domain.Query, typed reads across keys from a projection's store &nbsp;-&nbsp; by **Taras Kornichuk** in https://github.com/alchemy-run/alchemy/issues/2803 [<samp>(2e423)</samp>](https://github.com/alchemy-run/alchemy/commit/2e423dd9e)
+  - Annotations on every declaration &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2990 [<samp>(e5c5e)</samp>](https://github.com/alchemy-run/alchemy/commit/e5c5e8e70)
+  - Story runs every order of concurrent work, plus anyOrder/inOrder &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3144 [<samp>(ab989)</samp>](https://github.com/alchemy-run/alchemy/commit/ab989d2d2)
+  - Run models on Rivet and Effect Cluster &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3143 [<samp>(647cb)</samp>](https://github.com/alchemy-run/alchemy/commit/647cb0f7b)
+  - Stream a paged query's pages and entries &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3174 [<samp>(f3fd3)</samp>](https://github.com/alchemy-run/alchemy/commit/f3fd39425)
+  - **cloudflare**: LocationHint option for layerDurableObjects &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3248 [<samp>(7c8cd)</samp>](https://github.com/alchemy-run/alchemy/commit/7c8cdb6f6)
+- **e2b**:
+  - Add the E2B provider &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2930 [<samp>(2bbc8)</samp>](https://github.com/alchemy-run/alchemy/commit/2bbc87abd)
+- **effect-cluster**:
+  - Effect Cluster on any cloud &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2924 [<samp>(bea03)</samp>](https://github.com/alchemy-run/alchemy/commit/bea03661a)
+  - Run Cloudflare entities as Effect's runners do &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3263 [<samp>(e0175)</samp>](https://github.com/alchemy-run/alchemy/commit/e0175127b)
+  - Deeper conformance on every host &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3273 [<samp>(4f98d)</samp>](https://github.com/alchemy-run/alchemy/commit/4f98d13b1)
+- **fly**:
+  - Resource.lookup for referenceable Fly resources &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3120 [<samp>(d78f0)</samp>](https://github.com/alchemy-run/alchemy/commit/d78f0aa69)
+  - Store a Service's bound Config values as App secrets &nbsp;-&nbsp; by **jarrednorris** and **sam** in https://github.com/alchemy-run/alchemy/issues/2148 [<samp>(861b5)</samp>](https://github.com/alchemy-run/alchemy/commit/861b5cf43)
+- **gcp**:
+  - Fly Services federate into GCP with Fly OIDC tokens &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3039 [<samp>(c54e0)</samp>](https://github.com/alchemy-run/alchemy/commit/c54e05e85)
+  - Batch jobs and EKS pods federate into GCP through their AWS role &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3040 [<samp>(17a4b)</samp>](https://github.com/alchemy-run/alchemy/commit/17a4bed8e)
+  - Resource.lookup for referenceable GCP resources &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3094 [<samp>(0ea27)</samp>](https://github.com/alchemy-run/alchemy/commit/0ea27e206)
+  - Add Storage Insights inventory report configuration &nbsp;-&nbsp; by **Bartek** and **sam** in https://github.com/alchemy-run/alchemy/issues/2949 [<samp>(33bd2)</samp>](https://github.com/alchemy-run/alchemy/commit/33bd2db4f)
+- **modal**:
+  - Modal provider: functions, servers, sandboxes, images, storage, secrets &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2934 [<samp>(c5285)</samp>](https://github.com/alchemy-run/alchemy/commit/c5285d210)
+  - Per-binding RPC keys; keyless calls in Modal &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3137 [<samp>(4e21a)</samp>](https://github.com/alchemy-run/alchemy/commit/4e21a0241)
+- **pkg**:
+  - Keep the latest main publication until main publishes again &nbsp;-&nbsp; by **Michael K** in https://github.com/alchemy-run/alchemy/issues/3204 [<samp>(336a3)</samp>](https://github.com/alchemy-run/alchemy/commit/336a31583)
+- **planetscale**:
+  - Manage database-scoped service tokens &nbsp;-&nbsp; by **Jason Kuhrt** and **sam** in https://github.com/alchemy-run/alchemy/issues/2771 [<samp>(01a22)</samp>](https://github.com/alchemy-run/alchemy/commit/01a221874)
+- **rivet**:
+  - Durable Objects on Rivet 3, with pools on any cloud &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2849 [<samp>(76fc7)</samp>](https://github.com/alchemy-run/alchemy/commit/76fc78e6e)
+  - Deploy Rust Actors on every pool &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3118 [<samp>(c0921)</samp>](https://github.com/alchemy-run/alchemy/commit/c09211e18)
+- **sandboxes**:
+  - Finish each provider's native credential proxy &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3238 [<samp>(aa267)</samp>](https://github.com/alchemy-run/alchemy/commit/aa26715dc)
+
+### &nbsp;&nbsp;&nbsp;🐞 Bug Fixes
+
+- Settle Artifacts.cached waiters when the effect fails &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2984 [<samp>(a2f7e)</samp>](https://github.com/alchemy-run/alchemy/commit/a2f7e23f7)
+- Release hardening (2026-11-08) &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3185 [<samp>(fceb0)</samp>](https://github.com/alchemy-run/alchemy/commit/fceb0b4d6)
+- **alchemist**:
+  - Say why a stack failed to load auth providers &nbsp;-&nbsp; by **Dallen Pyrah** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3192 [<samp>(06b16)</samp>](https://github.com/alchemy-run/alchemy/commit/06b16ce63)
+- **alchemy**:
+  - Assert formatResourceTag's color and text, not its reset code &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2988 [<samp>(8ebcd)</samp>](https://github.com/alchemy-run/alchemy/commit/8ebcd6cfb)
+  - A resource declared without props reaches its provider with {} &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3084 [<samp>(e20b6)</samp>](https://github.com/alchemy-run/alchemy/commit/e20b6cd9c)
+- **archil**:
+  - Export telemetry from the sandbox bootstrap &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3172 [<samp>(c6744)</samp>](https://github.com/alchemy-run/alchemy/commit/c67447fa0)
+- **aws**:
+  - Publish AAAA alias records for CloudFront website domains &nbsp;-&nbsp; by **Altay** and **sam** in https://github.com/alchemy-run/alchemy/issues/3008 [<samp>(dacf1)</samp>](https://github.com/alchemy-run/alchemy/commit/dacf1241a)
+  - Finish a delete that is already under way &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3234 [<samp>(bfac4)</samp>](https://github.com/alchemy-run/alchemy/commit/bfac4e71c)
+  - **ecs**:
+    - Blue/green services wait for a new role and follow the traffic shift &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3093 [<samp>(ad057)</samp>](https://github.com/alchemy-run/alchemy/commit/ad0577603)
+  - **eks**:
+    - Send a new clientRequestToken on each EKS request &nbsp;-&nbsp; by **Jacob Hands** and **sam** in https://github.com/alchemy-run/alchemy/issues/3077 [<samp>(038ea)</samp>](https://github.com/alchemy-run/alchemy/commit/038ead59e)
+  - **rds**:
+    - Aurora migrations default to the Data API and run on Floci &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3109 [<samp>(e7a92)</samp>](https://github.com/alchemy-run/alchemy/commit/e7a925c1f)
+    - Wait for a DBInstance that is already deleting &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3216 [<samp>(e3a21)</samp>](https://github.com/alchemy-run/alchemy/commit/e3a21b5da)
+  - **route53**:
+    - Adopt a hosted zone only by an explicit hostedZoneId &nbsp;-&nbsp; by **Krzysztof Lis** and **sam** in https://github.com/alchemy-run/alchemy/issues/3100 [<samp>(79110)</samp>](https://github.com/alchemy-run/alchemy/commit/791104ced)
+- **cli**:
+  - Make --log-format json pipeable &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2874 [<samp>(a8874)</samp>](https://github.com/alchemy-run/alchemy/commit/a8874aa02)
+  - Alchemy drift exits 2 when it finds unrepaired drift &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2992 [<samp>(4eb36)</samp>](https://github.com/alchemy-run/alchemy/commit/4eb360aab)
+  - Print nested stack outputs in full instead of [Object] &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3037 [<samp>(8b9de)</samp>](https://github.com/alchemy-run/alchemy/commit/8b9deb1fe)
+  - Send status lines to stderr &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3041 [<samp>(9e415)</samp>](https://github.com/alchemy-run/alchemy/commit/9e415dc53)
+- **cloudflare**:
+  - Stop 403s from Cloudflare-fronted sites in alchemy dev &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2965 [<samp>(756bd)</samp>](https://github.com/alchemy-run/alchemy/commit/756bd3b43)
+  - Keep AsyncLocalStorage stores visible to Effect code under Cloudflare.Telemetry &nbsp;-&nbsp; by **Alex** and **sam** in https://github.com/alchemy-run/alchemy/issues/1627 [<samp>(03f8e)</samp>](https://github.com/alchemy-run/alchemy/commit/03f8e3a2a)
+  - Let a streamed body own the Worker event scope &nbsp;-&nbsp; by **Alex** and **sam** in https://github.com/alchemy-run/alchemy/issues/1639 [<samp>(39850)</samp>](https://github.com/alchemy-run/alchemy/commit/39850f633)
+  - Effect/rpc request scopes wait for waitUntil work; local email reaches Effect Workers &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2989 [<samp>(00110)</samp>](https://github.com/alchemy-run/alchemy/commit/001105f49)
+  - Hyperdrive drift reads every attribute from the live config &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2993 [<samp>(37d74)</samp>](https://github.com/alchemy-run/alchemy/commit/37d747d3c)
+  - Wait for a finished DO transaction to commit &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3107 [<samp>(52088)</samp>](https://github.com/alchemy-run/alchemy/commit/52088652f)
+  - Deploy a Worker after the host of a Durable Object class it binds &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3113 [<samp>(1bd85)</samp>](https://github.com/alchemy-run/alchemy/commit/1bd85191d)
+  - Workers that reference each other through a ref deploy and plan again &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3115 [<samp>(e2af6)</samp>](https://github.com/alchemy-run/alchemy/commit/e2af64d14)
+  - Type DurableObjectState.raw with the ambient global &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3123 [<samp>(47f37)</samp>](https://github.com/alchemy-run/alchemy/commit/47f370260)
+  - Type Cloudflare.upgrade's requirements instead of any &nbsp;-&nbsp; by **Matthew Aylward** in https://github.com/alchemy-run/alchemy/issues/3193 [<samp>(a1257)</samp>](https://github.com/alchemy-run/alchemy/commit/a12576ed3)
+  - Keep build plugins when a redeploy's diff hashes the Worker bundle &nbsp;-&nbsp; by **Dallen Pyrah** and **sam** in https://github.com/alchemy-run/alchemy/issues/3176 [<samp>(e1882)</samp>](https://github.com/alchemy-run/alchemy/commit/e18828691)
+  - Keep WorkerAsyncBindings out of a Worker's runtime graph &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3240 [<samp>(8667c)</samp>](https://github.com/alchemy-run/alchemy/commit/8667c74f7)
+  - Apply observability to a Worker Preview &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3244 [<samp>(09e1f)</samp>](https://github.com/alchemy-run/alchemy/commit/09e1ff802)
+  - Sync API token permission groups &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2927 [<samp>(436e0)</samp>](https://github.com/alchemy-run/alchemy/commit/436e0db03)
+  - Skip dev restarts when watched content is unchanged &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3246 [<samp>(186f6)</samp>](https://github.com/alchemy-run/alchemy/commit/186f686ee)
+  - **container**:
+    - Rebuild Effect-native images when only guest code changes &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2971 [<samp>(4a333)</samp>](https://github.com/alchemy-run/alchemy/commit/4a333ba27)
+    - Drop the 3-minute image build deadline &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3151 [<samp>(b4c3c)</samp>](https://github.com/alchemy-run/alchemy/commit/b4c3c4ec8)
+  - **containers**:
+    - Repair image drift with current input hashes &nbsp;-&nbsp; by **Yannic Charlon** and **sam** in https://github.com/alchemy-run/alchemy/issues/2982 [<samp>(f63d6)</samp>](https://github.com/alchemy-run/alchemy/commit/f63d626c1)
+  - **d1**:
+    - Re-apply local migrations when simulator data is lost &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3211 [<samp>(57d66)</samp>](https://github.com/alchemy-run/alchemy/commit/57d66984e)
+  - **dns**:
+    - Add new TXT/MX/A record beside an existing one instead of trying to adopting one &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/3073 [<samp>(367e4)</samp>](https://github.com/alchemy-run/alchemy/commit/367e4f4fb)
+    - Stop drift flagging DNSSEC when only modifiedOn moved &nbsp;-&nbsp; by **Rahul Mishra** and **sam** in https://github.com/alchemy-run/alchemy/issues/3224 [<samp>(22fa1)</samp>](https://github.com/alchemy-run/alchemy/commit/22fa17e5b)
+  - **workers**:
+    - Keep the event's scope open for waitUntil work &nbsp;-&nbsp; by **Juliaan** and **sam** in https://github.com/alchemy-run/alchemy/issues/2886 [<samp>(38c86)</samp>](https://github.com/alchemy-run/alchemy/commit/38c86cdc9)
+    - Give cron/email/queue handlers the services init provides &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2972 [<samp>(65013)</samp>](https://github.com/alchemy-run/alchemy/commit/650137b63)
+    - Retry listScriptDeployments while a new Worker propagates &nbsp;-&nbsp; by **Rook** in https://github.com/alchemy-run/alchemy/issues/3000 [<samp>(24646)</samp>](https://github.com/alchemy-run/alchemy/commit/24646e6f8)
+    - Count a missing previous Vite workspace as changed &nbsp;-&nbsp; by **Rook** and **sam** in https://github.com/alchemy-run/alchemy/issues/3001 [<samp>(90e6a)</samp>](https://github.com/alchemy-run/alchemy/commit/90e6a4d61)
+    - Report a Preview's Durable Object namespaces so its containers attach &nbsp;-&nbsp; by **apostoli** and **sam** in https://github.com/alchemy-run/alchemy/issues/3085 [<samp>(01792)</samp>](https://github.com/alchemy-run/alchemy/commit/01792ec32)
+- **core**:
+  - Keep Redacted opaque in ToOutput and AttrOutput &nbsp;-&nbsp; by **Jason Kuhrt** and **sam** in https://github.com/alchemy-run/alchemy/issues/2626 [<samp>(048b7)</samp>](https://github.com/alchemy-run/alchemy/commit/048b728e7)
+  - Print the error on a failed delete or drift repair &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3218 [<samp>(5891d)</samp>](https://github.com/alchemy-run/alchemy/commit/5891dbece)
+  - Settle binding changes across a cycle &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3277 [<samp>(34d1f)</samp>](https://github.com/alchemy-run/alchemy/commit/34d1fb8b3)
+- **docker**:
+  - Image tags follow what Docker receives &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3121 [<samp>(8e45c)</samp>](https://github.com/alchemy-run/alchemy/commit/8e45c9ad6)
+- **domain**:
+  - A schedule's command id names it, so a deadline can be armed again &nbsp;-&nbsp; by **Taras Kornichuk** and **sam** in https://github.com/alchemy-run/alchemy/issues/2806 [<samp>(c03fd)</samp>](https://github.com/alchemy-run/alchemy/commit/c03fdf578)
+  - Bound stream and view list reads to the page &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3275 [<samp>(9c6e4)</samp>](https://github.com/alchemy-run/alchemy/commit/9c6e44490)
+  - Run models on the Effect Cluster Durable Object pool &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3276 [<samp>(6fe59)</samp>](https://github.com/alchemy-run/alchemy/commit/6fe595ac1)
+- **drizzle**:
+  - Let Drizzle.Schema match your drizzle config's breakpoints &nbsp;-&nbsp; by **Rahul Mishra** in https://github.com/alchemy-run/alchemy/issues/2964 [<samp>(d34e4)</samp>](https://github.com/alchemy-run/alchemy/commit/d34e4037f)
+- **fly**:
+  - Harden the Fly suite and examples, share one Fly API budget &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2957 [<samp>(ef609)</samp>](https://github.com/alchemy-run/alchemy/commit/ef609b44a)
+  - Keep the org token bound into a Service out of plain Machine env &nbsp;-&nbsp; by **jarrednorris** and **sam** in https://github.com/alchemy-run/alchemy/issues/2150 [<samp>(a4b24)</samp>](https://github.com/alchemy-run/alchemy/commit/a4b24875b)
+  - Confirm Tigris bucket deletes; longer first dev request in examples &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3278 [<samp>(e02ac)</samp>](https://github.com/alchemy-run/alchemy/commit/e02ac3aaf)
+- **hetzner**:
+  - A replacement no longer re-adopts the resource it replaces &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3047 [<samp>(7befc)</samp>](https://github.com/alchemy-run/alchemy/commit/7befca532)
+- **infisical**:
+  - Apply a user's personal overrides over shared secrets &nbsp;-&nbsp; by **Jason Kuhrt** and **BlankParticle** in https://github.com/alchemy-run/alchemy/issues/3066 [<samp>(52111)</samp>](https://github.com/alchemy-run/alchemy/commit/521115039)
+- **local**:
+  - Token-gate dev servers, bind floci to loopback &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3027 [<samp>(333c5)</samp>](https://github.com/alchemy-run/alchemy/commit/333c56830)
+- **rivet**:
+  - Sign in to Rivet Cloud with an account in several organizations &nbsp;-&nbsp; by **Julian Archila** in https://github.com/alchemy-run/alchemy/issues/3258 [<samp>(5291b)</samp>](https://github.com/alchemy-run/alchemy/commit/5291b7595)
+- **sql**:
+  - Refuse out-of-order migrations and keep renamed ones applied &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/2917 [<samp>(4f251)</samp>](https://github.com/alchemy-run/alchemy/commit/4f251a6f2)
+- **test**:
+  - Remove the runner's stall report &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3072 [<samp>(e95cb)</samp>](https://github.com/alchemy-run/alchemy/commit/e95cbf082)
+- **workflows**:
+  - Commit a Durable Object execution with its first run &nbsp;-&nbsp; by **sam** in https://github.com/alchemy-run/alchemy/issues/3197 [<samp>(a0ecc)</samp>](https://github.com/alchemy-run/alchemy/commit/a0ecc98e0)
+
+##### &nbsp;&nbsp;&nbsp;&nbsp;[View changes on GitHub](https://github.com/alchemy-run/alchemy/compare/v2.0.0-beta.85...HEAD)
+
+---
+
 ## v2.0.0-beta.85
 
 ### &nbsp;&nbsp;&nbsp;🚨 Breaking Changes

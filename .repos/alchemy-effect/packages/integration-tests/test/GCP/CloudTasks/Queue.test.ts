@@ -5,6 +5,7 @@ import * as cloudtasks from "@distilled.cloud/gcp/cloudtasks_v2";
 import * as Effect from "effect/Effect";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const { test } = Test.make({ providers: GCP.providers() });
 
@@ -40,6 +41,10 @@ test.provider(
             },
           });
         }),
+      );
+      yield* expectFound(
+        GCP.CloudTasks.Queue.lookup({ queueId: created.queueId, location: created.location }),
+        created,
       );
 
       expect(created.name).toContain("/queues/");
@@ -94,17 +99,15 @@ test.provider(
         Buffer.from(JSON.stringify({ id: "1" }), "utf8").toString("base64"),
       );
       const task = yield* cloudtasks.createProjectsLocationsQueuesTasks({
-        parent: created.name,
-        body: {
-          responseView: "FULL",
-          task: {
-            httpRequest: {
-              url: "https://example.com/alchemy-cloudtasks-test",
-              httpMethod: "POST",
-              body: payload,
-            },
+        responseView: "FULL",
+        task: {
+          httpRequest: {
+            url: "https://example.com/alchemy-cloudtasks-test",
+            httpMethod: "POST",
+            body: payload,
           },
         },
+        parent: created.name,
       });
       expect(task.name).toContain("/tasks/");
       expect(task.httpRequest?.url).toEqual("https://example.com/alchemy-cloudtasks-test");

@@ -4,6 +4,7 @@ description: alchemy dev runs your AWS stack on your machine — Lambda in Docke
 ---
 
 import Terminal from "../../../components/Terminal.astro";
+import PackageManagers from "../../../components/PackageManagers.astro";
 
 `alchemy dev` runs your AWS stack entirely on your machine — no
 AWS account, no credentials, no config. Lambda functions execute
@@ -97,6 +98,17 @@ const site = yield* AWS.Website.Vite("Web");
 // deploy: site.url = the CloudFront distribution
 ```
 
+A bare `AWS.Lambda.WebFunction` runs in the emulator instead. Its
+server answers at a local endpoint URL whose certificate the
+emulator signs with the authority in `~/.floci/ca.pem`, which
+`curl --cacert` or your system keychain can trust:
+
+```typescript
+const api = yield* AWS.Lambda.WebFunction("Api", { main: "./src/server.ts" });
+// dev:    api.url = https://<id>.001.lambda-web.us-east-1.localhost:4566
+// deploy: api.url = https://<id>.<shard>.lambda-web.<region>.on.aws
+```
+
 The same stack deploys unchanged: `alchemy deploy` runs
 `vite build` and serves the output from S3 through CloudFront. For
 SSR frameworks, `server.environment` is delivered to the dev
@@ -153,7 +165,7 @@ local emulator in dev:
 
 | Category            | Services                                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Compute             | Lambda (functions, layers, versions, aliases, event source mappings, permissions), ECS, ECR, Batch, Auto Scaling, Application Auto Scaling |
+| Compute             | Lambda (functions, Web Functions, layers, versions, aliases, event source mappings, permissions), ECS, ECR, Batch, Auto Scaling, Application Auto Scaling |
 | APIs & delivery     | API Gateway (REST), API Gateway v2 (HTTP & WebSocket), AppSync, CloudFront (Distributions, Functions, KeyValueStore), WAFv2, ACM |
 | Storage & databases | S3, DynamoDB, RDS, Glue, Athena, S3 Vectors                                                                          |
 | Messaging & events  | SQS, SNS, EventBridge, Kinesis, Firehose, Pipes, Scheduler, Step Functions                                           |
@@ -204,12 +216,24 @@ ALCHEMY_FLOCI_IMAGE=floci:dev alchemy dev   # use your own emulator build
 The default image is our patched release
 (`ghcr.io/alchemy-run/floci`).
 
+Every `FLOCI_*` variable in your environment or `.env` is passed to
+the emulator, and the container is recreated when they change. Mock
+mode, for one, keeps EC2 instances and RDS databases as API state
+without starting a container for each:
+
+```sh
+FLOCI_SERVICES_EC2_MOCK=true FLOCI_SERVICES_RDS_MOCK=true alchemy dev
+```
+
+Instances still start, stop and report their status through the API.
+Floci's [environment variables](https://github.com/floci-io/floci/blob/main/docs/configuration/environment-variables.md)
+list the other settings. To drop a setting again, remove the
+container with `docker rm -f alchemy-floci`.
+
 To wipe everything inside the emulator without recreating the
 container, point [`nuke`](/cli/nuke) at the local providers:
 
-```sh
-bun alchemy unsafe nuke --local --include 'AWS.*'
-```
+<PackageManagers run="alchemy unsafe nuke --local --include 'AWS.*'" />
 
 `--local` enumerates and deletes through each provider's local
 implementation, so it only ever sees emulated resources — no

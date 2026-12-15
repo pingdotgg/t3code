@@ -9,7 +9,7 @@ Cloudflare Email Routing turns a zone you own into a mail endpoint:
 inbound mail to any address on the domain is matched by rules and
 forwarded, dropped, or handed to a Worker — and once routing is
 enabled, Workers can also *send* mail from that domain through a
-`send_email` binding. This guide wires up both directions. For the
+`send_email` binding. For the
 full Email surface — sending subdomains, Email Security — see
 [Email](/cloudflare/email).
 
@@ -37,7 +37,7 @@ export default Alchemy.Stack(
 ## Enable Email Routing on the zone
 
 `Email.Routing` flips Email Routing on for a zone. It's the
-prerequisite for everything else on this page — receiving mail
+prerequisite for both directions — receiving mail
 through rules *and* sending mail from a Worker:
 
 ```typescript
@@ -219,6 +219,51 @@ in the error channel until you handle it — here with
 `Effect.catchTag`. The client also exposes `sendRaw` for a pre-built
 `EmailMessage` from `cloudflare:email`, and `raw` for direct access
 to the underlying runtime binding.
+
+### From an async Worker
+
+An [async Worker](/cloudflare/compute/workers#async-workers) or a
+[Vite website](/cloudflare/frontend/vite) takes a `SendEmail` descriptor in
+its `env` prop, and the handler calls Cloudflare's `send_email` binding
+directly:
+
+```typescript
+// alchemy.run.ts
+import * as Cloudflare from "@alchemy.run/cloudflare";
+
+export const Notifier = Cloudflare.Worker("Notifier", {
+  main: "./src/worker.ts",
+  env: {
+    Email: Cloudflare.Email.SendEmail("Email", {
+      allowedSenderAddresses: ["bot@example.com"],
+      destinationAddress: "you@personal.example",
+    }),
+  },
+});
+
+export type NotifierEnv = Cloudflare.InferEnv<typeof Notifier>;
+```
+
+```typescript
+// src/worker.ts
+import type { NotifierEnv } from "../alchemy.run.ts";
+
+export default {
+  async fetch(request: Request, env: NotifierEnv) {
+    await env.Email.send({
+      from: "bot@example.com",
+      to: "you@personal.example",
+      subject: "Hello from a Worker",
+      text: "Sent via the send_email binding.",
+    });
+    return Response.json({ ok: true });
+  },
+};
+```
+
+Declare the binding here, in Alchemy. Alchemy builds Vite apps with its
+own Cloudflare plugin, so a `bindings.sendEmail(...)` in the
+`@cloudflare/vite-plugin` config never reaches the deployed Worker.
 
 ## Add the Worker to the Stack
 

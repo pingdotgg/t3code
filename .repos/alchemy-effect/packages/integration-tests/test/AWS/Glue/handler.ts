@@ -114,7 +114,28 @@ export default GlueTestFunction.make(
     const deletePartition = yield* Glue.DeletePartition(table);
     const batchDeletePartition = yield* Glue.BatchDeletePartition(table);
 
+    // Glossary bindings. One term is declared; the others are made at runtime.
+    const glossary = yield* Glue.Glossary("BindingsGlossary", {
+      description: "What the bindings fixture's words mean.",
+    });
+    const declared = yield* Glue.GlossaryTerm("Declared", { glossary: glossary.glossaryId });
+    const declaredTermId = yield* declared.termId;
+    const getGlossary = yield* Glue.GetGlossary(glossary);
+    const updateGlossary = yield* Glue.UpdateGlossary(glossary);
+    const createGlossaryTerm = yield* Glue.CreateGlossaryTerm(glossary);
+    const listGlossaryTerms = yield* Glue.ListGlossaryTerms(glossary);
+    const getGlossaryTerm = yield* Glue.GetGlossaryTerm(glossary);
+    const updateGlossaryTerm = yield* Glue.UpdateGlossaryTerm(glossary);
+    const deleteGlossaryTerm = yield* Glue.DeleteGlossaryTerm(glossary);
+
     const bound = {
+      getGlossary,
+      updateGlossary,
+      createGlossaryTerm,
+      listGlossaryTerms,
+      getGlossaryTerm,
+      updateGlossaryTerm,
+      deleteGlossaryTerm,
       startJobRun,
       getJobRun,
       getJobRuns,
@@ -306,6 +327,56 @@ export default GlueTestFunction.make(
           });
         }
 
+        if (request.method === "GET" && pathname === "/glossary") {
+          const glossary = yield* getGlossary();
+          const declared = yield* getGlossaryTerm({ Identifier: yield* declaredTermId });
+          return yield* HttpServerResponse.json({
+            description: glossary.Description,
+            declared: declared.Name,
+          });
+        }
+
+        if (request.method === "POST" && pathname === "/glossary") {
+          yield* updateGlossary({ Description: "changed at runtime" });
+          return yield* HttpServerResponse.json({
+            description: (yield* getGlossary()).Description,
+          });
+        }
+
+        if (request.method === "POST" && pathname === "/glossary-terms") {
+          // A term made, read, changed, listed and deleted at runtime. A
+          // leftover from an interrupted run is deleted first.
+          const names = (terms: { Items?: ReadonlyArray<{ Id?: string; Name?: string }> }) =>
+            terms.Items ?? [];
+          for (const term of names(yield* listGlossaryTerms())) {
+            if (term.Name === "Runtime") yield* deleteGlossaryTerm({ Identifier: term.Id! });
+          }
+          const created = yield* createGlossaryTerm({
+            Name: "Runtime",
+            ShortDescription: "made by the function",
+          });
+          const duplicate = yield* createGlossaryTerm({ Name: "Runtime" }).pipe(
+            Effect.as("created"),
+            Effect.catchTag("AlreadyExistsException", (e) => Effect.succeed(e._tag)),
+          );
+          yield* updateGlossaryTerm({ Identifier: created.Id!, ShortDescription: "changed" });
+          const read = yield* getGlossaryTerm({ Identifier: created.Id! });
+          const listed = names(yield* listGlossaryTerms()).map((term) => term.Name);
+          yield* deleteGlossaryTerm({ Identifier: created.Id! });
+          const gone = yield* getGlossaryTerm({ Identifier: created.Id! }).pipe(
+            Effect.as("found"),
+            Effect.catchTag("EntityNotFoundException", (e) => Effect.succeed(e._tag)),
+          );
+          return yield* HttpServerResponse.json({
+            created: created.Name,
+            duplicate,
+            shortDescription: read.ShortDescription,
+            listed: listed.toSorted(),
+            gone,
+            remaining: names(yield* listGlossaryTerms()).map((term) => term.Name),
+          });
+        }
+
         return yield* HttpServerResponse.json(
           { error: "Not found", method: request.method, pathname },
           { status: 404 },
@@ -316,6 +387,13 @@ export default GlueTestFunction.make(
     Effect.provide(
       Layer.mergeAll(
         Lambda.EventSource,
+        Glue.GetGlossaryHttp,
+        Glue.UpdateGlossaryHttp,
+        Glue.CreateGlossaryTermHttp,
+        Glue.ListGlossaryTermsHttp,
+        Glue.GetGlossaryTermHttp,
+        Glue.UpdateGlossaryTermHttp,
+        Glue.DeleteGlossaryTermHttp,
         Glue.StartJobRunHttp,
         Glue.GetJobRunHttp,
         Glue.GetJobRunsHttp,

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -146,6 +146,106 @@ it(
       ]);
       expect(`${stdout}\n${stderr}`).toContain("4 passed");
       expect(exitCode).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "a limit caps holders of its label across files without charging queue time to timeouts",
+  async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "alchemy-test-limits-"));
+    try {
+      // Three files, twelve 150ms tests, two permits: the queue takes about
+      // 900ms, longer than each test's 400ms timeout.
+      for (const file of ["a", "b", "c"]) {
+        await writeFile(
+          resolve(root, `${file}.test.ts`),
+          `
+          import { describe, it, expect } from ${JSON.stringify(apiUrl)};
+          const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+          const counter = ((globalThis as any).__limitCounter ??= { active: 0, peak: 0 });
+          describe.concurrent(${JSON.stringify(file)}, () => {
+            for (const n of [1, 2, 3, 4]) {
+              it(${JSON.stringify(file)} + n, async () => {
+                counter.active++;
+                counter.peak = Math.max(counter.peak, counter.active);
+                expect(counter.active).toBeLessThanOrEqual(2);
+                await sleep(150);
+                counter.active--;
+              }, { exclusive: { label: "api", permits: 2 }, timeout: 400 });
+            }
+            it(${JSON.stringify(file)} + " unlimited", async () => {
+              await sleep(10);
+            });
+          });
+          `,
+        );
+      }
+      await writeFile(
+        resolve(root, "z.test.ts"),
+        `
+        import { it, expect } from ${JSON.stringify(apiUrl)};
+        it("peak", async () => {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          expect((globalThis as any).__limitCounter?.peak).toBe(2);
+        }, { timeout: 5000 });
+        `,
+      );
+      const child = Bun.spawn([process.execPath, cli, root, "--retry", "0"], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(`${stdout}\n${stderr}`).toContain("16 passed");
+      expect(exitCode).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  { tags: ["unit", "local"] },
+);
+
+it(
+  "a retried attempt's error stays in the run log when the retry passes",
+  async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "alchemy-test-retry-log-"));
+    try {
+      await writeFile(
+        resolve(root, "retry.test.ts"),
+        `
+        import { it } from ${JSON.stringify(apiUrl)};
+        let attempts = 0;
+        it("flaky", () => {
+          if (++attempts === 1) throw new Error("first-attempt-marker");
+        }, { retry: 1 });
+        `,
+      );
+      const child = Bun.spawn([process.execPath, cli, root], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(exitCode).toBe(0);
+      const logFile = `${stdout}\n${stderr}`.match(/Full log: (\S+\.log)/)?.[1];
+      expect(logFile).toBeDefined();
+      const log = await readFile(logFile!, "utf8");
+      expect(log).toContain("attempt 1 failed, retrying");
+      expect(log).toContain("first-attempt-marker");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -655,4 +755,42 @@ it(
     }
   },
   { tags: ["unit", "local"], timeout: 90_000 },
+);
+
+it(
+  "fails a plain test whose body returns an Effect, which it would never run",
+  async () => {
+    const root = await mkdtemp(resolve(tmpdir(), "alchemy-test-returned-effect-"));
+    try {
+      await writeFile(
+        resolve(root, "returned.test.ts"),
+        `
+        import { it, expect } from ${JSON.stringify(apiUrl)};
+        import * as Effect from ${JSON.stringify(effectUrl)};
+        it("returns an effect", () => Effect.sync(() => expect(1).toBe(2)));
+        it.effect("runs an effect", () => Effect.sync(() => expect(1).toBe(1)));
+        it("returns a promise", async () => expect(1).toBe(1));
+        `,
+      );
+      const child = Bun.spawn([process.execPath, cli, root, "--retry", "0"], {
+        cwd: root,
+        stdout: "pipe",
+        stderr: "pipe",
+        env: { ...process.env, NO_COLOR: "1" },
+      });
+      const [exitCode, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      const output = `${stdout}\n${stderr}`;
+      expect(exitCode).not.toBe(0);
+      expect(output).toContain("Tests: 1 failed | 2 passed");
+      expect(output).toMatch(/✗ .*returns an effect/);
+      expect(output).toContain("Use `it.effect`");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+  { tags: ["unit", "local"] },
 );

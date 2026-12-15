@@ -17,7 +17,9 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { AccountID } from "../Environment.ts";
+import { nameTagFilter, single } from "../internal/Lookup.ts";
 import { tagListRecord } from "../internal/Observe.ts";
+import { type Partition } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { retryWhileLingeringEnis } from "./LingeringEnis.ts";
@@ -32,7 +34,7 @@ export type SubnetId<ID extends string = string> = `subnet-${ID}`;
 export const SubnetId = <ID extends string>(id: ID): ID & SubnetId<ID> =>
   `subnet-${id}` as ID & SubnetId<ID>;
 
-export type SubnetArn = `arn:aws:ec2:${RegionID}:${AccountID}:subnet/${SubnetId}`;
+export type SubnetArn = `arn:${Partition}:ec2:${RegionID}:${AccountID}:subnet/${SubnetId}`;
 
 export interface SubnetProps {
   /**
@@ -223,8 +225,23 @@ export interface Subnet extends Resource<
     tags?: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  SubnetLookup
 > {}
+
+/**
+ * Props for {@link Subnet.lookup}: find a subnet this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export type SubnetLookup =
+  | {
+      /** The subnet's id. */
+      subnetId: string;
+    }
+  | {
+      /** The value of its `Name` tag; fails when several match. */
+      name: string;
+    };
 /**
  * A subnet within a VPC — a range of IP addresses bound to a single
  * Availability Zone where you place instances and other resources. Create
@@ -356,6 +373,19 @@ export interface Subnet extends Resource<
  * application and database instances. Both share the same AZ here, but in
  * production you'd replicate the pair across AZs.
  *
+ * ### Looking up an existing subnet
+ * `Subnet.lookup` references a subnet Alchemy doesn't manage (created in the
+ * console or by another stack), found by `subnetId` or its `Name` tag. It is read during plan/deploy
+ * and never created, updated or deleted. A lookup by `name` fails with
+ * `AmbiguousLookupError` when several match.
+ *
+ * **Example:** Place a Lambda in existing subnets
+ * ```typescript
+ * const a = AWS.EC2.Subnet.lookup({ name: "private-a" });
+ * const b = AWS.EC2.Subnet.lookup({ name: "private-b" });
+ * const subnetIds = [a.subnetId, b.subnetId];
+ * ```
+ *
  * @resource
  */
 export const Subnet = Resource<Subnet>("AWS.EC2.Subnet");
@@ -381,6 +411,26 @@ export const SubnetProvider = () =>
           ) {
             return { action: "replace" };
           }
+        }),
+
+        lookup: Effect.fn(function* (props) {
+          const found = yield* ec2
+            .describeSubnets(
+              "subnetId" in props
+                ? { SubnetIds: [props.subnetId] }
+                : { Filters: [nameTagFilter(props.name)] },
+            )
+            .pipe(
+              Effect.catchTag("InvalidSubnetID.NotFound", () => Effect.succeed({ Subnets: [] })),
+            );
+          const match = yield* single(
+            "AWS.EC2.Subnet",
+            "subnetId" in props ? props.subnetId : `Name=${props.name}`,
+            found.Subnets ?? [],
+            (x) => x.SubnetId,
+          );
+          if (!match?.SubnetId) return undefined;
+          return toSubnetAttributes(match);
         }),
 
         read: Effect.fn(function* ({ id, olds, output }) {

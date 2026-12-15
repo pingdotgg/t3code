@@ -2,10 +2,9 @@
 title: CLI
 description: Every alchemy command at a glance — the command map, common options, and how the interactive TUI decides when to render.
 ---
+import PackageManagers from "../../../components/PackageManagers.astro";
 
-```sh
-bun alchemy <command> [options]
-```
+<PackageManagers run="alchemy <command> [options]" />
 
 Every command operates on an `alchemy.run.ts` stack file (or a custom entrypoint passed with `--config <file>`, which must exist) and targets a [stage](/environments/stages).
 
@@ -50,6 +49,12 @@ Each command has its own page: [deploy](/cli/deploy), [plan](/cli/plan), [destro
 | `--fast-distilled`  | Under Node, load each distilled SDK operation on first use. This lowers the CLI's memory and startup time for stacks that import whole providers. Same as `ALCHEMY_FAST_DISTILLED=1`. |
 
 Use `--profile` with `deploy`, `plan`, `destroy`, `dev`, `logs`, `drift`, or `state`.
+
+Set `ALCHEMY_DIR` to move the project's `.alchemy` directory, where local state, run logs, build caches and local emulator data live. Like `ALCHEMY_STAGE`, it's read from the shell, `.env` or `--env-file`. A relative path resolves from the working directory. Add the new directory to `.gitignore`, as you would `.alchemy`.
+
+```sh
+ALCHEMY_DIR=.alchemy-ci alchemy deploy
+```
 
 ## The interactive TUI
 

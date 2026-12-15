@@ -6,6 +6,7 @@ import { Resource } from "alchemy/Resource";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import type { Providers } from "../Providers.ts";
 import {
   DEFAULT_GLOBAL,
@@ -129,8 +130,31 @@ export type PrivateConnection = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  PrivateConnectionLookup
 >;
+
+/**
+ * Props for {@link PrivateConnection.lookup}: find a private connection
+ * this stack doesn't manage by its identifiers, in the ambient project
+ * unless `project` names another.
+ */
+export interface PrivateConnectionLookup {
+  /**
+   * Connection id (the `{privateConnection}` segment of
+   * `projects/{project}/locations/{location}/privateConnections/{id}`).
+   */
+  privateConnectionId: string;
+  /**
+   * Region (`us-central1`, …). `US-CENTRAL1` is accepted and normalized.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A private connection that peers a service VPC with a VMware Engine
@@ -178,6 +202,19 @@ export type PrivateConnection = Resource<
  *     "projects/my-project/global/networks/servicenetworking",
  *   routingMode: "REGIONAL",
  *   description: "psa v2",
+ * });
+ * ```
+ *
+ * ### Looking up an existing private connection
+ * `PrivateConnection.lookup` references a private connection Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared private connection.
+ *
+ * **Example:** Reference an existing private connection
+ * ```typescript
+ * const privateConnection = GCP.VMwareEngine.PrivateConnection.lookup({
+ *   privateConnectionId: "my-private-connection",
  * });
  * ```
  *
@@ -263,6 +300,15 @@ export const PrivateConnectionProvider = () =>
       });
     }),
 
+    lookup: Effect.fn(function* ({ privateConnectionId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation, env.region);
+      const name = resourceName(env.project, location, privateConnectionId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, env.region);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const location = normalizeLocation(olds?.location ?? output?.location, env.region);
@@ -319,15 +365,13 @@ export const PrivateConnectionProvider = () =>
       if (current === undefined) {
         const created = yield* vmwareengine
           .createProjectsLocationsPrivateConnections({
+            type,
+            vmwareEngineNetwork,
+            serviceNetwork,
+            routingMode,
+            description: desiredDescription,
             parent: parentOf(env.project, location),
             privateConnectionId: connectionId,
-            body: {
-              type,
-              vmwareEngineNetwork,
-              serviceNetwork,
-              routingMode,
-              description: desiredDescription,
-            },
           })
           .pipe(
             Effect.retry({
@@ -359,13 +403,10 @@ export const PrivateConnectionProvider = () =>
       ]);
       if (updateMask.length > 0) {
         const operation = yield* vmwareengine.patchProjectsLocationsPrivateConnections({
+          description: desiredDescription,
+          routingMode,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            name: current.name ?? name,
-            description: desiredDescription,
-            routingMode,
-          },
         });
         yield* waitForOperation(operation);
         current = yield* waitUntilReady(

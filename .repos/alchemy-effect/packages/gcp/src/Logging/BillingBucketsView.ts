@@ -86,8 +86,35 @@ export type BillingBucketsView = Resource<
     updateTime: string | undefined;
   },
   never,
-  Providers
+  Providers,
+  BillingBucketsViewLookup
 >;
+
+/**
+ * Props for {@link BillingBucketsView.lookup}: find a billing buckets view
+ * this stack doesn't manage by its identifiers.
+ */
+export interface BillingBucketsViewLookup {
+  /**
+   * View id (the `{view}` segment of
+   * `billingAccounts/{billingAccount}/locat
+   * ions/{location}/buckets/{bucket}/views/{view}`). Limited to 100
+   * characters: letters, digits, underscores, and hyphens.
+   */
+  viewId: string;
+  /**
+   * Location of the parent bucket.
+   */
+  location?: string;
+  /**
+   * Bucket id that owns this view.
+   */
+  bucketId: string;
+  /**
+   * Billing account id (`XXXXXX-XXXXXX-XXXXXX` or `billingAccounts/{id}`).
+   */
+  billingAccountId?: string;
+}
 
 /**
  * A Cloud Logging view over log entries in a billing-account log bucket.
@@ -127,6 +154,20 @@ export type BillingBucketsView = Resource<
  *   location: "global",
  *   filter: 'resource.type = "gce_instance" AND severity>=ERROR',
  *   description: "compute errors",
+ * });
+ * ```
+ *
+ * ### Looking up an existing billing buckets view
+ * `BillingBucketsView.lookup` references a billing buckets view Alchemy
+ * doesn't manage (created in the console or by another stack). It is read
+ * during plan/deploy, never created, updated or deleted, and binds like a
+ * declared billing buckets view.
+ *
+ * **Example:** Reference an existing billing buckets view
+ * ```typescript
+ * const billingBucketsView = GCP.Logging.BillingBucketsView.lookup({
+ *   viewId: "my-view",
+ *   bucketId: "my-bucket",
  * });
  * ```
  *
@@ -220,6 +261,22 @@ export const BillingBucketsViewProvider = () =>
       return { action: "replace" as const, deleteFirst: false };
     }),
 
+    lookup: Effect.fn(function* ({
+      viewId,
+      location: lookupLocation,
+      bucketId: lookupBucketId,
+      billingAccountId: lookupBillingAccountId,
+    }) {
+      const billingAccountId = yield* resolveBillingAccountId(lookupBillingAccountId, undefined);
+      const location = lookupLocation ?? DEFAULT_LOCATION;
+      const bucketId = lookupBucketId ?? "";
+      const name = resourceName(billingAccountId, location, bucketId, viewId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      const attrs = toAttrs(existing, billingAccountId, location, bucketId);
+      return attrs;
+    }),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const billingAccountId = yield* resolveBillingAccountId(
         olds?.billingAccountId,
@@ -292,12 +349,10 @@ export const BillingBucketsViewProvider = () =>
       if (current === undefined) {
         const created = yield* logging
           .createBillingAccountsLocationsBucketsViews({
+            filter: news.filter,
+            description: desiredDescription,
             parent,
             viewId,
-            body: {
-              filter: news.filter,
-              description: desiredDescription,
-            },
           })
           .pipe(Effect.catchTag("Conflict", () => getByName(name)));
         current = created ?? undefined;
@@ -316,12 +371,10 @@ export const BillingBucketsViewProvider = () =>
 
       if (updateMask.length > 0) {
         current = yield* logging.patchBillingAccountsLocationsBucketsViews({
+          filter: news.filter ?? "",
+          description: desiredDescription,
           name: current.name ?? name,
           updateMask: updateMask.join(","),
-          body: {
-            filter: news.filter ?? "",
-            description: desiredDescription,
-          },
         });
       }
 

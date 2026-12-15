@@ -12,6 +12,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { MinimumLogLevel } from "effect/References";
 import * as Schedule from "effect/Schedule";
+import { expectFound } from "../lookup.ts";
 
 const testOptions = {
   providers: GCP.providers() as Layer.Layer<GCP.ProviderRequirements, never, StackServices>,
@@ -103,6 +104,10 @@ test.provider.skipIf(!runLifecycle)(
             instance,
           });
         }),
+      );
+      yield* expectFound(
+        GCP.SQL.Database.lookup({ databaseName: created.databaseName, instance: created.instance }),
+        created,
       );
 
       expect(created.databaseName).toEqual(expect.any(String));
@@ -233,8 +238,8 @@ describe.skipIf(!!process.env.FAST)(
         );
         yield* Core.withProviders(
           secretmanager.addVersionProjectsLocationsSecrets({
+            payload: { data },
             parent: shared.secret,
-            body: { payload: { data } },
           }),
           migrationsOptions,
           "SqlMigrations",
@@ -250,14 +255,12 @@ describe.skipIf(!!process.env.FAST)(
       Effect.gen(function* () {
         const { project } = yield* GcpEnvironment.current;
         const response = yield* sqladmin.executeSqlInstances({
+          database,
+          user,
+          passwordSecretVersion: `${shared.secret}/versions/latest`,
+          sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
           project,
           instance,
-          body: {
-            database,
-            user,
-            passwordSecretVersion: `${shared.secret}/versions/latest`,
-            sqlStatement: "SELECT name FROM __alchemy_migrations ORDER BY id",
-          },
         });
         expect(response.status?.message).toBeUndefined();
         return (response.results?.[0]?.rows ?? []).map((row) => row.values?.[0]?.value);

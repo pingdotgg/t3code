@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import path from "pathe";
+import { stageHash } from "../../stageHash.ts";
 
 const main = path.resolve(import.meta.dirname, "handler.ts");
 
@@ -28,7 +29,9 @@ const sessionAuthorizationPolicy = {
 };
 
 /** Deterministic names shared with the test for out-of-band verification. */
-const stageSuffix = process.env.ALCHEMY_TEST_STAGE ? `-${process.env.ALCHEMY_TEST_STAGE}` : "";
+const stageSuffix = process.env.ALCHEMY_TEST_STAGE
+  ? `-${stageHash(process.env.ALCHEMY_TEST_STAGE)}`
+  : "";
 export const BINDINGS_APP_NAME = `alchemy-test-emrs-bind${stageSuffix}`;
 export const BINDINGS_ROLE_NAME = `alchemy-test-emrs-bind-role${stageSuffix}`;
 

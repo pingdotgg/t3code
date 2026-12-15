@@ -9,6 +9,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AWSEnvironment, type AccountID } from "../Environment.ts";
+import { type Partition, partitionOf } from "../Partition.ts";
 import type { Providers } from "../Providers.ts";
 import type { RegionID } from "../Region.ts";
 import { createName, readResourceTags, retryConcurrent, updateResourceTags } from "./common.ts";
@@ -21,7 +22,8 @@ export class MetricStreamUnexpectedResponse extends Data.TaggedError(
 }> {}
 
 export type MetricStreamName = string;
-export type MetricStreamArn = `arn:aws:cloudwatch:${RegionID}:${AccountID}:metric-stream/${string}`;
+export type MetricStreamArn =
+  `arn:${Partition}:cloudwatch:${RegionID}:${AccountID}:metric-stream/${string}`;
 
 export interface MetricStreamProps extends Omit<cloudwatch.PutMetricStreamInput, "Name" | "Tags"> {
   /**
@@ -55,8 +57,18 @@ export interface MetricStream extends Resource<
     tags: Record<string, string>;
   },
   never,
-  Providers
+  Providers,
+  MetricStreamLookup
 > {}
+
+/**
+ * Props for {@link MetricStream.lookup}: find a metric stream this stack doesn't
+ * manage, in the ambient account and region.
+ */
+export interface MetricStreamLookup {
+  /** The metric stream name of the existing metric stream. */
+  metricStreamName: string;
+}
 
 /**
  * A CloudWatch metric stream — continuously exports CloudWatch metrics to
@@ -92,6 +104,16 @@ export interface MetricStream extends Resource<
  * const state = result.State; // "running" | "stopped"
  * ```
  *
+ * ### Looking up an existing metric stream
+ * `MetricStream.lookup` references a metric stream Alchemy doesn't manage (created in the
+ * console or by another stack), found by `metricStreamName`. It is read during
+ * plan/deploy and never created, updated or deleted.
+ *
+ * **Example:** Reference an existing metric stream
+ * ```typescript
+ * const existing = AWS.CloudWatch.MetricStream.lookup({ metricStreamName: "my-metric-stream" });
+ * ```
+ *
  * @resource
  */
 export const MetricStream = Resource<MetricStream>("AWS.CloudWatch.MetricStream");
@@ -107,7 +129,7 @@ export const MetricStreamProvider = () =>
         AWSEnvironment.current.pipe(
           Effect.map(
             (env) =>
-              `arn:aws:cloudwatch:${env.region}:${env.accountId}:metric-stream/${name}` as MetricStreamArn,
+              `arn:${partitionOf(env.region)}:cloudwatch:${env.region}:${env.accountId}:metric-stream/${name}` as MetricStreamArn,
           ),
         );
 
@@ -197,6 +219,11 @@ export const MetricStreamProvider = () =>
               (state): state is NonNullable<typeof state> => state !== undefined,
             );
           }),
+        lookup: Effect.fn(function* ({ metricStreamName: name }) {
+          const state = yield* readMetricStream(name);
+          if (!state) return undefined;
+          return state;
+        }),
         read: Effect.fn(function* ({ id, olds, output }) {
           const name = output?.metricStreamName ?? (yield* createMetricStreamName(id, olds ?? {}));
           const state = yield* readMetricStream(name);

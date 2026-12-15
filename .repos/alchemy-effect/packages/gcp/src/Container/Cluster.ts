@@ -16,6 +16,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import { GcpEnvironment } from "../Environment.ts";
+import { inLookupProject } from "../internal/Lookup.ts";
 import {
   createInternalLabels,
   diffLabels,
@@ -316,8 +317,35 @@ export type Cluster = Resource<
     createTime: string | undefined;
   },
   KubernetesObjectBinding,
-  Providers
+  Providers,
+  ClusterLookup
 >;
+
+/**
+ * Props for {@link Cluster.lookup}: find a cluster this stack doesn't
+ * manage by its identifiers, in the ambient project unless `project` names
+ * another.
+ */
+export interface ClusterLookup {
+  /**
+   * Cluster id (the `{cluster}` segment of
+   * `projects/{project}/locations/{location}/clusters/{cluster}`). Must be
+   * 1-40 characters, start with a letter, and match
+   * `[a-z]([a-z0-9-]*[a-z0-9])?`.
+   */
+  clusterId: string;
+  /**
+   * Zone or region (`us-central1-a`, `us-central1`, …). Autopilot clusters
+   * must be regional. `US-CENTRAL1-A` is accepted and normalized to
+   * `us-central1-a`.
+   */
+  location?: string;
+  /**
+   * Project the resource lives in.
+   * @default the ambient GCP project
+   */
+  project?: string;
+}
 
 /**
  * A Google Kubernetes Engine cluster.
@@ -427,6 +455,16 @@ export type Cluster = Resource<
  *   main: import.meta.url,
  *   port: 8080,
  * });
+ * ```
+ *
+ * ### Looking up an existing cluster
+ * `Cluster.lookup` references a cluster Alchemy doesn't manage (created in
+ * the console or by another stack). It is read during plan/deploy, never
+ * created, updated or deleted, and binds like a declared cluster.
+ *
+ * **Example:** Reference an existing cluster
+ * ```typescript
+ * const cluster = GCP.Container.Cluster.lookup({ clusterId: "my-cluster" });
  * ```
  *
  * @resource
@@ -973,6 +1011,15 @@ export const ClusterProvider = () =>
       };
     }),
 
+    lookup: Effect.fn(function* ({ clusterId, location: lookupLocation }) {
+      const env = yield* GcpEnvironment.current;
+      const location = normalizeLocation(lookupLocation);
+      const name = resourceName(env.project, location, clusterId);
+      const existing = yield* getByName(name);
+      if (existing === undefined) return undefined;
+      return toAttrs(existing, env.project, []);
+    }, inLookupProject),
+
     read: Effect.fn(function* ({ id, olds, output }) {
       const env = yield* GcpEnvironment.current;
       const clusterId = yield* toId(id, olds?.clusterId, output?.clusterId);
@@ -1026,10 +1073,8 @@ export const ClusterProvider = () =>
         const create = Effect.gen(function* () {
           const created = yield* container
             .createProjectsLocationsClusters({
+              cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
               parent: `projects/${env.project}/locations/${location}`,
-              body: {
-                cluster: toCreateBody(news, clusterId, desiredLabels, autopilot, env.project),
-              },
             })
             .pipe(Effect.catchTag("Conflict", () => Effect.undefined));
           if (created !== undefined) {
@@ -1054,7 +1099,7 @@ export const ClusterProvider = () =>
           }
           yield* waitUntilGone(name);
         });
-        const isInternal = (error: { _tag: string; code?: number }) =>
+        const isInternal = (error: { _tag: string; code?: unknown }) =>
           error._tag === "GCP.OperationFailed" && error.code === 13;
         yield* create.pipe(
           Effect.tapError((error) => (isInternal(error) ? removeFailed : Effect.void)),
@@ -1087,11 +1132,9 @@ export const ClusterProvider = () =>
       const labelsChanged = upsert.length > 0 || removed.length > 0;
       if (labelsChanged) {
         const labeled = yield* container.setResourceLabelsProjectsLocationsClusters({
+          resourceLabels: desiredLabels,
+          labelFingerprint: live.labelFingerprint,
           name,
-          body: {
-            resourceLabels: desiredLabels,
-            labelFingerprint: live.labelFingerprint,
-          },
         });
         yield* waitForOperation(env.project, location, labeled);
         live = yield* waitUntilReady(name);
@@ -1106,13 +1149,11 @@ export const ClusterProvider = () =>
         (live.monitoringService ?? "") !== (desiredMonitoring ?? "")
       ) {
         const serviced = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredLoggingService: desiredLogging,
-              desiredMonitoringService: desiredMonitoring,
-            },
+          update: {
+            desiredLoggingService: desiredLogging,
+            desiredMonitoringService: desiredMonitoring,
           },
+          name,
         });
         yield* waitForOperation(env.project, location, serviced);
         live = yield* waitUntilReady(name);
@@ -1128,10 +1169,7 @@ export const ClusterProvider = () =>
       // GKE applies exactly one `desired*` field per update request.
       const applyUpdate = (update: container.ClusterUpdate) =>
         Effect.gen(function* () {
-          const updated = yield* container.updateProjectsLocationsClusters({
-            name,
-            body: { update },
-          });
+          const updated = yield* container.updateProjectsLocationsClusters({ update, name });
           yield* waitForOperation(env.project, location, updated);
           return yield* waitUntilReady(name);
         });
@@ -1236,12 +1274,10 @@ export const ClusterProvider = () =>
       const observedPool = live.workloadIdentityConfig?.workloadPool ?? "";
       if (observedPool !== desiredPool) {
         const identified = yield* container.updateProjectsLocationsClusters({
-          name,
-          body: {
-            update: {
-              desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
-            },
+          update: {
+            desiredWorkloadIdentityConfig: { workloadPool: desiredPool },
           },
+          name,
         });
         yield* waitForOperation(env.project, location, identified);
         live = yield* waitUntilReady(name);
