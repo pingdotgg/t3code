@@ -10190,9 +10190,8 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
-  "8696157c5637a845": "Parar a sincronização com o áudio do sistema",
-  "30d79a385eb499fa": "Sincronizar o minimapa com o áudio do sistema…",
-  "81ed0ddad9d5473a": "Animar o minimapa ao ritmo de todo o áudio do sistema, incluindo chamadas e alertas? É necessário permitir o acesso à tela para começar. A faixa de vídeo é interrompida imediatamente. O áudio permanece neste dispositivo e nunca é salvo.",
+  "4e3942af3dfcf2dc": "Sincronizar o minimapa com o áudio do sistema",
+  "73b77a70fe8f8de2": "Quando visível, o minimapa acompanha automaticamente todo o áudio deste dispositivo, incluindo chamadas e alertas. É preciso acessar a tela para iniciar. O vídeo para imediatamente. O áudio fica neste dispositivo e nunca é salvo.",
   "823d3d690f50920d": "Não foi possível iniciar a sincronização com o áudio do sistema. Verifique as permissões de acesso à tela e ao áudio do sistema.",
   "a060187e70ab99ff": "Novo modelo",
   "9c02cb24883723b8": "Novo",

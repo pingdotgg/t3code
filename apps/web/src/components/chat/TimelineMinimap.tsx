@@ -10,7 +10,7 @@ import {
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { isElectron } from "~/env";
-import { MinimapAudioSync } from "./MinimapAudioSync";
+import { setMinimapAudioActive, useMinimapAudioSync } from "./minimapAudioSync";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHasPersistentGutter,
@@ -27,21 +27,37 @@ import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentAc
 import { observeResize } from "~/lib/observeResize";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
-function observeMinimapWave(wave: HTMLSpanElement | null) {
+function observeSyncedWave(wave: HTMLSpanElement | null) {
+  return observeMinimapWave(wave, true);
+}
+
+function observeMinimapWave(wave: HTMLSpanElement | null, sync = false) {
   const view = wave?.ownerDocument.defaultView;
-  if (!wave || !view) return;
+  const rail = wave?.parentElement;
+  if (!wave || !view || !rail) return;
+  const motion = sync ? view.matchMedia("(prefers-reduced-motion: reduce)") : null;
   const update = () => {
     const { visible, focused } = getDocumentActivity(view);
     wave.hidden = !visible || !focused;
+    if (motion)
+      setMinimapAudioActive(
+        rail,
+        !wave.hidden && wave.hasAttribute("data-in-view") && !motion.matches,
+      );
   };
   update();
+  motion?.addEventListener("change", update);
   const unsubscribe = subscribeDocumentActivity(update, view);
   const observer = new view.IntersectionObserver((entries) => {
     wave.toggleAttribute("data-in-view", entries.at(-1)?.isIntersecting ?? false);
+    update();
   });
   observer.observe(wave);
   return () => {
+    motion?.removeEventListener("change", update);
+    if (motion) setMinimapAudioActive(rail, false);
     unsubscribe();
+    observer.takeRecords();
     observer.disconnect();
   };
 }
@@ -80,6 +96,7 @@ export function TimelineMinimap({
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
+  const [sync] = useMinimapAudioSync();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
   const [currentIndex, setCurrentIndex] = useState<number | null>(null);
@@ -164,7 +181,7 @@ export function TimelineMinimap({
   return (
     <div
       className={cn(
-        "group/minimap pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
+        "pointer-events-none absolute bottom-0 left-0 top-[calc(-1*var(--chat-header-height,0px))] z-40",
         hasPersistentGutter
           ? "opacity-100"
           : "hidden opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 [@media(pointer:fine)]:block",
@@ -270,7 +287,7 @@ export function TimelineMinimap({
             {hasPersistentGutter && railHeight > 0 ? (
               <span
                 aria-hidden="true"
-                ref={observeMinimapWave}
+                ref={isElectron && sync ? observeSyncedWave : observeMinimapWave}
                 className="minimap-wave pointer-events-none absolute -inset-y-px right-0 left-[min(0.5rem,33.333%)] max-w-3 overflow-hidden"
                 style={{ maskSize: `100% ${railHeight / (markCount - 1)}px` }}
               />
@@ -353,7 +370,6 @@ export function TimelineMinimap({
               if (nextItem) onSelect(nextItem);
             }}
           />
-          {isElectron && hasPersistentGutter && railHeight > 0 ? <MinimapAudioSync /> : null}
         </div>
       </div>
     </div>

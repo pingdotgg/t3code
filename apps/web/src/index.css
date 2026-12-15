@@ -683,10 +683,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  [data-system-audio]:not(:hover, :has(> button:focus)):has(
-      .minimap-wave[data-in-view]:not([hidden])
-    )
-    [data-minimap-strip] {
+  [data-system-audio]:not(:hover, :focus-within) [data-minimap-strip] {
     scale: var(--beat) 1;
     transition: scale 60ms ease-out;
   }
@@ -694,8 +691,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Without an audio stream, a single striped layer follows playback state. */
   :root:is([data-music-playing], [data-audible], :has(audio:playing:not(:muted, :buffering)))
     [data-persistent-gutter="true"]:not(:hover, :focus-within)
-    :not([data-system-audio])
-    > button
+    button:not([data-system-audio])
     > .minimap-wave[data-in-view] {
     mask-image: linear-gradient(black 2px, transparent 2px);
     &::before {
