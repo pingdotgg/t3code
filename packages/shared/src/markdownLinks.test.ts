@@ -311,6 +311,13 @@ describe("absoluteFilePathMatches", () => {
     expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
   });
 
+  it.each([
+    ["see C:\\Users\\me\\clip.mp4 now", "C:\\Users\\me\\clip.mp4"],
+    ["see C:/Users/me/clip.mp4 now", "C:/Users/me/clip.mp4"],
+  ])("finds the Windows drive path in %s", (text, path) => {
+    expect(absoluteFilePathMatches(text).map((match) => match.path)).toEqual([path]);
+  });
+
   it("ends a path at an ellipsis", () => {
     expect(
       absoluteFilePathMatches("see /tmp/dir/file.ts… and more").map((match) => match.path),
