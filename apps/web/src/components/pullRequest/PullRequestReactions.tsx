@@ -9,7 +9,6 @@ import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
@@ -74,7 +73,7 @@ export function ReactionBar({
       return { signature: current.signature, values: next };
     });
     if (saved) return;
-    toastManager.add({ type: "error", title: m(msg("The reaction could not be saved")) });
+    toastManager.add({ type: "error", title: messages(msg("The reaction could not be saved")) });
   };
 
   if (shown.length === 0 && !canReact) return null;

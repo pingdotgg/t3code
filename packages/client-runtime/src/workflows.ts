@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -280,7 +280,7 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
@@ -451,7 +451,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -510,7 +510,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -1018,7 +1018,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
