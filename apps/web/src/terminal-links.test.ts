@@ -281,6 +281,27 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    "app/@modal/(.)photo/[id]/page.tsx:3:5",
+    "app/feed/(..)photo/[id]/page.tsx:3:5",
+    "app/(...)photo/page.tsx:3:5",
+    "app/a/b/(..)(..)photo/page.tsx:3:5",
+  ])("keeps the Next.js intercepting route %s whole in a tsc error", (text) => {
+    expect(extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`)).toEqual(
+      [{ kind: "path", text, start: 0, end: text.length }],
+    );
+  });
+
+  it.each([
+    "src/routes/[id=integer]/+page.ts:3:5",
+    "src/routes/[[lang=locale]]/+page.server.ts:3:5",
+    "src/routes/[...rest=path]/+page.ts:3:5",
+  ])("keeps the SvelteKit param matcher route %s whole in a tsc error", (text) => {
+    expect(extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`)).toEqual(
+      [{ kind: "path", text, start: 0, end: text.length }],
+    );
+  });
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -295,6 +316,33 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    ["./src/a.js:function inner() {", "./src/a.js:function", "./src/a.js"],
+    ["/repo/src/a.js:function inner() {", "/repo/src/a.js:function", "/repo/src/a.js"],
+    ["C:\\repo\\a.js:const x = 1", "C:\\repo\\a.js:const", "C:\\repo\\a.js"],
+  ])(
+    "offers the file name of the grep match %s without a line as the fallback",
+    (line, text, fallback) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: fallback.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    "PATH=/usr/local/bin:/usr/bin",
+    "-v /tmp/app.sock:/run/app.sock:ro",
+    "/opt/node-v20.1.0:/usr/bin",
+  ])("offers no file name fallback for the colon list %s", (line) => {
+    expect(extractTerminalLinks(line).every((link) => link.fallback === undefined)).toBe(true);
+  });
 
   it("offers the closing location in a bare C# compiler diagnostic as the fallback", () => {
     const text = "Program.cs(12,5)";
