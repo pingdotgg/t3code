@@ -16,11 +16,13 @@ import { act, render } from "../../test/render";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useRightPanelStore, REQUIREMENTS_PANEL_REF } from "../rightPanelStore";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { normalizeIssueDetailInput } from "@t3tools/client-runtime/state/issues";
 import { issueEnvironment } from "../state/issues";
 import { environmentPresentations } from "../state/presentation";
 import { environmentProjects } from "../state/projects";
 import { pullRequestEnvironment } from "../state/pullRequests";
 import { environmentServerConfigsAtom } from "../state/server";
+import { sourceControlEnvironment } from "../state/sourceControl";
 import { environmentThreadShells } from "../state/threads";
 import {
   readActiveCopyReferenceTarget,
@@ -260,6 +262,12 @@ it("copies the open requirement issue link, including MEP ONES without a scope",
   resetStores();
   const environmentId = EnvironmentId.make("env-1");
   const url = "https://ones.example.com/projects/42/issues/7";
+  const serverConfigs = new Map();
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
   useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
     environmentId,
     projectId: "project-1",
@@ -275,7 +283,7 @@ it("copies the open requirement issue link, including MEP ONES without a scope",
 
   expect(
     readActiveCopyReferenceTarget(input, {
-      registry: fakeRegistry([]),
+      registry: fakeRegistry([[environmentServerConfigsAtom, serverConfigs]]),
     }),
   ).toMatchObject({ kind: "issue", value: url });
 
@@ -291,7 +299,13 @@ it("reads the authoritative URL for a scoped requirement issue before falling ba
   resetStores();
   const environmentId = EnvironmentId.make("env-1");
   const serverConfigs = new Map([
-    [environmentId, { environment: { capabilities: { issues: true } } }],
+    [
+      environmentId,
+      {
+        requirementIssueTrackers: true,
+        environment: { capabilities: { issues: true } },
+      },
+    ],
   ]);
   const surfaceUrl = "https://github.com/acme/repo/issues/9?stale";
   const detailUrl = "https://github.com/acme/repo/issues/9";
@@ -332,6 +346,259 @@ it("reads the authoritative URL for a scoped requirement issue before falling ba
   await expect
     .element(screen.getByLabelText("copy target"))
     .toHaveTextContent(`issue:${detailUrl}`);
+});
+
+it("reads MEP ONES requirement issue URLs from the legacy issueDetail cache", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const detailUrl = "https://ones.example.com/projects/42/issues/7";
+  const serverConfigs = new Map([
+    [
+      environmentId,
+      {
+        environment: { capabilities: { issues: true } },
+        settings: { meituanIntegrationEnabled: true },
+      },
+    ],
+  ]);
+  const legacyDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  const capturedInputs: Array<Record<string, unknown>> = [];
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _legacyDetail = patchProperty(sourceControlEnvironment, "issueDetail", ((target: {
+    readonly input: Record<string, unknown>;
+  }) => {
+    capturedInputs.push(target.input);
+    return legacyDetailAtom;
+  }) as never);
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "meituan",
+    issueId: "7",
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  const read = readActiveCopyReferenceTarget(input, {
+    registry: fakeRegistry([
+      [environmentServerConfigsAtom, serverConfigs],
+      [legacyDetailAtom, AsyncResult.success({ url: detailUrl })],
+    ]),
+  });
+  expect(read).toMatchObject({ kind: "issue", value: detailUrl });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByLabelText("copy target"))
+    .toHaveTextContent(`issue:${detailUrl}`);
+
+  expect(capturedInputs.length).toBeGreaterThanOrEqual(2);
+  for (const captured of capturedInputs) {
+    expect(captured).toEqual({ projectId: "project-1", provider: "meituan", id: "7" });
+    expect(Object.keys(captured)).toEqual(["projectId", "provider", "id"]);
+  }
+});
+
+it("ignores the legacy issueDetail cache when MEP ONES requirements are disabled", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const serverConfigs = new Map([
+    [
+      environmentId,
+      {
+        environment: { capabilities: { issues: true } },
+        settings: { meituanIntegrationEnabled: true, meituanRequirementsEnabled: false },
+      },
+    ],
+  ]);
+  const legacyDetailAtom = Atom.make(
+    AsyncResult.success({ url: "https://ones.example.com/projects/42/issues/7" } as never),
+  );
+  const issueDetail = vi.fn(() => legacyDetailAtom);
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _legacyDetail = patchProperty(
+    sourceControlEnvironment,
+    "issueDetail",
+    issueDetail as never,
+  );
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "meituan",
+    issueId: "7",
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  expect(
+    readActiveCopyReferenceTarget(input, {
+      registry: fakeRegistry([[environmentServerConfigsAtom, serverConfigs]]),
+    }),
+  ).toBeNull();
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByLabelText("copy target")).toHaveTextContent("none");
+  expect(issueDetail).not.toHaveBeenCalled();
+});
+
+it("reads legacy GitHub requirement issues from the legacy issueDetail cache", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const surfaceUrl = "https://github.com/acme/repo/issues/9?stale";
+  const detailUrl = "https://github.com/acme/repo/issues/9";
+  const serverConfigs = new Map([
+    [environmentId, { environment: { capabilities: { issues: true } } }],
+  ]);
+  const legacyDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  const capturedInputs: Array<Record<string, unknown>> = [];
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _legacyDetail = patchProperty(sourceControlEnvironment, "issueDetail", ((target: {
+    readonly input: Record<string, unknown>;
+  }) => {
+    capturedInputs.push(target.input);
+    return legacyDetailAtom;
+  }) as never);
+  useRightPanelStore.getState().openRequirementIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    provider: "github",
+    scope: "acme/repo",
+    issueId: "9",
+    url: surfaceUrl,
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  const read = readActiveCopyReferenceTarget(input, {
+    registry: fakeRegistry([
+      [environmentServerConfigsAtom, serverConfigs],
+      [legacyDetailAtom, AsyncResult.success({ url: detailUrl })],
+    ]),
+  });
+  expect(read).toMatchObject({ kind: "issue", value: detailUrl });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByLabelText("copy target"))
+    .toHaveTextContent(`issue:${detailUrl}`);
+
+  expect(capturedInputs.length).toBeGreaterThanOrEqual(2);
+  for (const captured of capturedInputs) {
+    expect(captured).toEqual({
+      projectId: "project-1",
+      host: "github.com",
+      scope: "acme/repo",
+      provider: "github",
+      id: "9",
+    });
+    expect(Object.keys(captured)).toEqual(["projectId", "host", "scope", "provider", "id"]);
+  }
+});
+
+it("includes the issue URL when reading a Linear issue surface", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const url = "https://linear.app/Acme/issue/ENG-7";
+  const detailUrl = "https://linear.app/acme/issue/ENG-7";
+  const serverConfigs = new Map([
+    [environmentId, { environment: { capabilities: { issues: true } } }],
+  ]);
+  const issueDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  const capturedInputs: Array<Record<string, unknown>> = [];
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _detail = patchProperty(issueEnvironment, "detail", ((target: {
+    readonly input: Record<string, unknown>;
+  }) => {
+    capturedInputs.push(target.input);
+    return issueDetailAtom;
+  }) as never);
+  useRightPanelStore.getState().openIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    tracker: "linear",
+    scope: "ENG",
+    key: "ENG-7",
+    url,
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  const read = readActiveCopyReferenceTarget(input, {
+    registry: fakeRegistry([
+      [environmentServerConfigsAtom, serverConfigs],
+      [issueDetailAtom, AsyncResult.success({ url: detailUrl })],
+    ]),
+  });
+  expect(read).toMatchObject({ kind: "issue", value: detailUrl });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByLabelText("copy target"))
+    .toHaveTextContent(`issue:${detailUrl}`);
+
+  expect(capturedInputs.length).toBeGreaterThanOrEqual(2);
+  for (const captured of capturedInputs) {
+    expect(captured).toMatchObject({
+      projectId: "project-1",
+      tracker: "linear",
+      scope: "ENG",
+      key: "ENG-7",
+      url,
+    });
+    expect(
+      normalizeIssueDetailInput(captured as Parameters<typeof normalizeIssueDetailInput>[0]),
+    ).toMatchObject({
+      projectId: "project-1",
+      tracker: "linear",
+      scope: "ENG",
+      key: "ENG-7",
+      url: detailUrl,
+    });
+  }
 });
 
 it("copies an open requirement issue link on Cmd/Ctrl+Shift+C", async () => {
@@ -376,6 +643,12 @@ it("does not fall through to the thread link when a requirement issue has no URL
     environmentId,
     threadId: ThreadId.make("thread-1"),
   };
+  const serverConfigs = new Map();
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
   useRightPanelStore.getState().openRequirementIssue(threadRef, {
     environmentId,
     projectId: "project-1",
@@ -390,7 +663,7 @@ it("does not fall through to the thread link when a requirement issue has no URL
 
   expect(
     readActiveCopyReferenceTarget(input, {
-      registry: fakeRegistry([]),
+      registry: fakeRegistry([[environmentServerConfigsAtom, serverConfigs]]),
     }),
   ).toBeNull();
 
