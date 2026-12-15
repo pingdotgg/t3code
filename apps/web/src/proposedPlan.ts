@@ -33,20 +33,23 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
-    // A fence can open on a list item's marker line ("- ```sh"); its body sits at the item's indent.
-    const match = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?)(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(
-      line,
-    );
-    const fence = match?.[2] ?? match?.[3];
-    if (match === null || fence === undefined) {
+    if (openFence === null) {
+      // A fence can open on a list item's marker line ("- ```sh"); its body sits at the item's indent.
+      const match = /^( {0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?)(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(
+        line,
+      );
+      const fence = match?.[2] ?? match?.[3];
+      if (match !== null && fence !== undefined) {
+        openFence = { marker: fence, indent: " ".repeat(match[1]?.length ?? 0) };
+      }
       continue;
     }
-    if (openFence === null) {
-      openFence = { marker: fence, indent: " ".repeat(match[1]?.length ?? 0) };
-    } else if (
-      fence[0] === openFence.marker[0] &&
-      fence.length >= openFence.marker.length &&
-      line.trim() === fence
+    const closer = /^( *)(`{3,}|~{3,})\s*$/.exec(line);
+    if (
+      closer !== null &&
+      (closer[1]?.length ?? 0) <= openFence.indent.length + 3 &&
+      closer[2]?.[0] === openFence.marker[0] &&
+      (closer[2]?.length ?? 0) >= openFence.marker.length
     ) {
       openFence = null;
     }

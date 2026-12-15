@@ -35,11 +35,13 @@ describe("buildCollapsedProposedPlanPreviewMarkdown", () => {
     );
   });
 
-  it("tracks a code block opened on a list item's marker line", () => {
-    const closed = ["- ```sh", "  npm i", "  ```", "- Next", "- More"].join("\n");
-    expect(buildCollapsedProposedPlanPreviewMarkdown(closed, { maxLines: 4 })).toBe(
-      ["- ```sh", "  npm i", "  ```", "- Next", "", "..."].join("\n"),
-    );
+  it.each([
+    [["- ```sh", "  npm i", "  ```", "- Next"], "- More"],
+    [["10. ```sh", "    npm i", "    ```", "11. Next"], "12. More"],
+  ])("tracks a code block opened on a list item's marker line: %j", (shown, rest) => {
+    expect(
+      buildCollapsedProposedPlanPreviewMarkdown([...shown, rest].join("\n"), { maxLines: 4 }),
+    ).toBe([...shown, "", "..."].join("\n"));
   });
 
   it("falls back to the title as authored, since the preview renders Markdown", () => {
