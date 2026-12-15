@@ -7,6 +7,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../mcp/PreviewAutomationBroker.ts";
 import * as ArtifactOrigin from "./ArtifactOrigin.ts";
 import { keepContent, layerStoreMemory } from "./artifacts.testkit.ts";
@@ -23,6 +24,39 @@ const outsideClient: McpInvocationContext.McpInvocationScope = {
   issuedAt: 0,
   capabilities: new Set(["orchestration"]),
 };
+
+const threadId = ThreadId.make("snap-tools-thread");
+const threadAgent: McpInvocationContext.McpInvocationScope = {
+  environmentId,
+  requestNamespace: "snap-tools-session",
+  thread: {
+    threadId,
+    providerSessionId: "snap-tools-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+  client: undefined,
+  issuedAt: 0,
+  capabilities: new Set(["orchestration", "preview"]),
+};
+
+/** The browser panel, showing one page. */
+const layerBrowser = Layer.succeed(PreviewAutomationBroker.PreviewAutomationBroker, {
+  connect: () => Effect.die("unused"),
+  focusHost: () => Effect.void,
+  respond: () => Effect.void,
+  invoke: <A>() =>
+    Effect.succeed({
+      url: "http://localhost:5173/",
+      title: "Acme",
+      screenshot: {
+        mimeType: "image/png",
+        data: Buffer.from("small proof").toString("base64"),
+        width: 1,
+        height: 1,
+      },
+      fullScreenshot: { data: Buffer.from("proof").toString("base64"), width: 2, height: 2 },
+    } as A),
+});
 
 const client = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -53,13 +87,17 @@ const layerSnaps = Snaps.layer.pipe(
 const layerServer = McpHttpServer.toolkitRegistration(SnapTools.SnapToolkit, SnapTools.layer).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(layerSnaps),
-  Layer.provide(PreviewAutomationBroker.layer),
+  Layer.provide(Layer.merge(layerBrowser, McpToolAccessTestkit.liveThreadsLayer)),
   Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ prefix: "snap-tools-" })),
 );
 
-const call = (name: string, args: Record<string, unknown>) =>
+const call = (
+  name: string,
+  args: Record<string, unknown>,
+  scope: McpInvocationContext.McpInvocationScope = outsideClient,
+) =>
   Effect.flatMap(McpServer.McpServer, (server) => server.callTool({ name, arguments: args })).pipe(
-    Effect.provideService(McpInvocationContext.McpInvocationContext, outsideClient),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
     Effect.provideService(McpSchema.McpServerClient, client),
   );
 
@@ -94,34 +132,39 @@ it.layer(layerServer)("SnapTools", (it) => {
     }),
   );
 
-  it.effect("keeps an agent's picture as a Snap, marks it fixed and reopens it", () =>
+  // The way a thread's agent proves a fix: its own browser panel, then the first Snap marked fixed.
+  it.effect("keeps a picture of the agent's browser panel, marks a Snap fixed and reopens it", () =>
     Effect.gen(function* () {
       const snaps = yield* Snaps.Snaps;
-      const taken = yield* snaps.keep({
-        png: new TextEncoder().encode("proof"),
-        words: " The button fits now ",
-        facts: [["Page", "http://localhost:5173/"]],
-        threadId: ThreadId.make("snap-tools-thread"),
-        providerInstanceId: ProviderInstanceId.make("claude"),
-      });
-      expect(taken).toMatchObject({
+      const reported = yield* keepContent("reported", "cut off", { draft: { kind: "snap" } });
+
+      const took = yield* call("snap_take", { words: " The button fits now " }, threadAgent);
+      const { number } = took.structuredContent as { number: number };
+      const { snap: proof, picture } = yield* snaps.read(number);
+      expect(proof).toMatchObject({
         kind: "snap",
         title: "The button fits now",
-        words: "The button fits now",
-        madeBy: { type: "agent", providerInstanceId: "claude" },
-        thread: { id: "snap-tools-thread" },
+        madeBy: { type: "agent", providerInstanceId: "codex" },
+        thread: { id: threadId },
+        facts: [
+          ["Taken from", "The agent's browser panel"],
+          ["Page", "http://localhost:5173/"],
+        ],
       });
+      // The full-size picture, not the one capped for the agent's own look.
+      expect(new TextDecoder().decode(picture!.bytes)).toBe("proof");
 
-      const unsaid = yield* call("snap_mark_fixed", { number: taken.number });
+      const unsaid = yield* call("snap_mark_fixed", { number: reported }, threadAgent);
       expect(unsaid.isError).toBe(true);
-      const fixed = yield* call("snap_mark_fixed", { number: taken.number, what: "Commit abc" });
-      expect(fixed.structuredContent).toMatchObject({ fixed: { what: "Commit abc" } });
+      const what = `Commit abc, proof in Snap ${number}`;
+      const fixed = yield* call("snap_mark_fixed", { number: reported, what }, threadAgent);
+      expect(fixed.structuredContent).toMatchObject({ fixed: { what } });
       const open = yield* call("snap_list", { fixed: false });
-      const numbers = (open.structuredContent as { snaps: Array<{ number: number }> }).snaps;
-      expect(numbers.map(({ number }) => number)).not.toContain(taken.number);
+      const listed = (open.structuredContent as { snaps: Array<{ number: number }> }).snaps;
+      expect(listed.map((snap) => snap.number)).not.toContain(reported);
 
-      yield* call("snap_mark_fixed", { number: taken.number, reopen: true });
-      expect((yield* snaps.read(taken.number)).snap.fixed).toBeNull();
+      yield* call("snap_mark_fixed", { number: reported, reopen: true }, threadAgent);
+      expect((yield* snaps.read(reported)).snap.fixed).toBeNull();
     }),
   );
 });
