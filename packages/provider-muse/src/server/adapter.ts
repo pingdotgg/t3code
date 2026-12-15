@@ -1052,15 +1052,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const completedAt = yield* DateTime.now;
         for (const item of turn.items.values()) {
           const running = itemStatus(item) === "running";
-          // A Muse subagent without a childSessionId never launched (e.g. failed subagent_spawn) and will never complete.
-          if (
-            ((item.kind === "subagent" && Boolean(item.childSessionId)) ||
-              item.kind === "workflow") &&
-            running &&
-            status === "completed" &&
-            disposition === "reusable"
-          )
-            continue;
+          // A subagent without a childSessionId never launched (e.g. a failed subagent_spawn), so
+          // nothing will ever finish it once its turn has.
+          const launched =
+            item.kind === "workflow" || (item.kind === "subagent" && Boolean(item.childSessionId));
+          if (launched && running && status === "completed" && disposition === "reusable") continue;
           if (turn.dirty.has(item.itemId) || running)
             yield* publishItem(
               turn,
