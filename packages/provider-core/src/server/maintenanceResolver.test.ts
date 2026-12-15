@@ -487,7 +487,27 @@ it.layer(
             lockKey: `npm-global:${normalizeCommandPath(tempDir)}`,
             env: providerEnv,
           },
+          commandPath: normalizeCommandPath(NodeFS.realpathSync(link)),
         });
+        // A global under another Node version's prefix is another installation.
+        const otherNode = NodePath.join(tempDir, "node", "v22.14.0");
+        const otherLink = linkIntoPackage(otherNode, "package-tool", [
+          "lib",
+          "node_modules",
+          "@example",
+          "package-tool",
+        ]);
+        const other = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: otherLink,
+          env: { PATH: NodePath.join(otherNode, "bin") },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(other.commandPath).toBe(normalizeCommandPath(NodeFS.realpathSync(otherLink)));
+        // A server that runs the package's own script names the same installation.
+        const direct = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath: NodeFS.realpathSync(link),
+          env: providerEnv,
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(direct.commandPath).toBe(capabilities.commandPath);
       }),
   );
 
@@ -521,6 +541,9 @@ it.layer(
         ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
 
         expect(capabilities.update?.lockKey).toBe(`npm-global:${normalizeCommandPath(tempDir)}`);
+        expect(capabilities.commandPath).toBe(
+          normalizeCommandPath(NodeFS.realpathSync(NodePath.join(tempDir, "bin", "package-tool"))),
+        );
       }),
   );
 
@@ -995,7 +1018,14 @@ it.layer(
       const tempDir = yield* makeTempDir("t3-native-capabilities");
       const nativeBinDir = NodePath.join(tempDir, ".local", "bin");
       const nativePath = NodePath.join(nativeBinDir, "native-package-tool");
-      writeExecutable(nativePath);
+      // An updater re-points the command's link to each version it installs.
+      const versionPath = NodePath.join(tempDir, "versions", "1.0.0", "native-package-tool");
+      writeExecutable(versionPath);
+      NodeFS.mkdirSync(nativeBinDir, { recursive: true });
+      NodeFS.symlinkSync(versionPath, nativePath);
+      const aliasPath = NodePath.join(tempDir, "alias", "native-package-tool");
+      NodeFS.mkdirSync(NodePath.dirname(aliasPath));
+      NodeFS.symlinkSync(nativePath, aliasPath);
 
       const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
         nativePackageToolUpdate,
@@ -1021,7 +1051,21 @@ it.layer(
           args: ["update"],
           lockKey: "nativePackageTool-native",
         },
+        // The version folder an update re-points the link to is masked.
+        commandPath: `${normalizeCommandPath(NodeFS.realpathSync(tempDir))}/versions/*/native-package-tool`,
       });
+      // A server launching through an alias of the link names the same installation.
+      const viaAlias = yield* resolveProviderMaintenanceCapabilitiesEffect(
+        nativePackageToolUpdate,
+        {
+          binaryPath: aliasPath,
+          env: { PATH: nativeBinDir },
+        },
+      ).pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
+      );
+      expect(viaAlias.commandPath).toBe(capabilities.commandPath);
     }),
   );
 
@@ -1066,6 +1110,7 @@ it.layer(
         expect(capabilities).toEqual({
           ...manualPackageTool,
           installPath: NodeFS.realpathSync(customPath),
+          commandPath: normalizeCommandPath(customPath),
         });
       }),
   );
@@ -1161,6 +1206,16 @@ it.layer(
           args: ["upgrade", upgradeTool],
         });
         expect(spawned).toContainEqual([mise.misePath, "which", "package-tool"]);
+        // The shim, the `latest` link and a server without mise name one installation.
+        const toolDir = NodeFS.realpathSync(NodePath.resolve(mise.latestBinaryPath, "../../.."));
+        expect(capabilities.commandPath).toBe(
+          `${normalizeCommandPath(toolDir)}/*/bin/package-tool`,
+        );
+        const withoutMise = yield* resolveProviderMaintenanceCapabilitiesEffect(miseToolUpdate, {
+          binaryPath: mise.latestBinaryPath,
+          env: { PATH: "" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        expect(withoutMise.commandPath).toBe(capabilities.commandPath);
         // Resolution proves ownership but never asks mise for releases.
         expect(spawned.some((args) => args[1] === "latest")).toBe(false);
       }),
@@ -1327,23 +1382,35 @@ it.layer(
       writeExecutable(brewPath);
       const kegBinary = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0", "bin", "tool");
       writeExecutable(kegBinary);
+      const kegDir = NodePath.join(tempDir, "Cellar", "package-tool", "1.0.0");
+      NodeFS.mkdirSync(NodePath.join(tempDir, "opt"));
+      NodeFS.symlinkSync(kegDir, NodePath.join(tempDir, "opt", "package-tool"));
+      NodeFS.symlinkSync(kegBinary, NodePath.join(tempDir, "bin", "tool"));
+      const resolve = (binaryPath: string) =>
+        resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
+          binaryPath,
+          env: { PATH: "" },
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
+          ),
+        );
 
-      const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(packageToolUpdate, {
-        binaryPath: kegBinary,
-        env: { PATH: "" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "darwin"),
-        Effect.provideService(
-          ChildProcessSpawner.ChildProcessSpawner,
-          stdoutSpawner((_command, args) => (args[0] === "--prefix" ? `${tempDir}\n` : "{}")),
-        ),
-      );
-
+      const capabilities = yield* resolve(kegBinary);
       expect(capabilities.update).toMatchObject({
         executable: brewPath,
         args: ["upgrade", "package-tool"],
         lockKey: "homebrew",
       });
+      // The keg's `opt` and `bin` links name one installation, whichever version is current.
+      for (const link of [
+        NodePath.join(tempDir, "opt", "package-tool", "bin", "tool"),
+        NodePath.join(tempDir, "bin", "tool"),
+      ]) {
+        expect((yield* resolve(link)).commandPath).toBe(capabilities.commandPath);
+      }
     }),
   );
 
