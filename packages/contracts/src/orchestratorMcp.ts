@@ -413,7 +413,11 @@ export const clampedPositiveInt = (maximum: number) =>
 
 export const OrchestratorMcpThreadListInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
-  projectId: OrchestratorMcpProjectTarget,
+  projectId: Schema.optional(
+    ProjectId.annotate({
+      description: "Project to list. Default: all projects, inside or outside a thread.",
+    }),
+  ),
   allProjects: Schema.optional(Schema.Boolean),
   statuses: Schema.optional(
     Schema.Array(OrchestratorMcpThreadStatus).check(Schema.isMaxLength(10)),
