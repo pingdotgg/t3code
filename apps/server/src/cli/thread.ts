@@ -1120,10 +1120,33 @@ const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeReque
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
   questions: Schema.Array(
-    Schema.Struct({ id: Schema.String, multiSelect: Schema.optional(Schema.Boolean) }),
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+      required: Schema.optional(Schema.Boolean),
+    }),
   ),
 });
+type PendingQuestion = (typeof PendingQuestions.Type)["questions"][number];
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+
+/** The message as an answer, or null when only the app can answer the question. */
+function messageAnswer(question: PendingQuestion, message: string) {
+  if (question.allowCustomAnswer !== false) return message;
+  const text = message.trim();
+  const [option, ...others] = question.options.filter(
+    ({ label, value }) => label === text || value === text,
+  );
+  if (option === undefined || others.length > 0) return null;
+  const value = option.value ?? option.label;
+  if (question.multiSelect !== true) return value;
+  // A required selection may need more than one option, which the read does not say.
+  return question.required === true ? null : [value];
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1156,19 +1179,19 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
     });
   }
-  if (questions[0]?.multiSelect === true) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a multi-select question. Answer it in T3 Code.`,
-    });
+  const answers: Record<string, string | ReadonlyArray<string>> = {};
+  for (const question of questions) {
+    const answer = messageAnswer(question, message);
+    if (answer === null) {
+      return yield* new ThreadUsageError({
+        detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+      });
+    }
+    answers[question.id] = answer;
   }
   yield* tools.call(
     "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
+    { action: "respond", threadId, requestId, answers },
     PendingRequestAnswered,
   );
   return requestId;

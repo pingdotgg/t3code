@@ -230,7 +230,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let questions: Array<{ id: string; multiSelect?: boolean }> = [{ id: "color" }];
+    let questions: ReadonlyArray<Record<string, unknown>> = [];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
       if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
@@ -251,21 +251,41 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       "--base-dir",
       baseDir,
     ]).pipe(withSession);
-    yield* send;
-    assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_pending_request",
-      args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
-    });
+    const blue = { label: "Blue", value: "blue" };
+    const fixed = { allowCustomAnswer: false, options: [blue, { label: "Red" }] };
+    for (const { pending, answer } of [
+      { pending: [{ id: "color", options: [] }], answer: "blue" },
+      { pending: [{ id: "color", options: [blue], multiSelect: true }], answer: "blue" },
+      { pending: [{ id: "color", ...fixed }], answer: "blue" },
+      { pending: [{ id: "color", ...fixed, multiSelect: true }], answer: ["blue"] },
+    ]) {
+      questions = pending;
+      yield* send;
+      assert.deepStrictEqual(calls.at(-1)?.args, {
+        action: "respond",
+        threadId,
+        requestId: "request-1",
+        answers: { color: answer },
+      });
+    }
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
 
+    const unanswerable = `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`;
     for (const { pending, detail } of [
       {
-        pending: [{ id: "color" }, { id: "size" }],
+        pending: [
+          { id: "color", options: [] },
+          { id: "size", options: [] },
+        ],
         detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
       },
       {
-        pending: [{ id: "color", multiSelect: true }],
-        detail: `Thread ${threadId} is waiting on a multi-select question. Answer it in T3 Code.`,
+        pending: [{ id: "color", allowCustomAnswer: false, options: [{ label: "Red" }] }],
+        detail: unanswerable,
+      },
+      {
+        pending: [{ id: "color", ...fixed, multiSelect: true, required: true }],
+        detail: unanswerable,
       },
     ]) {
       questions = pending;
