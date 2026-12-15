@@ -29,6 +29,7 @@ const offeredRelease = async (
   feedTags: ReadonlyArray<string>,
   pointerTag: string | undefined,
   listedTag?: string | Error,
+  manifestError?: Error,
 ) => {
   let apiScans = 0;
   const request = async ({ path = "" }: { readonly path?: string | null }) => {
@@ -38,6 +39,7 @@ const offeredRelease = async (
       return JSON.stringify({ tag_name: pointerTag, name: pointerTag, body: "pointer notes" });
     }
     const manifest = /\/releases\/download\/v([^/]+)\/nightly\.yml$/.exec(path ?? "");
+    if (manifest && manifestError) throw manifestError;
     if (manifest) return `version: ${manifest[1]}\npath: T3-Code.exe\nsha512: abc\n`;
     apiScans += 1;
     if (listedTag instanceof Error) throw listedTag;
@@ -94,5 +96,12 @@ describe("GitHubProvider nightly lookup", () => {
       releaseNotes: [{ version: nightly(4606).slice(1), note: `${nightly(4606)} feed notes` }],
       apiScans: 0,
     });
+  });
+
+  it("reports why the nightly manifest failed instead of a missing latest manifest", async () => {
+    const timeout = new Error("net::ERR_TIMED_OUT");
+    await expect(offeredRelease([nightly(4606)], undefined, undefined, timeout)).rejects.toBe(
+      timeout,
+    );
   });
 });

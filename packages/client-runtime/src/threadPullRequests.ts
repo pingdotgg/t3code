@@ -1,4 +1,4 @@
-import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import type { PullRequestSummary, ThreadPullRequestLink } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   makeThreadPullRequests,
@@ -33,6 +33,21 @@ export const {
   isThreadPullRequestDismissed,
   applyThreadPullRequestLinkUpdate,
 } = makeThreadPullRequests(sourceControlClients);
+
+export function pullRequestAuthorPriority(
+  entry: Pick<
+    PullRequestSummary,
+    "state" | "mergeability" | "reviewDecision" | "checksState" | "isDraft"
+  >,
+) {
+  if (entry.state !== "open") return 6;
+  if (entry.mergeability === "conflicting") return 0;
+  if (entry.reviewDecision === "changes-requested") return 1;
+  if (entry.checksState === "failing") return 2;
+  if (entry.isDraft) return 3;
+  if (entry.checksState === "passing" && entry.reviewDecision === "approved") return 5;
+  return 4;
+}
 
 const MAX_INLINE_LINKED_PULL_REQUESTS = 3;
 export const MAX_LINKED_PR_SUBTITLE_LENGTH = 44;

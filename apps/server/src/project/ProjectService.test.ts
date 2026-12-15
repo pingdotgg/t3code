@@ -501,6 +501,42 @@ it.layer(layerTest)("ProjectService", (it) => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-" }),
+      );
+      yield* fileSystem.makeDirectory(`${checkout}/apps/web`, { recursive: true });
+      const finish = (key: string, subdirectory: string | null) =>
+        Effect.gen(function* () {
+          const projectId = ProjectId.make(`project:clone-${key}`);
+          yield* service.create({
+            commandId: CommandId.make(`command:clone:create:${key}`),
+            projectId,
+            title: "Clone",
+            workspaceRoot: checkout,
+          });
+          const project = yield* service.finishClone({
+            projectId,
+            workspaceRoot: checkout,
+            subdirectory,
+          });
+          yield* service.delete({
+            commandId: CommandId.make(`command:clone:delete:${key}`),
+            projectId,
+          });
+          return project.workspaceRoot;
+        });
+
+      assert.equal(yield* finish("nested", "apps/web"), path.join(checkout, "apps/web"));
+      assert.equal(yield* finish("missing", "apps/gone"), checkout);
+      assert.equal(yield* finish("escape", "../"), checkout);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("auto-bootstraps a workspace exactly once", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;
