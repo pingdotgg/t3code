@@ -24,7 +24,6 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
-import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.HorizontalScrollView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -89,7 +88,6 @@ internal class CodeSegment(
 
 /** A table's cells laid out: column widths come from the cells alone, never from the screen. */
 internal class TableGrid(
-  val source: String,
   val columnWidths: IntArray,
   val rowHeights: IntArray,
   val cells: Array<Array<StaticLayout?>>,
@@ -102,12 +100,16 @@ internal class TableGrid(
 
   class Row(val label: String, val bounds: Rect)
 
-  // Keep row indices stable when a cell or a whole row is blank.
+  // Pair body cells with their column header so blank cells do not shift column meaning.
   val accessibleRows by lazy {
+    val headers = cells.firstOrNull()?.map { it?.text?.cellLabel() }.orEmpty()
     var top = 0
     cells.mapIndexed { index, rowCells ->
       val bottom = if (index == rowHeights.lastIndex) height else top + rowHeights[index]
-      val label = rowCells.mapNotNull { it?.text?.cellLabel() }.joinToString(", ")
+      val label = rowCells.mapIndexedNotNull { col, cell ->
+        val text = cell?.text?.cellLabel() ?: return@mapIndexedNotNull null
+        if (index == 0) text else headers.getOrNull(col)?.let { "$it: $text" } ?: text
+      }.joinToString(", ")
       val row = if (label.isEmpty()) null else Row(label, Rect(0, top, width, bottom))
       top = bottom
       row
@@ -186,7 +188,7 @@ internal class TableSegment(
       layouts
     }
     val border = max(1, (tableStyle.blockBorderWidth * density).roundToInt())
-    TableGrid(source, widths, heights, cells, border, padH, padV)
+    TableGrid(widths, heights, cells, border, padH, padV)
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
@@ -471,11 +473,9 @@ private class TableGridView(context: Context) : View(context) {
   var grid: TableGrid? = null
     set(value) {
       if (field === value) return
-      rows.beforeChange(value)
       field = value
-      changedRows = true
+      rows.invalidateRoot()
     }
-  private var changedRows = false
   var tableStyle: MarkdownStyle? = null
   var callbacks: MarkdownCallbacks? = null
   private val radius = BLOCK_RADIUS_DP * resources.displayMetrics.density
@@ -493,18 +493,13 @@ private class TableGridView(context: Context) : View(context) {
       grid?.accessibleRows?.forEachIndexed { index, row -> if (row != null) ids.add(index) }
     }
 
-    private var hovered = INVALID_ID
-
     override fun getVirtualViewAt(x: Float, y: Float): Int {
-      hovered = INVALID_ID
       if (x < 0 || y < 0) return INVALID_ID
       val index = grid?.accessibleRows?.indexOfFirst { it?.bounds?.contains(x.toInt(), y.toInt()) == true }
-      hovered = index?.takeIf { it >= 0 } ?: INVALID_ID
-      return hovered
+      return index?.takeIf { it >= 0 } ?: INVALID_ID
     }
 
     override fun onPopulateNodeForVirtualView(id: Int, node: AccessibilityNodeInfoCompat) {
-      // A service can still query a removed row after an edit.
       val row = grid?.accessibleRows?.getOrNull(id)
       setBoundsInScreenFromBoundsInParent(node, row?.bounds ?: Rect())
       node.text = row?.label.orEmpty()
@@ -515,54 +510,14 @@ private class TableGridView(context: Context) : View(context) {
     }
 
     override fun onPerformActionForVirtualView(id: Int, action: Int, args: Bundle?) = false
-
-    // AndroidX retains virtual IDs across invalidateRoot(), even when a row disappears.
-    fun beforeChange(next: TableGrid?) {
-      fun changed(id: Int): Boolean {
-        if (id == INVALID_ID) return false
-        val previous = grid ?: return true
-        val before = previous.accessibleRows.getOrNull(id) ?: return true
-        val after = next?.accessibleRows?.getOrNull(id) ?: return true
-        // A late reference can change a label without changing the table source.
-        // Appending another cell can also change the label of a surviving row.
-        return before.label != after.label && !next.source.startsWith(previous.source)
-      }
-
-      val focused = accessibilityFocusedVirtualViewId
-      if (changed(focused)) {
-        getAccessibilityNodeProvider(this@TableGridView)?.performAction(
-          focused, AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null,
-        )
-      }
-      if (changed(hovered)) endHover()
-    }
-
-    private fun endHover() {
-      val exit = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_HOVER_EXIT, 0f, 0f, 0)
-      if (dispatchHoverEvent(exit)) hovered = INVALID_ID
-      exit.recycle()
-    }
-
-    fun hover(event: MotionEvent): Boolean {
-      if (event.action == MotionEvent.ACTION_HOVER_ENTER && hovered != INVALID_ID) endHover()
-      val handled = dispatchHoverEvent(event)
-      if (handled && event.action == MotionEvent.ACTION_HOVER_EXIT) hovered = INVALID_ID
-      return handled
-    }
-  }
-
-  override fun onDetachedFromWindow() {
-    rows.beforeChange(null)
-    super.onDetachedFromWindow()
   }
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-    if (changed || changedRows) rows.invalidateRoot()
-    changedRows = false
+    if (changed) rows.invalidateRoot()
   }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
-    rows.hover(event) || super.dispatchHoverEvent(event)
+    rows.dispatchHoverEvent(event) || super.dispatchHoverEvent(event)
 
   init {
     ViewCompat.setAccessibilityDelegate(this, rows)
