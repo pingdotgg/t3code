@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { profile, reviewAccess } from "./control.ts";
 import { cancel, decide, finish, progress, receipt, submission } from "./state.ts";
 import { inboxPage, signInPage } from "./inbox.ts";
 
@@ -26,6 +27,24 @@ const candidate = { ...reported, commitId: commit, lease: "34" };
 const checked = finish(candidate, "34", true, base);
 
 describe("feedback publication", () => {
+  it("requires the exact service run in the authorized profile and fails closed on MCP errors", async () => {
+    using network = vi.spyOn(globalThis, "fetch");
+    const inbox = (runs: unknown[]) => {
+      network.mockResolvedValueOnce(Response.json({ result: { structuredContent: { runs } } }));
+      return reviewAccess("reviewer", run, "inbox");
+    };
+    expect(await inbox([{ id: run, profile }])).toEqual({ summary: "" });
+    expect(await inbox([{ id: input.id, profile, sandbox: run }])).toBeNull();
+    expect(await inbox([{ id: run, profile: "other" }])).toBeNull();
+    expect(await inbox([])).toBeNull();
+    network.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await reviewAccess("reviewer", run, "run")).toBeNull();
+    network.mockResolvedValueOnce(
+      Response.json({ result: { isError: true, structuredContent: { id: run, profile } } }),
+    );
+    await expect(reviewAccess("reviewer", run, "run")).rejects.toMatchObject({ status: 502 });
+  });
+
   it("trusts only independent checks for the assigned run and the reviewed revision", () => {
     expect(reported.status).toBe("verifying");
     expect(reported.commitId).toBeNull();

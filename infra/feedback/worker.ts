@@ -132,7 +132,7 @@ export default {
           throw refused(403, "Open the review again.");
         }
         const anchor = await inbox.accessRun(run);
-        const access = await reviewerSession.access(anchor);
+        const access = await reviewerSession.access(anchor, run === anchor ? "run" : "inbox");
         if (!access) {
           if (viewing) return signInPage(run, true);
           throw refused(403, "Your account cannot review this change.");

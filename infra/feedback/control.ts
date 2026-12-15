@@ -126,7 +126,10 @@ export async function runRequest(token: string, path: string, body?: object) {
 
 // A key's runs are private to that key and current profile admins. The browser must
 // complete its own PKCE flow. A bearer presented directly to this service never suffices.
-export async function reviewAccess(token: string, run: string | null) {
+export async function reviewAccess(token: string, run: string | null, view: "inbox" | "run") {
+  // The inbox only needs proof that this account can see a service-owned run.
+  // Fetch selected result files only for the individual review.
+  const list = view === "inbox" || !run;
   const response = await fetch(control + "/mcp", {
     method: "POST",
     redirect: "manual",
@@ -140,27 +143,34 @@ export async function reviewAccess(token: string, run: string | null) {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: run
-        ? { name: "profile_run", arguments: { profile, id: run } }
-        : { name: "profile_runs", arguments: { profile, limit: 1 } },
+      params: list
+        ? { name: "profile_runs", arguments: { profile, limit: 1, filter: run ?? undefined } }
+        : { name: "profile_run", arguments: { profile, id: run } },
     }),
   });
-  if (!response.ok) return null;
+  if (response.status === 401 || response.status === 403) return null;
+  if (!response.ok) throw refused(502, "Could not check feedback access.");
   const data = await response.json<{
     result?: {
       isError?: boolean;
       structuredContent?: {
         id?: string;
         profile?: string;
-        runs?: unknown;
+        runs?: ReadonlyArray<{ id?: string; profile?: string }>;
         outputs?: Record<string, string>;
       };
     };
   }>();
-  if (data.result?.isError) return null;
   const item = data.result?.structuredContent;
-  if (!run) return Array.isArray(item?.runs) ? { summary: "" } : null;
-  if (item?.id !== run || item.profile !== profile) return null;
+  if (data.result?.isError || !item) throw refused(502, "Could not check feedback access.");
+  if (list) {
+    if (!Array.isArray(item.runs)) throw refused(502, "Unexpected run list.");
+    const match = item.runs[0];
+    // MCP's filter is a text search, so a match alone is not proof.
+    if (run && (match?.id !== run || match.profile !== profile)) return null;
+    return { summary: "" };
+  }
+  if (item.id !== run || item.profile !== profile) return null;
   const report = item.outputs?.["report.json"];
   if (report) {
     try {

@@ -43,7 +43,7 @@ export async function currentApproval(job: Job, secret: string) {
     proof?.run === job.run &&
     proof.commit === job.commitId &&
     typeof proof.token === "string" &&
-    (await reviewAccess(proof.token, job.run)) !== null
+    (await reviewAccess(proof.token, job.run, "run")) !== null
   );
 }
 
@@ -153,7 +153,7 @@ export async function reviewer(request: Request, secret: string) {
   const token = session.token;
   return {
     csrf: session.csrf,
-    access: (run: string | null) => reviewAccess(token, run),
+    access: (run: string | null, view: "inbox" | "run") => reviewAccess(token, run, view),
     approvalFor: async (run: string, commit: string) => {
       const expires = expiry();
       return {
