@@ -307,6 +307,33 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["./src/a.js:function inner() {", "./src/a.js:function", "./src/a.js"],
+    ["/repo/src/a.js:function inner() {", "/repo/src/a.js:function", "/repo/src/a.js"],
+    ["C:\\repo\\a.js:const x = 1", "C:\\repo\\a.js:const", "C:\\repo\\a.js"],
+  ])(
+    "offers the file name of the grep match %s without a line as the fallback",
+    (line, text, fallback) => {
+      expect(extractTerminalLinks(line)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: fallback.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
+    "PATH=/usr/local/bin:/usr/bin",
+    "-v /tmp/app.sock:/run/app.sock:ro",
+    "/opt/node-v20.1.0:/usr/bin",
+  ])("offers no file name fallback for the colon list %s", (line) => {
+    expect(extractTerminalLinks(line).every((link) => link.fallback === undefined)).toBe(true);
+  });
+
   it("offers the closing location in a bare C# compiler diagnostic as the fallback", () => {
     const text = "Program.cs(12,5)";
     expect(extractTerminalLinks(`${text}: error CS1002: ; expected`)).toEqual([
