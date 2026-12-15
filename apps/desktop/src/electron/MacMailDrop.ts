@@ -1,9 +1,11 @@
 // oxlint-disable effecttsgo/node-builtin-import -- AppKit needs a private destination immediately, and file promises require O_NOFOLLOW.
 import * as NodeFS from "node:fs";
-import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+// oxlint-enable effecttsgo/node-builtin-import
 
+import type { WebContents } from "electron";
+import { PREPARE_MAIL_DROP_CHANNEL, RECEIVE_MAIL_DROP_CHANNEL } from "../ipc/channels.ts";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 
 export async function readPromisedMail(directory: string, path: string) {
@@ -11,7 +13,7 @@ export async function readPromisedMail(directory: string, path: string) {
     return null;
   }
   try {
-    await using file = await NodeFSP.open(
+    await using file = await NodeFS.promises.open(
       path,
       NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
     );
@@ -23,6 +25,7 @@ export async function readPromisedMail(directory: string, path: string) {
       info.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES
     )
       return null;
+    if ((await NodeFS.promises.readdir(directory)).length !== 1) return null;
     const bytes = new Uint8Array(info.size);
     let offset = 0;
     while (offset < bytes.length) {
@@ -38,6 +41,7 @@ export async function readPromisedMail(directory: string, path: string) {
 
 // objc-js is an optional dependency on Darwin. Keep the untyped Objective-C selectors here.
 interface MailReceiver {
+  fileNames(): { count(): number };
   fileTypes(): { count(): number; firstObject(): object };
   receivePromisedFilesAtDestination$options$operationQueue$reader$(
     destination: object,
@@ -101,44 +105,54 @@ function loadMailDrop() {
         signal.addEventListener("abort", cancel, { once: true });
         try {
           const destination = kit.NSURL.fileURLWithPath$isDirectory$(string(dir), true);
+          // Legacy providers can advertise a single type for several files. AppKit populates
+          // fileNames only after requesting the export. Drain all callbacks before cleanup.
+          let delivered = 0;
           receiver.receivePromisedFilesAtDestination$options$operationQueue$reader$(
             destination,
             options,
             queue,
             typedBlock("@?<v@?@@>", (url, error) => {
-              resolve(error || !url ? null : String(url.path()));
+              delivered += 1;
+              const count = receiver.fileNames().count();
+              if (delivered < count) return;
+              resolve(count === 1 && delivered === 1 && !error && url ? String(url.path()) : null);
             }),
           );
           const path = await promise;
           return path === null ? null : await readPromisedMail(dir, path);
         } finally {
           signal.removeEventListener("abort", cancel);
-          await NodeFSP.rm(dir, { recursive: true, force: true });
+          await NodeFS.promises.rm(dir, { recursive: true, force: true });
         }
       },
     };
   };
 }
 
-export function makeMailDrop() {
+// Keep each promise with the window that received the drag. Pop-outs don't have access
+// to the main window's privileged IPC handlers.
+export function registerMailDrop(contents: WebContents) {
   let prepare: ReturnType<typeof loadMailDrop> | undefined;
   let pending: ReturnType<ReturnType<typeof loadMailDrop>> = null;
-  return {
-    prepare() {
-      pending = null;
-      try {
-        prepare ??= loadMailDrop();
-        pending = prepare();
-        return pending?.id ?? null;
-      } catch {
-        return null;
-      }
-    },
-    receive(id: number, signal: AbortSignal) {
-      if (pending?.id !== id) return Promise.resolve(null);
-      const drop = pending;
-      pending = null;
-      return drop.receive(signal).catch(() => null);
-    },
-  };
+  contents.ipc.on(PREPARE_MAIL_DROP_CHANNEL, (event) => {
+    if (event.senderFrame !== contents.mainFrame) {
+      event.returnValue = null;
+      return;
+    }
+    pending = null;
+    try {
+      prepare ??= loadMailDrop();
+      pending = prepare();
+    } catch {
+      // The optional native module may be absent from development builds.
+    }
+    event.returnValue = pending?.id ?? null;
+  });
+  contents.ipc.handle(RECEIVE_MAIL_DROP_CHANNEL, (event, id: unknown) => {
+    if (event.senderFrame !== contents.mainFrame || !pending || pending.id !== id) return null;
+    const drop = pending;
+    pending = null;
+    return drop.receive(AbortSignal.timeout(30_000)).catch(() => null);
+  });
 }

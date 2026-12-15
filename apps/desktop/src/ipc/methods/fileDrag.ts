@@ -7,8 +7,7 @@ import * as Electron from "electron";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
-import { makeMailDrop } from "../../electron/MacMailDrop.ts";
-import { DesktopIpc, makeIpcMethod, makeSyncIpcMethod } from "../DesktopIpc.ts";
+import { makeIpcMethod } from "../DesktopIpc.ts";
 import { getHostEnvironmentId } from "./localEnvironment.ts";
 
 export const startFileDrag = makeIpcMethod({
@@ -35,29 +34,4 @@ export const startFileDrag = makeIpcMethod({
       }
     });
   }),
-});
-
-export const installMailDrop = Effect.fn("desktop.ipc.installMailDrop")(function* () {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  if (environment.platform !== "darwin") return;
-  const ipc = yield* DesktopIpc;
-  const drop = makeMailDrop();
-  yield* ipc.handleSync(
-    makeSyncIpcMethod({
-      channel: IpcChannels.PREPARE_MAIL_DROP_CHANNEL,
-      result: Schema.NullOr(Schema.Int),
-      handler: () => Effect.sync(drop.prepare),
-    }),
-  );
-  yield* ipc.handle(
-    makeIpcMethod({
-      channel: IpcChannels.RECEIVE_MAIL_DROP_CHANNEL,
-      payload: Schema.Int,
-      result: Schema.NullOr(Schema.Struct({ name: Schema.String, bytes: Schema.Uint8Array })),
-      handler: (id) =>
-        Effect.promise((signal) => drop.receive(id, signal)).pipe(
-          Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.succeed(null) }),
-        ),
-    }),
-  );
 });

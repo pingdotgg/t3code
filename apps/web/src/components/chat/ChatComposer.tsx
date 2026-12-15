@@ -3646,7 +3646,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
 
   const onMailDrop = (event: React.DragEvent<HTMLElement>) => {
-    const delivery = window.desktopBridge?.takeDroppedMail?.();
+    const delivery = view.desktopBridge?.takeDroppedMail?.();
     if (!delivery) return false;
     event.preventDefault();
     event.stopPropagation();

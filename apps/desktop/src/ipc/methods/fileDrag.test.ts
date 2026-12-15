@@ -67,12 +67,15 @@ it.effect("only imports the promised message inside this drop's directory", () =
     const link = path.join(dir, "Link.eml");
     yield* fs.writeFileString(file, raw);
     yield* fs.writeFileString(outside, raw);
-    if (path.sep === "/") yield* fs.symlink(outside, link);
-    yield* fs.writeFileString(path.join(dir, "other.txt"), raw);
     assert.deepEqual(yield* Effect.promise(() => readPromisedMail(dir, file)), {
       name: "Demo.eml",
       bytes: new TextEncoder().encode(raw),
     });
+    yield* fs.writeFileString(path.join(dir, "Second.eml"), raw);
+    assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, file)));
+    yield* fs.remove(path.join(dir, "Second.eml"));
+    if (path.sep === "/") yield* fs.symlink(outside, link);
+    yield* fs.writeFileString(path.join(dir, "other.txt"), raw);
     for (const invalid of [outside, link, path.join(dir, "other.txt")]) {
       assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, invalid)));
     }
