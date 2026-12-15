@@ -1,6 +1,9 @@
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
@@ -26,7 +29,7 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -123,6 +126,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
+  withObservedMergeability,
   usePullRequestHostList,
   usePullRequestListStats,
   restoredPullRequestList,
@@ -193,7 +197,8 @@ function usePendingListEntries(
           reader = heldPullRequestListEntriesAtom(entry.environmentId, input, [entry]);
           readers.set(key, reader);
         }
-        return AsyncResult.getOrElse(get(reader), () => []);
+        const [row] = AsyncResult.getOrElse(get(reader), () => []);
+        return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
       }),
     ),
   );
@@ -1352,6 +1357,9 @@ export function PullRequestsPage() {
   const listError = listQuery.error
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
+  const settingsEnvironmentId = pullRequestAuthenticationSettingsProvider(listQuery.error?.failure)
+    ? listQuery.error?.environmentId
+    : undefined;
   const carriedToNothing =
     shownCount === 0 &&
     typedQuery.length === 0 &&
@@ -1370,6 +1378,7 @@ export function PullRequestsPage() {
       ) : listError && shownCount === 0 ? (
         <PullRequestsUnavailableState
           error={listError}
+          {...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId })}
           refreshing={listQuery.isPending}
           onRetry={listQuery.retry}
         />
@@ -1415,9 +1424,22 @@ export function PullRequestsPage() {
       {listError && shownCount > 0 ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
           <span>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</span>
-          <Button size="xs" variant="outline" onClick={listQuery.retry}>
-            <T>Retry</T>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {settingsEnvironmentId ? (
+              <Button
+                size="xs"
+                variant="outline"
+                render={
+                  <Link to="/settings/source-control" search={{ machine: settingsEnvironmentId }} />
+                }
+              >
+                {gt`Open settings`}
+              </Button>
+            ) : null}
+            <Button size="xs" variant="outline" onClick={listQuery.retry}>
+              <T>Retry</T>
+            </Button>
+          </div>
         </div>
       ) : null}
       {listData?.truncated && entries.length > 0 ? (

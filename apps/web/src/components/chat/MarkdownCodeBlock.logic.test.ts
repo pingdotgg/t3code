@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { markdownTree } from "../../markdown/wordsHast";
-import { isClosedCodeFence } from "./MarkdownCodeBlock.logic";
+import { extractFenceTitle, isClosedCodeFence } from "./MarkdownCodeBlock.logic";
 
 describe("isClosedCodeFence", () => {
   it.each(["\n"])("tells closed from unclosed fences with %j line endings", (eol) => {
@@ -41,5 +41,16 @@ describe("isClosedCodeFence in a blockquote", () => {
 
   it("recognizes a genuine quoted closing fence", () => {
     expect(quotedPre([...body, "> ```"].join("\n"))).toBe(true);
+  });
+});
+
+describe("extractFenceTitle", () => {
+  it.each([
+    ['title="   " app.ts', "app.ts"],
+    ["title=' ' file=src/main.ts", "src/main.ts"],
+    ['title="" app.ts', "app.ts"],
+    ['title="My file"', "My file"],
+  ])("labels %j as %j", (meta, title) => {
+    expect(extractFenceTitle(meta)).toBe(title);
   });
 });
