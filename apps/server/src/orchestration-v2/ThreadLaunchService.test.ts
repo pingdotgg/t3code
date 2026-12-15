@@ -3804,6 +3804,90 @@ it.effect("finishes active workspace-group branch rename when prepared-run relea
   }),
 );
 
+it.effect(
+  "releases the workspace hold before workspace-group async setup completion finishes",
+  () =>
+    Effect.gen(function* () {
+      const completionGate = yield* Deferred.make<void>();
+      const workspace = workspaceFixture({ projectId });
+      const harness = makeHarness({
+        workspace,
+        prepareWorkspace: () =>
+          Effect.succeed({
+            workspace,
+            completion: Deferred.await(completionGate),
+            cancel: Effect.void,
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectStore.make;
+        yield* store.apply({
+          sequence: 1,
+          eventId: EventId.make("project:group-async-completion"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: project.createdAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: modelSelection,
+            scripts: [],
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+            workspaceConfig: {
+              version: 1,
+              primaryRootId: workspace.primaryRootId,
+              roots: workspace.bindings.map((binding) => ({
+                id: binding.rootId,
+                alias: binding.alias,
+                description: binding.description,
+                sourcePath: binding.sourcePathAtBind,
+                accessIntent: binding.accessIntent,
+                defaultSelected: true,
+              })),
+            },
+          },
+        });
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:group-async-completion",
+            thread: "thread:group-async-completion",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* tracker.stream(launched.threadId).pipe(
+          Stream.filter(
+            (snapshot) =>
+              snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
+              true,
+          ),
+          Stream.runHead,
+        );
+        assert.equal(yield* tracker.workspaceIsHeld(launched.threadId), false);
+        assert.equal(
+          (yield* threads.getThreadProjection(launched.threadId)).runs[0]?.status,
+          "starting",
+        );
+        yield* Deferred.succeed(completionGate, undefined);
+        const settled = yield* tracker.stream(launched.threadId).pipe(
+          Stream.filter((snapshot) => snapshot?.phase === "done"),
+          Stream.runHead,
+        );
+        assert.equal(Option.isSome(settled), true);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
 it.effect.each(["success", "failure"] as const)(
   "passes the current thread model (without thread options) as session fallback for branch naming (%s)",
   (outcome) =>

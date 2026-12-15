@@ -860,6 +860,19 @@ const make = Effect.gen(function* () {
     );
 
     if (workspaceThread?.workspaceConfiguration !== undefined) {
+      const releaseRunAndWorkspace = Effect.gen(function* () {
+        if (runId !== null) {
+          yield* threads
+            .dispatch({
+              type: "prepared-run.release",
+              commandId: CommandId.make(`${input.commandId}:release`),
+              threadId,
+              runId,
+            })
+            .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+        }
+        yield* releaseWorkspace;
+      }).pipe(Effect.uninterruptible);
       if (workspaceThread.workspace === undefined) {
         if (Option.isNone(workspaceProvisioner))
           return yield* mapError(
@@ -1009,15 +1022,7 @@ const make = Effect.gen(function* () {
           }
           yield* setupTracker.markUncancellable(threadId);
           yield* setupTracker.stageStatus(threadId, "agent", "running");
-          if (runId !== null)
-            yield* threads
-              .dispatch({
-                type: "prepared-run.release",
-                commandId: CommandId.make(`${input.commandId}:release`),
-                threadId,
-                runId,
-              })
-              .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+          yield* releaseRunAndWorkspace;
           yield* setupTracker.stageStatus(threadId, "agent", "done");
           yield* Effect.all(
             [
@@ -1054,15 +1059,7 @@ const make = Effect.gen(function* () {
         );
         return;
       }
-      if (runId !== null)
-        yield* threads
-          .dispatch({
-            type: "prepared-run.release",
-            commandId: CommandId.make(`${input.commandId}:release`),
-            threadId,
-            runId,
-          })
-          .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
+      yield* releaseRunAndWorkspace;
       yield* setupTracker.stageStatus(threadId, "agent", "done");
       yield* setupTracker.finish(threadId, "done");
       return;
