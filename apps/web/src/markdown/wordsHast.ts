@@ -956,27 +956,50 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     } else if (tagName === "blockquote") {
       // remarkGithubAlerts
       const paragraph = child.children.find((item) => item.type === "element");
-      const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
-      const text = first?.type === "text" ? first.value : "";
-      const insight = walk.insightMarker?.exec(text);
-      const alert = GITHUB_ALERT_MARKER.exec(text);
-      // An alert marker followed by more inline content on its line is text, as remarkGithubAlerts reads it.
-      const match = insight
-        ? ([insight[0], "insight"] as const)
-        : alert && (alert[0].endsWith("\n") || (paragraph as Element).children.length === 1)
-          ? alert
-          : null;
-      if (match && first?.type === "text" && isElement(paragraph, "p")) {
-        first.value = first.value.slice(match[0].length);
-        if (first.value === "") paragraph.children.shift();
-        if (paragraph.children.length === 0) {
-          const at = child.children.indexOf(paragraph);
-          const next = child.children[at + 1];
-          // The line ending after it goes too, as remark leaves none for a removed paragraph.
-          const blank = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
-          child.children.splice(at, blank);
+      if (isElement(paragraph, "p")) {
+        const leadingSpace =
+          isElement(paragraph.children[0], "span") &&
+          "dataLeadingWhitespace" in paragraph.children[0].properties
+            ? 1
+            : 0;
+        const first = paragraph.children[leadingSpace];
+        const text = first?.type === "text" ? first.value : "";
+        const insight = leadingSpace === 0 ? walk.insightMarker?.exec(text) : null;
+        const alert = insight ? null : GITHUB_ALERT_MARKER.exec(text);
+        const hardBreak =
+          alert !== null &&
+          !/[\r\n]$/.test(alert[0]) &&
+          isElement(paragraph.children[leadingSpace + 1], "br");
+        // An alert marker followed by more inline content on its line is text, as remarkGithubAlerts reads it.
+        const match = insight
+          ? ([insight[0], "insight"] as const)
+          : alert &&
+              (hardBreak ||
+                (leadingSpace === 0 &&
+                  (alert[0].endsWith("\n") || paragraph.children.length === 1)))
+            ? alert
+            : null;
+        if (match && first?.type === "text") {
+          if (hardBreak) {
+            paragraph.children.splice(0, leadingSpace + 2);
+            const next = paragraph.children[0];
+            if (next?.type === "text") {
+              next.value = next.value.replace(/^\r?\n/, "");
+              if (next.value === "") paragraph.children.shift();
+            }
+          } else {
+            first.value = first.value.slice(match[0].length);
+            if (first.value === "") paragraph.children.shift();
+          }
+          if (paragraph.children.length === 0) {
+            const at = child.children.indexOf(paragraph);
+            const next = child.children[at + 1];
+            // The line ending after it goes too, as remark leaves none for a removed paragraph.
+            const blank = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
+            child.children.splice(at, blank);
+          }
+          props.dataAlert = match[1]!.toLowerCase();
         }
-        props.dataAlert = match[1]!.toLowerCase();
       }
     }
     transform(

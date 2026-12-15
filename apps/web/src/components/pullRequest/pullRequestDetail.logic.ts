@@ -798,7 +798,13 @@ function markdownExcerpt(
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
       if (first?.type === "text") {
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
-        if (marker && (/[\r\n]$/.test(marker[0]) || paragraph?.children.length === 1)) {
+        const second = paragraph?.children[1];
+        if (
+          marker &&
+          (/[\r\n]$/.test(marker[0]) ||
+            paragraph?.children.length === 1 ||
+            (second?.type === "element" && second.tagName === "br"))
+        ) {
           first.value = first.value.slice(marker[0].length);
         }
       }
