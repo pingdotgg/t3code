@@ -1,6 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import { readWorkflowQuestion, workflowRunState } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRunsAboutInput } from "@t3tools/contracts";
+import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -14,19 +16,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { WorkflowChip, workflowToneColor } from "./WorkflowStepCard.tsx";
 
-const workflowServers = (
-  presentations: ReadonlyMap<
-    EnvironmentId,
-    {
-      readonly serverConfig?: { readonly settings: { readonly workflowsEnabled?: boolean } } | null;
-    }
-  >,
-): string =>
-  JSON.stringify(
-    [...presentations]
-      .filter(([, presentation]) => presentation.serverConfig?.settings.workflowsEnabled === true)
-      .map(([environmentId]) => environmentId),
-  );
+// Compared by value, so a presentations push that changes no server keeps the same list.
+const workflowServersAtom = Atom.map(environmentPresentations.presentationsAtom, (presentations) =>
+  [...presentations]
+    .filter(([, presentation]) => presentation.serverConfig?.settings.workflowsEnabled === true)
+    .map(([environmentId]) => environmentId),
+).pipe(Atom.withEquality<ReadonlyArray<EnvironmentId>>(Equal.equals));
 
 /** apps/mobile's WorkflowRunsAbout: the runs about `item` on any server; hidden while there are none. */
 export function WorkflowRunsAbout(props: {
@@ -40,13 +35,9 @@ export function WorkflowRunsAbout(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  // Selected as text so a presentations push that changes no server keeps the same query.
-  const servers = useAtomValue(environmentPresentations.presentationsAtom, workflowServers);
+  const environmentIds = useAtomValue(workflowServersAtom);
   const rows = useAtomValue(
-    serverEnvironment.workflowRunsAboutEverywhere(
-      JSON.parse(servers) as ReadonlyArray<EnvironmentId>,
-      props.item,
-    ),
+    serverEnvironment.workflowRunsAboutEverywhere({ environmentIds, input: props.item }),
   );
   if (rows.length === 0) return null;
   return (

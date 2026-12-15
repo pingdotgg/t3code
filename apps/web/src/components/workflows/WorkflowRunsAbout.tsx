@@ -12,7 +12,10 @@ import { WorkflowChip, WorkflowStateWord } from "./WorkflowRunFeed";
 export function WorkflowRunsAbout({ item }: { readonly item: WorkflowRunsAboutInput }) {
   const gt = useGT();
   const rows = useAtomValue(
-    serverEnvironment.workflowRunsAboutEverywhere(useWorkflowEnvironmentIds(), item),
+    serverEnvironment.workflowRunsAboutEverywhere({
+      environmentIds: useWorkflowEnvironmentIds(),
+      input: item,
+    }),
   );
   if (rows.length === 0) return null;
   return (

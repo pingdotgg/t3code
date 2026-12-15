@@ -22,7 +22,7 @@ export function WorkflowRunsAbout(props: { readonly item: WorkflowRunsAboutInput
     .filter(([, config]) => config.settings.workflowsEnabled === true)
     .map(([environmentId]) => environmentId);
   const rows = useAtomValue(
-    serverEnvironment.workflowRunsAboutEverywhere(environmentIds, props.item),
+    serverEnvironment.workflowRunsAboutEverywhere({ environmentIds, input: props.item }),
   );
   if (rows.length === 0) return null;
   return (

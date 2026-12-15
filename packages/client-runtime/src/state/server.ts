@@ -1998,24 +1998,27 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.workflowsAbout,
   });
   // Runs are keyed by the item, not a project, so any machine's automations may have touched it.
-  const workflowRunsAboutEverywhereFamily = Atom.family((key: string) => {
-    const { environmentIds, input } = JSON.parse(key) as {
+  const workflowRunsAboutEverywhere = Atom.family(
+    ({
+      environmentIds,
+      input,
+    }: {
       readonly environmentIds: ReadonlyArray<EnvironmentId>;
       readonly input: WorkflowRunsAboutInput;
-    };
-    return Atom.make((get): ReadonlyArray<WorkflowRunAboutRow> =>
-      environmentIds.flatMap((environmentId) => {
-        const about = AsyncResult.getOrElse(
-          get(workflowRunsAbout({ environmentId, input })),
-          () => null,
-        );
-        if (about === null) return [];
-        return allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions)).map(
-          (node) => ({ environmentId, node }),
-        );
-      }),
-    ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere"));
-  });
+    }) =>
+      Atom.make((get): ReadonlyArray<WorkflowRunAboutRow> =>
+        environmentIds.flatMap((environmentId) => {
+          const about = AsyncResult.getOrElse(
+            get(workflowRunsAbout({ environmentId, input })),
+            () => null,
+          );
+          if (about === null) return [];
+          return allWorkflowRunNodes(groupWorkflowRuns([], about.runs, about.questions)).map(
+            (node) => ({ environmentId, node }),
+          );
+        }),
+      ).pipe(Atom.withLabel("environment-data:server:workflows:about-everywhere")),
+  );
 
   return {
     configValueAtom,
@@ -2237,10 +2240,7 @@ export function createServerEnvironmentAtoms<R, E>(
       isFinal: (detail) => detail.run.endedAt !== null,
     }),
     workflowRunsAbout,
-    workflowRunsAboutEverywhere: (
-      environmentIds: ReadonlyArray<EnvironmentId>,
-      input: WorkflowRunsAboutInput,
-    ) => workflowRunsAboutEverywhereFamily(JSON.stringify({ environmentIds, input })),
+    workflowRunsAboutEverywhere,
     // Read again whenever the server loads the files or finds them wrong, which `revision` says.
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:definition",
