@@ -539,38 +539,20 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           </Text>
           {rangeTarget ? (
             <>
-              <View>
-                <Button
-                  label={m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`)}
-                  icon={quoteIcon}
-                  tone="primary"
-                  compact
-                  onPress={quoteRange}
-                />
-                <MenuOverlay
-                  items={[]}
-                  onSelect={NOOP_SELECT}
-                  onPress={quoteRange}
-                  accessibilityTitle={m(
-                    msg({ context: "verb, quotes selected code into the prompt" })`Quote`,
-                  )}
-                />
-              </View>
-              <View>
-                <Button
-                  label={m(msg({ context: "verb, submit button" })`Comment`)}
-                  icon="text.bubble"
-                  tone="secondary"
-                  compact
-                  onPress={openComment}
-                />
-                <MenuOverlay
-                  items={[]}
-                  onSelect={NOOP_SELECT}
-                  onPress={openComment}
-                  accessibilityTitle={m(msg({ context: "verb, submit button" })`Comment`)}
-                />
-              </View>
+              <Button
+                label={m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`)}
+                icon={quoteIcon}
+                tone="primary"
+                compact
+                onPress={quoteRange}
+              />
+              <Button
+                label={m(msg({ context: "verb, submit button" })`Comment`)}
+                icon="text.bubble"
+                tone="secondary"
+                compact
+                onPress={openComment}
+              />
             </>
           ) : null}
           <View layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}>
