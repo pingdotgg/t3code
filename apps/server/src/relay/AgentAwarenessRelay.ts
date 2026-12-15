@@ -637,6 +637,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
     ) {
       if (publishPause !== undefined && publishPause.url !== relayConfig.url) {
+        publishPause.threads.delete(threadId);
         yield* resumePublishing(publishPause);
       }
       yield* resetPublishedConnection;

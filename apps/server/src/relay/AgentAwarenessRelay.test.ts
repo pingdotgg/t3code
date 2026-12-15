@@ -964,14 +964,15 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
-  it.effect("a replacement relay does not inherit the previous relay's pause", () =>
+  it.effect("relinking resumes other threads without bypassing retry delays", () =>
     Effect.gen(function* () {
       const { relay, publications, secrets } = yield* makeTestRelay({
         readShell: (id) => Effect.succeed(shell({ id })),
-        respond: (attempt) =>
-          attempt === 1
-            ? new Response(null, { status: 503 })
-            : Response.json({ ok: true, deliveries: [] }),
+        respond: (attempt) => {
+          if (attempt === 1) return new Response(null, { status: 503 });
+          if (attempt === 2) return new Response(null, { status: 500 });
+          return Response.json({ ok: true, deliveries: [] });
+        },
       });
       yield* relay.publishThread(THREAD_ID);
       yield* relay.publishThread(SECOND_THREAD_ID);
@@ -989,6 +990,13 @@ describe("AgentAwarenessRelay", () => {
       assert.isTrue(
         resumed.every(({ url }) => url.startsWith("https://replacement.example.test/")),
       );
+      yield* TestClock.adjust("999 millis");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      yield* TestClock.adjust("1 millis");
+      yield* relay.drain;
+      assert.equal(publications.length, 4);
+      assert.equal(publications.at(-1)?.state?.threadId, THREAD_ID);
     }),
   );
 
