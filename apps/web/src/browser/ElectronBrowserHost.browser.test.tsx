@@ -11,7 +11,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../components/ui/menu";
+import { PreviewMoreMenu } from "../components/preview/PreviewMoreMenu";
 
 const mocks = vi.hoisted(() => ({
   getClientSettings: vi.fn<() => Promise<ClientSettings | null>>(),
@@ -166,7 +166,7 @@ describe("ElectronBrowserHost", () => {
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
   });
 
-  it("keeps focus on an active webview instead of returning focus to a dismissed Base UI menu trigger", async () => {
+  it("keeps focus on an active webview when a click in the page dismisses the preview menu", async () => {
     using _state = setup();
     reconcilePreviewServerSessions(threadRef, {
       sessions: [snapshot("tab_menu", "2026-01-01T00:00:01.000Z")],
@@ -177,12 +177,24 @@ describe("ElectronBrowserHost", () => {
     const screen = stack.use(
       await render(
         <AppAtomRegistryProvider>
-          <Menu>
-            <MenuTrigger>Open preview menu</MenuTrigger>
-            <MenuPopup>
-              <MenuItem>Reload</MenuItem>
-            </MenuPopup>
-          </Menu>
+          <PreviewMoreMenu
+            enabled
+            actions={{
+              hardReload: () => {},
+              setColorScheme: () => {},
+              zoomIn: () => {},
+              zoomOut: () => {},
+              resetZoom: () => {},
+              clearCookies: () => {},
+              clearCache: () => {},
+            }}
+            zoomFactor={1}
+            colorScheme="system"
+            deviceToolbarVisible={false}
+            onToggleDeviceToolbar={() => {}}
+            nativePictureInPicture={false}
+            profileName={undefined}
+          />
           <ElectronBrowserHost />
         </AppAtomRegistryProvider>,
       ),
@@ -206,8 +218,15 @@ describe("ElectronBrowserHost", () => {
         lease.present({ x: 400, y: 0, width: 500, height: 600 }, true);
       });
 
-      await page.getByRole("button", { name: "Open preview menu" }).click();
-      await expect.element(page.getByRole("menuitem", { name: "Reload" })).toBeVisible();
+      await page.getByRole("button", { name: "Preview menu" }).click();
+      await expect.element(page.getByRole("menuitem", { name: "Hard reload" })).toBeVisible();
+      // A click into the page must reach the guest, not a modal backdrop over the webview.
+      // Plain Chromium gives <webview> no layout, so hit-test the slot that sizes it.
+      const slot = webview.parentElement!;
+      const rect = slot.getBoundingClientRect();
+      expect(
+        document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2),
+      ).toBe(slot);
 
       // Simulate Electron delivering pointerdown inside the guest without first moving host DOM focus.
       await act(async () => {
@@ -217,7 +236,9 @@ describe("ElectronBrowserHost", () => {
         webview.dispatchEvent(event);
       });
 
-      await expect.element(page.getByRole("menuitem", { name: "Reload" })).not.toBeInTheDocument();
+      await expect
+        .element(page.getByRole("menuitem", { name: "Hard reload" }))
+        .not.toBeInTheDocument();
       // Base UI FloatingFocusManager schedules returnFocus in a microtask; flush before asserting.
       await Promise.resolve();
       expect(document.activeElement).toBe(webview);

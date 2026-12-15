@@ -94,7 +94,8 @@ export function PreviewMoreMenu({
   const zoomLabel = `${Math.round(zoomFactor * 100)}%`;
   const disabled = !enabled;
   return (
-    <Menu>
+    // A modal menu's backdrop covers the <webview>, so a click into the page would only close the menu.
+    <Menu modal={false}>
       <MenuTriggerButton />
       <MenuPopup align="end" sideOffset={6}>
         {actions.find ? (
