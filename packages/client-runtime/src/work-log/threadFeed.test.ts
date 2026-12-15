@@ -1331,6 +1331,12 @@ describe("buildThreadFeed", () => {
         entry.type === "message" ? entry.id : entry.type,
       ),
     ).toEqual(["message-user", "run-fold", "message-steer", "run-fold", "message-assistant"]);
+    // The top row covers the turn start to the steer, so the two rows add up to the turn.
+    expect(
+      deriveThreadFeedPresentation(feed, null, new Set()).flatMap((entry) =>
+        entry.type === "run-fold" ? [entry.label] : [],
+      ),
+    ).toEqual(["Worked for 3s", "Continued for 5s"]);
     const foldRunId = messageFoldRunId(
       feed,
       "message-progress",

@@ -531,7 +531,7 @@ describe("deriveMessagesTimelineRows", () => {
     }
   });
 
-  it("splits a settled turn's work at each steer and keeps the total time on top", () => {
+  it("splits a settled turn's work at each steer and times each row by its own segment", () => {
     const runId = RunId.make("steered-run");
     const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
     const message = (
@@ -598,7 +598,8 @@ describe("deriveMessagesTimelineRows", () => {
       "final",
       "late-subagent",
     ]);
-    expect(collapsed[1]).toMatchObject({ label: "Worked for 30s" });
+    // The top row covers the turn start to the steer, so the two rows add up to the turn.
+    expect(collapsed[1]).toMatchObject({ label: "Worked for 10s" });
     expect(collapsed[3]).toMatchObject({ label: "Continued for 20s", createdAt: time(10) });
 
     expect(rows(new Set([segmentKey])).map((row) => row.id)).toEqual([
