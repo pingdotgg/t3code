@@ -463,7 +463,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly scopeCloseGate?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
     readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
-    readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
   } = {},
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
@@ -632,7 +631,6 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           rollbackThread: () => unimplemented("rollbackThread unused in test"),
           forkThread: () => unimplemented("forkThread unused in test"),
           ...(options.mcpSignIn === undefined ? {} : { mcpSignIn: options.mcpSignIn }),
-          ...(options.mcpApps === undefined ? {} : { mcpApps: options.mcpApps }),
         } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
       }),
   });
@@ -691,7 +689,6 @@ function layerTest(input: {
   readonly toolCallSweepGate?: ToolCallSweepGate;
   readonly mcpGatewayLayer?: Layer.Layer<McpGateway.McpGateway>;
   readonly mcpSignIn?: ProviderAdapter.ProviderAdapterMcpSignIn;
-  readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -755,7 +752,6 @@ function layerTest(input: {
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
       ...(input.mcpSignIn === undefined ? {} : { mcpSignIn: input.mcpSignIn }),
-      ...(input.mcpApps === undefined ? {} : { mcpApps: input.mcpApps }),
     }).pipe(
       Effect.map((adapter) =>
         ProviderAdapterRegistry.layerSingle(
@@ -2619,165 +2615,150 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
   }),
 );
 
-it.effect(
-  "restores revoked MCP gateway routes before mcpSignIn or mcpApps resumes a detached thread",
-  () =>
-    Effect.gen(function* () {
-      const state = yield* Ref.make(emptyState);
-      const observedSignInRoutes = yield* Ref.make<ReadonlyArray<boolean>>([]);
-      const observedAppRoutes = yield* Ref.make<ReadonlyArray<boolean>>([]);
-      const unloads = yield* Queue.unbounded<string>();
-      const layerOAuth = Layer.succeed(
-        McpClientOAuth.McpClientOAuth,
-        McpClientOAuth.McpClientOAuth.of({
-          start: () => Effect.die("unused"),
-          complete: () => Effect.die("unused"),
-          status: () => Effect.succeed("signedIn"),
-          accessToken: () => Effect.succeed("executor-token"),
-          holdsToken: (server) => Effect.succeed(server.name === "executor"),
-          signOut: () => Effect.void,
-        }),
-      );
-      const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
-      const serverSettingsLayer = ServerSettings.layerTest({
-        mcpGatewayEnabled: true,
-        mcpServers: {
-          executor: {
-            enabled: true,
-            transport: { type: "http", url: "https://executor.example/mcp", headers: [] },
-          },
+it.effect("restores revoked MCP gateway routes before mcpSignIn resumes a detached thread", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const observedSignInRoutes = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const unloads = yield* Queue.unbounded<string>();
+    const layerOAuth = Layer.succeed(
+      McpClientOAuth.McpClientOAuth,
+      McpClientOAuth.McpClientOAuth.of({
+        start: () => Effect.die("unused"),
+        complete: () => Effect.die("unused"),
+        status: () => Effect.succeed("signedIn"),
+        accessToken: () => Effect.succeed("executor-token"),
+        holdsToken: (server) => Effect.succeed(server.name === "executor"),
+        signOut: () => Effect.void,
+      }),
+    );
+    const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
+    const serverSettingsLayer = ServerSettings.layerTest({
+      mcpGatewayEnabled: true,
+      mcpServers: {
+        executor: {
+          enabled: true,
+          transport: { type: "http", url: "https://executor.example/mcp", headers: [] },
         },
+      },
+    });
+    const mcpGatewayRef = yield* Ref.make<McpGateway.McpGateway["Service"] | null>(null);
+    const recordRoute = (target: Ref.Ref<ReadonlyArray<boolean>>, threadId: ThreadId) =>
+      Ref.get(mcpGatewayRef).pipe(
+        Effect.flatMap((gateway) =>
+          gateway === null ? Effect.succeed(false) : gateway.routes(threadId, "executor"),
+        ),
+        Effect.flatMap((routed) => Ref.update(target, (values) => [...values, routed])),
+      );
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const viewers = yield* ThreadViewers.ThreadViewers;
+      const gateway = yield* McpGateway.McpGateway;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* Ref.set(mcpGatewayRef, gateway);
+
+      const now = yield* DateTime.now;
+      const projectId = yield* idAllocator.allocate.project({
+        fixtureName: "provider-session-manager-detached-mcp-signin",
       });
-      const mcpGatewayRef = yield* Ref.make<McpGateway.McpGateway["Service"] | null>(null);
-      const recordRoute = (target: Ref.Ref<ReadonlyArray<boolean>>, threadId: ThreadId) =>
-        Ref.get(mcpGatewayRef).pipe(
-          Effect.flatMap((gateway) =>
-            gateway === null ? Effect.succeed(false) : gateway.routes(threadId, "executor"),
-          ),
-          Effect.flatMap((routed) => Ref.update(target, (values) => [...values, routed])),
-        );
+      const threadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-detached-mcp-signin",
+        projectId,
+      });
+      const siblingThreadId = yield* idAllocator.allocate.thread({
+        fixtureName: "provider-session-manager-detached-mcp-signin-sibling",
+        projectId,
+      });
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: siblingThreadId, now }),
+        ],
+      });
 
-      yield* Effect.gen(function* () {
-        const eventSink = yield* EventSink.EventSinkV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const viewers = yield* ThreadViewers.ThreadViewers;
-        const gateway = yield* McpGateway.McpGateway;
-        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-        yield* Ref.set(mcpGatewayRef, gateway);
-
-        const now = yield* DateTime.now;
-        const projectId = yield* idAllocator.allocate.project({
-          fixtureName: "provider-session-manager-detached-mcp-signin",
-        });
-        const threadId = yield* idAllocator.allocate.thread({
-          fixtureName: "provider-session-manager-detached-mcp-signin",
-          projectId,
-        });
-        const siblingThreadId = yield* idAllocator.allocate.thread({
-          fixtureName: "provider-session-manager-detached-mcp-signin-sibling",
-          projectId,
-        });
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        yield* eventSink.write({
-          events: [
-            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
-            yield* makeThreadCreatedEvent({ idAllocator, threadId: siblingThreadId, now }),
-          ],
-        });
-
-        const runtime = yield* manager.open({
-          threadId,
-          providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* manager.open({
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* manager.open({
+        threadId: siblingThreadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.resumeThread({
+        providerThread: makeProviderThread({
+          idAllocator,
           threadId: siblingThreadId,
           providerSessionId,
-          modelSelection,
-          runtimePolicy,
-        });
-        yield* runtime.resumeThread({
-          providerThread: makeProviderThread({
-            idAllocator,
-            threadId: siblingThreadId,
-            providerSessionId,
-            now,
+          now,
+        }),
+      });
+      yield* viewers.view(siblingThreadId);
+      assert.isTrue(yield* gateway.routes(threadId, "executor"));
+
+      // Plain detach (e.g. thread settle) revokes gateway routes while keeping the shared process live.
+      yield* manager.detach({ providerSessionId, threadId });
+      assert.isFalse(yield* gateway.routes(threadId, "executor"));
+      assert.isDefined(yield* mcpSessions.read(threadId));
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: ProviderThreadId.make("provider-thread-settled"),
+        driver: CODEX_DRIVER,
+        providerInstanceId: modelSelection.instanceId,
+        providerSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: { driver: CODEX_DRIVER, nativeId: "native-settled", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      // Signing in to another server on the shared process restores the thread's gateway route
+      // before the adapter can resume the unloaded thread.
+      yield* runtime.mcpSignIn!.start({ providerThread, server: "other" });
+      assert.deepEqual(yield* Ref.get(observedSignInRoutes), [true]);
+      assert.isTrue(yield* gateway.routes(threadId, "executor"));
+
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* Queue.take(unloads), "unload:native-settled");
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layerGateway,
+          layerTest({
+            state,
+            capabilities: CodexCapabilities,
+            serverSettingsLayer,
+            mcpGatewayLayer: layerGateway,
+            unloads,
+            mcpSignIn: {
+              start: ({ providerThread }) =>
+                recordRoute(observedSignInRoutes, providerThread.appThreadId!).pipe(
+                  Effect.as({ authorizationUrl: "https://other.example/oauth" }),
+                ),
+              complete: () => Effect.void,
+            },
           }),
-        });
-        yield* viewers.view(siblingThreadId);
-        assert.isTrue(yield* gateway.routes(threadId, "executor"));
-
-        // Plain detach (e.g. thread settle) revokes gateway routes while keeping the shared process live.
-        yield* manager.detach({ providerSessionId, threadId });
-        assert.isFalse(yield* gateway.routes(threadId, "executor"));
-        assert.isDefined(yield* mcpSessions.read(threadId));
-        assert.isTrue(yield* manager.isLive(providerSessionId));
-
-        const providerThread: OrchestrationV2ProviderThread = {
-          id: ProviderThreadId.make("provider-thread-settled"),
-          driver: CODEX_DRIVER,
-          providerInstanceId: modelSelection.instanceId,
-          providerSessionId,
-          appThreadId: threadId,
-          ownerNodeId: null,
-          nativeThreadRef: { driver: CODEX_DRIVER, nativeId: "native-settled", strength: "strong" },
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-
-        // Signing in to another server on the shared process restores the thread's gateway route
-        // before the adapter can resume the unloaded thread.
-        yield* runtime.mcpSignIn!.start({ providerThread, server: "other" });
-        assert.deepEqual(yield* Ref.get(observedSignInRoutes), [true]);
-        assert.isTrue(yield* gateway.routes(threadId, "executor"));
-
-        // Detach again and verify mcpApps restores routes too, then unloads when idle.
-        yield* manager.detach({ providerSessionId, threadId });
-        assert.isFalse(yield* gateway.routes(threadId, "executor"));
-        yield* runtime.mcpApps!.listTools({ providerThread, server: "executor" });
-        assert.deepEqual(yield* Ref.get(observedAppRoutes), [true]);
-
-        yield* TestClock.adjust("2 minutes");
-        assert.equal(yield* Queue.take(unloads), "unload:native-settled");
-        assert.isTrue(yield* manager.isLive(providerSessionId));
-      }).pipe(
-        Effect.provide(
-          Layer.merge(
-            layerGateway,
-            layerTest({
-              state,
-              capabilities: CodexCapabilities,
-              serverSettingsLayer,
-              mcpGatewayLayer: layerGateway,
-              unloads,
-              mcpSignIn: {
-                start: ({ providerThread }) =>
-                  recordRoute(observedSignInRoutes, providerThread.appThreadId!).pipe(
-                    Effect.as({ authorizationUrl: "https://other.example/oauth" }),
-                  ),
-                complete: () => Effect.void,
-              },
-              mcpApps: {
-                listTools: ({ providerThread }) =>
-                  recordRoute(observedAppRoutes, providerThread.appThreadId!).pipe(Effect.as([])),
-                callTool: () => Effect.die("unused"),
-                readResource: () => Effect.die("unused"),
-              },
-            }),
-          ),
         ),
-        Effect.scoped,
-      );
-    }),
+      ),
+      Effect.scoped,
+    );
+  }),
 );

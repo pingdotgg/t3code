@@ -2652,9 +2652,11 @@ export const layerWithOptions = (
                   }
                   const idleThreadUnloads = new Map(latest.idleThreadUnloads);
                   idleThreadUnloads.delete(input.providerThreadId);
-                  const loadedKey = latest.loadedProviderThreadKeyByThread.get(input.threadId);
                   // A native thread a fresh session replaced is not what the app thread has loaded.
-                  const isCurrent = isLoadKeyFor(loadedKey, pending.providerThread);
+                  const isCurrent = isLoadKeyFor(
+                    latest.loadedProviderThreadKeyByThread.get(input.threadId),
+                    pending.providerThread,
+                  );
                   const loadedProviderThreadKeyByThread = new Map(
                     latest.loadedProviderThreadKeyByThread,
                   );
@@ -2665,7 +2667,7 @@ export const layerWithOptions = (
                     loadedProviderThreadKeyByThread,
                     idleThreadUnloads,
                   });
-                  return [isCurrent || loadedKey === undefined, updated];
+                  return [isCurrent, updated];
                 },
               );
               if (unloadsLoadedThread === null) return "skipped" as const;
@@ -2907,9 +2909,8 @@ export const layerWithOptions = (
               ),
             ),
           );
-        // Methods that may resume an unloaded thread (e.g. Codex `withLoadedThread` or rollback)
-        // must re-attach first so `prepareMcpSession` restores revoked gateway routes before Codex
-        // initializes MCP servers, and schedule idle unload again once the call settles.
+        // These calls can resume an unloaded native thread, so re-attach first: a detach revoked
+        // its MCP gateway routes, and the resumed thread would start its MCP servers without them.
         const withAttachedThread = <A, E>(
           providerThread: OrchestrationV2ProviderThread,
           run: () => Effect.Effect<A, E>,
