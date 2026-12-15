@@ -489,6 +489,29 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(watch(), plain, noRemarks).changes, []);
   });
 
+  it("reports CI completion once while Graphite waits for the PR below to merge", () => {
+    const graphite = {
+      ...check("Graphite / mergeability_check", "pending"),
+      url: "https://app.graphite.com/github/pr/o/r/2",
+      required: false,
+    };
+    const read = (guard: PullRequestCheck, current = watch()) =>
+      evaluatePullRequestWatch(
+        current,
+        detail({ checks: [check("test", "success"), guard] }),
+        noRemarks,
+      );
+
+    const passed = read(graphite);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+    assert.isFalse(passed.next.checksPending);
+    assert.deepEqual(read({ ...graphite, status: "success" }, passed.next).changes, []);
+
+    const required = read({ ...graphite, required: true });
+    assert.isTrue(required.next.checksPending);
+    assert.deepEqual(required.changes, []);
+  });
+
   // regression: #32276 a pending read on the same head forgot the pass already told
   it.each([false, true])(
     "checks passing again after a pending read is not news (required: %s)",
