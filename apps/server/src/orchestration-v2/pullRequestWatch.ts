@@ -237,6 +237,8 @@ export function evaluatePullRequestWatch(
     checksPending = false;
   } else if (checksAwaitedSince !== null) {
     checksPending = true;
+  } else if (!unread && checks.length === 0 && detail.checks.length > 0) {
+    checksPending = false;
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();

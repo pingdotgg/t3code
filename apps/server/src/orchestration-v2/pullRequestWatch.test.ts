@@ -510,6 +510,26 @@ describe("evaluatePullRequestWatch", () => {
     const required = read({ ...graphite, required: true });
     assert.isTrue(required.next.checksPending);
     assert.deepEqual(required.changes, []);
+
+    const graphiteOnly = detail({ checks: [graphite] });
+    const stale = watch({ checksPending: true, checksAwaitedSince: null });
+    const alone = evaluatePullRequestWatch(stale, graphiteOnly, noRemarks);
+    assert.deepEqual(alone.changes, []);
+    assert.isFalse(alone.next.checksPending);
+
+    const gated = { ...check("deploy", "action-required"), placeholder: true };
+    for (const checks of [[], [graphite, gated]]) {
+      const kept = evaluatePullRequestWatch(stale, detail({ checks }), noRemarks);
+      assert.isTrue(kept.next.checksPending);
+    }
+    const fresh = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      graphiteOnly,
+      noRemarks,
+    );
+    assert.deepEqual(fresh.changes, []);
+    assert.isTrue(fresh.next.checksPending);
+    assert.isNotNull(fresh.next.checksAwaitedSince);
   });
 
   // regression: #32276 a pending read on the same head forgot the pass already told
