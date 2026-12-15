@@ -217,14 +217,14 @@ function LucideIconPane({
 
 function EmojiPane({
   draft,
-  lastEmoji,
+  pickedEmoji,
   onDraftChange,
-  onLastEmojiChange,
+  onPickedEmojiChange,
 }: {
   readonly draft: ProjectIconDraft;
-  readonly lastEmoji: string;
+  readonly pickedEmoji: string;
   readonly onDraftChange: (draft: ProjectIconDraft) => void;
-  readonly onLastEmojiChange: (emoji: string) => void;
+  readonly onPickedEmojiChange: (emoji: string) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -253,7 +253,7 @@ function EmojiPane({
                       )}
                       onClick={() => {
                         setCustomEmoji("");
-                        onLastEmojiChange(option.emoji);
+                        onPickedEmojiChange(option.emoji);
                         onDraftChange({ ...draft, emoji: option.emoji });
                       }}
                     >
@@ -278,12 +278,11 @@ function EmojiPane({
           autoComplete="off"
           onChange={(event) => {
             const value = event.currentTarget.value;
-            const emoji = firstEmoji(value);
-            const last = emoji ?? lastEmoji;
             setCustomEmoji(value);
-            onLastEmojiChange(last);
-            const kept = PROJECT_EMOJIS.some((option) => option.emoji === last) ? last : "";
-            onDraftChange({ ...draft, emoji: value.trim() ? (emoji ?? value) : kept });
+            onDraftChange({
+              ...draft,
+              emoji: value.trim() ? (firstEmoji(value) ?? value) : pickedEmoji,
+            });
           }}
         />
       </div>
@@ -308,9 +307,11 @@ export function ProjectIconPicker({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // The last emoji picked or typed, kept here so it survives a switch to another tab.
-  // Emptying the custom emoji box keeps it only when the grid shows it.
-  const [lastEmoji, setLastEmoji] = useState(draft.emoji);
+  // Emptying the custom emoji box falls back to the grid pick. It lives here, not in
+  // EmojiPane, because the pane remounts on every tab switch.
+  const [pickedEmoji, setPickedEmoji] = useState(() =>
+    PROJECT_EMOJIS.some((option) => option.emoji === draft.emoji) ? draft.emoji : "",
+  );
   const validMonogram = isValidProjectMonogram(
     draft.letters.normalize("NFKC").trim().toUpperCase(),
   );
@@ -374,9 +375,9 @@ export function ProjectIconPicker({
       ) : draft.mode === "emoji" ? (
         <EmojiPane
           draft={draft}
-          lastEmoji={lastEmoji}
+          pickedEmoji={pickedEmoji}
           onDraftChange={onDraftChange}
-          onLastEmojiChange={setLastEmoji}
+          onPickedEmojiChange={setPickedEmoji}
         />
       ) : (
         <div className="space-y-1.5">
