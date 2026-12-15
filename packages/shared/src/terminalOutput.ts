@@ -1180,10 +1180,12 @@ export function terminalOutputCollapseRedraws(text: string): string {
 const SAVED_CSI = /(?:\u001b\[|\u009b)([0-?]*)([ -/]*)([@-~])/uy;
 const SAVED_STRING_END = /\u001b\\?|\u009c|[\u0018\u001a]/gu;
 const SAVED_OSC_END = /\u001b\\?|\u009c|[\u0007\u0018\u001a]/gu;
+const SAVED_TAB_WIDTH = 8;
 
 /** Replays saved horizontal edits in original columns, without a terminal scrollback limit.
  * Undefined when erases would revisit too many columns, so hostile input stays linear. */
 export function terminalOutputReplayLineEdits(line: string): string | undefined {
+  const columnLimit = line.length + (line.split("\t").length - 1) * (SAVED_TAB_WIDTH - 1);
   // Zero is blank, one continues a wide glyph, and other values encode code points.
   let columns = new Uint32Array(0);
   const prefixes = new Map<number, string>();
@@ -1195,7 +1197,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
   let savedCol: number | undefined;
   let plainParts: string[] | undefined = [];
   let plainStart = 0;
-  let eraseBudget = 4 * line.length;
+  let eraseBudget = 4 * columnLimit;
 
   const skipControl = (start: number, end: number) => {
     if (start > plainStart) plainParts?.push(line.slice(plainStart, start));
@@ -1221,6 +1223,20 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
     columns[at] = 0;
   };
 
+  const clearRange = (start: number, end: number): boolean => {
+    if (start >= end) return true;
+    eraseBudget -= end - start;
+    if (eraseBudget < 0) return false;
+    columns.fill(0, start, end);
+    if (prefixes.size > 0 || suffixes.size > 0) {
+      for (let at = start; at < end; at += 1) {
+        prefixes.delete(at);
+        suffixes.delete(at);
+      }
+    }
+    return true;
+  };
+
   const erase = (mode: number): boolean => {
     plainParts = undefined;
     if (mode !== 0) base = undefined;
@@ -1239,17 +1255,8 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
     const end = mode === 0 ? length : boundary;
     if (mode === 0) prefixes.delete(end);
     if (start === end) return true;
-    eraseBudget -= end - start;
-    if (eraseBudget < 0) return false;
-
     clearBoundary(boundary);
-    columns.fill(0, start, end);
-    if (prefixes.size > 0 || suffixes.size > 0) {
-      for (let at = start; at < end; at += 1) {
-        prefixes.delete(at);
-        suffixes.delete(at);
-      }
-    }
+    if (!clearRange(start, end)) return false;
     if (mode === 0) length = boundary;
     return true;
   };
@@ -1278,7 +1285,14 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
         } else if (command === "s") savedCol = col;
         else if (command === "u") restoreColumn();
         else if (command === "E" || command === "F") moveTo(0);
-        else if ("CDGHf".includes(command!)) {
+        else if (command === "Z") {
+          // Backtab from an exact stop moves to the preceding stop.
+          const next = Math.max(0, (Math.ceil(col / SAVED_TAB_WIDTH) - distance) * SAVED_TAB_WIDTH);
+          if (next !== col) {
+            plainParts = undefined;
+            moveTo(next);
+          }
+        } else if ("CDGHf".includes(command!)) {
           if ("CDG".includes(command!)) plainParts = undefined;
           const next =
             command === "C"
@@ -1289,7 +1303,7 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
                   ? distance - 1
                   : (second || 1) - 1;
           // Keep existing columns addressable without expanding short lines far beyond their input.
-          moveTo(Math.max(0, Math.min(Math.max(length, line.length), next)));
+          moveTo(Math.max(0, Math.min(Math.max(length, columnLimit), next)));
         }
         continue;
       }
@@ -1320,7 +1334,11 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       continue;
     }
     index += point > 0xffff ? 2 : 1;
-    if (point < 0x20 && point !== 0x09) {
+    if (point === 0x09) {
+      moveTo(col + SAVED_TAB_WIDTH - (col % SAVED_TAB_WIDTH));
+      continue;
+    }
+    if (point < 0x20) {
       base = undefined;
       wrotePrefix = false;
       if (point === 0x0d) col = 0;
