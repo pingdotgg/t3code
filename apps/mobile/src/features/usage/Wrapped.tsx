@@ -2,6 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   wrappedBannerArt,
   wrappedFrame,
+  wrappedShareSource,
+  wrappedFileName,
   wrappedSlides,
   wrappedStatus,
   wrappedPosition,
@@ -106,7 +108,7 @@ function Story({ timeZone, close }: StoryProps) {
           <View
             key={slide.id}
             className="h-1 flex-1 rounded-full"
-            style={{ backgroundColor: slide.fg, opacity: i <= index ? 1 : 0.22 }}
+            style={{ backgroundColor: page?.fg, opacity: i <= index ? 1 : 0.22 }}
           />
         ))}
         <Pressable
@@ -156,6 +158,7 @@ function Story({ timeZone, close }: StoryProps) {
           </View>
         </View>
       )}
+      {page?.id === "Recap" && <ShareRecap portrait={page.mobile} />}
       {status ? (
         <AppText className="text-center text-sm" style={{ color: page?.fg }}>
           {status}
@@ -173,5 +176,61 @@ function Story({ timeZone, close }: StoryProps) {
         </Pressable>
       ) : null}
     </SafeAreaView>
+  );
+}
+
+async function sharePng(png: string) {
+  const { File, Paths } = await import("expo-file-system");
+  const { shareAsync } = await import("expo-sharing");
+  const file = new File(Paths.cache, wrappedFileName);
+  file.create({ overwrite: true });
+  try {
+    file.write(png, { encoding: "base64" });
+    await shareAsync(file.uri, { mimeType: "image/png", UTI: "public.png" });
+  } finally {
+    if (file.exists) file.delete();
+  }
+}
+
+function ShareRecap({ portrait }: { portrait: string }) {
+  const m = useMessages();
+  const [state, setState] = useState<"idle" | "rendering" | "sharing" | "error">("idle");
+  const source = useMemo(() => wrappedShareSource(portrait), [portrait]);
+  const fail = () => setState("error");
+  async function share(png: string) {
+    if (state !== "rendering" || !png.startsWith("iVBORw0KGgo")) return fail();
+    setState("sharing");
+    try {
+      await sharePng(png);
+      setState("idle");
+    } catch {
+      fail();
+    }
+  }
+
+  return (
+    <View className="self-center pb-2">
+      <Button
+        tone="primary"
+        icon="square.and.arrow.up"
+        loading={state === "sharing" || state === "rendering"}
+        label={m(msg({ context: "verb, opens the system share sheet" })`Share`)}
+        onPress={() => setState("rendering")}
+      />
+      {state === "rendering" && (
+        <View className="absolute size-px overflow-hidden" pointerEvents="none">
+          <WebView
+            source={source}
+            originWhitelist={["*"]}
+            onMessage={(e) => void share(e.nativeEvent.data)}
+            onError={fail}
+            onContentProcessDidTerminate={fail}
+          />
+        </View>
+      )}
+      {state === "error" && (
+        <AppText className="text-sm text-[#111827]">{m(msg("Could not share file"))}</AppText>
+      )}
+    </View>
   );
 }

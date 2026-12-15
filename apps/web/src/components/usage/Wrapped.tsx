@@ -1,14 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   wrappedBannerArt,
+  wrappedFileName,
+  wrappedShareImage,
   wrappedSlides,
   wrappedStatus,
   wrappedPosition,
 } from "@t3tools/client-runtime/state/wrappedSlides";
-import { msg, useMessages, useLocale } from "gt-react";
+import { T, msg, useMessages, useLocale } from "gt-react";
 import { useState, useRef } from "react";
 import * as Schema from "effect/Schema";
 import {
+  ShareIcon,
+  CopyIcon,
+  DownloadIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   RotateCcwIcon,
@@ -21,6 +26,8 @@ import { Dialog, DialogPopup, DialogTitle, DialogTrigger } from "../ui/dialog";
 import { wrappedAtom, wrappedInvitationAtom } from "../../state/usage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNativeTitlebarHeight } from "../../lib/windowControlsOverlay";
+import { useMediaActions } from "../media/MediaActions";
+import { readMediaPng, downloadMedia } from "../media/mediaContent";
 import { Button } from "../ui/button";
 
 const bannerArt = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(wrappedBannerArt());
@@ -130,6 +137,7 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
       }}
       aria-label={m(msg("T3 Wrapped 2026"))}
       onKeyDownCapture={(event) => {
+        if (!event.currentTarget.contains(event.target as Node)) return;
         if (event.key === "ArrowLeft") back();
         else if (event.key === "ArrowRight") next();
         else if (event.key === "Escape") close();
@@ -213,6 +221,7 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
           </button>
         </div>
       )}
+      {page?.id === "Recap" && <ShareRecap portrait={page.mobile} />}
       {(status || retry) && (
         <div className="flex flex-wrap items-center justify-center gap-2 p-2">
           {status && (
@@ -224,5 +233,70 @@ function Story({ timeZone, close }: { timeZone: string; close: () => void }) {
         </div>
       )}
     </section>
+  );
+}
+
+async function savePng(src: string) {
+  const url = URL.createObjectURL(await readMediaPng(src));
+  try {
+    await downloadMedia(url, wrappedFileName);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function ShareRecap({ portrait }: { portrait: string }) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState("");
+  const src = wrappedShareImage(portrait);
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: wrappedFileName,
+    src,
+    copyImageSrc: src,
+  });
+  async function run(action: "copy" | "save") {
+    try {
+      await (action === "copy" ? copyImage() : savePng(src));
+      setOpen(false);
+    } catch {
+      setError(action === "copy" ? m(msg("Could not copy image")) : m(msg("Could not save image")));
+    }
+  }
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        setError("");
+        setOpen(value);
+      }}
+    >
+      <div className="flex justify-center py-3">
+        <DialogTrigger render={<Button size="lg" />}>
+          <ShareIcon />
+          <T>Share</T>
+        </DialogTrigger>
+      </div>
+      <DialogPopup variant="media" bottomStickOnMobile={false} className="max-w-sm">
+        <div className="flex flex-col items-center gap-4 rounded-2xl bg-popover p-5">
+          <DialogTitle>
+            <T>Share</T>
+          </DialogTitle>
+          <img className="max-h-[55dvh] rounded-lg" src={src} alt={m(msg("T3 Wrapped 2026"))} />
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="outline" onClick={() => void run("copy")}>
+              <CopyIcon />
+              {m(msg("Copy image"))}
+            </Button>
+            <Button onClick={() => void run("save")}>
+              <DownloadIcon />
+              {m(msg("Save image"))}
+            </Button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+        </div>
+      </DialogPopup>
+    </Dialog>
   );
 }

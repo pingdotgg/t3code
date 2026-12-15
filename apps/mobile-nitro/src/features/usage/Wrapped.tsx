@@ -1,6 +1,12 @@
+import { Platform } from "nitro-ui-core";
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
+import { shareFile } from "../../ui/uikit.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   wrappedFrame,
+  wrappedShareSource,
+  wrappedFileName,
   wrappedSlides,
   wrappedStatus,
   wrappedPosition,
@@ -169,12 +175,63 @@ function Story({ timeZone, close }: StoryProps) {
           </View>
         </View>
       )}
+      {page?.id === "Recap" && <ShareRecap portrait={page.mobile} />}
       {status ? (
         <Text fontSize={14} color={color} textAlign="center">
           {status}
         </Text>
       ) : null}
       {retry && !pending ? <Button label={m(msg("Retry"))} onPress={retry} /> : null}
+    </View>
+  );
+}
+
+function ShareRecap({ portrait }: { portrait: string }) {
+  const m = useMessages();
+  const [state, setState] = useState<"idle" | "rendering" | "sharing" | "error">("idle");
+  const source = useMemo(() => wrappedShareSource(portrait), [portrait]);
+  const fail = () => setState("error");
+  async function share(png: string) {
+    if (state !== "rendering" || !png.startsWith("iVBORw0KGgo")) return fail();
+    setState("sharing");
+    try {
+      const bytes = Base64.decode(png);
+      if (Result.isFailure(bytes)) return fail();
+      const shared = await shareFile(bytes.success, wrappedFileName);
+      // iOS also returns false when the user dismisses the sheet.
+      if (!shared && Platform.OS === "android") return fail();
+
+      setState("idle");
+    } catch {
+      fail();
+    }
+  }
+
+  return (
+    <View layout={{ alignItems: "center", paddingBottom: 8 }}>
+      <Button
+        tone="primary"
+        icon="square.and.arrow.up"
+        disabled={state === "sharing" || state === "rendering"}
+        label={m(msg("Share"))}
+        onPress={() => setState("rendering")}
+      />
+      {state === "rendering" && (
+        <WebView
+          layout={{ position: "absolute", width: 1, height: 1 }}
+          source={source}
+          allowedURLs={["about:blank"]}
+          ephemeral
+          onMessage={(data) => void share(data)}
+          onLoadError={fail}
+          onTerminate={fail}
+        />
+      )}
+      {state === "error" && (
+        <Text fontSize={14} color="#111827">
+          {m(msg("Could not share file"))}
+        </Text>
+      )}
     </View>
   );
 }

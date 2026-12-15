@@ -739,3 +739,31 @@ export function wrappedFrame(
     : "";
   return { source: { html } };
 }
+
+export const wrappedFileName = "T3-Wrapped-2026.png";
+
+// The animated SVG starts with invisible text. Export the static portrait at 3x resolution.
+export function wrappedShareImage(portrait: string) {
+  const svg = portrait.replace(motion, "").replace("<svg ", '<svg width="1170" height="2220" ');
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
+export function wrappedShareSource(portrait: string) {
+  return {
+    html: `<!doctype html><meta name="viewport" content="width=device-width"><script>
+  const send = value => window.ReactNativeWebView.postMessage(value);
+  const image = new Image();
+  image.onerror = () => send("");
+  image.onload = () => {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext("2d").drawImage(image, 0, 0);
+      send(canvas.toDataURL("image/png").split(",")[1]);
+    } catch { send(""); }
+  };
+  image.src = "${wrappedShareImage(portrait)}";
+  </script>`,
+  };
+}
