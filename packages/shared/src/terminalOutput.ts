@@ -126,8 +126,19 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
   }
 }
 
+// Redraws re-measure the same glyphs on every overwrite, and the Unicode lookups dominate replay.
+const nonAsciiWidths = new Map<number, number>();
+
 function characterWidth(character: string): number {
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(character.codePointAt(0)!);
+  const code = character.codePointAt(0)!;
+  if (code < 128) return 1;
+  let width = nonAsciiWidths.get(code);
+  if (width === undefined) {
+    width = ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(code);
+    if (nonAsciiWidths.size >= 4_096) nonAsciiWidths.clear();
+    nonAsciiWidths.set(code, width);
+  }
+  return width;
 }
 
 function textWidth(text: string): number {
@@ -151,10 +162,12 @@ const MAX_LINE_RUNS = 2_048;
 
 function sliceLine(line: Line, start: number, end: number): Array<Run> {
   const out: Array<Run> = [];
+  if (start >= end) return out;
   let col = 0;
   let base = 0;
   let baseEnd = 0;
   for (const run of line) {
+    if (col > end) break;
     if (ASCII.test(run.text)) {
       const runEnd = col + run.text.length;
       if (runEnd > start && col < end) {
@@ -170,6 +183,7 @@ function sliceLine(line: Line, start: number, end: number): Array<Run> {
     }
     let text = "";
     for (const character of run.text) {
+      if (col > end) break;
       const width = characterWidth(character);
       if (width > 0) {
         base = col;
@@ -233,12 +247,12 @@ function trimLineStart(runs: Array<Run>, count: number): number {
   return removedWidth;
 }
 
-function writeLine(line: Line, col: number, text: string, pen: string): Line {
+function writeLine(line: Line, col: number, text: string, pen: string, width: number): Line {
   const length = lineWidth(line);
   if (col === length) {
     const runs = line.slice();
     pushRun(runs, { pen, text });
-    lineWidths.set(runs, length + textWidth(text));
+    lineWidths.set(runs, length + width);
     lineLengths.set(runs, lineLength(line) + text.length);
     return runs;
   }
@@ -246,7 +260,8 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
   for (const run of sliceLine(line, 0, Math.min(col, length))) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + width, length)) pushRun(runs, run);
+  lineWidths.set(runs, Math.max(length, col + width));
   return runs;
 }
 
@@ -513,7 +528,7 @@ class Terminal {
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen);
+      line = writeLine(line, this.col, text, this.pen, width);
       this.owned.add(line);
     }
     this.col += width;
@@ -617,7 +632,8 @@ class Terminal {
       case "X": {
         const line = this.lines[this.row]!;
         const width = Math.min(count, lineWidth(line) - this.col);
-        if (width > 0) this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "");
+        if (width > 0)
+          this.lines[this.row] = writeLine(line, this.col, " ".repeat(width), "", width);
         return;
       }
       case "K":
