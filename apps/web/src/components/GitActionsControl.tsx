@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
-import { msg, T, useGT, useMessages, Var, select } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg, T, useGT, useMessages, Var, select } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -70,6 +70,7 @@ import {
   resolveQuickAction,
   resolveThreadBranchUpdate,
 } from "./GitActionsControl.logic";
+import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
 import { Button } from "~/components/ui/button";
@@ -251,7 +252,7 @@ function getPublishProviderReadiness(
     provider: SourceControlProviderKind;
     sourceControlProviders: ReadonlyArray<SourceControlProviderDiscoveryItem>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly ready: boolean; readonly hint: string | null } {
   const discovered = input.sourceControlProviders.find(
     (provider) => provider.kind === input.provider,
@@ -591,7 +592,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          setPublishError(thrownErrorMessage(error, m) ?? gt`An error occurred.`);
+          setPublishError(thrownErrorMessage(error, messages) ?? gt`An error occurred.`);
         }
         return;
       }
@@ -1322,7 +1323,7 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: gt`Action failed`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: toBranchActionErrorMessage(error, messages),
           timeout: errorToastTiming.timeout,
           ...(scopedToastData !== undefined ? { data: scopedToastData } : {}),
         }),
@@ -1414,7 +1415,7 @@ function CheckoutGitActionsControl({
             stackedThreadToast({
               type: "error",
               title: gt`Pull failed`,
-              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+              description: toBranchActionErrorMessage(error, messages),
               timeout: errorToastTiming.timeout,
               ...(threadToastData !== undefined ? { data: threadToastData } : {}),
             }),
@@ -1486,7 +1487,7 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: gt`Unable to open file`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1524,7 +1525,7 @@ function CheckoutGitActionsControl({
         stackedThreadToast({
           type: "error",
           title: gt`Git initialization failed`,
-          description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
           ...(threadToastData !== undefined ? { data: threadToastData } : {}),
         }),
       );
@@ -1860,8 +1861,8 @@ function CheckoutGitActionsControl({
                 <span className="text-muted-foreground">
                   <T context="git branch">Branch</T>
                 </span>
-                <span className="flex items-center justify-between gap-2">
-                  <span className="font-medium">
+                <span className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 font-medium wrap-anywhere">
                     {commitFilesStatus?.refName ?? gt`(detached HEAD)`}
                   </span>
                   {commitDialogIsDefaultRef && (
@@ -2028,6 +2029,7 @@ function CheckoutGitActionsControl({
                 <T>Commit message (optional)</T>
               </p>
               <Textarea
+                dir="auto"
                 value={dialogCommitMessage}
                 onChange={(event) => setDialogCommitMessage(event.target.value)}
                 placeholder={gt`Leave empty to auto-generate`}

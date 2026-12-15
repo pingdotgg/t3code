@@ -24,7 +24,6 @@ import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -136,7 +135,7 @@ export function useIssueAgentActions(params: IssueParams, detail: IssueDetail | 
       const cause = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Couldn't open a thread`,
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : gt`Try again.`,
+        cause instanceof Error ? (errorDisplayMessage(cause, resolve) ?? cause.message) : gt`Try again.`,
       );
     }
   };

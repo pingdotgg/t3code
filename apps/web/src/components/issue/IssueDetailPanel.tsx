@@ -60,7 +60,6 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { preloadPullRequestDetailPanel } from "~/components/chat/rightPanelSurfacePreload";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { m } from "~/i18n/messages";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import {
   useAnyEnvironmentHiding,
@@ -162,6 +161,7 @@ function IssueLabelPicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -273,6 +273,7 @@ function IssueAssigneePicker({
   allowed: boolean;
   disabledReason: string;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -659,7 +660,7 @@ export function IssueDetailPanel({
       loadComments({ environmentId, input: { ...reference, cursor } }),
     );
     if (failure) {
-      toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
+      toastManager.add({ type: "error", title: messages(msg("Older comments could not be read")) });
     }
   };
 
@@ -679,10 +680,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The issue could not be updated")),
+        title: messages(msg("The issue could not be updated")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -706,10 +707,10 @@ export function IssueDetailPanel({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The state could not be changed")),
+        title: messages(msg("The state could not be changed")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -736,7 +737,7 @@ export function IssueDetailPanel({
       }
       toastManager.add({
         type: "info",
-        title: m(msg("Already in the composer")),
+        title: messages(msg("Already in the composer")),
       });
       return;
     }
@@ -748,8 +749,8 @@ export function IssueDetailPanel({
     store.setPrompt(composerDraftTarget, nextPrompt);
     toastManager.add({
       type: "success",
-      title: m(msg("Added to the composer")),
-      description: m(msg`Referenced ${{ issue: detail.displayKey }} in the composer.`),
+      title: messages(msg("Added to the composer")),
+      description: messages(msg`Referenced ${{ issue: detail.displayKey }} in the composer.`),
     });
   };
 
@@ -769,8 +770,8 @@ export function IssueDetailPanel({
     if (opened === null) {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not open a thread")),
-        description: m(msg("Try again from the project, or open a thread first.")),
+        title: messages(msg("Could not open a thread")),
+        description: messages(msg("Try again from the project, or open a thread first.")),
       });
       return;
     }
@@ -1042,6 +1043,7 @@ export function IssueDetailPanel({
               <Input
                 autoFocus
                 aria-label={gt`Issue title`}
+                dir={textDirection(titleDraft) ?? "auto"}
                 value={titleDraft}
                 disabled={saving}
                 onChange={(event) => setTitleDraft(event.target.value)}
