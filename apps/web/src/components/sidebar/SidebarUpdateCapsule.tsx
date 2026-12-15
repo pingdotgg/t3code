@@ -81,6 +81,7 @@ export function SidebarUpdateCapsule({
   current,
   local,
   icon,
+  releaseNotes,
   onRestart,
 }: {
   readonly run: UpdateEverythingRun;
@@ -88,6 +89,8 @@ export function SidebarUpdateCapsule({
   readonly current: ReadonlyArray<UpdateEverythingMachine>;
   readonly local: UpdateRunLocalState;
   readonly icon: ReactNode;
+  /** This app's release notes, shown on hover too while the run updates it. */
+  readonly releaseNotes?: ReactNode;
   readonly onRestart?: () => Promise<void>;
 }) {
   const machines = useUpdateRunMachineViews(run, current);
@@ -137,6 +140,8 @@ export function SidebarUpdateCapsule({
         )}
       >
         <PopoverTrigger
+          closeDelay={150}
+          openOnHover={releaseNotes !== undefined}
           render={
             <button
               type="button"
@@ -237,6 +242,9 @@ export function SidebarUpdateCapsule({
                 </Button>
               ) : null}
             </div>
+          ) : null}
+          {releaseNotes !== undefined ? (
+            <div className="mt-1 border-t border-border pt-2">{releaseNotes}</div>
           ) : null}
         </div>
       </PopoverPopup>

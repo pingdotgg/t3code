@@ -547,6 +547,13 @@ function SidebarUpdateControl() {
             current={everything.machines}
             local={local}
             icon={statusIcon}
+            {...(run.localVersion !== null && state && state.releaseNotes.length > 0
+              ? {
+                  releaseNotes: (
+                    <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
+                  ),
+                }
+              : {})}
             {...(run.localVersion === null &&
             action === "install" &&
             localUpdateVersion !== null &&
