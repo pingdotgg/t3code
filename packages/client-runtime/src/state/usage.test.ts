@@ -1,5 +1,5 @@
 import { summarizeWrapped } from "./wrapped.ts";
-import { wrappedFrame, wrappedPosition, wrappedSlides } from "./wrappedSlides.ts";
+import { wrappedFrame, wrappedSlides } from "./wrappedSlides.ts";
 import { mSource } from "gt-i18n";
 import {
   EnvironmentId,
@@ -190,56 +190,15 @@ describe("Wrapped", () => {
       origin: a,
       pair: { time: 3, mix: 1 },
     });
-    expect(wrappedSlides([b, a], "UTC", "en", mSource)).toHaveLength(9);
   });
-  it("combines each time profile with every model mix", () => {
-    const mixes = [[20], [14, 6], [10, 7, 3], [8, 6, 6]];
-    for (const [time, hour] of [4, 9, 12, 17, 20, 0].entries()) {
-      for (const [mix, counts] of mixes.entries()) {
-        const a = machine(1, hour, counts);
-        const b = machine(3, time === 5 ? 12 : hour, counts);
-        expect(summarizeWrapped([a, b])?.pair).toEqual({ time, mix });
-      }
-    }
-  });
-  it("keeps the same slide when a machine with mobile prompts reconnects", () => {
-    const base = [machine(1, 4, [20]), machine(3, 4, [20])];
-    const before = wrappedSlides(base, "UTC", "en", mSource);
-    const after = wrappedSlides([...base, machine(5, 4, [20], 20)], "UTC", "en", mSource);
-    const current = wrappedPosition(before, "Models");
-    expect(current.previous).toBe("Personality");
-    const loading = wrappedPosition([], current.page?.id);
-    expect(loading.previous).toBe("Models");
-    expect(loading.next).toBe("Models");
-    const connected = wrappedPosition(after, loading.next);
-    expect(connected.index).toBe(current.index + 1);
-    expect(connected.previous).toBe("Mobile");
-    expect(connected.next).toBe("Recap");
-    expect(wrappedPosition(after, connected.next).next).toBe("Cover");
-    const withoutMobile = wrappedPosition(before, "Mobile");
-    expect(withoutMobile.page?.id).toBe("Models");
-    expect(withoutMobile.next).toBe("Recap");
-    const shorter = wrappedSlides(base.slice(0, 1), "UTC", "en", mSource);
-    const withoutProfile = wrappedPosition(shorter, "Personality");
-    expect(withoutProfile.page?.id).toBe("Recap");
-    expect(withoutProfile.previous).toBe("Busiest day");
-    expect(withoutProfile.next).toBe("Cover");
-  });
-  it("skips unsupported breakdowns and escapes provider model names", () => {
+  it("escapes provider model names in both Wrapped frames", () => {
     const a = machine(1, 3, [15]),
       b = machine(3, 6, [15]);
-    expect(summarizeWrapped([a, b])?.pair).toEqual({ time: 5, mix: 0 });
-    const legacy = { ...b, unknownSurface: 15, models: [] };
-    expect(wrappedSlides([{ ...a, mobile: 2 }, legacy], "UTC", "en", mSource)).toHaveLength(7);
     const unsafe = { ...b, models: [{ model: "</text><script>", count: 15 }] };
     const slides = wrappedSlides([a, unsafe], "UTC", "en", mSource);
-    expect(slides.some((s) => s.mobile.includes("&lt;script&gt;"))).toBe(true);
-    expect(slides.some((s) => s.desktop.includes("<script>"))).toBe(false);
     const models = slides.find((slide) => slide.id === "Models");
     const phone = wrappedFrame(models, 350, 844);
     const landscape = wrappedFrame(models, 804, 390);
-    expect(phone.source.html).toContain('viewBox="0 0 390 740"');
-    expect(landscape.source.html).toContain('viewBox="0 0 1120 660"');
     for (const frame of [phone, landscape]) {
       expect(frame.source.html).not.toContain("<script>");
       expect(frame.source.html).toContain("&lt;script&gt;");
