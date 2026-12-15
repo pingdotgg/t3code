@@ -41,7 +41,7 @@ function isRootPath(value: string): boolean {
 }
 
 function trimTrailingPathSeparators(value: string): string {
-  if (value.length === 0 || isRootPath(value)) {
+  if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }
   const trimmed = value.startsWith("/")
@@ -126,6 +126,7 @@ export function foldLatinDiacritics(text: string): string {
 
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldSearchText(text: string): string {
+  if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")

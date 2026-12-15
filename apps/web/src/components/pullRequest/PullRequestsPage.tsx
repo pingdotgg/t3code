@@ -1,11 +1,15 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
+import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
+import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Spinner } from "~/components/ui/spinner";
 import type { PullRequestSpeedActionResult } from "~/components/pullRequest/PullRequestSpeedActions";
 import { usePullRequestCloseBatch } from "~/components/pullRequest/usePullRequestActions";
@@ -25,11 +29,10 @@ import type {
   PullRequestSummary,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages, select } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 
-import { m } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
 
 import {
@@ -108,9 +111,8 @@ import { Button } from "../ui/button";
 import { SidebarInset, useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
-import { useOpenPanelPullRequestUrl } from "~/hooks/useOpenPanelPullRequestUrl";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
-import { toastManager } from "../ui/toast";
+import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
+import { copyActiveReference } from "~/lib/copyThreadReference";
 import { usePanelAnimationSettings, usePanelPresence } from "~/panelAnimations";
 import {
   PULL_REQUESTS_PANEL_REF,
@@ -124,6 +126,7 @@ import {
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import {
   pullRequestEnvironment,
+  withObservedMergeability,
   usePullRequestHostList,
   usePullRequestListStats,
   restoredPullRequestList,
@@ -134,6 +137,8 @@ import {
 import { useAtomCommand } from "~/state/use-atom-command";
 import { cn } from "~/lib/utils";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import {
   rememberPullRequestHosts,
@@ -141,7 +146,6 @@ import {
   type PullRequestHostRead,
 } from "./pullRequestProjectAssignment.logic";
 
-import { changeRequestTermKind } from "./changeRequestTerm";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "../chat/composerFocusRedirect";
 
 function getShortcutContext() {
@@ -193,7 +197,8 @@ function usePendingListEntries(
           reader = heldPullRequestListEntriesAtom(entry.environmentId, input, [entry]);
           readers.set(key, reader);
         }
-        return AsyncResult.getOrElse(get(reader), () => []);
+        const [row] = AsyncResult.getOrElse(get(reader), () => []);
+        return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
       }),
     ),
   );
@@ -208,6 +213,7 @@ export function PullRequestsPage() {
     sort === "ready" || sort === "largest" || sort === "smallest" ? "eager" : "visible";
   const navigate = useNavigate({ from: "/pull-requests" });
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [hostReads, setHostReads] = useState<ReadonlyMap<EnvironmentId, PullRequestHostRead>>(
     () => new Map(),
   );
@@ -232,7 +238,10 @@ export function PullRequestsPage() {
     projectsKnown,
   } = usePullRequestScope(search, hostReads);
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
-  const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(rightPanelRef);
+  const readActiveCopyTarget = useActiveCopyReferenceReader({
+    panelRef: rightPanelRef,
+    thread: null,
+  });
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
@@ -1103,6 +1112,10 @@ export function PullRequestsPage() {
         sweptKeys = resolveSidebarSweepKeys(orderedKeys, originKey, key, canClose);
         setCloseSweepKeys(new Set(sweptKeys));
       };
+      const pointerOutsideList = (point: { x: number; y: number }) => {
+        const bounds = scrollRef.current?.getBoundingClientRect();
+        return bounds !== undefined && (point.x < bounds.left || point.x > bounds.right);
+      };
       // Only while a sweep runs: Escape ends it, ahead of any other scope that would also take it.
       const releaseEscape = registerCommands(
         {},
@@ -1126,6 +1139,15 @@ export function PullRequestsPage() {
             if (closeSensorRef.current === sensor) closeSensorRef.current = null;
             setCloseSweepKeys(new Set());
           },
+          // Leaving the list backs out of the press: show no sweep, and a release there closes nothing.
+          onMove: (point) => {
+            if (!pointerOutsideList(point)) return false;
+            targetKey = null;
+            sweptKeys = [];
+            setCloseSweepKeys(new Set());
+            return true;
+          },
+          onDrop: pointerOutsideList,
         },
         onPending: () => {},
         onStart: () => sweepTo(originKey),
@@ -1249,6 +1271,42 @@ export function PullRequestsPage() {
     });
   };
 
+  // A pasted pull request URL opens it, as a click on that link would, instead of searching its text.
+  const openPullRequestReference = (query: string) => {
+    const reference = parsePullRequestReference(query);
+    if (reference === null || rightPanelRef === null) return false;
+    const target = pullRequestLinkPanelTarget({
+      url: reference,
+      environmentId: scopedEnvironmentId ?? undefined,
+      projectId: scopedProjectId,
+      primaryEnvironmentId,
+      lendHostProject: true,
+    });
+    if (target === null) return false;
+    const selection = {
+      environmentId: target.project.environmentId,
+      projectId: target.project.id,
+      repository: target.repository,
+      number: target.number,
+      ...(target.host === undefined ? {} : { host: target.host }),
+    };
+    useRightPanelStore.getState().openPullRequest(rightPanelRef, {
+      ...selection,
+      url: reference,
+      ...(parsePullRequestAnchor(reference) === null ? {} : { revealUrl: reference }),
+    });
+    writePullRequestListPreferences(pullRequestListPreferences({ ...search, q: undefined }));
+    updateSearch({
+      q: undefined,
+      repository: selection.repository,
+      number: selection.number,
+      selectedProjectId: selection.projectId,
+      selectedEnvironmentId: selection.environmentId,
+      selectedHost: selection.host,
+    });
+    return true;
+  };
+
   const searchInput = (
     <PullRequestSearchInput
       value={search.q ?? ""}
@@ -1256,7 +1314,7 @@ export function PullRequestsPage() {
       placeholder={gt`Search pull requests, or label:bug`}
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
-      onSubmit={submitQuery}
+      onSubmit={(query) => openPullRequestReference(query) || submitQuery(query)}
     />
   );
   const panelToggleControls = (
@@ -1299,6 +1357,9 @@ export function PullRequestsPage() {
   const listError = listQuery.error
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
+  const settingsEnvironmentId = pullRequestAuthenticationSettingsProvider(listQuery.error?.failure)
+    ? listQuery.error?.environmentId
+    : undefined;
   const carriedToNothing =
     shownCount === 0 &&
     typedQuery.length === 0 &&
@@ -1317,6 +1378,7 @@ export function PullRequestsPage() {
       ) : listError && shownCount === 0 ? (
         <PullRequestsUnavailableState
           error={listError}
+          {...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId })}
           refreshing={listQuery.isPending}
           onRetry={listQuery.retry}
         />
@@ -1362,9 +1424,22 @@ export function PullRequestsPage() {
       {listError && shownCount > 0 ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
           <span>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</span>
-          <Button size="xs" variant="outline" onClick={listQuery.retry}>
-            <T>Retry</T>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {settingsEnvironmentId ? (
+              <Button
+                size="xs"
+                variant="outline"
+                render={
+                  <Link to="/settings/source-control" search={{ machine: settingsEnvironmentId }} />
+                }
+              >
+                {gt`Open settings`}
+              </Button>
+            ) : null}
+            <Button size="xs" variant="outline" onClick={listQuery.retry}>
+              <T>Retry</T>
+            </Button>
+          </div>
         </div>
       ) : null}
       {listData?.truncated && entries.length > 0 ? (
@@ -1562,48 +1637,11 @@ export function PullRequestsPage() {
   };
 
   const copyPullRequestFromShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!openPanelPullRequestUrl) return;
+    const target = readActiveCopyTarget();
+    if (target === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.repeat) return;
-    const url = openPanelPullRequestUrl;
-    const terminology = (
-      sourceControlClients.findByChangeRequestUrl(url) ?? sourceControlClients.get(undefined)
-    ).changeRequest;
-    void writeTextToClipboard(url, {
-      target: `${terminology.singular} link`,
-      unavailableMessage: msg`Clipboard API is unavailable while copying ${select(
-        { term: changeRequestTermKind(terminology) },
-        {
-          mr: "merge request",
-          cr: "change request",
-          other: "pull request",
-        },
-      )} link.`,
-      failureMessage: msg`Failed to copy ${select(
-        { term: changeRequestTermKind(terminology) },
-        {
-          mr: "merge request",
-          cr: "change request",
-          other: "pull request",
-        },
-      )} link to the clipboard.`,
-    }).then(undefined, (error) => {
-      toastManager.add({
-        type: "error",
-        title: m(
-          msg`Failed to copy ${select(
-            { term: changeRequestTermKind(terminology) },
-            {
-              mr: "MR",
-              cr: "change request",
-              other: "PR",
-            },
-          )} link`,
-        ),
-        description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-      });
-    });
+    if (!event.repeat) void copyActiveReference(target, { notifySuccess: true });
   });
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveSurfaceFromShortcut = useEffectEvent((event: KeyboardEvent) => {
