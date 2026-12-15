@@ -1509,6 +1509,11 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* Inert controls are hidden and unclickable, so they must not punch no-drag holes. */
+.drag-region [inert] * {
+  -webkit-app-region: initial;
+}
+
 pre,
 code {
   font-family: var(--font-mono);

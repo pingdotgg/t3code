@@ -2459,75 +2459,85 @@ export const SidebarNoDeps = SidebarDef.make({
               key: "footer-tips",
               props: {},
               view: () =>
-                h.div.class("flex w-full min-w-0 flex-row items-center gap-1").children(
-                  UTILITY_ROUTES.has(h.props.activeRouteTag)
-                    ? Button(h, {
-                        variant: "ghost",
-                        size: "sm",
-                        onPress: SidebarMessage.PressedBack(),
-                      })
-                        .class("min-w-0 flex-1 justify-start")
-                        .children(LucideIcon(h, ArrowLeft, { size: 16 }), m(msg("Back")))
-                    : [
-                        sidebarTip(h, {
-                          id: "settings",
-                          label: m(msg("Settings")),
-                          element: SidebarIconButton(h, {
+                h.div
+                  // apps/web: the footer's empty space drags the desktop window.
+                  .class(
+                    "flex w-full min-w-0 flex-row items-center gap-1",
+                    isElectron ? "drag-region" : "",
+                  )
+                  .children(
+                    UTILITY_ROUTES.has(h.props.activeRouteTag)
+                      ? Button(h, {
+                          variant: "ghost",
+                          size: "sm",
+                          onPress: SidebarMessage.PressedBack(),
+                        })
+                          .class("min-w-0 flex-1 justify-start")
+                          .children(LucideIcon(h, ArrowLeft, { size: 16 }), m(msg("Back")))
+                      : [
+                          sidebarTip(h, {
+                            id: "settings",
                             label: m(msg("Settings")),
-                            onPress: SidebarMessage.PressedOpenSettings(),
-                            active:
-                              h.props.activeRouteTag === "Settings" ||
-                              h.props.activeRouteTag === "SettingsSection",
-                          }).children(
-                            LucideIcon(h, Settings, { size: 16 }),
-                            // apps/web's SidebarChrome: an MCP server that failed to start.
-                            hasMcpFailures &&
-                              h.span
-                                .attr("aria-hidden", "true")
-                                .class(
-                                  "absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar",
-                                ),
-                          ),
-                        }),
-                        pullRequestsSupported &&
-                          !model.hiddenNavigationEntries.includes("pullRequests") &&
-                          sidebarTip(h, {
-                            id: "pull-requests",
-                            label: m(msg("Pull requests")),
                             element: SidebarIconButton(h, {
-                              label: m(msg("Pull requests")),
-                              onPress: SidebarMessage.PressedNavigate({ target: "pull-requests" }),
-                            }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
-                          }),
-                        issuesSupported &&
-                          !model.hiddenNavigationEntries.includes("issues") &&
-                          sidebarTip(h, {
-                            id: "issues",
-                            label: m(
-                              msg({ context: "sidebar link to the list of issues" })`Issues`,
+                              label: m(msg("Settings")),
+                              onPress: SidebarMessage.PressedOpenSettings(),
+                              active:
+                                h.props.activeRouteTag === "Settings" ||
+                                h.props.activeRouteTag === "SettingsSection",
+                            }).children(
+                              LucideIcon(h, Settings, { size: 16 }),
+                              // apps/web's SidebarChrome: an MCP server that failed to start.
+                              hasMcpFailures &&
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .class(
+                                    "absolute right-1 top-1 size-2 rounded-full bg-warning ring-2 ring-sidebar",
+                                  ),
                             ),
-                            element: SidebarIconButton(h, {
+                          }),
+                          pullRequestsSupported &&
+                            !model.hiddenNavigationEntries.includes("pullRequests") &&
+                            sidebarTip(h, {
+                              id: "pull-requests",
+                              label: m(msg("Pull requests")),
+                              element: SidebarIconButton(h, {
+                                label: m(msg("Pull requests")),
+                                onPress: SidebarMessage.PressedNavigate({
+                                  target: "pull-requests",
+                                }),
+                              }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
+                            }),
+                          issuesSupported &&
+                            !model.hiddenNavigationEntries.includes("issues") &&
+                            sidebarTip(h, {
+                              id: "issues",
                               label: m(
                                 msg({ context: "sidebar link to the list of issues" })`Issues`,
                               ),
-                              onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
-                            }).children(LucideIcon(h, CircleDot, { size: 16 })),
-                          }),
-                        !model.hiddenNavigationEntries.includes("usage") &&
-                          sidebarTip(h, {
-                            id: "usage",
-                            label: m(msg("Usage")),
-                            element: SidebarIconButton(h, {
+                              element: SidebarIconButton(h, {
+                                label: m(
+                                  msg({ context: "sidebar link to the list of issues" })`Issues`,
+                                ),
+                                onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
+                              }).children(LucideIcon(h, CircleDot, { size: 16 })),
+                            }),
+                          !model.hiddenNavigationEntries.includes("usage") &&
+                            sidebarTip(h, {
+                              id: "usage",
                               label: m(msg("Usage")),
-                              onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
-                              active: h.props.activeRouteTag === "Usage",
-                            }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
-                          }),
-                      ],
-                  shownUndoNotice !== null ? UndoNotice(h, m, shownUndoNotice, undoShortcut) : null,
-                  // In a browser it shows only while connected machines or providers can update.
-                  SidebarUpdatePill(h, {}),
-                ),
+                              element: SidebarIconButton(h, {
+                                label: m(msg("Usage")),
+                                onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
+                                active: h.props.activeRouteTag === "Usage",
+                              }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
+                            }),
+                        ],
+                    shownUndoNotice !== null
+                      ? UndoNotice(h, m, shownUndoNotice, undoShortcut)
+                      : null,
+                    // In a browser it shows only while connected machines or providers can update.
+                    SidebarUpdatePill(h, {}),
+                  ),
             }),
           ),
 
