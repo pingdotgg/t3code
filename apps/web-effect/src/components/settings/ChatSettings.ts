@@ -244,6 +244,37 @@ function ChatSettingsView(h: CoreFormH, { m, client, device, model }: CoreFormCo
       ],
     }),
     Settings.Section(h, {
+      id: "opening-threads",
+      title: m(msg("Opening threads")),
+      children: [
+        Settings.Row(h, {
+          id: "open-threads-at-last-user-message",
+          title: settingTitle("open-threads-at-last-user-message", m),
+          description: m(
+            msg(
+              "Show your last message at the top with the reply below it, instead of jumping to the end.",
+            ),
+          ),
+          reset:
+            client.openThreadsAtLastUserMessage !== DEFAULTS.openThreadsAtLastUserMessage
+              ? Settings.ResetButton(h, {
+                  label: m(msg("Reset open threads at your last message to default")),
+                  onPress: setClient({
+                    openThreadsAtLastUserMessage: DEFAULTS.openThreadsAtLastUserMessage,
+                  }),
+                })
+              : null,
+          control: Switch(h, {
+            checked: client.openThreadsAtLastUserMessage,
+            label: m(msg("Open threads at your last message")),
+            onToggle: setClient({
+              openThreadsAtLastUserMessage: !client.openThreadsAtLastUserMessage,
+            }),
+          }),
+        }),
+      ],
+    }),
+    Settings.Section(h, {
       id: "activity",
       title: m(msg("Activity")),
       children: [

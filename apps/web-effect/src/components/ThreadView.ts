@@ -1920,13 +1920,29 @@ const lastUserRowId = (rows: ReadonlyArray<ThreadRow>) =>
  * the end scrolls that message near the top, whoever sent it. The turn doing tool work lets go to
  * follow the end, unless the reader moved away; the turn ending lets go where the reader is.
  */
-function anchorStep<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot) {
+function anchorStep<R, L>(
+  step: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot,
+  /** apps/web's openThreadsAtLastUserMessage: the thread opens on the reader's last message. */
+  openAtLastUserMessage: boolean,
+) {
   const rows = snapshot.rows;
   const running = isThreadActiveStatus(snapshot.detail.status);
   const newest = lastUserRowId(rows);
   const seen = step.model.seenUserRow;
   if (seen === null || seen.rowId !== newest) {
     const observed = step.evolve({ seenUserRow: { rowId: newest } });
+    // Only an opening nothing else has placed yet, such as a citation or a find.
+    if (
+      seen === null &&
+      openAtLastUserMessage &&
+      newest !== null &&
+      step.model.scrollRequest.nonce === 0
+    ) {
+      return observed.evolve({
+        scrollRequest: { rowId: newest, nonce: 1, align: "start" as const },
+      });
+    }
     // The first snapshot only says what was there; a message that lands later starts a turn.
     if (seen === null || newest === null || step.model.followRelease !== "following") {
       return observed;
@@ -2392,7 +2408,11 @@ const ThreadViewBase = Html.component({
         const step = revealCitation($, snapshot, $.props, messagesFor($.reads.i18n.locale));
         // The server's match lands with its loaded turns; reveal it then.
         const landed = landedFindPatch(step.model, snapshot);
-        return anchorStep(landed === null ? step : step.evolve(landed), snapshot);
+        return anchorStep(
+          landed === null ? step : step.evolve(landed),
+          snapshot,
+          clientSetting($.queries.settings, "openThreadsAtLastUserMessage", false),
+        );
       },
       PressedRetryStream: ($) =>
         $.run(
@@ -6466,11 +6486,9 @@ function menuAccess(
 }
 
 /** A client setting once loaded, else its default. */
-function clientSetting<K extends "confirmThreadArchive" | "confirmThreadDelete">(
-  settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
-  key: K,
-  fallback: boolean,
-): boolean {
+function clientSetting<
+  K extends "confirmThreadArchive" | "confirmThreadDelete" | "openThreadsAtLastUserMessage",
+>(settings: AsyncResult.AsyncResult<ClientSettings, unknown>, key: K, fallback: boolean): boolean {
   return Option.match(AsyncResult.value(settings), {
     onNone: () => fallback,
     onSome: (value) => value[key],

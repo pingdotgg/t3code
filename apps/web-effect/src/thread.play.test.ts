@@ -538,7 +538,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       ),
     );
 
-    yield* play.click(HtmlLocator.role("button", { name: "Load skipped turns" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Load skipped items" }));
     play.root.setProps({ ...props, request: { seq: 1, ask: ThreadAsk.Find() } });
     yield* play.type(HtmlLocator.role("searchbox", { name: "Find in thread" }), "ancient");
     yield* TestClock.adjust("300 millis");

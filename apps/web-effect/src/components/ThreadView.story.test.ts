@@ -1183,6 +1183,25 @@ describe("ThreadView floating browser", () => {
 });
 
 describe("ThreadView timeline follow", () => {
+  it.effect("opens at the last message the reader sent when they ask to, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("serverOrigin")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, openThreadsAtLastUserMessage: true })
+        .loaded("thread", turn("idle", ["m-1", "m-2"]));
+      const last = turn("idle", ["m-1", "m-2"]).rows.findLast(
+        (row) => row._tag === "UserMessage",
+      )?.id;
+      assert.strictEqual(s.model.scrollRequest.rowId, last);
+      assert.strictEqual(s.model.scrollRequest.align, "start");
+      // It is an opening, not a new turn: nothing holds the reply.
+      assert.isNull(s.model.anchor);
+    }),
+  );
+
   it.effect("holds a new turn's message near the top until the turn ends", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

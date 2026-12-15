@@ -804,8 +804,8 @@ export const ThreadTimeline = Html.component({
             disabled: props.loadingEarlier,
             onPress: ThreadTimelineMessage.PressedLoadGap({ seamItemId }),
             label: props.loadingEarlier
-              ? m(msg("Loading skipped turns…"))
-              : m(msg("Load skipped turns")),
+              ? m(msg("Loading skipped items…"))
+              : m(msg("Load skipped items")),
           })
             .attr("data-history-gap", seamItemId)
             .class("mb-4"),
