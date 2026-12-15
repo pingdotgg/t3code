@@ -37,7 +37,6 @@ import {
   makeProviderThread,
   makeRun,
   makeThread,
-  noopEffectWorker,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
@@ -895,7 +894,6 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         );
         const recovery = yield* ProviderRuntimeRecovery.make.pipe(
           Effect.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
-          Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, noopEffectWorker),
         );
         yield* recovery.prepareForShutdown;
         yield* recovery.prepareForShutdown;

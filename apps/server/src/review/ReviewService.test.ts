@@ -14,6 +14,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
 import * as ReviewService from "./ReviewService.ts";
 
@@ -110,17 +111,23 @@ function layer(input: {
     ),
     Layer.provide(projectStore),
     Layer.provide(
-      Layer.succeed(
+      Layer.effect(
         VcsDriverRegistry.VcsDriverRegistry,
-        VcsDriverRegistry.VcsDriverRegistry.of({
-          get: () => Effect.die("unexpected VCS registry get"),
-          resolve: () => Effect.die("unexpected VCS registry resolve"),
-          detect: (request) =>
-            Effect.sync(() => {
-              input.detectCalls?.push({ cwd: request.cwd });
-              return null;
-            }),
-        }),
+        Effect.map(VcsDriverRegistry.VcsDriverRegistry, (registry) =>
+          VcsDriverRegistry.VcsDriverRegistry.of({
+            ...registry,
+            detect: (request) =>
+              Effect.suspend(() => {
+                input.detectCalls?.push({ cwd: request.cwd });
+                return registry.detect(request);
+              }),
+          }),
+        ),
+      ).pipe(
+        Layer.provide(VcsDriverRegistry.layer),
+        Layer.provide(VcsProcess.layer),
+        Layer.provide(serverConfig),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
     Layer.provide(gitDriver),

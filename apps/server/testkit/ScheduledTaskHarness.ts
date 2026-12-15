@@ -8,11 +8,12 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 
@@ -49,6 +50,8 @@ import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskServic
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
+import * as SourceControlRepositoryService from "../src/sourceControl/SourceControlRepositoryService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
 import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
@@ -315,25 +318,43 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
         layerTaskFolders,
         WorktreeSetupTracker.layer,
         ProviderRegistry.layerEmpty,
-        Layer.succeed(ProjectCloneTracker.ProjectCloneTracker, {
-          start: () => Effect.die("unused"),
-          cancel: () => Effect.succeed(false),
-          retry: () => Effect.succeed(false),
-          discard: () => Effect.void,
-          get: () => Effect.succeed(null),
-          stream: Stream.empty,
-        }),
+        ProjectCloneTracker.layer.pipe(
+          Layer.provide(
+            SourceControlRepositoryService.layer.pipe(
+              Layer.provide(
+                Layer.effect(
+                  SourceControlProviderRegistry.SourceControlProviderRegistry,
+                  SourceControlProviderRegistry.makeWithProviders([]),
+                ).pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      layerVcsDriverRegistry,
+                      TestSourceControlHost.layer(),
+                      layerConfig,
+                      layerNode,
+                    ),
+                  ),
+                ),
+              ),
+              Layer.provide(Layer.mergeAll(layerGit, layerConfig, layerNode)),
+            ),
+          ),
+        ),
         Layer.succeed(ProjectSetupScriptRunner.ProjectSetupScriptRunner, {
           runForThread: () => Effect.succeed({ status: "no-script" as const }),
         }),
-        Layer.succeed(TextGeneration.TextGeneration, {
-          generateTranscriptionPostProcessing: () => Effect.die("unused"),
-          generateCommitMessage: () => Effect.die("unused"),
-          generatePrContent: () => Effect.die("unused"),
-          generateReviewGuide: () => Effect.die("unused"),
-          generateThreadTitle: () => Effect.succeed({ title: "Scheduled task" }),
-          generateBranchName: () => Effect.succeed({ branch: "scheduled-branch" }),
-        }),
+        Layer.succeed(
+          TextGeneration.TextGeneration,
+          TextGenerationOperations.fromRunner("ScheduledTaskHarness", (request) =>
+            TextGenerationOperations.decodeJsonReply(
+              request,
+              "ScheduledTaskHarness",
+              request.operation === "generateThreadTitle"
+                ? JSON.stringify({ title: "Scheduled task" })
+                : JSON.stringify({ branch: "scheduled-branch" }),
+            ),
+          ),
+        ),
         IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       ).pipe(
         Layer.provideMerge(layerOrchestrator),

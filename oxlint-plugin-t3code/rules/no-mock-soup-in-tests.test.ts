@@ -128,14 +128,128 @@ describe("t3code/no-mock-soup-in-tests", () => {
       });
     `,
   );
+
+  rule.invalid(
+    "reports hand-rolled Effect.die stub bags passed to Service.of",
+    `
+      import * as Effect from "effect/Effect";
+
+      const stub = SomeService.of({
+        read: () => Effect.succeed("ok"),
+        write: () => Effect.die("unused"),
+        remove: () => Effect.die("unused"),
+      });
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll a service stub bag/);
+    },
+  );
+
+  rule.invalid(
+    "reports hand-rolled unused-helper stub bags passed to Layer.succeed",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const unused = () => Effect.die("unused");
+      const layer = Layer.succeed(SomeService, {
+        read: () => Effect.succeed("ok"),
+        write: unused,
+        remove: unused,
+      });
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll a service stub bag/);
+    },
+  );
+
+  rule.invalid(
+    "reports 2-method die+noop service doubles",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const layer = Layer.succeed(
+        SomeService,
+        SomeService.of({
+          check: Effect.die("unused"),
+          latest: () => Effect.succeedNone,
+        }),
+      );
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll a service stub bag/);
+    },
+  );
+
+  rule.invalid(
+    "reports empty no-op service layer doubles that work around Layer.mock",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+      import * as Stream from "effect/Stream";
+
+      const layer = Layer.succeed(
+        PortDiscovery,
+        PortDiscovery.of({
+          scan: Effect.fn("PortDiscovery.test.scan")(function () {
+            return Effect.succeed([]);
+          }),
+          subscribe: Effect.fn("PortDiscovery.test.subscribe")(function () {
+            return Effect.void;
+          }),
+          retain: Effect.void,
+          changes: Stream.empty,
+        }),
+      );
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll an empty no-op service layer double/);
+    },
+  );
+
+  rule.valid(
+    "allows spreading a real service instance to override specific methods",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const layer = Layer.succeed(
+        ThreadManagement,
+        ThreadManagement.of({
+          ...realThreads,
+          getThreadSnapshot: () => Effect.die("must not load full snapshot"),
+          listActiveShellIndex: () => Effect.die("must not list all shells"),
+        }),
+      );
+    `,
+  );
+
+  rule.valid(
+    "allows stateful in-memory fake implementations without die/unused placeholders",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const items = new Map<string, string>();
+      const layer = Layer.succeed(
+        Store,
+        Store.of({
+          get: (id) => Effect.sync(() => items.get(id)),
+          set: (id, value) => Effect.sync(() => void items.set(id, value)),
+          remove: (id) => Effect.sync(() => void items.delete(id)),
+        }),
+      );
+    `,
+  );
 });
 
 const storyRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
-  filename: "apps/server/src/orchestration-v2/story/Helper.ts",
+  filename: "apps/server/testkit/story/Helper.ts",
 });
 
 storyRule.invalid(
-  "reports Layer.mock in story helper files",
+  "reports Layer.mock in testkit helper files",
   `
     import * as Layer from "effect/Layer";
 
@@ -146,10 +260,12 @@ storyRule.invalid(
   },
 );
 
-const productionRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests");
+const productionRule = createOxlintRuleHarness("t3code/no-mock-soup-in-tests", {
+  filename: "apps/server/src/example.ts",
+});
 
 productionRule.valid(
-  "ignores non-test files such as testkits",
+  "ignores non-test production source files",
   `
     import * as Layer from "effect/Layer";
 

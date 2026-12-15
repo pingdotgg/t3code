@@ -57,7 +57,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { LIVE_STREAM_MAX_ITEMS, LiveStreamBufferError } from "./LiveStreamBudget.ts";
@@ -78,7 +77,6 @@ import {
   makeThread,
   messageUpdatedEvent,
   nodeUpdatedEvent,
-  noopEffectWorker,
   providerThreadUpdatedEvent,
   runEvent,
   TEST_PROVIDER_DRIVER,
@@ -1097,7 +1095,6 @@ describe("EventSinkV2 batching and isolation", () => {
               yield* outbox.signalCancellations(ids);
             }),
         }),
-        Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, noopEffectWorker),
       );
 
       commits = 0;
