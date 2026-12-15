@@ -1058,6 +1058,54 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #56833 an MCP form whose required field is an explicit choice is cancelled unseen
+  it.effect.each(["approval-required", "full-access"] as const)(
+    "asks a person to pick a required MCP form choice in %s",
+    (runtimeMode) =>
+      Effect.gen(function* () {
+        let response: unknown;
+        const { thread } = yield* openCodexHarness({
+          scenario: `mcp-required-choice-${runtimeMode}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                response = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "applytest",
+                  mode: "form",
+                  message: "Apply the test change?",
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      decision: {
+                        type: "string",
+                        title: "Decision",
+                        oneOf: [
+                          { const: "apply", title: "Apply this change" },
+                          { const: "cancel", title: "Cancel" },
+                        ],
+                      },
+                    },
+                    required: ["decision"],
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Apply the test change.", {
+          runtimePolicy: { runtimeMode },
+        });
+        const first = yield* Effect.raceFirst(
+          turn.awaitRequest().pipe(Effect.as("asked")),
+          turn.awaitTerminal().pipe(Effect.as("answered without asking")),
+        );
+        assert.equal(first, "asked", `Codex was answered ${JSON.stringify(response)}`);
+        assert.isUndefined(response);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { serverName: "t3-code-direct", offersAlways: false },
     { serverName: "deploys", offersAlways: true },
