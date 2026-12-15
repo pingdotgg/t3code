@@ -440,6 +440,25 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens a bare path at the start of the GHC span after it", () => {
+    expect(extractTerminalLinks("src/Main.hs:(10,5)-(12,3): error:")).toEqual([
+      { kind: "path", text: "src/Main.hs:10", start: 0, end: 11 },
+    ]);
+  });
+
+  it("offers the start of the GHC span on an absolute path as the fallback", () => {
+    const text = "/repo/src/Main.hs:(10,5)-(12,3)";
+    expect(extractTerminalLinks(`${text}: warning: [-Wincomplete-patterns]`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
+      },
+    ]);
+  });
+
   it("leaves a position after a single space off the path", () => {
     const line = "compiled src/styles/main.scss 2:6 times";
     const start = line.indexOf("src/styles/main.scss");

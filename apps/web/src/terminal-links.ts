@@ -82,6 +82,10 @@ const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+// The `:(10,5)-(12,3)` span that GHC puts after a path for an error over several lines: kept on
+// a path that holds parentheses, or read after a bare path that stops before them.
+const SPAN_POSITION_PATTERN = /(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$/u;
+const SPAN_AFTER_PATH_PATTERN = /^:\((\d+),\d+\)-\(\d+,\d+\)/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
 const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // The `:line 29` that .NET stack frames put there; the candidate stops at the space, so the
@@ -304,6 +308,7 @@ function collectMatches(
     const located =
       kind === "path" && quotedPath === undefined
         ? text
+            .replace(SPAN_POSITION_PATTERN, ":$1:$2")
             .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
             .replace(BRACKETED_POSITION_PATTERN, toPosition)
             .replace(LINE_WORD_PATTERN, (word) => {
@@ -326,6 +331,7 @@ function collectMatches(
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              SPAN_AFTER_PATH_PATTERN.exec(afterPath) ??
               POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
           )?.[1]
         : undefined;
