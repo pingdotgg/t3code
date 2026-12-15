@@ -18871,6 +18871,8 @@
   "b885cead8901c361": "Screen reader window title",
   "6e01051c277edcf0": "Response streaming",
   "bcc780e6b128c078": "Provider update checks",
+  "43ce31475247915b": "Automatically update provider CLIs",
+  "f1dda22dd1fee9bf": "Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.",
   "57f49234792f5ab8": "Continue threads after restarts",
   "786cf46a0c226dc5": "Background activity",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
