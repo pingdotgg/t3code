@@ -544,8 +544,16 @@ const pullRequestContents =
     });
 
 // Mirrors Pierre's splitFileContents so line counts match its hydration.
-const splitLines = (contents: string): ReadonlyArray<string> =>
-  contents === "" ? [] : contents.split(/(?<=\n)/);
+const splitLines = (contents: string): ReadonlyArray<string> => {
+  const lines: Array<string> = [];
+  let start = 0;
+  for (let end = contents.indexOf("\n"); end !== -1; end = contents.indexOf("\n", start)) {
+    lines.push(contents.slice(start, end + 1));
+    start = end + 1;
+  }
+  if (start < contents.length) lines.push(contents.slice(start));
+  return lines;
+};
 
 // Whitespace-insensitive: `git diff -w` prints context lines from only one side.
 const sameLine = (patchLine: string | undefined, fileLine: string | undefined) =>
