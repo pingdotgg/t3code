@@ -12,7 +12,11 @@ import {
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
-import { isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isWindowsDrivePath,
+  workspaceRelativeFilePath,
+} from "@t3tools/shared/path";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -160,7 +164,11 @@ export interface FoundFileChip {
 }
 
 /** File links and file-path code spans in `node`, as apps/web's ChatMarkdown finds them. */
-export function findFileChips(node: ParentNode, cwd: string | undefined): Array<FoundFileChip> {
+export function findFileChips(
+  node: ParentNode,
+  cwd: string | undefined,
+  windowsDrivePaths?: boolean,
+): Array<FoundFileChip> {
   const found: Array<FoundFileChip> = [];
   for (const anchor of node.querySelectorAll("a[href]")) {
     if (anchor.closest("[data-assistant-citation]") !== null) continue;
@@ -183,6 +191,8 @@ export function findFileChips(node: ParentNode, cwd: string | undefined): Array<
     if (code.closest("a") !== null) continue;
     const text = code.textContent ?? "";
     const chip = resolveInlineCodeChip(text, cwd);
+    // On a host that cannot open drive paths, `C:\x` in code names a file on another machine.
+    if (chip !== null && windowsDrivePaths === false && isWindowsDrivePath(chip.filePath)) continue;
     if (chip !== null) found.push({ element: code, chip, copy: `\`${text}\``, spoken: true });
   }
   return found;

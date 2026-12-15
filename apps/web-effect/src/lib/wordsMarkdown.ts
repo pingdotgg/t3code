@@ -124,7 +124,7 @@ import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullReque
 import { LazyIssueLinkCard } from "../components/issue/lazyIssueLinkCard.ts";
 import { mayBeIssueLink } from "../components/issue/issueLinkShape.ts";
 import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
-import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
+import { MarkdownServerOrigin, MarkdownWindowsDrivePaths } from "./markdown/serverOrigin.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -1295,6 +1295,8 @@ const MarkdownArgs = {
   environmentLabels: Schema.optional(EnvironmentLabels),
   /** The message's server: a thread link on its origin is a thread link. */
   serverOrigin: Schema.optional(Schema.String),
+  /** False where the message's host cannot open Windows drive paths: they stay code. */
+  windowsDrivePaths: Schema.optional(Schema.Boolean),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
   /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
@@ -1317,6 +1319,7 @@ interface MarkdownInput {
   readonly cwd?: string | undefined;
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
   readonly serverOrigin?: string | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
@@ -1435,8 +1438,14 @@ type ChipMode = "link" | "menu" | "inert";
 const chipTargets = new WeakMap<Element, FileChipTarget>();
 
 /** File links and file-path code spans become file chips, as apps/web's ChatMarkdown draws them. */
-function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, resolve: M) {
-  const found = findFileChips(node, cwd);
+function fileChips(
+  node: HTMLElement,
+  cwd: string | undefined,
+  mode: ChipMode,
+  resolve: M,
+  windowsDrivePaths?: boolean,
+) {
+  const found = findFileChips(node, cwd, windowsDrivePaths);
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));
   found.forEach(({ element, chip, copy, spoken }, index) => {
@@ -1599,7 +1608,7 @@ function renderMarkdown(
       const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
       if (citation !== null) replaceWithCitationCard(anchor, citation, resolve);
     }
-    fileChips(node, input.cwd, handlers.chips, resolve);
+    fileChips(node, input.cwd, handlers.chips, resolve, input.windowsDrivePaths);
     decorateLinks(node, input, resolve);
     const pendingTasks = taskLists(
       node,
@@ -1675,6 +1684,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.editableTasks === b.editableTasks &&
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.serverOrigin === b.serverOrigin &&
+  a.windowsDrivePaths === b.windowsDrivePaths &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
@@ -2761,6 +2771,7 @@ export const ChatMarkdown = Html.component({
     workspace: { owner: WorkspaceRevision, optional: true },
     mentions: { owner: MarkdownMentionCatalog, optional: true },
     serverOrigin: { owner: MarkdownServerOrigin, optional: true },
+    windowsDrivePaths: { owner: MarkdownWindowsDrivePaths, optional: true },
   },
 })
   .make({
@@ -3096,6 +3107,7 @@ export const ChatMarkdown = Html.component({
             ...(props.cwd ? { cwd: props.cwd } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
             ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
+            ...(h.reads.windowsDrivePaths === false ? { windowsDrivePaths: false } : {}),
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),

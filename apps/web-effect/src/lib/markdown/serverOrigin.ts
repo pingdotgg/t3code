@@ -18,3 +18,21 @@ export const MarkdownServerOrigin = Html.component({
   init: () => null,
   update: ($) => $.model,
 });
+
+/**
+ * Whether the thread's host opens Windows drive paths (`C:/x`); false only when the host says it
+ * cannot, where a drive path in code names a file on another machine.
+ */
+export const MarkdownWindowsDrivePaths = Html.component({
+  name: "MarkdownWindowsDrivePaths",
+  props: Schema.Struct({ windowsDrivePaths: Schema.NullOr(Schema.Boolean) }),
+  model: Schema.Null,
+  message: Schema.Never,
+  shares: {
+    value: ({ props }) => props.windowsDrivePaths,
+    schema: Schema.NullOr(Schema.Boolean),
+  },
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+});

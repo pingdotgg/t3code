@@ -196,7 +196,7 @@ import {
   threadPath,
 } from "../lib/markdown/citations.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
-import { MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
+import { MarkdownServerOrigin, MarkdownWindowsDrivePaths } from "../lib/markdown/serverOrigin.ts";
 import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
 import {
   kitItems,
@@ -4909,7 +4909,16 @@ const ThreadViewBase = Html.component({
                 "",
               ),
             },
-            view: () => content,
+            view: () =>
+              MarkdownWindowsDrivePaths(h, {
+                key: "markdown-windows-drive-paths",
+                props: {
+                  windowsDrivePaths:
+                    Option.getOrNull(AsyncResult.value(h.queries.config))?.environment.capabilities
+                      .windowsDrivePaths ?? null,
+                },
+                view: () => content,
+              }),
           }),
       });
     },
