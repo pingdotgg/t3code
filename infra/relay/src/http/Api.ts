@@ -1575,6 +1575,18 @@ export const layerServerApi = HttpApiBuilder.group(
               reason: "internal_error",
               traceId,
             }),
+          ApnsDeliveryTransportError: (_error, traceId) =>
+            new RelayInternalError({
+              code: "internal_error",
+              reason: "upstream_unavailable",
+              traceId,
+            }),
+          ApnsDeliveryTransientError: (_error, traceId) =>
+            new RelayInternalError({
+              code: "internal_error",
+              reason: "upstream_unavailable",
+              traceId,
+            }),
           ApnsDeliveryQueueSendError: (_error, traceId) =>
             new RelayInternalError({
               code: "internal_error",

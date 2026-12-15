@@ -134,6 +134,8 @@ export interface LiveActivityRow {
   readonly ended_at: string | null;
   readonly last_aggregate_json: string | null;
   readonly last_live_activity_delivery_at: string | null;
+  /** When the job that carried `last_aggregate_json` was queued; orders snapshots across retries. */
+  readonly last_aggregate_queued_at: string | null;
 }
 
 export type TargetRow = DeviceRow & LiveActivityRow;
@@ -176,6 +178,8 @@ export class LiveActivities extends Context.Service<
       readonly kind: Exclude<RelayDeliveryKind, "live_activity_start">;
       readonly aggregate: RelayAgentActivityAggregateState | null;
       readonly deliveredAt: string;
+      /** Queue time of the job that carried `aggregate`; a snapshot queued later is never replaced. */
+      readonly queuedAt?: string;
     }) => Effect.Effect<void, LiveActivityDeliveryMarkPersistenceError>;
     readonly invalidateDeliveryToken: (input: {
       readonly userId: string;
@@ -214,6 +218,7 @@ const targetColumns = {
   ended_at: relayLiveActivities.endedAt,
   last_aggregate_json: relayLiveActivities.lastAggregateJson,
   last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
+  last_aggregate_queued_at: relayLiveActivities.lastAggregateQueuedAt,
 };
 
 const liveActivityJoin = and(
@@ -469,6 +474,7 @@ const make = Effect.gen(function* () {
             endedAt: input.kind === "live_activity_end" ? input.deliveredAt : null,
             lastAggregateJson: aggregateJson,
             lastLiveActivityDeliveryAt: input.deliveredAt,
+            lastAggregateQueuedAt: input.queuedAt ?? null,
             createdAt: input.deliveredAt,
             updatedAt: input.deliveredAt,
           })
@@ -490,8 +496,16 @@ const make = Effect.gen(function* () {
                   : relayLiveActivities.endedAt,
               lastAggregateJson: aggregateJson,
               lastLiveActivityDeliveryAt: input.deliveredAt,
+              ...(input.queuedAt === undefined ? {} : { lastAggregateQueuedAt: input.queuedAt }),
               updatedAt: input.deliveredAt,
             },
+            // Deliveries for one card can overlap across queue batches, so the order has to hold
+            // in the write itself. ISO timestamps compare correctly as text.
+            ...(input.queuedAt === undefined
+              ? {}
+              : {
+                  setWhere: sql`${relayLiveActivities.lastAggregateQueuedAt} is null or ${relayLiveActivities.lastAggregateQueuedAt} <= ${input.queuedAt}`,
+                }),
           });
       }).pipe(
         Effect.mapError(

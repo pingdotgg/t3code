@@ -67,7 +67,10 @@ export class DeliveryAttempts extends Context.Service<
   }
 >()("t3code-relay/agentActivity/DeliveryAttempts") {}
 
-const SOURCE_JOB_CLAIM_LEASE_MINUTES = 10;
+// Shorter than the delivery queue's 30 second retry delay, so a job that failed after its claim
+// can claim again on redelivery. Longer than APNs' two 10 second request stages, so a send that
+// is still running keeps its claim.
+const SOURCE_JOB_CLAIM_LEASE_SECONDS = 25;
 export const DELIVERY_ATTEMPT_RETENTION_DAYS = 1;
 export const DELIVERY_ATTEMPT_PRUNE_BATCH_SIZE = 5_000;
 // Caps each cron run so draining the pre-retention backlog cannot monopolize the database.
@@ -107,7 +110,7 @@ const make = Effect.gen(function* () {
       onNone: () => true,
       onSome: (dateTime) =>
         now.epochMilliseconds - dateTime.epochMilliseconds >=
-        SOURCE_JOB_CLAIM_LEASE_MINUTES * 60 * 1_000,
+        SOURCE_JOB_CLAIM_LEASE_SECONDS * 1_000,
     });
   };
 

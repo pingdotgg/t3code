@@ -1,0 +1,37 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "c8b939c1-f732-42ce-b03f-050f403a1213",
+  "prevIds": ["7fd43bd6-581f-4111-8798-9a47bf827e5e"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": ["column", "public", "relay_live_activities", "last_aggregate_queued_at"],
+      "writes": [
+        "s|col|public.relay_live_activities.last_aggregate_queued_at",
+        "n|col|public.relay_live_activities.last_aggregate_queued_at",
+        "e|col|public.relay_live_activities.last_aggregate_queued_at"
+      ],
+      "reads": ["n|tbl|public.relay_live_activities", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_live_activities",
+        "name": "last_aggregate_queued_at",
+        "type": "varchar(64)",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

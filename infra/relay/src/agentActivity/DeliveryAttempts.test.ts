@@ -73,7 +73,8 @@ describe("DeliveryAttempts", () => {
             limit: () =>
               Effect.succeed([
                 {
-                  createdAt: "1969-12-31T23:00:00.000Z",
+                  // One queue retry delay ago: the redelivered job has to be able to claim.
+                  createdAt: "1969-12-31T23:59:30.000Z",
                   apnsStatus: null,
                   apnsReason: null,
                   apnsId: null,

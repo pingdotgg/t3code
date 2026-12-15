@@ -1,0 +1,1 @@
+ALTER TABLE "relay_live_activities" ADD COLUMN "last_aggregate_queued_at" varchar(64);

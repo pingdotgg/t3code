@@ -62,6 +62,7 @@ const target: LiveActivities.TargetRow = {
   ended_at: null,
   last_aggregate_json: null,
   last_live_activity_delivery_at: null,
+  last_aggregate_queued_at: null,
 };
 const config = {
   relayIssuer: "https://relay.test",

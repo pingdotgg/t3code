@@ -76,6 +76,37 @@ describe("LiveActivities", () => {
     }),
   );
 
+  it.effect("keeps the newer snapshot when an older job's delivery is saved after it", () =>
+    Effect.gen(function* () {
+      const { db, layer } = yield* makePgliteRelayDb;
+      const liveActivities = yield* Effect.service(LiveActivities.LiveActivities).pipe(
+        Effect.provide(LiveActivities.layer.pipe(Layer.provide(layer))),
+      );
+      const mark = (queuedAt: string, activeCount: number) =>
+        liveActivities.markDelivery({
+          userId: "user-1",
+          deviceId: "device-1",
+          kind: "live_activity_update",
+          aggregate: { ...aggregate, activeCount },
+          deliveredAt: "2026-06-01T00:01:00.000Z",
+          queuedAt,
+        });
+
+      yield* mark("2026-06-01T00:00:01.000Z", 2);
+      yield* mark("2026-06-01T00:00:00.000Z", 1);
+      const stored = () =>
+        Effect.promise(() => db.select().from(relayLiveActivities)).pipe(
+          Effect.map((rows) =>
+            rows.map((row) => [row.lastAggregateJson?.activeCount, row.lastAggregateQueuedAt]),
+          ),
+        );
+      expect(yield* stored()).toEqual([[2, "2026-06-01T00:00:01.000Z"]]);
+
+      yield* mark("2026-06-01T00:00:02.000Z", 3);
+      expect(yield* stored()).toEqual([[3, "2026-06-01T00:00:02.000Z"]]);
+    }),
+  );
+
   it.effect("rejects a Live Activity for a device the relay no longer has", () =>
     Effect.gen(function* () {
       const { db, layer } = yield* makePgliteRelayDb;
