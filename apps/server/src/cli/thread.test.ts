@@ -295,6 +295,11 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         message: "blue",
         detail: unanswered,
       },
+      {
+        pending: [{ ...fixed, multiSelect: true, minSelections: 2, allowCustomAnswer: true }],
+        message: "blue",
+        detail: unanswered,
+      },
     ]) {
       questions = pending;
       const error = yield* Effect.flip(send(message));

@@ -297,6 +297,38 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/Users/me/What?.md")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("/home/u/a.ts#L12")).toBe(true);
   });
+
+  it.each([
+    "src/routes/[id=integer]/+page.svelte",
+    "src/routes/[id=integer]/+page.ts:3:5",
+    "src/routes/[[lang=locale]]/+page.server.ts:3:5",
+    "src/routes/[...rest=path]/+page.ts",
+    "src/routes/{-$locale}/about.tsx",
+    "src/routes/{-$locale}.about.tsx:3:5",
+    "src/routes/files/{$}.tsx",
+  ])("links the param route %s in inline code and markdown", (route) => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
+    expect(parseMarkdownFileLink(route)).not.toBeNull();
+  });
+
+  it.each(["${dir}/file.ts", "${$locale}/file.ts"])(
+    "keeps the template expression %s out of inline code and markdown file links",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(parseMarkdownFileLink(text)).toBeNull();
+    },
+  );
+
+  it("keeps bare assignments out of inline code and markdown file links", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
+    expect(parseMarkdownFileLink("a=b/c.ts")).toBeNull();
+  });
+
+  it("rejects repeated optional matchers without backtracking", () => {
+    const text = `${"[[a=b]]".repeat(30)}/x=`;
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(parseMarkdownFileLink(text)).toBeNull();
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
