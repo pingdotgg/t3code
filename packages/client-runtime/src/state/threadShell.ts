@@ -89,7 +89,7 @@ export function isShownUnderParent(
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
  * whose continuation the client cannot list stays, and opening it follows the move, unless
- * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted.
+ * `movedCopiesAtom` dropped it because the continuation was archived or deleted.
  */
 export function movedThreadCopyKeys(
   threads: ReadonlyArray<
@@ -372,6 +372,7 @@ function sameQuietThreadShell(
     previous.connectionPhase === next.connectionPhase &&
     previous.pendingSubagentRequest === next.pendingSubagentRequest &&
     previous.remoteWorking === next.remoteWorking &&
+    previous.continuesSettledIn === next.continuesSettledIn &&
     sameQuietThread(previous.source, next.source, threadRuntimeIsActive(next.runtime))
   );
 }
@@ -1042,57 +1043,81 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
-  // A copy whose continuation is listed is left to `movedThreadCopyKeys`, which honours scopes.
-  // Shells leave out older settled threads, so a missing continuation hides its copy only while
-  // the destination is live and it was removed, is absent from its family read, or that read finds
-  // it settled below the cut (the Settled shelf lists it). Otherwise the copy stays reachable.
-  const continuationGoneAtom = Atom.family((key: string) => {
+  // A listed continuation is left to `movedThreadCopyKeys`. Shells leave out older settled threads,
+  // so while the destination is live a removed or family-absent continuation hides its copy, and
+  // one settled below the cut names the project whose Settled shelf lists it, for scoped lists.
+  // Otherwise the copy stays reachable.
+  const continuationAtom = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
-    return Atom.make((get) => {
+    return Atom.make((get): { readonly gone: true } | { readonly settledIn: string } | null => {
       const shell = get(input.shellStateAtom(environmentId));
-      if (shell.status !== "live") return false;
-      if (shell.removedAt.has(threadId)) return true;
+      if (shell.status !== "live") return null;
+      if (shell.removedAt.has(threadId)) return { gone: true };
       const family = get(input.threadFamilyAtom(environmentId, threadId));
-      if (family.waiting || !AsyncResult.isSuccess(family)) return false;
+      if (family.waiting || !AsyncResult.isSuccess(family)) return null;
       const continuation = family.value.threads.find((thread) => thread.id === threadId);
-      if (continuation === undefined) return true;
+      if (continuation === undefined) return { gone: true };
       const cut = get(input.snapshotAtom(environmentId))?.olderSettled?.before;
-      return (
-        cut !== undefined &&
+      return cut !== undefined &&
         isOlderSettledThreadShell(continuation, DateTime.toEpochMillis(DateTime.makeUnsafe(cut)))
-      );
+        ? { settledIn: `${environmentId}:${continuation.projectId}` }
+        : null;
     });
   });
-  let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
-  const movedCopyKeysAtom = Atom.make((get) => {
-    const next = new Set<string>();
+  let previousMovedCopies: {
+    readonly gone: ReadonlySet<string>;
+    readonly settledIn: ReadonlyMap<string, string>;
+  } = { gone: NO_HIDDEN_THREADS, settledIn: new Map() };
+  const movedCopiesAtom = Atom.make((get) => {
+    const gone = new Set<string>();
+    const settledIn = new Map<string, string>();
     const enabled = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     for (const environmentId of enabled) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const handoff = thread.handoff;
         if (
-          handoff?.state === "departed" &&
-          enabled.has(handoff.environmentId) &&
-          !get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId) &&
-          get(
-            continuationGoneAtom(
-              threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
-            ),
-          )
+          handoff?.state !== "departed" ||
+          !enabled.has(handoff.environmentId) ||
+          get(environmentThreadIndexAtom(handoff.environmentId)).has(handoff.threadId)
         ) {
-          next.add(threadKey({ environmentId, threadId: thread.id }));
+          continue;
         }
+        const continuation = get(
+          continuationAtom(
+            threadKey({ environmentId: handoff.environmentId, threadId: handoff.threadId }),
+          ),
+        );
+        const key = threadKey({ environmentId, threadId: thread.id });
+        if (continuation === null) continue;
+        if ("gone" in continuation) gone.add(key);
+        else settledIn.set(key, continuation.settledIn);
       }
     }
     if (
-      next.size === previousMovedCopyKeys.size &&
-      [...next].every((key) => previousMovedCopyKeys.has(key))
+      gone.size === previousMovedCopies.gone.size &&
+      [...gone].every((key) => previousMovedCopies.gone.has(key)) &&
+      settledIn.size === previousMovedCopies.settledIn.size &&
+      [...settledIn].every(([key, value]) => previousMovedCopies.settledIn.get(key) === value)
     ) {
-      return previousMovedCopyKeys;
+      return previousMovedCopies;
     }
-    previousMovedCopyKeys = next;
+    previousMovedCopies = { gone, settledIn };
+    return previousMovedCopies;
+  }).pipe(Atom.withLabel("environment-moved-copies"));
+
+  const settledCopies = new WeakMap<EnvironmentThreadShell, EnvironmentThreadShell>();
+  const withSettledContinuation = (
+    thread: EnvironmentThreadShell,
+    settledIn: ReadonlyMap<string, string>,
+  ): EnvironmentThreadShell => {
+    const continuesSettledIn = settledIn.get(shellKey(thread));
+    if (continuesSettledIn === undefined) return thread;
+    const cached = settledCopies.get(thread);
+    if (cached?.continuesSettledIn === continuesSettledIn) return cached;
+    const next = { ...thread, continuesSettledIn };
+    settledCopies.set(thread, next);
     return next;
-  }).pipe(Atom.withLabel("environment-moved-copy-keys"));
+  };
 
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
@@ -1107,12 +1132,14 @@ export function createEnvironmentThreadShellAtoms(input: {
   const visibleThreadShellsAtom = Atom.make((get) => {
     const threads = get(threadShellsAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    const movedCopies = get(movedCopyKeysAtom);
-    if (hidden.size === 0 && movedCopies.size === 0) return threads;
-    return threads.filter((thread) => {
-      const key = shellKey(thread);
-      return !hidden.has(key) && !movedCopies.has(key);
-    });
+    const { gone, settledIn } = get(movedCopiesAtom);
+    if (hidden.size === 0 && gone.size === 0 && settledIn.size === 0) return threads;
+    return threads
+      .filter((thread) => {
+        const key = shellKey(thread);
+        return !hidden.has(key) && !gone.has(key);
+      })
+      .map((thread) => withSettledContinuation(thread, settledIn));
   }).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
     Atom.withLabel("environment-visible-thread-shell-list"),
@@ -1158,7 +1185,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next: EnvironmentThreadShell[] = [];
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
-    const liveDestinationCopies = get(movedCopyKeysAtom);
+    const { gone: liveDestinationCopies, settledIn } = get(movedCopiesAtom);
     const remote = get(remoteWorkAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
@@ -1173,7 +1200,12 @@ export function createEnvironmentThreadShellAtoms(input: {
         ) {
           continue;
         }
-        next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+        next.push(
+          withSettledContinuation(
+            scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote),
+            settledIn,
+          ),
+        );
       }
     }
     const movedCopies = movedThreadCopyKeys(next);
