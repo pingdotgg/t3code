@@ -802,6 +802,7 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         while (gridRow.slots[column]) column++;
         // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
         const text = csvCellText(cell)
+          .replaceAll(CELL_NBSP, " ")
           .replace(COLLAPSIBLE_WHITESPACE, " ")
           .replace(/^ +| +$/g, "")
           .replaceAll("\u00a0", " ");
@@ -907,6 +908,8 @@ function escapeHtml(value: string): string {
 // Markers in collected cell text: a block edge is a soft line boundary, a break is a <br>.
 const CELL_BLOCK_EDGE = "\u0001";
 const CELL_LINE_BREAK = "\u0002";
+// A nonbreaking space in prose: HTML keeps it, plain text folds it like other spacing.
+const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
@@ -923,7 +926,7 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent ?? "";
-      parts.push(preformatted ? preformattedCellText(text) : text);
+      parts.push(preformatted ? preformattedCellText(text) : text.replaceAll("\u00a0", CELL_NBSP));
       continue;
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
@@ -987,7 +990,7 @@ function htmlCellContent(cell: Element): string {
       const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
       if (!text) continue;
       if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
-      html += escapeHtml(text).replaceAll("\u00a0", "&nbsp;");
+      html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
