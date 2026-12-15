@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -606,28 +607,70 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))(
   "Antigravity instance directories",
   (it) => {
-    it.effect("moves a profile named with the full digest to the short name agy prints", () =>
+    const instanceId = ProviderInstanceId.make("antigravity-legacy");
+    // sha256("antigravity-legacy")
+    const digest = "d6f6ac0f2e0f0452409aab45bfb721b2ed0e844a167e11a68d218cf1c8863855";
+    const makeLegacyProfile = Effect.fn(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const profiles = path.join(stateDir, "providers", "antigravity");
+      yield* fs.makeDirectory(path.join(profiles, digest, "antigravity-acp"), { recursive: true });
+      yield* fs.writeFileString(path.join(profiles, digest, token), "{}");
+      return {
+        stateDir,
+        legacy: path.join(profiles, digest),
+        short: path.join(profiles, digest.slice(0, 12)),
+      };
+    });
+    const token = "antigravity-acp/acp_token.json";
+
+    it.effect("moves a full-digest profile to the short name agy prints at driver startup", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const stateDir = yield* fs.makeTempDirectoryScoped();
-        const profiles = path.join(stateDir, "providers", "antigravity");
-        // sha256("antigravity-legacy")
-        const digest = "d6f6ac0f2e0f0452409aab45bfb721b2ed0e844a167e11a68d218cf1c8863855";
-        const token = path.join("antigravity-acp", "acp_token.json");
-        yield* fs.makeDirectory(path.join(profiles, digest, "antigravity-acp"), {
-          recursive: true,
+        const { stateDir, legacy, short } = yield* makeLegacyProfile();
+
+        const read = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
+        expect(read.profile).toBe(legacy);
+
+        const started = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
+          migrate: true,
         });
-        yield* fs.writeFileString(path.join(profiles, digest, token), "{}");
+        expect(started.profile).toBe(short);
+        expect(yield* fs.readFileString(path.join(short, token))).toBe("{}");
+        expect(yield* fs.exists(legacy)).toBe(false);
+      }),
+    );
 
-        const directories = yield* resolveAntigravityInstanceDirectories(
-          stateDir,
-          ProviderInstanceId.make("antigravity-legacy"),
+    it.effect("keeps using the full-digest profile after the startup move fails", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { stateDir, legacy } = yield* makeLegacyProfile();
+
+        const started = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId, {
+          migrate: true,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "rename",
+                  pathOrDescriptor: from,
+                }),
+              ),
+          }),
         );
+        // A later usage scan or child-work lookup, once the lock is gone, must not move it.
+        const read = yield* resolveAntigravityInstanceDirectories(stateDir, instanceId);
 
-        expect(directories.profile).toBe(path.join(profiles, digest.slice(0, 12)));
-        expect(yield* fs.readFileString(path.join(directories.profile, token))).toBe("{}");
-        expect(yield* fs.exists(path.join(profiles, digest))).toBe(false);
+        expect(started.profile).toBe(legacy);
+        expect(read.profile).toBe(legacy);
+        expect(yield* fs.readFileString(path.join(legacy, token))).toBe("{}");
       }),
     );
   },

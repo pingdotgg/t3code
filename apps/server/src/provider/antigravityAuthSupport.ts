@@ -183,12 +183,12 @@ export interface AntigravityInstanceDirectories {
 
 /**
  * Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems.
- * agy repeats the profile path in every prompt, so the key is short; profiles under the old full
- * digest are moved, and used in place while the move fails (a locked file on Windows).
+ * agy repeats the profile path in every prompt, so the key is short. A profile under the old full
+ * digest stays in use until `migrate` (driver startup only) moves it; a failed move keeps it.
  */
 export const resolveAntigravityInstanceDirectories = Effect.fn(
   "resolveAntigravityInstanceDirectories",
-)(function* (stateDir: string, instanceId: ProviderInstanceId) {
+)(function* (stateDir: string, instanceId: ProviderInstanceId, options?: { migrate?: boolean }) {
   const digest = yield* Digest.Digest;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -198,7 +198,7 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   const legacyProfile = path.join(profiles, key);
   const exists = (directory: string) =>
     fs.exists(directory).pipe(Effect.orElseSucceed(() => false));
-  if ((yield* exists(legacyProfile)) && !(yield* exists(profile))) {
+  if (options?.migrate && (yield* exists(legacyProfile)) && !(yield* exists(profile))) {
     yield* fs.rename(legacyProfile, profile).pipe(Effect.ignore);
   }
   return {
