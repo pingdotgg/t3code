@@ -402,44 +402,7 @@ describe("media tables", () => {
     ]);
   });
 
-  it("lifts GFM pipe tables containing bare or Markdown video embeds", () => {
-    const ios = "https://example.com/demos/ios-demo.mp4";
-    const android = "https://example.com/demos/android-demo.mp4";
-    const segments = split(
-      `Intro\n\n| iOS Demo | Android Demo |\n| :---: | :---: |\n| ![ios-demo](${ios}){width=250} | ${android} |\n\nOutro`,
-    );
-    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "table", "markdown"]);
-    const table = segments[1]!;
-    if (table.kind !== "table") throw new Error("expected a table segment");
-    expect(table.rows).toEqual([
-      [
-        {
-          header: true,
-          segments: [{ id: "markdown:0", kind: "markdown", text: "iOS Demo", sourceOffset: 9 }],
-        },
-        {
-          header: true,
-          segments: [
-            { id: "markdown:0", kind: "markdown", text: "Android Demo", sourceOffset: 20 },
-          ],
-        },
-      ],
-      [
-        {
-          header: false,
-          segments: [
-            { id: "attachment:0", kind: "attachment", url: ios, media: "video", label: "ios-demo" },
-          ],
-        },
-        {
-          header: false,
-          segments: [{ id: "attachment:0", kind: "attachment", url: android, media: "video" }],
-        },
-      ],
-    ]);
-  });
-
-  it("lifts Markdown video embeds with size attributes, but keeps images and plain pipe tables as markdown", () => {
+  it("lifts Markdown video embeds with size attributes, but keeps images and pipe tables as markdown", () => {
     const video = "https://example.com/demo.mp4";
     const image = "https://example.com/shot.png";
     expect(split(`![demo](${video}){width=250 height=400}`)).toEqual([
@@ -449,10 +412,15 @@ describe("media tables", () => {
     expect(split(imageEmbed)).toEqual([
       { id: "markdown:0", kind: "markdown", text: imageEmbed, sourceOffset: 0 },
     ]);
-    const textTable = "| Column A | Column B |\n| --- | --- |\n| one | https://example.com |";
-    expect(split(textTable)).toEqual([
-      { id: "markdown:0", kind: "markdown", text: textTable, sourceOffset: 0 },
-    ]);
+    // Pipe tables keep the Markdown table renderer (copy, scroll, alignment) and their links.
+    for (const table of [
+      `| Demo | Score |\n| --- | ---: |\n| ${video} | 12 |`,
+      `| File | Format |\n| --- | ---: |\n| [Download original](${image}) | PNG |`,
+    ]) {
+      expect(split(table)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: table, sourceOffset: 0 },
+      ]);
+    }
   });
 });
 
