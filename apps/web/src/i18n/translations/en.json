@@ -22202,11 +22202,12 @@
   "310586b81f8214e9": "Could not be read",
   "56a64d1bf7b5c39d": "Reading the factory",
   "07b230fd33f6fa0e": "Nothing written yet",
-  "da58558f1ed6d96c": "The reading could not be opened",
-  "6e26c16690d83681": "This reading does not fit the app",
+  "b8472c8cd109355c": "Failed: the reading could not be opened",
+  "7d82d4b4de693e69": "Unreadable: this reading does not fit the app",
   "a599c85188be9c7f": "Sample data",
-  "ca535aa699875284": "This reading is out of date",
-  "b7c86647d5f79f12": "Showing the last reading",
+  "eb85d7d89a31e119": "Stale: this reading is out of date",
+  "cb1e41711ad65e00": "Stale: showing the last reading",
+  "f19e9f4cf227d84c": "Every arch opens onto another path.",
   "0c6810486fdc44ef": [
     "Written ",
     {
@@ -22624,8 +22625,50 @@
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",
+  "3877fa6c5b857909": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " crew live"],
+        "other": [["count"], " crews live"]
+      }
+    ]
+  ],
+  "991ab6f126b55882": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " crew capped"],
+        "other": [["count"], " crews capped"]
+      }
+    ]
+  ],
+  "624a6c2e56dfaae5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " job building"],
+        "other": [["count"], " jobs building"]
+      }
+    ]
+  ],
+  "d6350b9e51ded54b": "jobs building: Not collected yet",
+  "95636d8cf21e028d": "All quiet, with 0 jobs building.",
+  "5fed4fb7bcba898c": " and ",
   "e32992b0361beef7": "Bake-offs",
   "4d9e66bf6904cc95": "Not collected yet",
+  "f674228bf2a4ae95": [
+    "and ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " more"
+  ],
+  "7c5a3071fb7d9f14": "Nothing needs you",
   "57c55df5477ea0c4": "Crews",
   "7629cf197fb2b576": "Choose a chat",
   "355b2611771f9364": "Write a message…",

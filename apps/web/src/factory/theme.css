@@ -16,6 +16,8 @@
   --color-arch-red: #8a1c1c;
   /* Failures only: the fixed dark red of Tailwind red-800, readable on cream. */
   --color-arch-alert: #991b1b;
+  /* Warning text only, dark red (red-800), never a background. */
+  --color-arch-alarm: #991b1b;
   --font-arch-display: "Cormorant Garamond", Georgia, "Times New Roman", serif;
   /* Inter leads here; the app's own stack puts the system font first. */
   --font-arch-body: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;

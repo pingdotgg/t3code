@@ -9,6 +9,10 @@ import { useEnvironmentQuery } from "../state/query";
 import { decodeFactoryStatus, type FactoryStatus } from "./types";
 
 const REFRESH_EVERY_MS = 60_000;
+export const STALE_AFTER_MS = 10 * 60_000;
+
+export const isFactoryReadingStale = (capturedAt: number, now: number) =>
+  now - capturedAt > STALE_AFTER_MS;
 
 /** Changes each minute the page is in view, and when it comes back into view. */
 const visibleMinuteAtom = Atom.make((get) => {

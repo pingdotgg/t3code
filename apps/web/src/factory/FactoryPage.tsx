@@ -6,17 +6,13 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { SidebarInset } from "../components/ui/sidebar";
 import { isElectron } from "../env";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { useClientSettings } from "../hooks/useSettings";
-import { cn } from "../lib/utils";
-import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "../timestampFormat";
+import { AlmanacHero } from "./almanac/AlmanacHero";
 import { PanelGrid } from "./almanac/PanelGrid";
-import { type FactoryReading, useFactoryReading } from "./state";
+import { isFactoryReadingStale, type FactoryReading, useFactoryReading } from "./state";
 import type { FactoryStatus, SourceHealth } from "./types";
 
 const FACTORY_NAME = "Infinite Arch Factory";
-// Five missed writes: the workflow writes every two minutes.
-const STALE_AFTER_MS = 10 * 60_000;
-
 const SOURCES = [
   { id: "agents", label: msg("Chats and agents") },
   { id: "workers", label: msg("Jobs") },
@@ -70,7 +66,6 @@ export function FactoryPage() {
   const { reading, refresh } = useFactoryReading();
   const m = useMessages();
   const now = Date.parse(`${useNowMinute()}:00Z`);
-  const { timestampFormat } = useClientSettings();
   const status = reading.state === "ready" ? reading.status : null;
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -81,50 +76,39 @@ export function FactoryPage() {
         <WorkspacePageHeader electron={isElectron} />
         <div className="min-h-0 flex-1 scrollbar-gutter-both overflow-y-auto">
           <div className="mx-auto w-full max-w-5xl px-5 pb-16 sm:px-10">
-            <h1 className="font-arch-display text-5xl font-semibold text-balance sm:text-6xl">
-              {FACTORY_NAME}
-            </h1>
-            <div className="mt-5 grid gap-8 border-t-4 border-double border-arch-forest pt-5 md:grid-cols-[12rem_minmax(0,1fr)] md:gap-12">
-              {status === null ? null : (
-                <div className="flex flex-col items-start gap-1 text-sm">
+            <h1 className="arch-label text-sm font-medium text-arch-forest/75">{FACTORY_NAME}</h1>
+            <p className="mt-1 text-sm text-arch-forest/75 italic">
+              <T>Every arch opens onto another path.</T>
+            </p>
+            <div className="mt-5" role="status">
+              <FactoryNotice reading={reading} now={now} />
+            </div>
+            {status === null ? (
+              <div>
+                <div className="mt-3 text-base">
+                  <ReadAgain refresh={refresh} />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="mt-5">
+                  <AlmanacHero status={status} now={now} />
+                </div>
+                <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
                   <p className="font-medium wrap-break-word">{status.mac.label}</p>
-                  <p>
+                  <p className="text-arch-forest/75">
                     <T>
                       Written <Var>{formatRelativeTimeLabel(iso(status.capturedAt), now, m)}</Var>
                     </T>
                   </p>
-                  <p className="text-arch-forest/75">
-                    <time dateTime={iso(status.capturedAt)}>
-                      {formatDateTimeTimestamp(iso(status.capturedAt), timestampFormat)}
-                    </time>
-                  </p>
                   <ReadAgain refresh={refresh} />
                 </div>
-              )}
-              <div
-                className={cn(
-                  "flex min-w-0 flex-col",
-                  status === null ? "md:col-span-full" : "md:col-start-2",
-                )}
-              >
-                {/* Always here, so a screen reader hears each notice that arrives in it. */}
-                <div role="status">
-                  <FactoryNotice reading={reading} now={now} />
+                <PanelGrid status={status} now={now} />
+                <div className="mt-12">
+                  <SourceLedger status={status} now={now} />
                 </div>
-                {status === null ? (
-                  <div className="text-base">
-                    <ReadAgain refresh={refresh} />
-                  </div>
-                ) : (
-                  <>
-                    <PanelGrid status={status} now={now} />
-                    <div className="mt-12">
-                      <SourceLedger status={status} now={now} />
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -164,7 +148,7 @@ function FactoryNotice({
       );
     case "failed":
       return (
-        <Notice title={gt`The reading could not be opened`}>
+        <Notice tone="loud" role="alert" title={gt`Failed: the reading could not be opened`}>
           <T>
             Check that this Mac is awake and connected. This page tries again every minute while it
             is in view.
@@ -173,7 +157,11 @@ function FactoryNotice({
       );
     case "unreadable":
       return (
-        <Notice title={gt`This reading does not fit the app`} action="workflows">
+        <Notice
+          tone="loud"
+          title={gt`Unreadable: this reading does not fit the app`}
+          action="workflows"
+        >
           <T>
             The workflow and the app may come from different versions. Update both. The first
             mismatch is at <Var>{reading.paths[0]}</Var>.
@@ -189,9 +177,9 @@ function FactoryNotice({
           </Notice>
         );
       }
-      if (now - capturedAt > STALE_AFTER_MS) {
+      if (isFactoryReadingStale(capturedAt, now)) {
         return (
-          <Notice title={gt`This reading is out of date`} action="workflows">
+          <Notice tone="loud" title={gt`Stale: this reading is out of date`} action="workflows">
             <T>
               It was written <Var>{formatRelativeTimeLabel(iso(capturedAt), now, m)}</Var>, and a
               new one is due every two minutes. The factory-status workflow has likely stopped.
@@ -200,7 +188,7 @@ function FactoryNotice({
         );
       }
       return reading.refreshFailed ? (
-        <Notice title={gt`Showing the last reading`}>
+        <Notice tone="loud" title={gt`Stale: showing the last reading`}>
           <T>This Mac did not answer just now. This page tries again every minute.</T>
         </Notice>
       ) : null;
@@ -211,16 +199,31 @@ function FactoryNotice({
 function Notice({
   title,
   action,
+  tone = "quiet",
+  role,
   children,
 }: {
   readonly title: string;
   readonly action?: "labs" | "workflows";
+  readonly tone?: "quiet" | "loud";
+  readonly role?: "alert";
   readonly children: ReactNode;
 }) {
   return (
-    <section className="max-w-prose">
-      <h2 className="font-arch-display text-3xl font-semibold text-balance">{title}</h2>
-      <p className="mt-2 text-base text-pretty wrap-break-word">{children}</p>
+    <section
+      role={role}
+      className={`mt-3 max-w-prose pt-3 ${
+        tone === "loud" ? "border-l-4 border-arch-alarm pl-3" : "border-t border-arch-gold"
+      }`}
+    >
+      <h2
+        className={`arch-label text-sm font-medium ${
+          tone === "loud" ? "text-arch-alarm" : "text-arch-gold"
+        }`}
+      >
+        {title}
+      </h2>
+      <p className="mt-1 text-base text-pretty wrap-break-word">{children}</p>
       {action === "labs" ? (
         <Link to="/settings/labs" className={ACTION}>
           <T>Open Labs</T>
