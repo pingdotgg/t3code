@@ -32,7 +32,6 @@ const PAPER_INK = "#0E1015";
 const EMERALD = "#04392C";
 const MINT = "#6EE7B7";
 const COBALT = "#153CC6";
-const COBALT_HOT = "#3D6BFF";
 const SKY = "#7DE3FF";
 const TERRACOTTA = "#C85A36";
 const OBSIDIAN = "#13161F";
@@ -356,13 +355,12 @@ function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port } = k;
   const { x, y, w, h } = R;
   const era = eraLinesFor(model.era, model.year);
-  block(k, R, INK, "rgba(61,107,255,0.55)");
+  block(k, R, INK, "rgba(129,140,248,0.42)");
   const mh = port ? 64 : 62;
   const mw = (mh * T3_BOX.w) / T3_BOX.h;
-  const top = y + (port ? 36 : 42);
+  const top = y + (port ? 44 : 48);
   o.push({ k: "mark", x: x + w / 2 - mw / 2, y: top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
-  o.push({ k: "rect", x: x + 2, y: top + mh + 1, w: w - 4, h: 4, r: 0, fill: COBALT_HOT });
-  const nameBase = top + mh + (port ? 56 : 52);
+  const nameBase = top + mh + (port ? 48 : 44);
   o.push(
     text(x + w / 2, nameBase, "T3 Code", port ? 37 : 30, 600, "#FFFFFF", {
       anchor: "middle",
