@@ -196,7 +196,6 @@ export async function installLocalUpdate(
       reportError(m(msg("Could not install update")), actionError);
       return false;
     }
-    if (!result.accepted) showDesktopUpdateDownloadedToast(bridge, result.state, m);
     return result.accepted;
   } catch (error) {
     const m = await getMessages();
