@@ -249,6 +249,7 @@ export const ProviderAdapterEvent = Schema.Union([
     failureItemId: Schema.optional(TurnItemId),
     status: Schema.Literal("failed"),
     failure: OrchestrationV2ProviderFailure,
+    rateLimited: Schema.optional(Schema.Boolean),
     retry: Schema.optional(OrchestrationV2ProviderRetry),
     retryStartedAt: Schema.optional(Schema.DateTimeUtc),
     threadDisposition: Schema.Literals(["reusable", "broken"]),

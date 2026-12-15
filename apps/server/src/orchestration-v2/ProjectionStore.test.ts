@@ -9954,6 +9954,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
@@ -10142,6 +10143,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
           (row) => row.id === threadId,
         ),
+      );
+      assert.equal(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          includeActiveLimits: true,
+        })).find((row) => row.id === threadId)?.usageLimitResetAt,
+        limitItem.failure.resetAt,
       );
       const reset = DateTime.makeUnsafe(limitItem.failure.resetAt);
       const recovery = {

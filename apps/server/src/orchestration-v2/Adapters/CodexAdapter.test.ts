@@ -4052,6 +4052,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       expectedClass: "provider_error" as const,
     },
     {
+      name: "disconnected-429",
+      error: {
+        message: "Too many requests",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+      },
+      expectedClass: "provider_error" as const,
+    },
+    {
       name: "disconnected-transport",
       error: {
         message: "Connection lost.",
@@ -4120,6 +4128,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.equal(terminal.failure.class, testCase.expectedClass);
+      if (testCase.name === "disconnected-429") assert.isTrue(terminal.rateLimited);
       assert.notInclude(terminal.failure.message, "dummy-sensitive");
       assert.equal(terminal.threadDisposition, "reusable");
       if ("expectedCode" in testCase) assert.equal(terminal.failure.code, testCase.expectedCode);

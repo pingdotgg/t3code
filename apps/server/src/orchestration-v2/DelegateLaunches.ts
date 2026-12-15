@@ -49,7 +49,13 @@ const pressureCodes = new Set([
   "rate_limit",
 ]);
 
-function retryAt(item: FailureItem, rateLimited: boolean) {
+type LimitSignal = FailureItem | { readonly resetAt: string; readonly updatedAt: DateTime.Utc };
+
+function retryAt(item: LimitSignal, rateLimited: boolean) {
+  if ("resetAt" in item) {
+    const at = DateTime.toEpochMillis(item.updatedAt);
+    return { at, reset: Date.parse(item.resetAt), until: at };
+  }
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
   if (
@@ -75,6 +81,7 @@ function transition(
   now: number,
   event:
     | { type: "limited"; until: number; recent: number }
+    | { type: "quota-opened" }
     | { type: "launch" }
     | { type: "success"; launchedAt: number },
 ): Pressure {
@@ -94,6 +101,8 @@ function transition(
     };
   }
   if (state.phase === "healthy") return state;
+  if (event.type === "quota-opened")
+    return { ...state, blockedUntil: Math.max(now, state.blockedUntil) };
   if (event.type === "launch")
     return { ...state, nextAt: now + Math.ceil(BACKOFF_MS / state.limit) };
   if (event.launchedAt < state.blockedUntil) return state;
@@ -119,7 +128,11 @@ interface QuotaHold {
   readonly reset: number;
 }
 
-function quotaRecovered(hold: QuotaHold, provider: ServerProvider, now: number) {
+function reconcileQuota(
+  hold: QuotaHold,
+  provider: ServerProvider,
+  now: number,
+): QuotaHold | undefined {
   const { auth, usageLimits } = provider;
   if (
     auth.status === "authenticated" &&
@@ -128,15 +141,28 @@ function quotaRecovered(hold: QuotaHold, provider: ServerProvider, now: number) 
       (auth.profileId && hold.auth.profileId && auth.profileId !== hold.auth.profileId) ||
       (auth.workspaceId && hold.auth.workspaceId && auth.workspaceId !== hold.auth.workspaceId))
   )
-    return true;
-  return (
-    usageLimits !== undefined &&
-    Date.parse(usageLimits.checkedAt) > hold.at &&
-    !usageLimits.unavailable &&
-    !usageLimits.zeroSpendCap &&
-    usageLimits.windows.length > 0 &&
-    !exhaustedUsageWindow(provider, now)
-  );
+    return;
+  if (
+    !usageLimits ||
+    Date.parse(usageLimits.checkedAt) <= hold.at ||
+    usageLimits.unavailable ||
+    usageLimits.zeroSpendCap ||
+    !usageLimits.windows.length
+  )
+    return hold;
+  if (!exhaustedUsageWindow(provider, now)) return;
+  // Codex can publish the allowance after the failed turn's subscription has closed.
+  if (provider.driver === "codex") {
+    let reset = hold.reset;
+    for (const window of usageLimits.windows) {
+      if (window.usedPercent < 100 || window.modelIds || window.providerIds || !window.resetsAt)
+        continue;
+      const end = Date.parse(window.resetsAt);
+      if (end > now && end > reset) reset = end;
+    }
+    if (reset !== hold.reset) return { ...hold, reset };
+  }
+  return hold;
 }
 
 interface Account {
@@ -157,7 +183,7 @@ export class DelegateLaunches extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>;
     readonly observe: (
       instanceId: ProviderInstanceId,
-      item: FailureItem,
+      item: LimitSignal,
       rateLimited?: boolean,
     ) => Effect.Effect<void>;
     readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
@@ -203,10 +229,15 @@ const make = Effect.gen(function* () {
             const hold = account.quota;
             if (!hold) continue;
             const provider = snapshots.find((snapshot) => snapshot.instanceId === hold.instanceId);
-            if (provider && quotaRecovered(hold, provider, now)) {
+            if (!provider) continue;
+            const quota = reconcileQuota(hold, provider, now);
+            if (quota === hold) continue;
+            if (quota) account.quota = quota;
+            else {
               delete account.quota;
-              yield* signal;
+              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
             }
+            yield* signal;
           }
         }),
       ),
@@ -233,12 +264,13 @@ const make = Effect.gen(function* () {
           account.pressure = transition(account.pressure, now, { type: "success", launchedAt });
         } else deadline = Math.min(deadline, expires);
       }
-      if (account.quota) {
+      if (account.quota?.reset) {
         if (account.quota.reset > now) {
           deadline = Math.min(deadline, account.quota.reset);
           continue;
         }
         delete account.quota;
+        account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
       const pressure = account.pressure;
       const first = pending.entries().next().value;
@@ -313,13 +345,16 @@ const make = Effect.gen(function* () {
       const { at, reset, until } = timing;
       const key = yield* accountKey(instanceId);
       const now = yield* Clock.currentTimeMillis;
+      const checkQuota = reset > now || ("failure" in item && item.failure.class === "usage_limit");
       const provider =
-        reset > now && providers
+        checkQuota && providers
           ? (yield* providers.getProviders).find((snapshot) => snapshot.instanceId === instanceId)
           : undefined;
       const account = accountFor(key);
-      if (reset > (account.quota?.reset ?? now)) {
-        account.quota = { instanceId, auth: provider?.auth, at, reset };
+      if (checkQuota && (!account.quota || reset > account.quota.reset)) {
+        const hold = { instanceId, auth: provider?.auth, at, reset };
+        const quota = provider ? reconcileQuota(hold, provider, now) : hold;
+        if (quota) account.quota = quota;
       }
       account.pressure = transition(account.pressure, now, {
         type: "limited",

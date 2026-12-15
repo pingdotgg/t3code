@@ -2034,7 +2034,7 @@ export const layer: Layer.Layer<
                 yield* launches.observe(
                   input.run.providerInstanceId,
                   stored.payload,
-                  event.type === "turn_item.updated" && event.rateLimited === true,
+                  "rateLimited" in event && event.rateLimited === true,
                 );
               }
             }
