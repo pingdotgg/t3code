@@ -926,8 +926,8 @@ export function Composer(props: {
     if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
-    const text = trimMessageText(draftRef.current);
-    const records = composerDraftContext(composerKey, text);
+    let text = trimMessageText(draftRef.current);
+    let records = composerDraftContext(composerKey, text);
     const approvals = props.run?.approvals ?? [];
     // A redirect's text answers its approval, so a command there is that text.
     const threadCommand =
@@ -947,15 +947,39 @@ export function Composer(props: {
       setUsageOpenedAt(Date.now());
       return;
     }
-    const sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    let sideChat = threadCommand ? parseSideChatCommand(text) : null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
         return;
       }
-      if (sideChat.prompt === "" && sending.length === 0 && records.length === 0) {
+      // A split leaves the attachments and context with the thread's text.
+      if (
+        sideChat.prompt === "" &&
+        (sideChat.mainText !== "" || (sending.length === 0 && records.length === 0))
+      ) {
         void showAlert("Ask a side question", "Type the question after /side, then send it.");
         return;
+      }
+      // The side chat starts with the lines from `/side`; the text above it then sends here.
+      if (sideChat.mainText !== "") {
+        const started = await startSideChat({
+          source: props.threadRef,
+          prompt: sideChat.prompt,
+          attachments: [],
+          context: undefined,
+          modelSelection: picks.selection,
+          runtimeMode: picks.runtimeMode,
+        });
+        if (started._tag === "Failed") {
+          setError(started.message ?? m(msg("Could not start a side chat.")));
+          return;
+        }
+        armLiveActivityForThread(started.ref);
+        text = sideChat.mainText;
+        records = composerDraftContext(composerKey, text);
+        replaceDraft(text);
+        sideChat = null;
       }
     }
     if (

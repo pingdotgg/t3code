@@ -496,10 +496,11 @@ export function useComposerSend(input: ComposerSendInput) {
       : composerRef.current?.getSendContext();
     const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
-    const sideChatCommand =
+    const parsedSideChat =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
         ? parseSideChatCommand(promptAtSend)
         : null;
+    const sideChatCommand = parsedSideChat?.mainText === "" ? parsedSideChat : null;
     const answeringQuestion =
       Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
     const startsSideChat =
@@ -588,7 +589,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     // Where side chats are unavailable, `/side` text can still be a literal answer.
-    if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
+    if (sideChatDisabledReason !== null && parsedSideChat && !answeringQuestion) {
       toastManager.add(
         stackedThreadToast({
           type: "warning",
@@ -659,6 +660,39 @@ export function useComposerSend(input: ComposerSendInput) {
       );
       return true;
     };
+    // A `/side` line after the thread's text: the side chat starts with the lines from it, then
+    // the text above it sends here with the attachments and context.
+    const sideChatSplit =
+      onSideChat && sendCtx && parsedSideChat && !answeringQuestion
+        ? parseSideChatCommand(promptAtSend)
+        : null;
+    if (onSideChat && sendCtx && sideChatSplit && sideChatSplit.mainText !== "") {
+      sendInFlightRef.current = true;
+      const started = await settlePromise(() =>
+        onSideChat(
+          sideChatSplit.prompt === ""
+            ? undefined
+            : { text: sideChatSplit.prompt, attachments: [], titleSeed: sideChatSplit.prompt },
+        ),
+      ).finally(() => {
+        sendInFlightRef.current = false;
+      });
+      if (started._tag === "Failure") {
+        const error = squashAtomCommandFailure(started);
+        setThreadError(
+          activeThread.id,
+          error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+        );
+      }
+      if (!(started._tag === "Success" && started.value)) return;
+      promptAtSend = sideChatSplit.mainText;
+      sendCtx = { ...sendCtx, prompt: promptAtSend };
+      setComposerDraftPrompt(composerDraftTarget, promptAtSend);
+      if (isCurrentRouteThread()) {
+        promptRef.current = promptAtSend;
+        composerRef.current?.resetCursorState({ prompt: promptAtSend });
+      }
+    }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;

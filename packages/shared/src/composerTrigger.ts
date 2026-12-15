@@ -222,8 +222,17 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
-/** `/side [prompt]`, or its alias `/btw [prompt]`, as the whole message. */
-export function parseSideChatCommand(text: string): { prompt: string } | null {
-  const match = /^\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/i.exec(text.trim());
-  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
+/**
+ * `/side [prompt]`, or its alias `/btw [prompt]`, at the start of a line. The command and the text
+ * after it are the side chat's; `mainText`, the lines before it, still goes to the thread.
+ */
+export function parseSideChatCommand(text: string): { prompt: string; mainText: string } | null {
+  const trimmed = text.trim();
+  const match = /^[^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/im.exec(trimmed);
+  return match
+    ? {
+        prompt: trimMessageText(match[1] ?? ""),
+        mainText: trimMessageText(trimmed.slice(0, match.index)),
+      }
+    : null;
 }

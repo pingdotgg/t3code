@@ -66,7 +66,8 @@ export function composerRunsDraftLocally(input: {
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
 }): boolean {
-  if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
+  // The thread's text above a later `/side` line still queues or steers.
+  if (input.sideChat && parseSideChatCommand(input.text)?.mainText === "") return true;
   if (!input.holdsOnlyText) return false;
   const commandText = input.commandText ?? input.text;
   return (

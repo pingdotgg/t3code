@@ -189,19 +189,37 @@ describe("serializeComposerFileLink", () => {
 
 describe("parseSideChatCommand", () => {
   it("reads an optional prompt after /side or /btw", () => {
-    expect(parseSideChatCommand("/side")).toEqual({ prompt: "" });
+    expect(parseSideChatCommand("/side")).toEqual({ prompt: "", mainText: "" });
     expect(parseSideChatCommand("  /SIDE  why does this fail?\nline two ")).toEqual({
       prompt: "why does this fail?\nline two",
+      mainText: "",
     });
-    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({ prompt: "check @src/a.ts" });
+    expect(parseSideChatCommand("/btw check @src/a.ts")).toEqual({
+      prompt: "check @src/a.ts",
+      mainText: "",
+    });
   });
 
   it("keeps the first line's indentation of a fragment on the lines after /side", () => {
     expect(parseSideChatCommand('/side\n    if ready:\n        print("go")\n')).toEqual({
       prompt: '    if ready:\n        print("go")',
+      mainText: "",
     });
     expect(parseSideChatCommand("/btw \n\n  retries: 3\n  timeout: 30")).toEqual({
       prompt: "  retries: 3\n  timeout: 30",
+      mainText: "",
     });
+  });
+
+  it("splits at a /side line after the thread's text", () => {
+    expect(
+      parseSideChatCommand("add the utm to the agent link\n\n  /side what was that\nabout?"),
+    ).toEqual({ prompt: "what was that\nabout?", mainText: "add the utm to the agent link" });
+    expect(parseSideChatCommand("fix it\n/btw")).toEqual({ prompt: "", mainText: "fix it" });
+  });
+
+  it("ignores /side inside a line", () => {
+    expect(parseSideChatCommand("rename /side to /aside")).toBeNull();
+    expect(parseSideChatCommand("open\n/side/panel.ts")).toBeNull();
   });
 });
