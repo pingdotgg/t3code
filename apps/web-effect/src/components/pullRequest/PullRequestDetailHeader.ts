@@ -5,6 +5,7 @@ import {
   type PullRequestStack,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { localeOf } from "../../i18n/messages.ts";
 import { Html } from "effect/ui/html";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -1567,7 +1568,7 @@ export function PullRequestDetailHeader(
                   .children(
                     LucideIcon(h, FileDiff, { size: 14 }),
                     m(
-                      msg`${plural({ count: detail.changedFiles }, { one: part`${{ formatted: detail.changedFiles.toLocaleString() }} file`, other: part`${{ formatted: detail.changedFiles.toLocaleString() }} files` })}`,
+                      msg`${plural({ count: detail.changedFiles }, { one: part`${{ formatted: detail.changedFiles.toLocaleString(localeOf(m)) }} file`, other: part`${{ formatted: detail.changedFiles.toLocaleString(localeOf(m)) }} files` })}`,
                     ),
                   ),
                 DiffStat(h, m, detail, "shrink-0 font-mono text-2xs"),

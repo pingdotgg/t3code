@@ -1,4 +1,5 @@
 import { Mount, type View } from "effect/ui";
+import { localeOf } from "../../i18n/messages.ts";
 import { identity } from "effect/Function";
 import {
   pullRequestConversationThreads,
@@ -230,14 +231,14 @@ function CommentsRow(
                 .class("block text-xs font-semibold")
                 .children(
                   m(
-                    msg`${plural({ count: row.comments.length }, { one: part`${{ formatted: row.comments.length.toLocaleString() }} comment`, other: part`${{ formatted: row.comments.length.toLocaleString() }} comments` })}`,
+                    msg`${plural({ count: row.comments.length }, { one: part`${{ formatted: row.comments.length.toLocaleString(localeOf(m)) }} comment`, other: part`${{ formatted: row.comments.length.toLocaleString(localeOf(m)) }} comments` })}`,
                   ),
                 ),
               h.span
                 .class(`block truncate text-3xs ${MUTED}`)
                 .children(
                   m(
-                    msg`${plural({ count: actors.length }, { one: part`${{ formatted: actors.length.toLocaleString() }} author`, other: part`${{ formatted: actors.length.toLocaleString() }} authors` })}`,
+                    msg`${plural({ count: actors.length }, { one: part`${{ formatted: actors.length.toLocaleString(localeOf(m)) }} author`, other: part`${{ formatted: actors.length.toLocaleString(localeOf(m)) }} authors` })}`,
                   ),
                   " · ",
                   first === undefined ? "" : relative(first.createdAt, m),

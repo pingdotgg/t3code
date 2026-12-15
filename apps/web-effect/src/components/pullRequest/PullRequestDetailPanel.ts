@@ -39,7 +39,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { ThreadTagFilter } from "../../lib/ThreadTagFilter.ts";
 import { type TagFilter, tagFilterShowsLinked } from "../../model.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { CopyReference, pullRequestCopyTarget } from "../../lib/copyReference.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "lucide";
@@ -1463,24 +1463,24 @@ export const PullRequestDetailPanel = Html.component({
                         .attr(
                           "aria-label",
                           m(
-                            msg`${plural({ count: activity.commentCount }, { one: part`${{ formatted: activity.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: activity.commentCount.toLocaleString() }} comments` })}`,
+                            msg`${plural({ count: activity.commentCount }, { one: part`${{ formatted: activity.commentCount.toLocaleString(localeOf(m)) }} comment`, other: part`${{ formatted: activity.commentCount.toLocaleString(localeOf(m)) }} comments` })}`,
                           ),
                         )
                         .children(
                           LucideIcon(h, MessageSquare, { size: 12 }),
-                          activity.commentCount.toLocaleString(),
+                          activity.commentCount.toLocaleString(localeOf(m)),
                         ),
                       h.span
                         .class("inline-flex items-center gap-1")
                         .attr(
                           "aria-label",
                           m(
-                            msg`${plural({ count: activity.commits.length }, { one: part`${{ formatted: activity.commits.length.toLocaleString() }} commit`, other: part`${{ formatted: activity.commits.length.toLocaleString() }} commits` })}`,
+                            msg`${plural({ count: activity.commits.length }, { one: part`${{ formatted: activity.commits.length.toLocaleString(localeOf(m)) }} commit`, other: part`${{ formatted: activity.commits.length.toLocaleString(localeOf(m)) }} commits` })}`,
                           ),
                         )
                         .children(
                           LucideIcon(h, GitCommitHorizontal, { size: 12 }),
-                          activity.commits.length.toLocaleString(),
+                          activity.commits.length.toLocaleString(localeOf(m)),
                         ),
                     ),
                     Button(h, {

@@ -17,7 +17,7 @@ import {
 } from "@t3tools/contracts";
 
 import { msg, plural, part, select } from "gt-i18n";
-import { asText } from "../../i18n/messages.ts";
+import { asText, localeOf } from "../../i18n/messages.ts";
 import { RevealLinked, summaryRevealSection } from "./pullRequestReveal.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
@@ -385,7 +385,7 @@ function FinishedCard(
 
 const moreReplies = (count: number, m: M) =>
   m(
-    msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} more reply`, other: part`${{ formatted: count.toLocaleString() }} more replies` })}`,
+    msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString(localeOf(m)) }} more reply`, other: part`${{ formatted: count.toLocaleString(localeOf(m)) }} more replies` })}`,
   );
 
 /** What a conversation card reads of the panel's state. */

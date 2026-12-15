@@ -1,4 +1,5 @@
 import { Mount } from "effect/ui";
+import { localeOf } from "../../i18n/messages.ts";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -61,9 +62,9 @@ export function ContentSearchStatus<Msg>(
     readonly truncated: boolean;
   },
 ) {
-  const results = input.matches.length.toLocaleString();
+  const results = input.matches.length.toLocaleString(localeOf(m));
   const fileCount = contentSearchFileCount(input.matches);
-  const files = fileCount.toLocaleString();
+  const files = fileCount.toLocaleString(localeOf(m));
   return h.div
     .attr("data-slot", "content-search-status")
     .class("flex h-9 shrink-0 items-center border-b px-3 text-xs text-muted-foreground")
