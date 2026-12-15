@@ -111,6 +111,8 @@ describe("HTML in native Markdown", () => {
     ["Line 1<BR/>\r\nLine 2", ["Line 1", "LineBreak", "Line 2"]],
     ["Line 1\n<br>Line 2", ["Line 1", "LineBreak", "Line 2"]],
     ["Line 1<br><br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["Line 1<br> <br>Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
+    ["Line 1<br>\n  <br>\n  Line 2", ["Line 1", "LineBreak", "LineBreak", "Line 2"]],
   ])("keeps an HTML link whole when %j breaks its line", async (label, expected) => {
     const link = `<a href="https://example.com">${label}</a>`;
     for (const [markdown, links] of [

@@ -127,7 +127,7 @@ function escapeLinkLabel(text: string): string {
 // A blank line inside a link label would end the paragraph before its "]", so after a line end
 // the label drops the whitespace and writes a `<br>` as a `\` break, which is not blank.
 function labelOutput(output: string, anchors: AnchorState): string {
-  const label = anchors.lineEnd ? output.replace(/^(?:[ \t]*[\r\n])+/, "") : output;
+  const label = anchors.lineEnd ? output.replace(/^[ \t\r\n]+$|^(?:[ \t]*[\r\n])+/, "") : output;
   if (label) anchors.lineEnd = /[\r\n][ \t]*$/.test(label);
   return label;
 }
