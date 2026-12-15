@@ -139,6 +139,12 @@ export declare class T3UIKit extends HybridObject {
   /** Hides the floating tab bar while a tab has a screen pushed, like apps/mobile on a phone. */
   setComposeTabHidden(hidden: boolean): void;
 
+  /**
+   * Android's compose FAB above the docked tab bar belongs to the Chats tab, so it shows only while
+   * that tab is selected. iOS keeps its compose button beside the tab bar and ignores this.
+   */
+  setComposeFabShown(shown: boolean): void;
+
   /** A native action sheet over the top view controller; resolves the chosen index, or -1. */
   chooseOption(title: string, options: ChoiceOption[]): Promise<number>;
 
