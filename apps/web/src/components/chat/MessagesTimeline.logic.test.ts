@@ -3010,6 +3010,91 @@ it.each([false, true])(
   },
 );
 
+it("keeps a settled answer visible when a delegated review wakes a later run", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const work = (id: string, run: string, second: number, item?: unknown) => ({
+    kind: "work" as const,
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: id,
+      tone: "info" as const,
+      ...(item === undefined
+        ? {}
+        : {
+            itemType:
+              (item as { type: string }).type === "notification"
+                ? ("notification" as const)
+                : ("dynamic_tool" as const),
+            projectedItem: { item } as never,
+          }),
+    },
+  });
+  const answer = (id: string, run: string, second: number, text: string) => ({
+    kind: "message" as const,
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant" as const,
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const findings = [
+    "## Review findings",
+    "",
+    "- The parser drops trailing whitespace before it validates the header, so a padded header passes.",
+    "- The retry loop never resets its backoff after a success, so later failures wait far too long.",
+    "- The cache key ignores the locale, so translated responses leak across languages.",
+  ].join("\n");
+  const ids = deriveMessagesTimelineRows({
+    timelineEntries: [
+      work("run-command", "run-a", 1),
+      {
+        kind: "event" as const,
+        id: "child-review",
+        createdAt: time(2),
+        projectedItem: {
+          item: { type: "subagent", runId: "run-a", subagentId: "review", status: "completed" },
+        } as never,
+      },
+      answer("findings", "run-a", 10, findings),
+      work("background-wait", "run-a", 11, {
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__t3_background_wait",
+      }),
+      answer("question", "run-a", 12, "Should I apply the change?"),
+      work("review-done", "run-b", 20, {
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: ["review"] },
+        outcome: "completed",
+      }),
+      work("check-command", "run-b", 21),
+      answer("all-checks", "run-b", 25, "All checks complete."),
+    ],
+    latestRun: {
+      runId: RunId.make("run-b"),
+      status: "completed",
+      startedAt: time(20),
+      completedAt: time(25),
+    },
+    isWorking: false,
+    activeTurnStartedAt: time(20),
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  }).map((row) => row.id);
+  expect(ids).toContain("all-checks");
+  expect(ids).toContain("findings");
+  expect(ids).toContain("question");
+});
+
 it("keeps the working header in place across worktree setup handoff", () => {
   const snapshot: WorktreeSetupSnapshot = {
     threadId: ThreadId.make("thread-setup"),
