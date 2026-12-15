@@ -37,6 +37,23 @@ function makeEntry(input: {
   };
 }
 
+// Stands in for BroadcastChannel between store instances that share one test process.
+class TabChannel {
+  static readonly open = new Set<TabChannel>();
+  readonly listeners: Array<(event: { data: unknown }) => void> = [];
+  constructor() {
+    TabChannel.open.add(this);
+  }
+  addEventListener(_type: string, listener: (event: { data: unknown }) => void) {
+    this.listeners.push(listener);
+  }
+  postMessage(data: unknown) {
+    for (const channel of TabChannel.open) {
+      if (channel !== this) for (const listener of channel.listeners) listener({ data });
+    }
+  }
+}
+
 function resetPromptStashStore() {
   usePromptStashStore.setState({ entries: [] });
   writePromptStashStorageForTest("");
@@ -224,70 +241,123 @@ describe("promptStashStore", () => {
   });
 
   // regression: #56725 another open tab marked a still-encoding image as lost
-  it("keeps another open tab's image pending while it is still being saved", async () => {
-    const sharedStorage = createMemoryStorage();
-    vi.stubGlobal("localStorage", sharedStorage);
-    vi.stubGlobal("window", new EventTarget());
-    vi.resetModules();
-    try {
-      const tabA = await import("./promptStashStore");
+  // Plain-HTTP LAN origins have no Web Locks; tabs there ask each other over a channel.
+  it.each(["Web Locks", "no Web Locks"])(
+    "keeps another open tab's image pending while it is still being saved (%s)",
+    async (mode) => {
+      const sharedStorage = createMemoryStorage();
+      const locks = navigator.locks;
+      vi.stubGlobal("localStorage", sharedStorage);
+      vi.stubGlobal("window", new EventTarget());
+      if (mode === "no Web Locks") {
+        vi.stubGlobal("navigator", {});
+        vi.stubGlobal("BroadcastChannel", TabChannel);
+      }
+      vi.useFakeTimers();
       vi.resetModules();
-      const tabB = await import("./promptStashStore");
-      const seenOnLoad = async () => {
-        vi.resetModules();
-        const tab = await import("./promptStashStore");
-        return tab.usePromptStashStore.getState().entries[0];
+      // Long enough for a tab without locks to ask and hear nothing back.
+      const encoderStopped = async (entryId: string) => {
+        vi.advanceTimersByTime(2_000);
+        if (mode === "Web Locks") {
+          await locks.request(`${PROMPT_STASH_STORAGE_KEY}:encoding:${entryId}`, () => {});
+        }
       };
+      try {
+        const tabA = await import("./promptStashStore");
+        vi.resetModules();
+        const tabB = await import("./promptStashStore");
+        const seenOnLoad = async () => {
+          vi.resetModules();
+          const tab = await import("./promptStashStore");
+          return tab.usePromptStashStore.getState().entries[0];
+        };
 
-      tabA.usePromptStashStore.getState().stashEntry({
-        ...makeEntry({
-          id: "encoding-image",
-          prompt:
-            "Check this screenshot ![shot.png](t3-context://v1/image/image_encoding-image-img)",
-        }),
-        pendingImageCount: 1,
-      });
-      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+        tabA.usePromptStashStore.getState().stashEntry({
+          ...makeEntry({
+            id: "encoding-image",
+            prompt:
+              "Check this screenshot ![shot.png](t3-context://v1/image/image_encoding-image-img)",
+          }),
+          pendingImageCount: 1,
+        });
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
 
-      const seenByB = tabB.usePromptStashStore
-        .getState()
-        .entries.find((entry) => entry.id === "encoding-image");
-      expect(seenByB?.pendingImageCount).toBe(1);
-      expect(seenByB?.unreadableImageNames ?? []).toEqual([]);
-      expect((await seenOnLoad())?.pendingImageCount).toBe(1);
+        const seenByB = tabB.usePromptStashStore
+          .getState()
+          .entries.find((entry) => entry.id === "encoding-image");
+        expect(seenByB?.pendingImageCount).toBe(1);
+        expect(seenByB?.unreadableImageNames ?? []).toEqual([]);
+        expect((await seenOnLoad())?.pendingImageCount).toBe(1);
+        vi.advanceTimersByTime(5_000);
+        expect(tabB.usePromptStashStore.getState().entries[0]?.pendingImageCount).toBe(1);
 
-      const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
-      tabA.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
-        sourceImageIds: finalized.map((image) => image.id),
-        attachments: finalized,
-        droppedImageNames: [],
-        unreadableImageNames: [],
-      });
-      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
-      expect(tabB.usePromptStashStore.getState().takeEntry("encoding-image").entry).toMatchObject({
-        attachments: finalized,
-        pendingImageCount: 0,
-      });
+        const finalized = makeEntry({ id: "encoding-image", attachmentChars: 12 }).attachments;
+        tabA.usePromptStashStore.getState().finalizeEntryImages("encoding-image", {
+          sourceImageIds: finalized.map((image) => image.id),
+          attachments: finalized,
+          droppedImageNames: [],
+          unreadableImageNames: [],
+        });
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
+        expect(tabB.usePromptStashStore.getState().takeEntry("encoding-image").entry).toMatchObject(
+          {
+            attachments: finalized,
+            pendingImageCount: 0,
+          },
+        );
 
-      // A tab that closed mid-save holds no lock, so its image is reported lost, not saving.
-      sharedStorage.setItem(
-        PROMPT_STASH_STORAGE_KEY,
-        JSON.stringify({
-          version: 2,
-          state: { entries: [{ ...makeEntry({ id: "closed-tab" }), pendingImageCount: 1 }] },
-        }),
-      );
-      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
-      await navigator.locks.request(`${PROMPT_STASH_STORAGE_KEY}:encoding:closed-tab`, () => {});
-      expect(tabB.usePromptStashStore.getState().entries[0]).toMatchObject({
-        pendingImageCount: 0,
-        unreadableImageNames: ["image 1 (not saved before reload)"],
-      });
-    } finally {
-      vi.unstubAllGlobals();
-      vi.resetModules();
-    }
-  });
+        // Storage rejected the image: the save is over, so the other tab must not wait on it.
+        tabA.usePromptStashStore.getState().stashEntry({
+          ...makeEntry({ id: "rejected-image" }),
+          pendingImageCount: 1,
+        });
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
+        expect(tabB.usePromptStashStore.getState().entries[0]?.pendingImageCount).toBe(1);
+        const quota = vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+          throw new DOMException("full", "QuotaExceededError");
+        });
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        tabA.usePromptStashStore.getState().finalizeEntryImages("rejected-image", {
+          sourceImageIds: finalized.map((image) => image.id),
+          attachments: finalized,
+          droppedImageNames: [],
+          unreadableImageNames: [],
+        });
+        quota.mockRestore();
+        logged.mockRestore();
+        await encoderStopped("rejected-image");
+        expect(tabB.usePromptStashStore.getState().entries[0]?.pendingImageCount).toBe(0);
+        expect(tabA.usePromptStashStore.getState().entries[0]?.attachments).toEqual(finalized);
+
+        // A tab that closed mid-save cannot answer, so its image is reported lost, not saving.
+        sharedStorage.setItem(
+          PROMPT_STASH_STORAGE_KEY,
+          JSON.stringify({
+            version: 2,
+            state: { entries: [{ ...makeEntry({ id: "closed-tab" }), pendingImageCount: 1 }] },
+          }),
+        );
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
+        await encoderStopped("closed-tab");
+        expect(tabB.usePromptStashStore.getState().entries[0]).toMatchObject({
+          pendingImageCount: 0,
+          unreadableImageNames: ["image 1 (not saved before reload)"],
+        });
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }
+    },
+  );
 
   it("drops inline image references when a pending image is lost across reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());

@@ -98,12 +98,24 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 const unpersistedFinalizedEntryIds = new Set<string>();
 
 // A Web Lock is released when its tab closes or crashes, so other tabs can tell an image that
-// is still being encoded from one whose encoder is gone. Insecure origins have no locks; there
-// another tab's pending image counts as orphaned at once.
+// is still being encoded from one whose encoder is gone. Plain-HTTP LAN origins have no locks;
+// there the other tabs ask over a channel and take silence as the encoder being gone.
 const encodingLocks = typeof navigator === "undefined" ? undefined : navigator.locks;
 const encodingLockName = (entryId: string) => `${PROMPT_STASH_STORAGE_KEY}:encoding:${entryId}`;
+const encodingChannel =
+  encodingLocks || typeof BroadcastChannel === "undefined"
+    ? undefined
+    : new BroadcastChannel(PROMPT_STASH_STORAGE_KEY);
+const ENCODING_REPLY_TIMEOUT_MS = 1_000;
+type EncodingMessage = { ask: string } | { encoding: string };
 const releaseOwnEncoding = new Map<string, () => void>();
 const watchedEncodingEntryIds = new Set<string>();
+const answeredEncodingEntryIds = new Set<string>();
+
+function postEncodingMessage(message: EncodingMessage): void {
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
+  encodingChannel?.postMessage(message);
+}
 
 function beginOwnEncoding(entryId: string): void {
   const held = new Promise<void>((resolve) => releaseOwnEncoding.set(entryId, resolve));
@@ -115,9 +127,9 @@ function endOwnEncoding(entryId: string): void {
   releaseOwnEncoding.delete(entryId);
 }
 
-// Granted once the encoding tab finalizes or dies; storage then says which one happened.
+// Settles once the encoding tab stops encoding or dies; storage then says which one happened.
 function watchOtherTabEncoding(entryId: string): void {
-  if (!encodingLocks || watchedEncodingEntryIds.has(entryId)) return;
+  if (watchedEncodingEntryIds.has(entryId)) return;
   watchedEncodingEntryIds.add(entryId);
   const settle = () => {
     if (!watchedEncodingEntryIds.delete(entryId)) return;
@@ -125,7 +137,19 @@ function watchOtherTabEncoding(entryId: string): void {
       entries: latestEntries(state.entries, entryId),
     }));
   };
-  encodingLocks.request(encodingLockName(entryId), settle).catch(settle);
+  if (encodingLocks) {
+    encodingLocks.request(encodingLockName(entryId), settle).catch(settle);
+    return;
+  }
+  const ask = () => {
+    answeredEncodingEntryIds.delete(entryId);
+    postEncodingMessage({ ask: entryId });
+    setTimeout(
+      () => (answeredEncodingEntryIds.has(entryId) ? ask() : settle()),
+      ENCODING_REPLY_TIMEOUT_MS,
+    );
+  };
+  ask();
 }
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
@@ -142,10 +166,6 @@ function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
       }),
     );
     unpersistedFinalizedEntryIds.clear();
-    // Held until the images are in storage: until then this tab has the only copy.
-    for (const entry of entries) {
-      if (!entry.pendingImageCount) endOwnEncoding(entry.id);
-    }
     return { written: true, durable: storageIsDurable };
   } catch (error) {
     console.error("[PROMPT-STASH] Could not persist stash (storage quota?).", error);
@@ -170,7 +190,7 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
- * An image another tab is encoding stays pending until that tab's lock frees (`abandonedEntryId`).
+ * Another tab's pending image stays pending until that tab stops encoding (`abandonedEntryId`).
  */
 function latestEntries(
   memory: ReadonlyArray<PromptStashEntry>,
@@ -196,9 +216,7 @@ function latestEntries(
     ) {
       return local;
     }
-    return encodingLocks && entry.id !== abandonedEntryId
-      ? entry
-      : clearOrphanedPendingImages(entry);
+    return entry.id === abandonedEntryId ? clearOrphanedPendingImages(entry) : entry;
   });
 }
 
@@ -260,6 +278,8 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const index = entries.findIndex((candidate) => candidate.id === entryId);
     const existing = index === -1 ? undefined : entries[index];
     if (!existing) return { attached: false, durable: true };
+    // Also after a rejected write: other tabs must not wait on a save that is not running.
+    endOwnEncoding(entryId);
     const keptImageIds = new Set(images.attachments.map((image) => image.id));
     let prompt = existing.prompt;
     for (const id of images.sourceImageIds) {
@@ -297,6 +317,10 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     }
   });
   usePromptStashStore.setState({ entries: latestEntries([]) });
+  encodingChannel?.addEventListener("message", ({ data }: MessageEvent<EncodingMessage>) => {
+    if ("encoding" in data) answeredEncodingEntryIds.add(data.encoding);
+    else if (releaseOwnEncoding.has(data.ask)) postEncodingMessage({ encoding: data.ask });
+  });
   // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
