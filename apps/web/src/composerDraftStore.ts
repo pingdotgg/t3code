@@ -214,7 +214,7 @@ function mergeComposerDraftStates(
         ? { ...draft, attachments: saved?.attachments ?? [] }
         : draft,
   );
-  // Written even when equal to this tab's last save: retyped text, or a message still uploading.
+  // Retyping the sent text makes the new message equal this tab's last save, which reads as no change.
   for (const key of cleared) {
     const draft = local.draftsByThreadKey[key];
     if (draft && persistedComposerDraftHasUserContent(draft)) draftsByThreadKey[key] = draft;
@@ -244,7 +244,15 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
   const stored = baseline ? readStoredComposerDraftState() : null;
   const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
-  const cleared = new Set(composerDraftClearedKeys);
+  const { draftsByThreadKey, sendingDraftsByThreadKey } = value.state.capturedState;
+  // While only the uploading message is saved, its clear stays pending for what replaces it.
+  const cleared = new Set(
+    [...composerDraftClearedKeys].filter(
+      (key) =>
+        sendingDraftsByThreadKey[key] === undefined ||
+        composerDraftHasUserContent(draftsByThreadKey[key]),
+    ),
+  );
   const merged =
     stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
   const text = JSON.stringify({ state: merged, version: value.version });
