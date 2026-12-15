@@ -67,6 +67,7 @@ export function buildUsageLimitSourceConfig(input: {
   readonly monthlyBudgetUsd: number | null;
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly accountBindings?: UsageLimitSourceConfig["accountBindings"];
+  readonly accountProviderBindings?: UsageLimitSourceConfig["accountProviderBindings"];
   readonly enabled: boolean;
 }): UsageLimitSourceConfig {
   // Copy through a mutable record so managed fields can be added or removed without touching the
@@ -90,20 +91,27 @@ export function buildUsageLimitSourceConfig(input: {
     else delete next.providerInstanceId;
     delete next.cookieDomains;
     delete next.accountBindings;
-  } else if (input.format === "meituanOidc") {
-    next.format = "meituanOidc";
-    next.url = input.url.trim() || DEFAULT_MEITUAN_OIDC_URL;
-    next.managementKey = "";
-    delete next.monthlyBudgetUsd;
-    delete next.providerInstanceId;
-    delete next.cookieDomains;
-    if (input.accountBindings !== undefined) next.accountBindings = input.accountBindings;
+    delete next.accountProviderBindings;
   } else {
-    // Quota is the default format, so its config carries no format field.
-    delete next.format;
+    if (input.format === "meituanOidc") {
+      next.format = "meituanOidc";
+      next.url = input.url.trim() || DEFAULT_MEITUAN_OIDC_URL;
+      next.managementKey = "";
+      delete next.cookieDomains;
+    } else {
+      // Quota is the default format, so its config carries no format field.
+      delete next.format;
+    }
     delete next.monthlyBudgetUsd;
     delete next.providerInstanceId;
-    if (input.accountBindings !== undefined) next.accountBindings = input.accountBindings;
+    if (input.accountBindings !== undefined) {
+      next.accountBindings = input.accountBindings;
+      if (input.accountProviderBindings && Object.keys(input.accountProviderBindings).length > 0) {
+        next.accountProviderBindings = input.accountProviderBindings;
+      } else {
+        delete next.accountProviderBindings;
+      }
+    }
   }
   return next as UsageLimitSourceConfig;
 }

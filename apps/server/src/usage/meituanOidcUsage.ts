@@ -201,7 +201,7 @@ const readCatpawOidcAccount = Effect.fn("meituanOidcUsage.readCatpaw")(function*
   readonly baseUrl?: string;
 }) {
   const id = "catpaw-personal";
-  const label = "Claude · Catpaw";
+  const label = "CatPaw Console";
   const baseUrl = (input.baseUrl ?? DEFAULT_CATPAW_CONSOLE_BASE_URL).replace(/\/+$/u, "");
   const response = yield* fetchAuthorizedJson({
     http: input.http,
@@ -269,7 +269,7 @@ const readFridayOidcAccount = Effect.fn("meituanOidcUsage.readFriday")(function*
   readonly baseUrl?: string;
 }) {
   const id = "friday-personal";
-  const label = "Claude · API";
+  const label = "FRIDAY";
   const baseUrl = (input.baseUrl ?? DEFAULT_FRIDAY_BASE_URL).replace(/\/+$/u, "");
 
   const tenantRes = yield* fetchAuthorizedJson({

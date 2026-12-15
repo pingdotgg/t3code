@@ -8,6 +8,7 @@ import {
   type UsageLimitSourceAccount,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshots,
+  type HttpQuotaAccount,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { translateUi } from "./uiLocale.ts";
@@ -28,6 +29,11 @@ import {
   paceRemainingPercent,
   usesChatGptSharing,
   providerUsageSummary,
+  ownHttpQuotaBinding,
+  httpQuotaAccountProviderInstanceIds,
+  readHttpQuotaAccountBindings,
+  resolveHttpQuotaBindingAccounts,
+  serializeHttpQuotaAccountBindings,
   usageLimitDisplayPercent,
   resolveNewThreadModelSelection,
   summarizeLimitNotice,
@@ -1730,6 +1736,152 @@ describe("provider usage summary", () => {
         ),
       ).toEqual({ remaining: 100 - usedPercent, quotaWindow: window });
     }
+  });
+  it("shares one HTTP quota account across all of its bound providers", () => {
+    const shared = {
+      id: "shared",
+      label: "Shared quota",
+      providerInstanceId: codex,
+      providerInstanceIds: [
+        codex,
+        ProviderInstanceId.make("other-primary"),
+        ProviderInstanceId.make("third"),
+      ],
+      windows: [daily],
+    };
+    const sources = httpSources([
+      shared,
+      {
+        id: "list-only",
+        label: "List only",
+        providerInstanceId: ProviderInstanceId.make("primary"),
+        providerInstanceIds: [ProviderInstanceId.make("primary"), codex],
+        windows: [{ ...daily, usedPercent: 10 }],
+      },
+    ]);
+    for (const providerId of [
+      codex,
+      ProviderInstanceId.make("other-primary"),
+      ProviderInstanceId.make("third"),
+    ]) {
+      expect(providerUsageSummary(providerId, undefined, sources)).toEqual({
+        remaining: 32,
+        quotaWindow: daily,
+      });
+    }
+    expect(providerUsageSummary(codex, undefined, httpSources([shared]))).toEqual({
+      remaining: 32,
+      quotaWindow: daily,
+    });
+  });
+});
+
+describe("HTTP quota account bindings", () => {
+  const claude = ProviderInstanceId.make("claude");
+  const codex = ProviderInstanceId.make("codex");
+  const gemini = ProviderInstanceId.make("gemini");
+
+  it("reads legacy and multi-provider overrides into one normalized map", () => {
+    expect(
+      readHttpQuotaAccountBindings({
+        accountBindings: { legacy: claude, cleared: null },
+        accountProviderBindings: { shared: [claude, codex, claude], legacy: [gemini] },
+      }),
+    ).toEqual({
+      legacy: [gemini],
+      cleared: [],
+      shared: [claude, codex],
+    });
+    expect(readHttpQuotaAccountBindings(undefined)).toEqual({});
+  });
+
+  it("serializes bindings for old and new readers and drops empty multi-provider maps", () => {
+    expect(
+      serializeHttpQuotaAccountBindings({
+        single: [claude],
+        deduped: [claude, claude],
+        none: [],
+        shared: [claude, codex, gemini, claude],
+      }),
+    ).toEqual({
+      accountBindings: { single: claude, deduped: claude, none: null, shared: claude },
+      accountProviderBindings: { shared: [claude, codex, gemini] },
+    });
+    const downgraded = serializeHttpQuotaAccountBindings({ shared: [codex] });
+    expect(downgraded).toEqual({ accountBindings: { shared: codex } });
+    expect("accountProviderBindings" in downgraded).toBe(false);
+    const normalized = { single: [claude], none: [], shared: [claude, codex, gemini] };
+    expect(readHttpQuotaAccountBindings(serializeHttpQuotaAccountBindings(normalized))).toEqual(
+      normalized,
+    );
+  });
+
+  it("lists the primary provider instance first and deduplicates", () => {
+    expect(
+      httpQuotaAccountProviderInstanceIds({
+        providerInstanceId: codex,
+        providerInstanceIds: [claude, codex, claude],
+      }),
+    ).toEqual([codex, claude]);
+  });
+
+  it("ignores prototype properties when reading a binding map", () => {
+    expect(ownHttpQuotaBinding({}, "toString")).toBeUndefined();
+    expect(ownHttpQuotaBinding({}, "constructor")).toBeUndefined();
+    const bindings = Object.fromEntries([["toString", [codex]]]);
+    expect(ownHttpQuotaBinding(bindings, "toString")).toEqual([codex]);
+  });
+
+  it("offers source defaults only for accounts without a saved override", () => {
+    const quota = (
+      id: string,
+      label: string,
+      extra: Partial<HttpQuotaAccount> = {},
+    ): HttpQuotaAccount => ({ id, label, windows: [], ...extra });
+    const quotaAccounts = [
+      quota("default", "Default", { providerInstanceId: codex, providerInstanceIds: [claude] }),
+      quota("override", "Override", { providerInstanceId: claude }),
+    ];
+    expect(
+      resolveHttpQuotaBindingAccounts({ quotaAccounts, bindings: {}, meituanOidc: false }),
+    ).toEqual([
+      { id: "default", label: "Default", defaultProviderInstanceIds: [codex, claude] },
+      { id: "override", label: "Override", defaultProviderInstanceIds: [claude] },
+    ]);
+    expect(
+      resolveHttpQuotaBindingAccounts({
+        quotaAccounts,
+        bindings: {},
+        savedSource: { accountBindings: { override: gemini } },
+        meituanOidc: false,
+      }),
+    ).toEqual([
+      { id: "default", label: "Default", defaultProviderInstanceIds: [codex, claude] },
+      { id: "override", label: "Override", defaultProviderInstanceIds: [] },
+    ]);
+    expect(
+      resolveHttpQuotaBindingAccounts({
+        quotaAccounts,
+        bindings: {},
+        savedSource: { accountBindings: { override: null } },
+        meituanOidc: false,
+      })[1]?.defaultProviderInstanceIds,
+    ).toEqual([]);
+  });
+
+  it("adds Meituan default accounts and keeps saved accounts missing from the snapshot", () => {
+    expect(
+      resolveHttpQuotaBindingAccounts({
+        quotaAccounts: [{ id: "catpaw-personal", label: "CatPaw Console", windows: [] }],
+        bindings: { missing: [codex] },
+        savedSource: { accountBindings: { "catpaw-personal": claude } },
+        meituanOidc: true,
+      }),
+    ).toEqual([
+      { id: "catpaw-personal", label: "CatPaw Console", defaultProviderInstanceIds: [] },
+      { id: "friday-personal", label: "FRIDAY", defaultProviderInstanceIds: [] },
+      { id: "missing", label: "missing", defaultProviderInstanceIds: [] },
+    ]);
   });
 });
 

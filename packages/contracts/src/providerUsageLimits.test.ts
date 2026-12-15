@@ -59,6 +59,33 @@ describe("HttpQuotaResponse", () => {
     });
   });
 
+  it("preserves multi-provider bindings alongside the legacy single-instance field", () => {
+    const shared = {
+      id: "shared",
+      label: "Shared quota",
+      providerInstanceId: "claude",
+      providerInstanceIds: ["claude", "codex", "gemini"],
+      windows: [],
+    };
+    const legacy = {
+      id: "legacy",
+      label: "Legacy quota",
+      providerInstanceId: "codex",
+      windows: [],
+    };
+    const decoded = decodeHttpQuotaResponse({ version: 1, accounts: [shared, legacy] });
+    expect(decoded.accounts).toEqual([shared, legacy]);
+    const snapshot = decodeSnapshot({
+      id: "http-quota",
+      kind: "http",
+      label: "Quota source",
+      checkedAt: "2026-12-02T16:00:00Z",
+      accounts: [],
+      quotaAccounts: decoded.accounts,
+    });
+    expect(encodeSnapshot(snapshot).quotaAccounts).toEqual([shared, legacy]);
+  });
+
   it("still decodes windows without labels", () => {
     const decoded = decodeHttpQuotaResponse({
       version: 1,

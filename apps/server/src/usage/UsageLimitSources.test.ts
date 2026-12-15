@@ -34,6 +34,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import { BrowserCookieReader } from "../preview/BrowserCookieReader.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
@@ -333,6 +334,253 @@ it.effect("binds an unbound HTTP quota account to the one provider instance name
     ]),
   );
 });
+
+it.effect(
+  "supports multi-provider HTTP quota account bindings and keeps legacy single bindings working",
+  () => {
+    const window = { id: "daily", kind: "other", label: "Daily", usedPercent: 50 };
+    const accounts = [
+      { id: "shared", label: "Shared quota", windows: [window] },
+      { id: "legacy", label: "Legacy quota", windows: [window] },
+      { id: "cleared", label: "Cleared quota", windows: [window] },
+    ];
+    const first = ProviderInstanceId.make("first");
+    const second = ProviderInstanceId.make("second");
+    const third = ProviderInstanceId.make("third");
+    const legacy = ProviderInstanceId.make("legacy-provider");
+    const client = HttpClient.make((request) =>
+      Effect.sync(() =>
+        HttpClientResponse.fromWeb(request, Response.json({ version: 1, accounts })),
+      ),
+    );
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.refresh;
+      const [snapshot] = yield* sources.current;
+      expect(snapshot?.quotaAccounts).toEqual([
+        {
+          ...accounts[0],
+          providerInstanceId: first,
+          providerInstanceIds: [first, second, third],
+        },
+        { ...accounts[1], providerInstanceId: legacy },
+        accounts[2],
+      ]);
+      expect(snapshot?.quotaAccounts?.[1]?.providerInstanceIds).toBeUndefined();
+      expect(snapshot?.quotaAccounts?.[2]?.providerInstanceId).toBeUndefined();
+    }).pipe(
+      Effect.provide([
+        passthroughSecrets,
+        ServerSettings.layerTest({
+          usageLimitSources: {
+            [UsageLimitSourceId.make("quota")]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "",
+              accountBindings: { legacy: legacy, cleared: null },
+              accountProviderBindings: { shared: [first, second, third] },
+              enabled: true,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
+
+it.effect(
+  "binds Meituan OIDC accounts by new labels and legacy names, with explicit overrides winning",
+  () => {
+    const client = HttpClient.make((request, url) =>
+      Effect.sync(() => {
+        if (url.pathname === "/api/console/credit-hub/personal/quota") {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              code: 0,
+              data: { configured: true, allocatedQuota: 100, usedAmount: 25 },
+            }),
+          );
+        }
+        if (url.pathname === "/cockpit/personalTenant/personalInfo") {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({ code: 200, data: { tenantId: "tenant-1" } }),
+          );
+        }
+        if (url.pathname === "/cockpit/usage/user/info") {
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json({
+              code: 200,
+              data: [{ productType: 99, initialQuota: 100, usedQuota: 40 }],
+            }),
+          );
+        }
+        return HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 }));
+      }),
+    );
+    const provider = (displayName: string) => ({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName,
+    });
+    const catpaw = ProviderInstanceId.make("catpaw");
+    const friday = ProviderInstanceId.make("friday");
+    const first = ProviderInstanceId.make("first");
+    const second = ProviderInstanceId.make("second");
+    const third = ProviderInstanceId.make("third");
+    const sourceId = UsageLimitSourceId.make("meituan");
+    return Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sources = yield* UsageLimitSources.make;
+      const bindings = () =>
+        Effect.gen(function* () {
+          yield* sources.refresh;
+          const [snapshot] = yield* sources.current;
+          return (snapshot?.quotaAccounts ?? []).map((account) => ({
+            id: account.id,
+            label: account.label,
+            providerInstanceId: account.providerInstanceId,
+            providerInstanceIds: account.providerInstanceIds,
+          }));
+        });
+      const updateSource = (input: {
+        readonly accountBindings?: Record<string, ProviderInstanceId | null>;
+        readonly accountProviderBindings?: Record<string, ProviderInstanceId[]>;
+      }) =>
+        Effect.gen(function* () {
+          const current = yield* settings.getSettings;
+          yield* settings.updateSettings({
+            usageLimitSources: {
+              [sourceId]: {
+                ...current.usageLimitSources[sourceId]!,
+                accountBindings: input.accountBindings ?? {},
+                accountProviderBindings: input.accountProviderBindings ?? {},
+              },
+            },
+          });
+        });
+
+      expect(yield* bindings()).toEqual([
+        {
+          id: "catpaw-personal",
+          label: "CatPaw Console",
+          providerInstanceId: catpaw,
+          providerInstanceIds: undefined,
+        },
+        {
+          id: "friday-personal",
+          label: "FRIDAY",
+          providerInstanceId: friday,
+          providerInstanceIds: undefined,
+        },
+      ]);
+
+      const current = yield* settings.getSettings;
+      yield* settings.updateSettings({
+        providerInstances: {
+          ...current.providerInstances,
+          [catpaw]: provider("CatPaw Console"),
+          [friday]: provider("FRIDAY"),
+          [first]: provider("First"),
+          [second]: provider("Second"),
+          [third]: provider("Third"),
+        },
+      });
+      expect(yield* bindings()).toEqual([
+        {
+          id: "catpaw-personal",
+          label: "CatPaw Console",
+          providerInstanceId: catpaw,
+          providerInstanceIds: undefined,
+        },
+        {
+          id: "friday-personal",
+          label: "FRIDAY",
+          providerInstanceId: friday,
+          providerInstanceIds: undefined,
+        },
+      ]);
+
+      yield* updateSource({
+        accountBindings: { "friday-personal": null },
+        accountProviderBindings: { "catpaw-personal": [first, second, third] },
+      });
+      expect(yield* bindings()).toEqual([
+        {
+          id: "catpaw-personal",
+          label: "CatPaw Console",
+          providerInstanceId: first,
+          providerInstanceIds: [first, second, third],
+        },
+        {
+          id: "friday-personal",
+          label: "FRIDAY",
+          providerInstanceId: undefined,
+          providerInstanceIds: undefined,
+        },
+      ]);
+
+      yield* updateSource({ accountProviderBindings: { "friday-personal": [] } });
+      expect(yield* bindings()).toEqual([
+        {
+          id: "catpaw-personal",
+          label: "CatPaw Console",
+          providerInstanceId: catpaw,
+          providerInstanceIds: undefined,
+        },
+        {
+          id: "friday-personal",
+          label: "FRIDAY",
+          providerInstanceId: undefined,
+          providerInstanceIds: undefined,
+        },
+      ]);
+    }).pipe(
+      Effect.provide([
+        passthroughSecrets,
+        Layer.succeed(MeituanOidcService, {
+          readStatus: Effect.succeed({ authenticated: true, modifiedAt: null }),
+          refreshRootSession: Effect.succeed(true),
+          tokenExchange: () => Effect.succeed("exchanged-token"),
+          invalidateAudience: () => Effect.void,
+          syncMcmToken: Effect.succeed(true),
+          startLoginSession: Effect.die("unused"),
+          fetchWithMtcurl: () => Effect.succeed(null),
+          startKeepalive: Effect.void,
+        }),
+        ServerSettings.layerTest({
+          providerInstances: {
+            [catpaw]: provider("Claude · Catpaw"),
+            [friday]: provider("Claude · API"),
+            [first]: provider("First"),
+            [second]: provider("Second"),
+            [third]: provider("Third"),
+          },
+          usageLimitSources: {
+            [sourceId]: {
+              kind: "http",
+              format: "meituanOidc",
+              url: "https://ssosv.test",
+              managementKey: "",
+              enabled: true,
+            },
+          },
+        }),
+        Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+          shouldRunScopeWork: () => Effect.succeed(false),
+        }),
+        Layer.succeed(HttpClient.HttpClient, client),
+        NodeCrypto.layer,
+      ]),
+    );
+  },
+);
 
 it.effect(
   "keeps HTTP quota accounts through a failed read only while the source config is unchanged",

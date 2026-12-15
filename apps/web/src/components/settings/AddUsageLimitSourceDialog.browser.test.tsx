@@ -313,12 +313,19 @@ describe("AddUsageLimitSourceDialog", () => {
       />,
     );
 
-    await page.getByRole("combobox", { name: "Provider for Daily account" }).click();
-    await page.getByRole("option", { name: "API provider" }).click();
-    await page.getByRole("combobox", { name: "Provider for Monthly account" }).click();
-    await page.getByRole("option", { name: "None", exact: true }).click();
+    await page.getByRole("button", { name: "Provider for Daily account" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "API provider", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
     await expect
-      .element(page.getByRole("combobox", { name: "Provider for missing" }))
+      .element(page.getByRole("button", { name: "Provider for Daily account" }))
+      .toHaveTextContent("API provider");
+    await page.getByRole("button", { name: "Provider for Monthly account" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "None", exact: true }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Monthly account" }))
+      .toHaveTextContent("None");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for missing" }))
       .toHaveTextContent("API provider");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     expect(updateSettings).toHaveBeenLastCalledWith({
@@ -328,14 +335,450 @@ describe("AddUsageLimitSourceDialog", () => {
         }),
       },
     });
+    const firstSaved = updateSettings.mock.lastCall?.[0] as {
+      usageLimitSources: Record<string, Record<string, unknown>>;
+    };
+    expect("accountProviderBindings" in firstSaved.usageLimitSources[id]!).toBe(false);
 
-    await page.getByRole("combobox", { name: "Provider for Monthly account" }).click();
-    await page.getByRole("option", { name: "Source default", exact: true }).click();
+    await page.getByRole("button", { name: "Provider for Monthly account" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Source default", exact: true }).click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     expect(updateSettings).toHaveBeenLastCalledWith({
       usageLimitSources: {
         [id]: expect.objectContaining({ accountBindings: { missing: instanceId } }),
       },
     });
+  });
+
+  it("binds several providers to one account and removes a single provider by its chip", async () => {
+    setup();
+    const id = UsageLimitSourceId.make("http-meituan");
+    const providerIds = {
+      claudeCatpaw: ProviderInstanceId.make("claude-catpaw"),
+      codexCatpaw: ProviderInstanceId.make("codex-catpaw"),
+      codexApi: ProviderInstanceId.make("codex-api"),
+      claudeApi: ProviderInstanceId.make("claude-api"),
+      missing: ProviderInstanceId.make("missing"),
+    };
+    const instance = (displayName: string) => ({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName,
+    });
+    state.instances = {
+      [providerIds.claudeCatpaw]: instance("Claude · Catpaw"),
+      [providerIds.codexCatpaw]: instance("Codex Catpaw"),
+      [providerIds.codexApi]: instance("Codex API"),
+      [providerIds.claudeApi]: instance("Claude · API"),
+      [providerIds.missing]: instance("API provider"),
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [
+        {
+          id,
+          kind: "http",
+          label: "Meituan",
+          checkedAt: "2026-12-01T00:00:00Z",
+          accounts: [],
+          quotaAccounts: [
+            { id: "catpaw-personal", label: "CatPaw Console", windows: [] },
+            { id: "friday-personal", label: "FRIDAY", windows: [] },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig);
+    const source = {
+      kind: "http" as const,
+      format: "meituanOidc" as const,
+      url: "https://ssosv.sankuai.com",
+      managementKey: "",
+      accountBindings: { missing: providerIds.missing },
+      enabled: true,
+    };
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        editing={{ id, source }}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    await page.getByRole("button", { name: "Provider for CatPaw Console" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Claude · Catpaw", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Codex Catpaw", exact: true }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Codex API", exact: true }).click();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: "Codex API", exact: true }))
+      .toBeChecked();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for CatPaw Console" }))
+      .toHaveTextContent("Claude · Catpaw, Codex Catpaw, Codex API");
+
+    await page.getByRole("button", { name: "Provider for FRIDAY" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Claude · API", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for FRIDAY" }))
+      .toHaveTextContent("Claude · API");
+
+    await page.getByRole("button", { name: "Remove Codex Catpaw · CatPaw Console" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Provider for CatPaw Console" }))
+      .toHaveTextContent("Claude · Catpaw, Codex API");
+    await expect
+      .element(page.getByRole("button", { name: "Remove Codex Catpaw · CatPaw Console" }))
+      .not.toBeInTheDocument();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const saved = updateSettings.mock.lastCall?.[0] as {
+      usageLimitSources: Record<string, Record<string, unknown>>;
+    };
+    expect(saved.usageLimitSources[id]).toEqual(
+      expect.objectContaining({
+        accountBindings: {
+          "catpaw-personal": providerIds.claudeCatpaw,
+          "friday-personal": providerIds.claudeApi,
+          missing: providerIds.missing,
+        },
+        accountProviderBindings: {
+          "catpaw-personal": [providerIds.claudeCatpaw, providerIds.codexApi],
+        },
+      }),
+    );
+  });
+
+  it("restores saved multi-provider bindings, drops the multi map when downgraded, and keeps missing accounts", async () => {
+    setup();
+    const id = UsageLimitSourceId.make("http-meituan");
+    const providerIds = {
+      claudeCatpaw: ProviderInstanceId.make("claude-catpaw"),
+      codexCatpaw: ProviderInstanceId.make("codex-catpaw"),
+      missing: ProviderInstanceId.make("missing"),
+    };
+    const instance = (displayName: string) => ({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName,
+    });
+    state.instances = {
+      [providerIds.claudeCatpaw]: instance("Claude · Catpaw"),
+      [providerIds.codexCatpaw]: instance("Codex Catpaw"),
+      [providerIds.missing]: instance("API provider"),
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [
+        {
+          id,
+          kind: "http",
+          label: "Meituan",
+          checkedAt: "2026-12-01T00:00:00Z",
+          accounts: [],
+          quotaAccounts: [{ id: "catpaw-personal", label: "CatPaw Console", windows: [] }],
+        },
+      ],
+    } as unknown as ServerConfig);
+    const source = {
+      kind: "http" as const,
+      format: "meituanOidc" as const,
+      url: "https://ssosv.sankuai.com",
+      managementKey: "",
+      accountBindings: {
+        "catpaw-personal": providerIds.claudeCatpaw,
+        missing: providerIds.missing,
+      },
+      accountProviderBindings: {
+        "catpaw-personal": [providerIds.claudeCatpaw, providerIds.codexCatpaw],
+      },
+      enabled: true,
+    };
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        editing={{ id, source }}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    await expect
+      .element(page.getByRole("button", { name: "Provider for CatPaw Console" }))
+      .toHaveTextContent("Claude · Catpaw, Codex Catpaw");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for missing" }))
+      .toHaveTextContent("API provider");
+
+    await page.getByRole("button", { name: "Remove Codex Catpaw · CatPaw Console" }).click();
+    await expect
+      .element(page.getByRole("button", { name: "Provider for CatPaw Console" }))
+      .toHaveTextContent("Claude · Catpaw");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    const saved = updateSettings.mock.lastCall?.[0] as {
+      usageLimitSources: Record<string, Record<string, unknown>>;
+    };
+    expect(saved.usageLimitSources[id]).toEqual(
+      expect.objectContaining({
+        accountBindings: {
+          "catpaw-personal": providerIds.claudeCatpaw,
+          missing: providerIds.missing,
+        },
+      }),
+    );
+    expect("accountProviderBindings" in saved.usageLimitSources[id]!).toBe(false);
+  });
+
+  it("labels identical provider chips by account and removes each independently", async () => {
+    setup();
+    const id = UsageLimitSourceId.make("http-quota");
+    const instanceId = ProviderInstanceId.make("api");
+    state.instances = {
+      [instanceId]: { driver: ProviderDriverKind.make("codex"), displayName: "API provider" },
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [
+        {
+          id,
+          kind: "http",
+          label: "Quota",
+          checkedAt: "2026-12-01T00:00:00Z",
+          accounts: [],
+          quotaAccounts: [
+            { id: "daily", label: "Daily account", windows: [] },
+            { id: "monthly", label: "Monthly account", windows: [] },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig);
+    const source = {
+      kind: "http" as const,
+      url: "https://quota.test/v1",
+      managementKey: "",
+      enabled: true,
+    };
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        editing={{ id, source }}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    for (const account of ["Daily account", "Monthly account"]) {
+      await page.getByRole("button", { name: `Provider for ${account}` }).click();
+      await page.getByRole("menuitemcheckbox", { name: "API provider", exact: true }).click();
+      await userEvent.keyboard("{Escape}");
+    }
+    const dailyChip = page.getByRole("button", {
+      name: "Remove API provider · Daily account",
+    });
+    const monthlyChip = page.getByRole("button", {
+      name: "Remove API provider · Monthly account",
+    });
+    await expect.element(dailyChip).toBeVisible();
+    await expect.element(monthlyChip).toBeVisible();
+
+    await dailyChip.click();
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Daily account" }))
+      .toHaveTextContent("None");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Daily account" }))
+      .not.toHaveTextContent("API provider");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Monthly account" }))
+      .toHaveTextContent("API provider");
+    await expect.element(dailyChip).not.toBeInTheDocument();
+    await expect.element(monthlyChip).toBeVisible();
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect(updateSettings).toHaveBeenLastCalledWith({
+      usageLimitSources: {
+        [id]: expect.objectContaining({
+          accountBindings: { daily: null, monthly: instanceId },
+        }),
+      },
+    });
+  });
+
+  it("does not present a saved override as the source default", async () => {
+    setup();
+    const id = UsageLimitSourceId.make("http-quota");
+    const instanceId = ProviderInstanceId.make("api");
+    state.instances = {
+      [instanceId]: { driver: ProviderDriverKind.make("codex"), displayName: "API provider" },
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [
+        {
+          id,
+          kind: "http",
+          label: "Quota",
+          checkedAt: "2026-12-01T00:00:00Z",
+          accounts: [],
+          quotaAccounts: [
+            { id: "daily", label: "Daily account", providerInstanceId: instanceId, windows: [] },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig);
+    const source = {
+      kind: "http" as const,
+      url: "https://quota.test/v1",
+      managementKey: "",
+      accountBindings: { daily: instanceId },
+      enabled: true,
+    };
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        editing={{ id, source }}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    await page.getByRole("button", { name: "Provider for Daily account" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "Source default", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Daily account" }))
+      .toHaveTextContent("Source default");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Daily account" }))
+      .not.toHaveTextContent("API provider");
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect(updateSettings).toHaveBeenLastCalledWith({
+      usageLimitSources: {
+        [id]: expect.objectContaining({ accountBindings: {} }),
+      },
+    });
+  });
+
+  it("renders quota accounts whose ids are prototype property names", async () => {
+    setup();
+    const id = UsageLimitSourceId.make("http-quota");
+    const instanceId = ProviderInstanceId.make("api");
+    state.instances = {
+      [instanceId]: { driver: ProviderDriverKind.make("codex"), displayName: "API provider" },
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [
+        {
+          id,
+          kind: "http",
+          label: "Quota",
+          checkedAt: "2026-12-01T00:00:00Z",
+          accounts: [],
+          quotaAccounts: [
+            { id: "toString", label: "ToString account", windows: [] },
+            { id: "constructor", label: "Constructor account", windows: [] },
+          ],
+        },
+      ],
+    } as unknown as ServerConfig);
+    const source = {
+      kind: "http" as const,
+      url: "https://quota.test/v1",
+      managementKey: "",
+      enabled: true,
+    };
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        editing={{ id, source }}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+        onOpenChange={vi.fn()}
+      />,
+    );
+
+    await expect
+      .element(page.getByRole("button", { name: "Provider for ToString account" }))
+      .toHaveTextContent("Source default");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for ToString account" }))
+      .not.toHaveTextContent("API provider");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Constructor account" }))
+      .toHaveTextContent("Source default");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Constructor account" }))
+      .not.toHaveTextContent("API provider");
+
+    await page.getByRole("button", { name: "Provider for Constructor account" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "API provider", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("button", { name: "Provider for Constructor account" }))
+      .toHaveTextContent("API provider");
+
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    expect(updateSettings).toHaveBeenLastCalledWith({
+      usageLimitSources: {
+        [id]: expect.objectContaining({ accountBindings: { constructor: instanceId } }),
+      },
+    });
+  });
+
+  it("drops Meituan draft bindings when a new source switches back to a quota endpoint", async () => {
+    setup();
+    state.meituanIntegrationEnabled = true;
+    const instanceId = ProviderInstanceId.make("api");
+    state.instances = {
+      [instanceId]: { driver: ProviderDriverKind.make("codex"), displayName: "API provider" },
+    };
+    state.config = Atom.make<ServerConfig | null>({
+      environment: { capabilities: { httpQuotaAccountBindings: true } },
+      usageLimitSources: [],
+    } as unknown as ServerConfig);
+    await using _screen = await render(
+      <AddUsageLimitSourceDialog
+        open
+        kind="http"
+        onOpenChange={vi.fn()}
+        environmentId={EnvironmentId.make("local")}
+        environmentLabel="This Mac"
+        sources={{}}
+      />,
+    );
+
+    await userEvent.click(page.getByRole("combobox", { name: "Source type" }));
+    await userEvent.click(page.getByRole("option", { name: "Meituan personal quota" }));
+    await page.getByRole("button", { name: "Provider for CatPaw Console" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "API provider", exact: true }).click();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(page.getByRole("combobox", { name: "Source type" }));
+    await userEvent.click(page.getByRole("option", { name: "HTTP quota endpoint" }));
+    await userEvent.type(page.getByLabelText("Endpoint URL"), "https://quota.test/v1");
+    await page.getByRole("button", { name: "Add source", exact: true }).click();
+
+    const saved = updateSettings.mock.lastCall?.[0] as {
+      usageLimitSources: Record<string, Record<string, unknown>>;
+    };
+    const savedSource = Object.values(saved.usageLimitSources)[0]!;
+    expect(savedSource).toMatchObject({ kind: "http", url: "https://quota.test/v1" });
+    expect("accountBindings" in savedSource).toBe(false);
+    expect("accountProviderBindings" in savedSource).toBe(false);
   });
 });

@@ -214,6 +214,41 @@ describe("provider header usage", () => {
     });
   });
 
+  it("returns the shared quota reading for every provider bound to one account", () => {
+    const config = configWith({
+      providers: [
+        { instanceId: "claude" },
+        { instanceId: "codex" },
+        { instanceId: "gemini" },
+        { instanceId: "unbound" },
+      ],
+      usageLimitSources: [
+        {
+          id: "http-shared",
+          kind: "http",
+          label: "Shared",
+          checkedAt,
+          accounts: [],
+          quotaAccounts: [
+            {
+              id: "shared",
+              label: "Shared quota",
+              providerInstanceId: "claude",
+              providerInstanceIds: ["claude", "codex", "gemini"],
+              windows: [{ id: "daily", kind: "other", label: "Daily", usedPercent: 20 }],
+            },
+          ],
+        },
+      ],
+    });
+
+    const usage = providerUsageByKey(config);
+    expect([...usage.keys()]).toEqual(["claude", "codex", "gemini"]);
+    for (const providerId of ["claude", "codex", "gemini"]) {
+      expect(usage.get(providerId)).toMatchObject({ remaining: 80 });
+    }
+  });
+
   it("returns no readings without a server config", () => {
     expect(providerUsageByKey(undefined).size).toBe(0);
   });

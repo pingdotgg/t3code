@@ -16,7 +16,11 @@ import {
   type ZenCookieAutoSyncSettings,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import {
+  httpQuotaAccountProviderInstanceIds,
+  hubRoutes,
+  readHttpQuotaAccountBinding,
+} from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -345,6 +349,37 @@ function usageAccountName(value: string | undefined): string {
   return value?.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase() ?? "";
 }
 
+const MEITUAN_LEGACY_ACCOUNT_NAMES: Readonly<Record<string, string>> = {
+  "catpaw-personal": "Claude · Catpaw",
+  "friday-personal": "Claude · API",
+};
+
+function applyHttpQuotaAccountBindings(
+  account: HttpQuotaAccount,
+  config: UsageLimitSourceConfig,
+  providerInstances: ServerSettings["providerInstances"] | undefined,
+): HttpQuotaAccount {
+  const withBoundProviders = (ids: readonly ProviderInstanceId[]): HttpQuotaAccount => {
+    const unique = [...new Set(ids)];
+    const { providerInstanceId: _providerInstanceId, providerInstanceIds: _ids, ...rest } = account;
+    if (unique.length === 0) return rest;
+    if (unique.length === 1) return { ...rest, providerInstanceId: unique[0]! };
+    return { ...rest, providerInstanceId: unique[0]!, providerInstanceIds: unique };
+  };
+  const override = readHttpQuotaAccountBinding(config, account.id);
+  if (override !== undefined) return withBoundProviders(override);
+  const sourceIds = httpQuotaAccountProviderInstanceIds(account);
+  if (sourceIds.length > 0) return withBoundProviders(sourceIds);
+  let matched = providerNamedAs(account.label, providerInstances);
+  if (matched === undefined && config.format === "meituanOidc") {
+    const legacyLabel = Object.hasOwn(MEITUAN_LEGACY_ACCOUNT_NAMES, account.id)
+      ? MEITUAN_LEGACY_ACCOUNT_NAMES[account.id]
+      : undefined;
+    if (legacyLabel !== undefined) matched = providerNamedAs(legacyLabel, providerInstances);
+  }
+  return matched === undefined ? account : withBoundProviders([matched]);
+}
+
 function samePlainValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
@@ -588,22 +623,9 @@ export const make = Effect.gen(function* () {
       if (config.kind === "http") {
         if (config.format === "meituanOidc") {
           const rawAccounts = yield* readMeituanOidcAccounts({ http, oidc: meituanOidc });
-          const quotaAccounts = rawAccounts.map((account) => {
-            const binding =
-              config.accountBindings && Object.hasOwn(config.accountBindings, account.id)
-                ? config.accountBindings[account.id]
-                : undefined;
-            if (binding === undefined) {
-              const providerInstanceId =
-                account.providerInstanceId ??
-                providerNamedAs(account.label, options?.providerInstances);
-              return providerInstanceId === undefined
-                ? account
-                : { ...account, providerInstanceId };
-            }
-            const { providerInstanceId: _providerInstanceId, ...unbound } = account;
-            return binding === null ? unbound : { ...unbound, providerInstanceId: binding };
-          });
+          const quotaAccounts = rawAccounts.map((account) =>
+            applyHttpQuotaAccountBindings(account, config, options?.providerInstances),
+          );
           yield* Ref.update(lastHttpQuotaReadings, (current) =>
             new Map(current).set(id, { config, quotaAccounts }),
           );
@@ -785,21 +807,10 @@ export const make = Effect.gen(function* () {
             }
           }
         }
-        const quotaAccounts = rawAccounts.map((account) => {
-          const binding =
-            config.accountBindings && Object.hasOwn(config.accountBindings, account.id)
-              ? config.accountBindings[account.id]
-              : undefined;
-          // A source that names no instance still reaches the provider shown under its label.
-          if (binding === undefined) {
-            const providerInstanceId =
-              account.providerInstanceId ??
-              providerNamedAs(account.label, options?.providerInstances);
-            return providerInstanceId === undefined ? account : { ...account, providerInstanceId };
-          }
-          const { providerInstanceId: _providerInstanceId, ...unbound } = account;
-          return binding === null ? unbound : { ...unbound, providerInstanceId: binding };
-        });
+        // A source that names no instance still reaches the provider shown under its label.
+        const quotaAccounts = rawAccounts.map((account) =>
+          applyHttpQuotaAccountBindings(account, config, options?.providerInstances),
+        );
         yield* Ref.update(lastHttpQuotaReadings, (current) =>
           new Map(current).set(id, { config, quotaAccounts }),
         );

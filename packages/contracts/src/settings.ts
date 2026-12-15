@@ -1023,6 +1023,10 @@ export const UsageLimitSourceConfig = Schema.Struct({
   accountBindings: Schema.optional(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(ProviderInstanceId)),
   ),
+  /** Multi-provider HTTP account overrides; absent keys fall back to `accountBindings` or source defaults. */
+  accountProviderBindings: Schema.optional(
+    Schema.Record(TrimmedNonEmptyString, Schema.Array(ProviderInstanceId)),
+  ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
