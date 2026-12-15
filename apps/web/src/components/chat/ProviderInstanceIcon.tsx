@@ -93,7 +93,7 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
  * slot's right edge. `overhang` stays inside the gap that follows the icon.
  */
 const OVERLAP_TAB = {
-  compact: { height: 11, fontSize: 8, paddingHorizontal: 2.5, overhang: 5 },
+  compact: { height: 12, fontSize: 9, paddingHorizontal: 2.5, overhang: 5 },
   default: { height: 13, fontSize: 10, paddingHorizontal: 3, overhang: 2 },
 } as const;
 const OVERLAP_TAB_DROP = 4;
