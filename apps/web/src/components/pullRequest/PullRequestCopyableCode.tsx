@@ -3,7 +3,6 @@ import { T, useGT } from "gt-react";
 import { type ClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 
-import { MiddleTruncate } from "../ui/middle-truncate";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export function PullRequestCopyableCode({
@@ -13,7 +12,6 @@ export function PullRequestCopyableCode({
   copiedLabel,
   className,
   tooltipSide = "top",
-  middleTruncate = false,
   onError,
 }: {
   readonly value: string;
@@ -22,7 +20,6 @@ export function PullRequestCopyableCode({
   readonly copiedLabel: string;
   readonly className?: string;
   readonly tooltipSide?: "top" | "bottom";
-  readonly middleTruncate?: boolean;
   readonly onError?: (error: Error) => void;
 }) {
   const gt = useGT();
@@ -48,12 +45,11 @@ export function PullRequestCopyableCode({
       >
         <code
           className={cn(
-            "col-start-1 row-start-1 min-w-0 transition-opacity duration-150 motion-reduce:transition-none",
-            middleTruncate ? "flex" : "truncate",
+            "col-start-1 row-start-1 min-w-0 truncate transition-opacity duration-150 motion-reduce:transition-none",
             isCopied ? "opacity-0" : "opacity-100",
           )}
         >
-          {middleTruncate ? <MiddleTruncate value={value} showTitle={false} /> : value}
+          {value}
         </code>
         <span
           aria-hidden="true"

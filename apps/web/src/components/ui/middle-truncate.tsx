@@ -33,7 +33,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
-      onCopy={(event) => copyWithoutSegmentBreak(event, value)}
+      onCopy={copyWithoutSegmentBreak}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
@@ -64,12 +64,15 @@ export function MiddleTruncate({
   );
 }
 
-// The head and tail are flex items, so a copy puts a line break between them. A selection
-// inside the value has no other text to protect, so its text nodes joined as they are fit.
-function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>, value: string) {
+// The head and tail are flex items, so Chromium copies a line break between them. A
+// selection wholly inside the value has no other text to keep, so copy its text as one run.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>) {
   const selection = window.getSelection();
-  const text = selection?.rangeCount ? selection.getRangeAt(0).cloneContents().textContent : null;
-  if (!text || !value.includes(text)) return;
+  if (selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  if (!event.currentTarget.contains(range.commonAncestorContainer)) return;
+  const text = range.toString();
+  if (!text) return;
   event.clipboardData.setData("text/plain", text);
   event.preventDefault();
 }

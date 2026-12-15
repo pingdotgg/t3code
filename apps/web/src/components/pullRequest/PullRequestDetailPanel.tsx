@@ -99,6 +99,7 @@ import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import {
   PullRequestChecksStatusLine,
   PullRequestDetailHeaderBody,
@@ -108,6 +109,7 @@ import {
 import { PullRequestDetailGhost, PullRequestTimelineGhost } from "./PullRequestGhosts";
 import { PullRequestCopyableCode } from "./PullRequestCopyableCode";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   internPullRequestReference,
   pullRequestRefKey,
@@ -773,27 +775,6 @@ export function PullRequestDetailPanel({
         sourceControlClients.parseChangeRequestUrl(handoffSummary.url)?.link.repositoryUrl ?? null,
       )
     : loadingCheckoutCommand;
-  const headBranchCopy = (headBranch: string, middleTruncate: boolean) => (
-    <PullRequestCopyableCode
-      key={headBranch}
-      value={headBranch}
-      target={{
-        target: "branch name",
-        unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
-        failureMessage: msg("Failed to copy branch name to the clipboard."),
-      }}
-      copyLabel={gt`Copy ${select(
-        { term: changeRequestTermKind(terminology) },
-        {
-          mr: "merge request",
-          cr: "change request",
-          other: "pull request",
-        },
-      )} branch`}
-      copiedLabel={gt`Branch name copied`}
-      middleTruncate={middleTruncate}
-    />
-  );
   const branchRefsQuery = useEnvironmentQuery(
     detail === null
       ? null
@@ -2039,7 +2020,14 @@ export function PullRequestDetailPanel({
                       })`receives changes from`}
                       className="size-3 shrink-0 opacity-60"
                     />
-                    {headBranchCopy(detail.headBranch, true)}
+                    <SharedTooltipTrigger
+                      render={
+                        <code className="flex min-w-0 flex-1">
+                          <MiddleTruncate value={detail.headBranch} showTitle={false} />
+                        </code>
+                      }
+                      label={detail.headBranch}
+                    />
                   </span>
                   <span className="ml-auto inline-flex shrink-0 items-baseline justify-end gap-2 text-2xs">
                     <span
@@ -2160,7 +2148,28 @@ export function PullRequestDetailPanel({
                     hidden={condensed}
                   />
                 }
-                head={headBranchCopy(detail.headBranch, false)}
+                head={
+                  <PullRequestCopyableCode
+                    key={detail.headBranch}
+                    value={detail.headBranch}
+                    target={{
+                      target: "branch name",
+                      unavailableMessage: msg(
+                        "Clipboard API is unavailable while copying branch name.",
+                      ),
+                      failureMessage: msg("Failed to copy branch name to the clipboard."),
+                    }}
+                    copyLabel={gt`Copy ${select(
+                      { term: changeRequestTermKind(terminology) },
+                      {
+                        mr: "merge request",
+                        cr: "change request",
+                        other: "pull request",
+                      },
+                    )} branch`}
+                    copiedLabel={gt`Branch name copied`}
+                  />
+                }
                 files={gt`${plural(
                   { count: detail.changedFiles },
                   {
