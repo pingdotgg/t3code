@@ -15,6 +15,8 @@ import {
   getThreadListRowAppearance,
 } from "./thread-list-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { CompactVoiceWaveform } from "../voice-input/ComposerDictationControl";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
@@ -1131,6 +1133,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
   const rowItemContent: ThreadRowItemContent = {
     environmentId: pendingTask.environmentId,
     title: pendingTask.title,
+    recording: isDraft && pendingTask.recording === true,
     titleClassName: cn(
       "text-base font-t3-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
@@ -2713,8 +2716,18 @@ export function useThreadRowMetrics() {
   };
 }
 
+function RecordingDraftTitle({ height }: { height: number }) {
+  const { audioLevels } = useAtomValue(voiceInputAtom);
+  return (
+    <View className="justify-center" style={{ height }}>
+      <CompactVoiceWaveform audioLevels={audioLevels} />
+    </View>
+  );
+}
+
 /** What a thread row shows for each layout item, so the list and the settings preview match. */
 export interface ThreadRowItemContent {
+  readonly recording?: boolean;
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
@@ -2794,6 +2807,7 @@ export function threadRowItemNode(
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
     case "title":
+      if (content.recording) return <RecordingDraftTitle height={metrics.titleLineHeight} />;
       return (
         <Text
           className={content.titleClassName}

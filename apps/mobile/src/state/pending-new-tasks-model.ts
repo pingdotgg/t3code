@@ -39,6 +39,7 @@ export interface PendingDraftTask {
   readonly projectCwd: undefined;
   readonly title: string;
   readonly createdAt: string;
+  readonly recording?: boolean;
   readonly draftKey: string;
   readonly draft: ComposerDraft;
 }
@@ -121,6 +122,7 @@ export function buildPendingNewTasks(
     readonly voice?: {
       readonly ownerKey: string;
       readonly status: string;
+      readonly recording: boolean;
     } | null;
     readonly sendGate: ThreadOutboxSendGate;
   },
@@ -163,6 +165,7 @@ export function buildPendingNewTasks(
       projectTitle: undefined,
       projectCwd: undefined,
       title: voice?.status ?? deriveUnsentThreadTitle(draft, resolve),
+      recording: voice?.recording ?? false,
       createdAt: draft.project.createdAt,
       draftKey,
       draft,

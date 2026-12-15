@@ -437,14 +437,16 @@ function activeDictation() {
   for (const session of sessions.keys()) {
     const { phase } = session.state;
     if (phase === "recording" || phase === "transcribing" || phase === "post-processing") {
-      return session.getSnapshot();
+      return session;
     }
   }
   return null;
 }
 
 export function useActiveDictation() {
-  return useSyncExternalStore(subscribeRegistry, activeDictation);
+  const session = useSyncExternalStore(subscribeRegistry, activeDictation);
+  const snapshot = useVoiceInputSessionSnapshot(session);
+  return session ? { ...snapshot, session } : null;
 }
 
 export function cancelVoiceInput(ownerKey: string) {

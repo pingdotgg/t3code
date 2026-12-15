@@ -76,7 +76,10 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
     {
       queuedMessages,
       drafts,
-      voice: ownerKey && voiceStatus ? { ownerKey, status: voiceStatus } : null,
+      voice:
+        ownerKey && voiceStatus
+          ? { ownerKey, status: voiceStatus, recording: state.phase === "recording" }
+          : null,
       sendGate,
     },
     resolve,

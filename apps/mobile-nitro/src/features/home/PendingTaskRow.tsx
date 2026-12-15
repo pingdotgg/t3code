@@ -14,6 +14,7 @@ import { clearDraftAttachments, draftAttachmentsAtom } from "../../state/compose
 import { clearComposerDraft, dictatedChatsAtom } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { type NewChatDraft, newChatDraftAtom, resetNewChat } from "../../state/newChat.ts";
+import { Waveform } from "../voice/Waveform.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import { resolveVoiceComposerPresentation } from "../voice/voiceInputPresentation.ts";
 import {
@@ -40,6 +41,7 @@ export type ListedTask =
   | PendingTask
   | (Pick<PendingTask, "key" | "title" | "environmentId" | "projectId" | "branch"> & {
       readonly draft: NewChatDraft;
+      readonly recording: boolean;
       readonly failure?: never;
     });
 
@@ -77,6 +79,7 @@ export function usePendingTasks(): ReadonlyArray<ListedTask> {
       if (!chat.projectId || !chat.environmentId || !title) continue;
       rows.push({
         draft: chat,
+        recording: ownerKey === key && state.phase === "recording",
         key: `draft-task:${key}`,
         title,
         environmentId: chat.environmentId,
@@ -85,7 +88,39 @@ export function usePendingTasks(): ReadonlyArray<ListedTask> {
       });
     }
     return rows.length ? [...rows, ...queued] : queued;
-  }, [chats, ownerKey, queued, status, m]);
+  }, [chats, ownerKey, queued, state.phase, status, m]);
+}
+
+const RECORDING_WIDTH = 63;
+const RECORDING_HEIGHT = 14;
+
+function RecordingDraftTitle({ label }: { label: string }) {
+  const { subscribe, getSnapshot } = globalVoiceSession;
+  const levels = useSyncExternalStore(subscribe, () => getSnapshot().levels);
+  return (
+    <View layout={{ flex: 1, height: TITLE_LINE_HEIGHT }}>
+      {/* Keep the native label for screen readers while the bars replace its visible text. */}
+      <Text color="transparent" lineHeight={TITLE_LINE_HEIGHT} numberOfLines={1}>
+        {label}
+      </Text>
+      <View
+        layout={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: RECORDING_WIDTH,
+          height: TITLE_LINE_HEIGHT,
+        }}
+      >
+        <Waveform
+          levels={levels}
+          width={RECORDING_WIDTH}
+          height={RECORDING_HEIGHT}
+          top={(TITLE_LINE_HEIGHT - RECORDING_HEIGHT) / 2}
+        />
+      </View>
+    </View>
+  );
 }
 
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
@@ -270,16 +305,20 @@ export function PendingTaskRow(props: {
               />
             </View>
           )}
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight="medium"
-            color={tone.foreground}
-            numberOfLines={2}
-            layout={{ flex: 1 }}
-          >
-            {task.title}
-          </Text>
+          {"draft" in task && task.recording ? (
+            <RecordingDraftTitle label={task.title} />
+          ) : (
+            <Text
+              fontSize={16}
+              lineHeight={TITLE_LINE_HEIGHT}
+              fontWeight="medium"
+              color={tone.foreground}
+              numberOfLines={2}
+              layout={{ flex: 1 }}
+            >
+              {task.title}
+            </Text>
+          )}
           {failed ? (
             <View
               layout={{

@@ -20,7 +20,8 @@ import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
-import { useActiveDictation } from "~/speech/voiceInputSession";
+import { useActiveDictation, type VoiceInputSession } from "~/speech/voiceInputSession";
+import { VoiceLevelLine } from "../chat/VoiceLevelLine";
 import { resolveSpeechPresentation } from "../chat/ComposerSpeechButton";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -128,6 +129,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   composer: ComposerThreadDraftState | null;
   voiceStatus: string | null;
+  recording: VoiceInputSession | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
@@ -281,7 +283,17 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
             dir={markdownProseDirection(preview)}
           >
-            {preview}
+            {props.recording ? (
+              <div className="flex h-5 items-center">
+                <VoiceLevelLine
+                  subscribe={props.recording.subscribeLevel}
+                  history={props.recording.getLevelHistory()}
+                  className="h-4 w-16 max-w-full"
+                />
+              </div>
+            ) : (
+              preview
+            )}
           </div>
         </div>
       </div>
@@ -410,6 +422,11 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             draftId={draftId}
             composer={composer}
             voiceStatus={voice?.target?.ownerKey === draftId ? status : null}
+            recording={
+              voice?.target?.ownerKey === draftId && voice.state.phase === "recording"
+                ? voice.session
+                : null
+            }
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={
