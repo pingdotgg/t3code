@@ -35,43 +35,82 @@ export interface ThreadFindResult {
 
 const EMPTY: ThreadFindResult = { total: 0, hits: [], rowIds: new Set() };
 
-// The projection keeps unchanged rows by identity, so a row's text is built once.
-const searchTextCache = new WeakMap<ThreadRow, ReadonlyArray<string>>();
+/**
+ * What the shown text depends on, as the server's find reads it: the thread's folder that file
+ * chips name paths under, and whether its host opens Windows drive paths (false shows them as code).
+ */
+export interface FindScope {
+  readonly cwd: string | undefined;
+  readonly windowsDrivePaths: boolean | undefined;
+}
+
+export function findScopeOf(
+  config: Pick<ServerConfig, "environment"> | null,
+  cwd: string | null | undefined,
+): FindScope {
+  return {
+    cwd: cwd ?? undefined,
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
+  };
+}
+
+// The projection keeps unchanged rows by identity, so a row's text is built once per scope.
+const searchTextCache = new WeakMap<
+  ThreadRow,
+  { readonly scope: FindScope; readonly segments: ReadonlyArray<string> }
+>();
 
 /** What find searches in a row: the text it shows, as the server's find indexes it for apps/web. */
 function searchText(
   row: ThreadRow,
   text: NonNullable<ReturnType<typeof threadFindText>>,
+  scope: FindScope,
 ): ReadonlyArray<string> {
   const cached = searchTextCache.get(row);
-  if (cached !== undefined) return cached;
+  if (
+    cached !== undefined &&
+    cached.scope.cwd === scope.cwd &&
+    cached.scope.windowsDrivePaths === scope.windowsDrivePaths
+  ) {
+    return cached.segments;
+  }
   const { searchableMessageSegments, searchablePlanSegments } = text;
+  const { cwd, windowsDrivePaths } = scope;
   let segments: ReadonlyArray<string> = [];
   switch (row._tag) {
     case "UserMessage":
     case "SentMessage":
       segments =
-        searchableMessageSegments({ role: "user", text: row.text, streaming: false }) ?? [];
+        searchableMessageSegments(
+          { role: "user", text: row.text, streaming: false },
+          cwd,
+          undefined,
+          undefined,
+          windowsDrivePaths,
+        ) ?? [];
       break;
     case "AssistantMessage":
       segments =
-        searchableMessageSegments({
-          role: "assistant",
-          text: row.text,
-          streaming: row.streaming,
-        }) ?? [];
+        searchableMessageSegments(
+          { role: "assistant", text: row.text, streaming: row.streaming },
+          cwd,
+          undefined,
+          undefined,
+          windowsDrivePaths,
+        ) ?? [];
       break;
     case "ProposedPlan":
-      segments = searchablePlanSegments(row.markdown);
+      segments = searchablePlanSegments(row.markdown, cwd, undefined, windowsDrivePaths);
       break;
   }
-  searchTextCache.set(row, segments);
+  searchTextCache.set(row, { scope, segments });
   return segments;
 }
 
 let last: {
   readonly rows: ReadonlyArray<ThreadRow>;
   readonly query: string;
+  readonly scope: FindScope;
   readonly result: ThreadFindResult;
 } | null = null;
 
@@ -79,15 +118,27 @@ let last: {
  * Every match of `query` in the loaded rows. The view and update ask for the same pair. None until
  * `LoadThreadFindText` has loaded find's text extraction.
  */
-export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): ThreadFindResult {
+export function findInRows(
+  rows: ReadonlyArray<ThreadRow>,
+  query: string,
+  scope: FindScope,
+): ThreadFindResult {
   const needle = query.trim();
   const text = threadFindText();
   if (needle.length === 0 || text === null) return EMPTY;
-  if (last !== null && last.rows === rows && last.query === needle) return last.result;
+  if (
+    last !== null &&
+    last.rows === rows &&
+    last.query === needle &&
+    last.scope.cwd === scope.cwd &&
+    last.scope.windowsDrivePaths === scope.windowsDrivePaths
+  ) {
+    return last.result;
+  }
   const hits: Array<{ rowId: string; count: number }> = [];
   let total = 0;
   for (const row of rows) {
-    const count = searchText(row, text).reduce(
+    const count = searchText(row, text, scope).reduce(
       (sum, segment) => sum + countThreadSearchOccurrences(segment, needle),
       0,
     );
@@ -96,7 +147,7 @@ export function findInRows(rows: ReadonlyArray<ThreadRow>, query: string): Threa
     total += count;
   }
   const result = { total, hits, rowIds: new Set(hits.map((hit) => hit.rowId)) };
-  last = { rows, query: needle, result };
+  last = { rows, query: needle, scope, result };
   return result;
 }
 
@@ -372,10 +423,10 @@ export function revealFindRow(model: FindModel, rowId: string) {
 }
 
 /** What the find selects: the server's selection while it has one, else the loaded matches. */
-export function findView(model: FindModel, snapshot: ThreadSnapshot | null) {
+export function findView(model: FindModel, snapshot: ThreadSnapshot | null, scope: FindScope) {
   const rows = snapshot?.rows ?? [];
   const active = model.findOpen && model.findQuery.trim().length > 0;
-  const local = findInRows(rows, active ? model.findQuery : "");
+  const local = findInRows(rows, active ? model.findQuery : "", scope);
   const server = serverFindMatch(model);
   if (active && server !== null) {
     const rowId = rowOfEntry(rows, server.entryId);
@@ -395,8 +446,9 @@ function findSelection(
   rows: ReadonlyArray<ThreadRow>,
   query: string,
   index: number,
+  scope: FindScope,
 ) {
-  const match = findMatchAt(findInRows(rows, query), index);
+  const match = findMatchAt(findInRows(rows, query, scope), index);
   return {
     findIndex: index,
     ...(match === null
@@ -417,8 +469,13 @@ function findAwaitsServer(model: FindModel, snapshot: ThreadSnapshot | null): bo
  * apps/web ThreadFindBar's label and controls: "Searching…" while the server searches turns not
  * loaded, "Search failed" with a retry, else the selected match of all.
  */
-export function findBarState(model: FindModel, snapshot: ThreadSnapshot | null, m: M) {
-  const find = findView(model, snapshot);
+export function findBarState(
+  model: FindModel,
+  snapshot: ThreadSnapshot | null,
+  scope: FindScope,
+  m: M,
+) {
+  const find = findView(model, snapshot, scope);
   const searching = find.active && findAwaitsServer(model, snapshot);
   const current = model.findServer !== null && model.findServer.query === model.findQuery.trim();
   const failed = find.active && current && model.findServer?.failed === true;
@@ -446,8 +503,13 @@ export function findBarState(model: FindModel, snapshot: ThreadSnapshot | null, 
 }
 
 /** The bar's label for its live region, once per search or step (apps/web). */
-export function findAnnouncementPatch(model: FindModel, snapshot: ThreadSnapshot | null, m: M) {
-  const label = findBarState(model, snapshot, m).label;
+export function findAnnouncementPatch(
+  model: FindModel,
+  snapshot: ThreadSnapshot | null,
+  scope: FindScope,
+  m: M,
+) {
+  const label = findBarState(model, snapshot, scope, m).label;
   return label === model.findAnnouncement ? null : { findAnnouncement: label };
 }
 
@@ -458,6 +520,7 @@ export function findAnnouncementPatch(model: FindModel, snapshot: ThreadSnapshot
 export function searchFindPlan(
   model: FindModel,
   snapshot: ThreadSnapshot | null,
+  scope: FindScope,
   value: string,
   /** The first row on screen, where the search starts. */
   firstVisibleRowId: string | null,
@@ -465,7 +528,7 @@ export function searchFindPlan(
   start?: FindStartAt,
 ): { readonly patch: Partial<FindModel>; readonly search: FindSearch | null } {
   const rows = snapshot?.rows ?? [];
-  const result = findInRows(rows, value);
+  const result = findInRows(rows, value, scope);
   const startEntryId = start?.entryId;
   const startRow = startEntryId === undefined ? firstVisibleRowId : rowOfEntry(rows, startEntryId);
   const firstVisible = rows.findIndex((row) => row.id === startRow);
@@ -482,7 +545,7 @@ export function searchFindPlan(
   const nearRow = startHit === undefined ? undefined : rows.find((row) => row.id === startRow);
   if (startHit !== undefined && near !== undefined && nearRow !== undefined && text !== null) {
     index += Math.min(
-      nearOccurrence(searchText(nearRow, text), value.trim(), near),
+      nearOccurrence(searchText(nearRow, text, scope), value.trim(), near),
       startHit.count - 1,
     );
   }
@@ -492,7 +555,7 @@ export function searchFindPlan(
     findQuery: value,
     findServer: null,
     findRevealEntryId: null,
-    ...findSelection(model, rows, value, selected),
+    ...findSelection(model, rows, value, selected, scope),
   };
   if (query.length === 0 || !hasUnloadedHistory(snapshot)) return { patch, search: null };
   // Only history the client has not loaded needs the server: it counts from the local
@@ -529,6 +592,7 @@ export function searchFindPlan(
 export function stepFindPlan(
   model: FindModel,
   snapshot: ThreadSnapshot | null,
+  scope: FindScope,
   delta: number,
 ):
   | { readonly _tag: "Local"; readonly patch: Partial<FindModel> }
@@ -539,7 +603,7 @@ export function stepFindPlan(
   if (model.findServer?.counting === true && match !== null) return null;
   if (match === null) {
     const rows = snapshot?.rows ?? [];
-    const total = findInRows(rows, model.findQuery).total;
+    const total = findInRows(rows, model.findQuery, scope).total;
     return {
       _tag: "Local",
       patch:
@@ -550,6 +614,7 @@ export function stepFindPlan(
               rows,
               model.findQuery,
               stepFindIndex(model.findIndex, total, delta),
+              scope,
             ),
     };
   }
@@ -572,6 +637,7 @@ export function stepFindPlan(
 export function receivedFindPlan(
   model: FindModel,
   snapshot: ThreadSnapshot | null,
+  scope: FindScope,
   { query, total, match, complete }: FindResult,
 ): {
   readonly patch: Partial<FindModel>;
@@ -582,7 +648,7 @@ export function receivedFindPlan(
   if (query !== model.findQuery.trim()) return null;
   const rows = snapshot?.rows ?? [];
   const counting = !complete;
-  if (match === null || (complete && total <= findInRows(rows, query).total)) {
+  if (match === null || (complete && total <= findInRows(rows, query, scope).total)) {
     return {
       patch: {
         findServer: { query, total, failed: false, match: null, counting },

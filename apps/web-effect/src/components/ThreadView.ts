@@ -239,6 +239,8 @@ import {
   hasUnloadedHistory,
   landedFindPatch,
   receivedFindPlan,
+  findScopeOf,
+  type FindScope,
   rowOfEntry,
   type FindStartAt,
   searchFindPlan,
@@ -2442,6 +2444,7 @@ const ThreadViewBase = Html.component({
               $.model.findOpen,
               snapshotOf($.queries.thread),
               $.props.threadId,
+              findScope($),
               messagesFor($.reads.i18n.locale),
               findServer($),
             ),
@@ -2452,12 +2455,14 @@ const ThreadViewBase = Html.component({
                   searchFind(
                     openFind($, true),
                     snapshotOf($.queries.thread),
+                    findScope($),
                     $.props.threadId,
                     query,
                     findServer($),
                     entryId === undefined ? undefined : { entryId, near },
                   ),
                   snapshotOf($.queries.thread),
+                  findScope($),
                   messagesFor($.reads.i18n.locale),
                 )
               : $,
@@ -2628,6 +2633,7 @@ const ThreadViewBase = Html.component({
               $.model.findOpen,
               snapshot,
               threadId,
+              findScope($),
               messagesFor($.reads.i18n.locale),
               findServer($),
             );
@@ -2746,8 +2752,16 @@ const ThreadViewBase = Html.component({
       PressedCloseFind: ($) => closeFind($),
       UpdatedFindQuery: ($, { value }) =>
         announceFind(
-          searchFind($, snapshotOf($.queries.thread), $.props.threadId, value, findServer($)),
+          searchFind(
+            $,
+            snapshotOf($.queries.thread),
+            findScope($),
+            $.props.threadId,
+            value,
+            findServer($),
+          ),
           snapshotOf($.queries.thread),
+          findScope($),
           messagesFor($.reads.i18n.locale),
         ),
       PressedRetryFind: ($) =>
@@ -2755,21 +2769,24 @@ const ThreadViewBase = Html.component({
           searchFind(
             $,
             snapshotOf($.queries.thread),
+            findScope($),
             $.props.threadId,
             $.model.findQuery,
             findServer($),
           ),
           snapshotOf($.queries.thread),
+          findScope($),
           messagesFor($.reads.i18n.locale),
         ),
       ReceivedFindResult: ($, result) => {
         const snapshot = snapshotOf($.queries.thread);
-        const plan = receivedFindPlan($.model, snapshot, result);
+        const scope = findScope($);
+        const plan = receivedFindPlan($.model, snapshot, scope, result);
         if (plan === null) return $;
         // apps/web announces a settled count; "1/…" while counting is not read out.
         const evolved = $.evolve(plan.patch);
         const step = plan.settled
-          ? announceFind(evolved, snapshot, messagesFor($.reads.i18n.locale))
+          ? announceFind(evolved, snapshot, scope, messagesFor($.reads.i18n.locale))
           : evolved;
         return plan.loadThroughEntryId === null
           ? step
@@ -2788,6 +2805,7 @@ const ThreadViewBase = Html.component({
           : announceFind(
               $.evolve(patch),
               snapshotOf($.queries.thread),
+              findScope($),
               messagesFor($.reads.i18n.locale),
             );
       },
@@ -2795,6 +2813,7 @@ const ThreadViewBase = Html.component({
         stepFind(
           $,
           snapshotOf($.queries.thread),
+          findScope($),
           $.props.threadId,
           1,
           messagesFor($.reads.i18n.locale),
@@ -2804,6 +2823,7 @@ const ThreadViewBase = Html.component({
         stepFind(
           $,
           snapshotOf($.queries.thread),
+          findScope($),
           $.props.threadId,
           -1,
           messagesFor($.reads.i18n.locale),
@@ -3847,7 +3867,7 @@ const ThreadViewBase = Html.component({
         !isResumeCompactionDismissed(h.props.environmentId, detail?.provider ?? "claudeAgent")
           ? context.usedTokens
           : null;
-      const find = findBarState(model, snapshot, m);
+      const find = findBarState(model, snapshot, findScope(h), m);
       const findActive = find.active;
       const findMatch = find.match;
       const citedRowId =
@@ -4484,6 +4504,9 @@ const ThreadViewBase = Html.component({
                                                 ? { windowsHost: true }
                                                 : {}),
                                               cwd: workspaceCwd,
+                                              ...(findScope(h).windowsDrivePaths === false
+                                                ? { windowsDrivePaths: false }
+                                                : {}),
                                               environmentId: h.props.environmentId,
                                               scrollContainer: "[data-thread-timeline]",
                                             },
@@ -5596,13 +5619,15 @@ function restartFind<R, L>(
   wasOpen: boolean,
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
+  scope: FindScope,
   m: M,
   server: FindServer,
 ) {
   if (!wasOpen || !step.model.findOpen || step.model.findQuery.trim().length === 0) return step;
   return announceFind(
-    searchFind(step, snapshot, threadId, step.model.findQuery, server),
+    searchFind(step, snapshot, scope, threadId, step.model.findQuery, server),
     snapshot,
+    scope,
     m,
   );
 }
@@ -5780,6 +5805,22 @@ function findServer($: {
   });
 }
 
+/** What the thread's find reads its text against: its folder and its host's drive paths. */
+function findScope($: {
+  readonly props: Pick<ThreadViewProps, "cwd" | "fallbackThread">;
+  readonly queries: {
+    readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+    readonly thread: Parameters<typeof snapshotOf>[0];
+  };
+}): FindScope {
+  return findScopeOf(
+    Option.getOrNull(AsyncResult.value($.queries.config)),
+    snapshotOf($.queries.thread)?.meta.worktreePath ??
+      $.props.fallbackThread?.worktreePath ??
+      $.props.cwd,
+  );
+}
+
 function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
   return Option.match(AsyncResult.value(config), {
     onNone: () => false,
@@ -5791,12 +5832,13 @@ function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown
 function searchFind<R, L>(
   $: ThreadViewStep<R, L>,
   snapshot: ThreadSnapshot | null,
+  scope: FindScope,
   threadId: ThreadId,
   value: string,
   server: FindServer,
   start?: FindStartAt,
 ) {
-  const plan = searchFindPlan($.model, snapshot, value, $.model.firstVisibleRowId, start);
+  const plan = searchFindPlan($.model, snapshot, scope, value, $.model.firstVisibleRowId, start);
   const step = $.evolve(plan.patch);
   return plan.search === null
     ? step
@@ -5807,20 +5849,26 @@ function searchFind<R, L>(
 function stepFind<R, L>(
   $: ThreadViewStep<R, L>,
   snapshot: ThreadSnapshot | null,
+  scope: FindScope,
   threadId: ThreadId,
   delta: number,
   m: M,
   server: FindServer,
 ) {
-  const plan = stepFindPlan($.model, snapshot, delta);
+  const plan = stepFindPlan($.model, snapshot, scope, delta);
   if (plan === null) return $;
   return plan._tag === "Local"
-    ? announceFind($.evolve(plan.patch), snapshot, m)
+    ? announceFind($.evolve(plan.patch), snapshot, scope, m)
     : $.run(SearchThreadFind.make({ ...plan.search, threadId, ...server }));
 }
 
-function announceFind<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot | null, m: M) {
-  const patch = findAnnouncementPatch(step.model, snapshot, m);
+function announceFind<R, L>(
+  step: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  scope: FindScope,
+  m: M,
+) {
+  const patch = findAnnouncementPatch(step.model, snapshot, scope, m);
   return patch === null ? step : step.evolve(patch);
 }
 

@@ -79,6 +79,8 @@ import {
   findServerOf,
   landedFindPatch,
   receivedFindPlan,
+  findScopeOf,
+  type FindScope,
   searchFindPlan,
   ServerFind,
   stepFindPlan,
@@ -877,7 +879,7 @@ const SideChatPaneBase = Html.component({
     PressedFindPrevious: ($) => stepFind($, findContext($), -1),
     ReceivedFindResult: ($, result) => {
       const context = findContext($);
-      const plan = receivedFindPlan($.model, context.snapshot, result);
+      const plan = receivedFindPlan($.model, context.snapshot, context.scope, result);
       if (plan === null) return $.model;
       // apps/web announces a settled count; "1/…" while counting is not read out.
       const evolved = $.evolve(plan.patch);
@@ -972,7 +974,9 @@ const SideChatPaneBase = Html.component({
     const canAddToChat = hasMessages(snapshot);
     const isRunning = detail !== null && isThreadActiveStatus(detail.status);
     const isWorking = snapshot?.rows.some((row) => row._tag === "Working") === true;
-    const find = findBarState(model, snapshot, m);
+    const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+    const findScope = findScopeOf(config, snapshot?.meta.worktreePath ?? props.cwd);
+    const find = findBarState(model, snapshot, findScope, m);
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
 
@@ -1283,6 +1287,9 @@ const SideChatPaneBase = Html.component({
                               ? { windowsHost: true }
                               : {}),
                             cwd: snapshot.meta.worktreePath ?? props.cwd,
+                            ...(findScope.windowsDrivePaths === false
+                              ? { windowsDrivePaths: false }
+                              : {}),
                             environmentId: props.environmentId,
                           },
                           onEmit: (event) => {
@@ -1451,6 +1458,7 @@ interface FindContext {
   readonly threadId: ThreadId;
   /** apps/web ChatView's find options, for the thread's provider and folder. */
   readonly server: FindServer;
+  readonly scope: FindScope;
   readonly m: M;
 }
 
@@ -1473,12 +1481,22 @@ const findContext = ($: {
     provider: snapshotOf($.queries.thread)?.detail.provider,
     cwd: snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
   }),
+  scope: findScopeOf(
+    Option.getOrNull(AsyncResult.value($.queries.config)),
+    snapshotOf($.queries.thread)?.meta.worktreePath ?? $.props.cwd,
+  ),
   m: messagesFor($.reads.i18n.locale),
 });
 
 /** A new find query, from the first turn on screen (threadFind.ts searchFindPlan). */
 function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, value: string) {
-  const plan = searchFindPlan(step.model, context.snapshot, value, step.model.firstVisibleRowId);
+  const plan = searchFindPlan(
+    step.model,
+    context.snapshot,
+    context.scope,
+    value,
+    step.model.firstVisibleRowId,
+  );
   const searched = announceFind(step.evolve(plan.patch), context);
   return plan.search === null
     ? searched
@@ -1492,7 +1510,7 @@ function searchFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, va
 }
 
 function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delta: number) {
-  const plan = stepFindPlan(step.model, context.snapshot, delta);
+  const plan = stepFindPlan(step.model, context.snapshot, context.scope, delta);
   if (plan === null) return step.model;
   return plan._tag === "Local"
     ? announceFind(step.evolve(plan.patch), context)
@@ -1507,7 +1525,7 @@ function stepFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext, delt
 
 /** Records the bar's label for its live region, once per search or step (apps/web). */
 function announceFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext) {
-  const patch = findAnnouncementPatch(step.model, context.snapshot, context.m);
+  const patch = findAnnouncementPatch(step.model, context.snapshot, context.scope, context.m);
   return patch === null ? step : step.evolve(patch);
 }
 

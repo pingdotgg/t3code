@@ -80,6 +80,8 @@ export const ThreadTimelineProps = Schema.Struct({
   opensDiff: Schema.optional(Schema.Boolean),
   /** The thread's host runs Windows: command labels read its shells' paths. */
   windowsHost: Schema.optional(Schema.Boolean),
+  /** False where the thread's host cannot open Windows drive paths; find reads them as code. */
+  windowsDrivePaths: Schema.optional(Schema.Boolean),
   /**
    * A selector for the element that scrolls the list. Without one the list looks for the nearest
    * scrolling ancestor, reading each ancestor's computed style on every sync.
@@ -783,7 +785,10 @@ export const ThreadTimeline = Html.component({
       const props = h.props;
       const m = messagesFor(h.reads.i18n.locale);
       const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
-      const hits = findInRows(props.rows, props.findQuery).rowIds;
+      const hits = findInRows(props.rows, props.findQuery, {
+        cwd: props.cwd,
+        windowsDrivePaths: props.windowsDrivePaths,
+      }).rowIds;
       const target = scrollTarget(props, model, itemKeyOfRow);
       const fullscreenKey =
         model.fullscreenRowId === null ? undefined : itemKeyOfRow.get(model.fullscreenRowId);

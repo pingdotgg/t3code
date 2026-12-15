@@ -30,6 +30,8 @@ import {
 } from "./timeline.ts";
 import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
 
+const noScope = { cwd: undefined, windowsDrivePaths: undefined };
+
 const decodeRuntimeRequest = Schema.decodeUnknownSync(
   Schema.toCodecJson(OrchestrationV2RuntimeRequest),
 );
@@ -195,7 +197,7 @@ it("finds matches in rows the virtual list has not rendered", () => {
       canFork: false,
     }),
   ];
-  const result = findInRows(rows, " CLAMP ");
+  const result = findInRows(rows, " CLAMP ", noScope);
   assert.strictEqual(result.total, 3);
   assert.deepStrictEqual(findMatchAt(result, 2), { rowId: "a1", occurrence: 1 });
   assert.deepStrictEqual(findMatchAt(result, 0), { rowId: "u1", occurrence: 0 });
@@ -217,8 +219,30 @@ it("find matches a file link's label across its line break, and not its hidden p
       canFork: false,
     }),
   ];
-  assert.strictEqual(findInRows(rows, "important description").total, 1);
-  assert.strictEqual(findInRows(rows, "/tmp").total, 0);
+  assert.strictEqual(findInRows(rows, "important description", noScope).total, 1);
+  assert.strictEqual(findInRows(rows, "/tmp", noScope).total, 0);
+});
+
+it("find reads an inline drive path as code where the thread's host can't open it", () => {
+  const rows = [
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "Open `C:\\work\\app.ts:42`.",
+      streaming: false,
+      createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
+      canFork: false,
+    }),
+  ];
+  const scope = (windowsDrivePaths: boolean) => ({ cwd: "/work", windowsDrivePaths });
+  assert.strictEqual(findInRows(rows, "C:\\work", scope(false)).total, 1);
+  assert.strictEqual(findInRows(rows, "C:\\work", scope(true)).total, 0);
+  assert.strictEqual(findInRows(rows, "app.ts · L42", scope(true)).total, 1);
 });
 
 it("keeps unchanged rows by identity while a response streams", () => {
