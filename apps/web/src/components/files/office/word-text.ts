@@ -276,17 +276,23 @@ function joins(previous: Piece, piece: Piece) {
   return Math.abs(gap) < piece.size * 0.35;
 }
 
+/**
+ * The engine numbers a text box paragraph's runs this far apart and counts code points within each. It gives a break
+ * or tab a run of its own, even inside one `w:r`. This is undocumented, so check it when `@betteroffice/docx` moves.
+ */
+const runOrders = 1_000_000;
+
 /** Next in reading order: by document position, or, for runs with none such as a text box's, by logical order. */
 function follows(previous: Piece, next: Piece) {
   if (previous.end !== undefined) return next.start === previous.end;
   if (previous.orderEnd === undefined || next.order === undefined || next.start !== undefined)
     return false;
 
+  // Later in the same run, or the start of the next one; a break or tab between them skips a run.
   return (
     next.paragraph === previous.paragraph &&
-    // Later in this run (a flag spans two code points) or the next; breaks and tabs skip a run.
     next.order >= previous.orderEnd &&
-    next.order <= Math.floor(previous.orderEnd / 1e6 + 1) * 1e6
+    next.order <= (Math.floor(previous.orderEnd / runOrders) + 1) * runOrders
   );
 }
 
