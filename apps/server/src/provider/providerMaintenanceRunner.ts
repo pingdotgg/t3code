@@ -411,11 +411,14 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     instanceId: ProviderInstanceId,
     provider: ProviderDriverKind,
     lockKey: string,
+    installPath: string | undefined,
   ) =>
     siblingInstances(
       instanceId,
       provider,
-      (capabilities) => capabilities.update?.lockKey === lockKey,
+      (capabilities) =>
+        capabilities.update?.lockKey === lockKey ||
+        (installPath !== undefined && capabilities.installPath === installPath),
     );
   const commandCoordinator = yield* makeProviderMaintenanceCommandCoordinator({
     makeAlreadyRunningError: () =>
@@ -687,7 +690,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
             let postDrainFailure: string | null = null;
             const result = yield* command
               ? setRunningMessage("Waiting for running provider work to finish.").pipe(
-                  Effect.andThen(instancesSharingInstallation(instanceId, provider, lockKey)),
+                  Effect.andThen(
+                    instancesSharingInstallation(instanceId, provider, lockKey, fresh.installPath),
+                  ),
                   Effect.flatMap((sharingInstances) =>
                     installationGate.update(
                       sharingInstances,

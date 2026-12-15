@@ -1171,12 +1171,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "uc") state.uc = Math.max(0, arg);
       else if (word === "u") {
         fallback = 0;
-        // TextEdit writes a soft line break as U+2028, where Chromium does not break the line.
-        if (arg !== 0x2028) emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        // Chromium does not break lines at Unicode line and paragraph separators.
+        if (arg !== 0x2028 && arg !== 0x2029)
+          emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
         else if (!hidden()) {
           flush();
           startParagraph();
           html += lineBreak();
+          if (arg === 0x2029) endParagraph();
         }
         fallback = state.uc;
       } else if (word === "footnote") {
