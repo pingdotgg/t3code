@@ -2284,6 +2284,15 @@ const TableFormat = Schema.Literals(["markdown", "csv", "html", "chat", "png"]);
  * no trailing separator for a folder.
  */
 export const ChatMarkdownEvents = UiSchema.TaggedEnum({
+  /**
+   * "Preview media" on a relative link, with `previewLookup`: the owner finds the file the link
+   * names (as apps/web's resolveHostPath), then previews it.
+   */
+  RequestedPreviewMedia: {
+    path: Schema.String,
+    kind: Schema.Literals(["image", "video"]),
+    lookupPath: Schema.String,
+  },
   RequestedOpenFile: {
     path: Schema.String,
     line: Schema.NullOr(Schema.Number),
@@ -2318,7 +2327,7 @@ export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
 
 const DiffTarget = Schema.Struct({ path: Schema.String, scope: Schema.String });
 
-const ChatMarkdownMessage = UiSchema.TaggedEnum({
+export const ChatMarkdownMessage = UiSchema.TaggedEnum({
   ToggledTaskCheckbox: { markerOffset: Schema.Number, checked: Schema.Boolean },
   PressedTableCopy: { copy: TableCopy },
   ClosedTableMenu: {},
@@ -2559,7 +2568,7 @@ const timelineAttachTo = (props: {
 }) => (props.actions === true && props.threadId !== undefined ? { attachTo: props.threadId } : {});
 
 /** apps/web MarkdownFileLink's "Preview media": the file in the lightbox. */
-class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
+export class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewMedia", {
   args: {
     threadId: ThreadId,
     path: Schema.String,
@@ -2759,6 +2768,8 @@ export const ChatMarkdown = Html.component({
     editableTasks: Schema.optional(Schema.Boolean),
     /** The owner can show files in the thread's integrated browser, for `RequestedOpenInBrowser`. */
     canOpenInBrowser: Schema.optional(Schema.Boolean),
+    /** The owner finds relative media links before previewing them, for `RequestedPreviewMedia`. */
+    previewLookup: Schema.optional(Schema.Boolean),
     /** The owner shows this thread's Diff beside it, from its folder (`cwd`), for `RequestedOpenInDiff`. */
     opensDiff: Schema.optional(Schema.Boolean),
     /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
@@ -3004,6 +3015,19 @@ export const ChatMarkdown = Html.component({
             );
           case "preview": {
             const threadId = $.props.threadId;
+            if (
+              $.props.previewLookup === true &&
+              target.lookupPath !== undefined &&
+              target.media !== null
+            ) {
+              return closed.emit(
+                ChatMarkdownEvents.RequestedPreviewMedia({
+                  path: target.path,
+                  kind: target.media,
+                  lookupPath: target.lookupPath,
+                }),
+              );
+            }
             return threadId === undefined || target.media === null
               ? closed
               : closed.run(

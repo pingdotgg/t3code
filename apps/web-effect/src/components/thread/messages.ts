@@ -249,6 +249,13 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     lookup: Schema.optional(Schema.Struct({ path: Schema.String, rowId: Schema.String })),
   },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },
+  /** "Preview media" on a relative chat link: found as apps/web's resolveHostPath, then shown. */
+  RequestedPreviewMedia: {
+    path: Schema.String,
+    kind: Schema.Literals(["image", "video"]),
+    lookup: Schema.Struct({ path: Schema.String, rowId: Schema.String }),
+  },
+  FoundPreviewMedia: { path: Schema.String, kind: Schema.Literals(["image", "video"]) },
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
   /** A chat file link's file in the Diff, in the turn that last changed it (apps/web "Open diff"). */
   RequestedOpenInDiff: { path: Schema.String, scope: Schema.String },

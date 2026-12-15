@@ -197,6 +197,7 @@ import {
 } from "../lib/markdown/citations.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
 import { MarkdownHostPaths, MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
+import { PreviewMedia } from "../lib/wordsMarkdown.ts";
 import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
 import {
   kitItems,
@@ -2011,6 +2012,12 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
           ? {}
           : { lookup: { path: event.lookupPath, rowId: event.rowId } }),
       });
+    case "RequestedPreviewMedia":
+      return ThreadViewMessage.RequestedPreviewMedia({
+        path: event.path,
+        kind: event.kind,
+        lookup: { path: event.lookupPath, rowId: event.rowId },
+      });
     case "RequestedToolCallDiff":
       return ThreadViewMessage.RequestedToolCallDiffInPanel({
         itemId: event.itemId,
@@ -2994,6 +3001,27 @@ const ThreadViewBase = Html.component({
                 ...(context.length > 0 ? { context } : {}),
               }),
             ),
+      RequestedPreviewMedia: ($, { path, kind, lookup }) =>
+        $.props.cwd.length === 0
+          ? $.run(previewMedia($.props, path, kind))
+          : $.run(
+              FindChatFileLink.make({
+                environmentId: $.props.environmentId,
+                threadId: $.props.threadId,
+                cwd: $.props.cwd,
+                lookupPath: lookup.path,
+                agentDirectories: replyWorkingDirectories(
+                  snapshotOf($.queries.thread)?.detail.items ?? [],
+                  lookup.rowId,
+                  $.props.cwd,
+                ),
+              }).pipe(
+                Command.map((found) =>
+                  ThreadViewMessage.FoundPreviewMedia({ path: found ?? path, kind }),
+                ),
+              ),
+            ),
+      FoundPreviewMedia: ($, { path, kind }) => $.run(previewMedia($.props, path, kind)),
       RequestedOpenFileInPanel: ($, { path, line, directory, lookup }) =>
         lookup !== undefined && $.props.cwd.length > 0
           ? $.run(
@@ -4937,6 +4965,7 @@ const ThreadViewBase = Html.component({
       RespondUserInput.layer,
       DismissUserInput.layer,
       FindChatFileLink.layer,
+      PreviewMedia.layer,
       ForkFromRun.layer,
       RetryWorkspacePreparation.layer,
       StartSideChatDraft.layer,
@@ -5620,6 +5649,20 @@ function localCheckoutOf(props: ThreadViewProps, snapshot: ThreadSnapshot | null
     ? { cwd: props.cwd, branch }
     : null;
 }
+
+/** apps/web's openMarkdownMedia: the file in the lightbox, which can add it to this thread. */
+const previewMedia = (
+  props: Pick<ThreadViewProps, "threadId" | "environmentId">,
+  path: string,
+  kind: "image" | "video",
+) =>
+  PreviewMedia.make({
+    threadId: props.threadId,
+    environmentId: props.environmentId,
+    attachTo: props.threadId,
+    path,
+    kind,
+  });
 
 /** What chat markdown needs to know about the host's paths, from its config. */
 const hostPathsOf = (

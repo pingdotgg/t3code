@@ -4,7 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
-import { extractFenceTitle, ResolveMarkdownImages, wordsRenderOptions } from "./wordsMarkdown.ts";
+import { Story } from "effect/ui/testing";
+
+import { I18n } from "../i18n/I18n.ts";
+import {
+  ChatMarkdown,
+  ChatMarkdownEvents,
+  ChatMarkdownMessage,
+  extractFenceTitle,
+  ResolveMarkdownImages,
+  wordsRenderOptions,
+} from "./wordsMarkdown.ts";
 
 const threadId = ThreadId.make("thread-1");
 // The memory clock starts at 0, so the shown URLs have this long left.
@@ -135,4 +145,40 @@ it.each([
   ['title="My file"', "My file"],
 ])("a fence's info %j titles its code block %j, as apps/web (#56009)", (meta, title) => {
   assert.strictEqual(extractFenceTitle(meta), title);
+});
+
+const previewTarget = {
+  anchorId: "chip-1",
+  path: "/repo/shot.png",
+  targetPath: "/repo/shot.png",
+  line: null,
+  column: null,
+  isDirectory: false,
+  relativePath: "shot.png",
+  media: "image",
+  lookupPath: "shot.png",
+} as const;
+
+it("Preview media on a relative link asks its owner to find the file first, as apps/web (#55991)", () => {
+  const s = Story.start(ChatMarkdown, {
+    markdown: "[Shot](shot.png)",
+    theme: "dark",
+    className: "t3-words-markdown t3-chat-markdown",
+    findText: false,
+    cwd: "/repo",
+    actions: true,
+    threadId: ThreadId.make("t"),
+    previewLookup: true,
+  }).shared(I18n, { locale: "en" });
+  s.send(
+    ChatMarkdownMessage.PressedFileChip({ target: previewTarget, gesture: "menu", x: 0, y: 0 }),
+  );
+  s.send(ChatMarkdownMessage.PickedFileAction({ value: "preview" })).emitted(
+    ChatMarkdownEvents.RequestedPreviewMedia({
+      path: "/repo/shot.png",
+      kind: "image",
+      lookupPath: "shot.png",
+    }),
+  );
+  assert.isNull(s.model.fileMenu);
 });

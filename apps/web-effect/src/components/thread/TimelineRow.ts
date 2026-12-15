@@ -439,6 +439,13 @@ export const timelineRowEventFields = {
   RequestedOpenSetupTerminal: { terminalId: Schema.String },
   /** The status line's way out: un-settle or wake the thread. */
   RequestedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
+  /** "Preview media" on a relative chat link, and the row it is in, for apps/web's lookup. */
+  RequestedPreviewMedia: {
+    path: Schema.String,
+    kind: Schema.Literals(["image", "video"]),
+    lookupPath: Schema.String,
+    rowId: Schema.String,
+  },
   /** A markdown file or folder link: the right panel's Files tab opens it. */
   RequestedOpenFile: {
     path: Schema.String,
@@ -670,6 +677,7 @@ function markdown(
       ...(actions && row.environmentId !== undefined ? { environmentId: row.environmentId } : {}),
       ...(actions && row.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       ...(actions && row.opensDiff === true ? { opensDiff: true } : {}),
+      ...(actions ? { previewLookup: true } : {}),
       ...(options.userMessage === true ? { userMessage: true } : {}),
       ...(options.insights === true ? { insights: true } : {}),
       ...(options.contextChips && options.contextChips.length > 0
@@ -4851,6 +4859,8 @@ const timelineRowCommonUpdate = defineCommonUpdate({
     switch (event._tag) {
       case "RequestedOpenFile":
         return $.emit(TimelineRowEvents.RequestedOpenFile({ ...event, rowId: $.props.row.id }));
+      case "RequestedPreviewMedia":
+        return $.emit(TimelineRowEvents.RequestedPreviewMedia({ ...event, rowId: $.props.row.id }));
       case "RequestedOpenInEditor":
         return $.emit(TimelineRowEvents.RequestedOpenInEditor(event));
       case "RequestedRevealFile":
