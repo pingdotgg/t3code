@@ -86,6 +86,11 @@ class HybridT3Clerk : HybridT3ClerkSpec() {
       withTimeoutOrNull(CONFIGURE_TIMEOUT_MS) {
         combine(Clerk.isInitialized, Clerk.initializationError) { ready, error -> ready || error != null }.first { it }
       }
+      // A stored session that hasn't loaded yet must stay retryable (the app retries on foreground),
+      // not read as signed out.
+      if (!Clerk.isInitialized.value && Clerk.getDeviceToken() != null) {
+        throw IllegalStateException("Clerk has not restored the stored session yet")
+      }
       if (adopted) Clerk.refreshClient()
     }
 

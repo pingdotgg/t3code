@@ -5110,10 +5110,10 @@ index 0000000000000000000000000000000000000000..886b24953086d674c4fad3013363d366
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..64e6bab16faa5d5e6b53966ef6c4b3f38044b1b2
+index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd0551462992bb0
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,104 @@
 +package com.margelo.nitro.navigation
 +
 +import android.graphics.Bitmap
@@ -5151,10 +5151,12 @@ index 0000000000000000000000000000000000000000..64e6bab16faa5d5e6b53966ef6c4b3f3
 +      val source = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
 +      try {
 +        PixelCopy.request(window, source, target, { result ->
-+          if (result == PixelCopy.SUCCESS && !discarded) {
-+            bitmap = target
-+          } else {
-+            target.recycle()
++          synchronized(this) {
++            if (result == PixelCopy.SUCCESS && !discarded) {
++              bitmap = target
++            } else {
++              target.recycle()
++            }
 +          }
 +          done.countDown()
 +        }, snapshotHandler)
@@ -5176,21 +5178,24 @@ index 0000000000000000000000000000000000000000..64e6bab16faa5d5e6b53966ef6c4b3f3
 +      discard()
 +      return null
 +    }
-+    val result = bitmap
-+    bitmap = null
-+    return if (discarded) {
-+      result?.recycle()
-+      null
-+    } else {
-+      result
++    return synchronized(this) {
++      val result = bitmap
++      bitmap = null
++      if (discarded) {
++        result?.recycle()
++        null
++      } else {
++        result
++      }
 +    }
 +  }
 +
 +  /** Drops the copy without blocking the main thread if the copy is still in flight. */
 +  fun discard() {
-+    discarded = true
-+    val ready = bitmap
-+    bitmap = null
++    val ready = synchronized(this) {
++      discarded = true
++      bitmap.also { bitmap = null }
++    }
 +    ready?.recycle()
 +  }
 +}
