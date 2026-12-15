@@ -419,10 +419,11 @@ it.effect("a failed or stopped turn there includes its error reason and last rep
         readPage({
           items: [
             assistant(0, "turn-0", "older turn text"),
-            assistant(1, "turn-1", "Line 1\nLine 2\nLine 3\nLine 4"),
+            assistant(1, "turn-1", "Line 1\nLine 2", { textTruncated: true, nextTextOffset: 13 }),
             timelineItem(2, "turn-1", "error", "Provider process exited with code 1"),
           ],
         }),
+        readPage({ items: [assistant(1, "turn-1", "\nLine 3\nLine 4")] }),
       ],
     });
     const failedResult = yield* Effect.provide(
@@ -436,7 +437,7 @@ it.effect("a failed or stopped turn there includes its error reason and last rep
       detail: "failed: Provider process exited with code 1 (last said: Line 2\nLine 3\nLine 4)",
       reply: "",
     });
-    assert.equal(failed.calls.at(-1)?.arguments.view, "activity");
+    assert.equal(failed.calls.at(-1)?.arguments.textOffset, 13);
 
     const interrupted = peer({
       t3_thread_wait: [{ ...waited, status: "interrupted", timedOut: false }],

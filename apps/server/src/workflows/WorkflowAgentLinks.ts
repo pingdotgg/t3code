@@ -48,7 +48,7 @@ function lastReplyLines(text: string): string {
     .filter((line) => line.length > 0)
     .slice(-MAX_LAST_SAID_LINES)
     .join("\n");
-  return lines.length > MAX_LAST_SAID_CHARS ? lines.slice(-MAX_LAST_SAID_CHARS) : lines;
+  return lines.slice(-MAX_LAST_SAID_CHARS);
 }
 
 function formatEndedDetail(
@@ -56,11 +56,7 @@ function formatEndedDetail(
   reason: string | undefined,
   lastReply: string | undefined,
 ): string {
-  const trimmedReason = reason?.trim();
-  const boundedReason =
-    trimmedReason && trimmedReason.length > MAX_REASON_CHARS
-      ? trimmedReason.slice(0, MAX_REASON_CHARS)
-      : trimmedReason;
+  const boundedReason = reason?.trim().slice(0, MAX_REASON_CHARS);
   const said = lastReply ? lastReplyLines(lastReply) : "";
   const base = boundedReason ? `${status}: ${boundedReason}` : status;
   return said.length > 0 ? `${base} (last said: ${said})` : base;
@@ -162,6 +158,30 @@ export const make = Effect.gen(function* () {
     return (yield* listed(environment, path)) ?? (yield* created.failure);
   });
 
+  /** An item's text with the parts a read cut off. */
+  const wholeText = Effect.fn("WorkflowAgentLinks.wholeText")(function* (
+    threadId: string,
+    item: OrchestratorMcpThreadReadResult["items"][number],
+    environment: string,
+  ) {
+    let text = item.text ?? "";
+    let textOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+    while (textOffset !== null) {
+      const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+        threadId,
+        itemId: item.itemId,
+        textOffset,
+        maxCharsPerItem: 50_000,
+        runLimit: 1,
+      });
+      const part = rest.items[0];
+      if (part === undefined) break;
+      text += part.text ?? "";
+      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
+    }
+    return text;
+  });
+
   /** The whole text of the run's last assistant message. */
   const reply = Effect.fn("WorkflowAgentLinks.reply")(function* (
     turn: AgentTurn,
@@ -196,23 +216,7 @@ export const make = Effect.gen(function* () {
         break;
       cursor = { afterPosition: nextPosition };
     }
-    if (last === undefined) return "";
-    let text = last.text ?? "";
-    let textOffset = last.textTruncated ? (last.nextTextOffset ?? null) : null;
-    while (textOffset !== null) {
-      const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
-        threadId: turn.threadId,
-        itemId: last.itemId,
-        textOffset,
-        maxCharsPerItem: 50_000,
-        runLimit: 1,
-      });
-      const part = rest.items[0];
-      if (part === undefined) break;
-      text += part.text ?? "";
-      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
-    }
-    return text;
+    return last === undefined ? "" : yield* wholeText(turn.threadId, last, environment);
   });
 
   const start = Effect.fn("WorkflowAgentLinks.start")(function* (
@@ -290,19 +294,20 @@ export const make = Effect.gen(function* () {
       runLimit: 1,
       maxCharsPerItem: 2_000,
     });
-    const textOf = (types: ReadonlyArray<string>) =>
+    const itemOf = (types: ReadonlyArray<string>) =>
       read.items.findLast(
         (item) =>
-          item.runId === turnId &&
-          types.includes(item.type) &&
-          typeof item.text === "string" &&
-          item.text.trim().length > 0,
-      )?.text ?? undefined;
-    const errorText = textOf(["error"]);
-    const interruptText = textOf(["run_interrupt_result", "run_interrupt_request"]);
-    const lastReply = textOf(["assistant_message"]);
+          item.runId === turnId && types.includes(item.type) && (item.text ?? "").trim() !== "",
+      );
+    const errorText = itemOf(["error"])?.text ?? undefined;
+    const interruptText =
+      itemOf(["run_interrupt_result", "run_interrupt_request"])?.text ?? undefined;
     const reason =
       status === "failed" ? (errorText ?? interruptText) : (interruptText ?? errorText);
+    const said = itemOf(["assistant_message"]);
+    // The last lines are at the end of a reply the read cut off.
+    const lastReply =
+      said === undefined ? undefined : yield* wholeText(threadId, said, environment);
     return formatEndedDetail(status, reason, lastReply);
   });
 
