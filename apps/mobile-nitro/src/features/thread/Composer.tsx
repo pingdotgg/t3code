@@ -60,10 +60,12 @@ import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import {
+  memo,
   type RefObject,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -555,7 +557,7 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
-export function Composer(props: {
+export const Composer = memo(function Composer(props: {
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
   /**
@@ -640,23 +642,32 @@ export function Composer(props: {
   });
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
-  const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
+  // Resolved once and shared, so the command menu and its hooks don't each subscribe again.
   const picks = useThreadPicks(props.threadRef);
-  const { cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined);
+  const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
+  const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
   // What the draft's `$skill` and `model:` mentions chip as.
-  const skillLabels = new Map(
-    (local.provider ? resolveProviderSkillsForCwd(local.provider, cwd) : [])
-      .filter(isProviderSkillUserInvocable)
-      .map((skill) => [skill.name, skill.displayName?.trim() || skill.name] as const),
+  const skillLabels = useMemo(
+    () =>
+      new Map(
+        (local.provider ? resolveProviderSkillsForCwd(local.provider, cwd) : [])
+          .filter(isProviderSkillUserInvocable)
+          .map((skill) => [skill.name, skill.displayName?.trim() || skill.name] as const),
+      ),
+    [local.provider, cwd],
   );
-  const modelLabels = new Map(
-    picks.options.map(
-      (option) =>
-        [
-          formatComposerModelMention(option.selection.instanceId, option.selection.model),
-          option.label,
-        ] as const,
-    ),
+  const modelLabels = useMemo(
+    () =>
+      new Map(
+        picks.options.map(
+          (option) =>
+            [
+              formatComposerModelMention(option.selection.instanceId, option.selection.model),
+              option.label,
+            ] as const,
+        ),
+      ),
+    [picks.options],
   );
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
@@ -677,7 +688,10 @@ export function Composer(props: {
     modelTokens.current = result.models;
     return result.chips;
   };
-  const chipInputsKey = `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`;
+  const chipInputsKey = useMemo(
+    () => `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`,
+    [skillLabels, modelLabels],
+  );
   const latestChipsFor = useRef(chipsFor);
   useLayoutEffect(() => {
     latestChipsFor.current = chipsFor;
@@ -685,6 +699,9 @@ export function Composer(props: {
   // The native editor holds chips drawn from labels and colors that can load after its text.
   useEffect(() => {
     const text = draftRef.current;
+    if (text === "" && inlineTokens.current.length === 0 && modelTokens.current.length === 0) {
+      return;
+    }
     editor.current?.setChips(text, latestChipsFor.current(text));
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
   }, [chipInputsKey, theme, m, locale]);
@@ -1393,6 +1410,40 @@ export function Composer(props: {
       )}
     </>
   );
+  const outerLayout = useMemo(
+    () => ({
+      position: "absolute" as const,
+      left: sides.left + 12,
+      right: sides.right + 12,
+      bottom: composerBottom,
+      gap: 6,
+    }),
+    [sides.left, sides.right, composerBottom],
+  );
+  const pillContainerLayout = useMemo(
+    () => ({
+      minHeight,
+      paddingLeft: rowPadding,
+      paddingRight: rowPadding,
+      paddingTop: rowPaddingVertical,
+      paddingBottom: rowPaddingVertical,
+    }),
+    [minHeight, rowPadding, rowPaddingVertical],
+  );
+  const hasCompactAttachments = attachments.length > 0 || compactControl !== null;
+  const textLayout = useMemo(
+    () => ({
+      flex: 1,
+      // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
+      // one-row composer unless attachments or the compaction control need it.
+      minWidth: expanded || hasCompactAttachments ? 0 : ("40%" as const),
+      height: editorHeight,
+      // apps/mobile's inline editor starts 4 pt after the attach button.
+      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
+      marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+    }),
+    [expanded, hasCompactAttachments, editorHeight, rowPadding],
+  );
   return (
     <View
       ref={(view) => {
@@ -1404,13 +1455,7 @@ export function Composer(props: {
           citationInserters.delete(composerKey);
         };
       }}
-      layout={{
-        position: "absolute",
-        left: sides.left + 12,
-        right: sides.right + 12,
-        bottom: composerBottom,
-        gap: 6,
-      }}
+      layout={outerLayout}
     >
       <ComposerCommandMenu
         threadRef={props.threadRef}
@@ -1418,6 +1463,10 @@ export function Composer(props: {
         trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
+        picks={picks}
+        local={local}
+        project={project}
+        cwd={cwd}
         onEdit={menuEdit}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
@@ -1551,29 +1600,10 @@ export function Composer(props: {
             />
           </View>
         ) : null}
-        <View
-          layout={{
-            minHeight,
-            paddingLeft: rowPadding,
-            paddingRight: rowPadding,
-            paddingTop: rowPaddingVertical,
-            paddingBottom: rowPaddingVertical,
-          }}
-        >
+        <View layout={pillContainerLayout}>
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
             {expanded ? null : attachButton}
-            <View
-              layout={{
-                flex: 1,
-                // apps/mobile's INLINE_EDITOR_MIN_WIDTH: the draft keeps its share of the
-                // one-row composer unless attachments or the compaction control need it.
-                minWidth: expanded || attachments.length > 0 || compactControl !== null ? 0 : "40%",
-                height: editorHeight,
-                // apps/mobile's inline editor starts 4 pt after the attach button.
-                marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 2,
-                marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
-              }}
-            >
+            <View layout={textLayout}>
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={
@@ -1710,4 +1740,4 @@ export function Composer(props: {
       ) : null}
     </View>
   );
-}
+});
