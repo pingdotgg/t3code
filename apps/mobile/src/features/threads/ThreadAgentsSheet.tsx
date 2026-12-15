@@ -27,7 +27,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
-import { use } from "react";
+import { use, useState } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -370,6 +370,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     );
   };
 
+  const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
+    Readonly<Record<string, string | null>>
+  >({});
+
   const tree: AgentTreeContext = {
     environmentId: target.environmentId,
     reach,
@@ -397,7 +401,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       <LegendList
         renderScrollComponent={NativeScrollView}
         data={listItems}
-        extraData={tree}
+        extraData={{ tree, selectedPhaseByWorkflow }}
         keyExtractor={(item) => item.key}
         estimatedItemSize={76}
         recycleItems
@@ -417,6 +421,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                   environmentId={target.environmentId}
                   subagent={item.subagent}
                   group={item.group}
+                  selectedPhase={selectedPhaseByWorkflow[item.key] ?? null}
+                  onSelectPhase={(phase) =>
+                    setSelectedPhaseByWorkflow((current) => ({ ...current, [item.key]: phase }))
+                  }
                   memberDescendants={overview.workflowMemberDescendants}
                   renderDescendants={(rows) => (
                     <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
