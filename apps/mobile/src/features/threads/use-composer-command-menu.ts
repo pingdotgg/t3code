@@ -609,6 +609,12 @@ export function useComposerCommandMenu({
       if (!mapped || mapped.kind !== trigger.kind || mapped.rangeStart !== rangeStart + offset)
         return;
       active = mapped;
+      if (
+        (item.type === "provider-slash-command" ||
+          (item.type === "slash-command" && item.command !== "model")) &&
+        !isTriggerAtPromptStart(text, active)
+      )
+        return;
     }
     if (item.type === "environment") {
       if (!ownerKey || active.kind !== "path") return;

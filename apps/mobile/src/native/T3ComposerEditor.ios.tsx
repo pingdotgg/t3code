@@ -326,12 +326,19 @@ export function ComposerEditor({
     // Tapping outside the editor makes iOS accept a pending autocorrection, and that edit's
     // event can reach JS after the tap's handler has already read the draft.
     flushPendingInput: async () => {
+      const view = nativeRef.current;
+      if (!view) return false;
       const state = await Promise.resolve()
-        .then(() => nativeRef.current?.readState())
+        .then(() => view.readState())
         .catch(() => undefined);
       // Acknowledging past a paste JS has not received yet would get the paste rejected.
-      if (state && state.pasteEventCount > mostRecentEventCountRef.current) return false;
-      if (state) applyNativeChange(state);
+      if (
+        !state ||
+        view !== nativeRef.current ||
+        state.pasteEventCount > mostRecentEventCountRef.current
+      )
+        return false;
+      applyNativeChange(state);
       return true;
     },
   }));

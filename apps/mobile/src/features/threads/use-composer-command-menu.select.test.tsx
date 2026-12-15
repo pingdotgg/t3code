@@ -23,14 +23,15 @@ vi.mock("../../state/server", () => ({
 
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 
-it("/model clears only its trigger and opens the model picker", async () => {
+it("follows the selected command across edits only while it remains eligible", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const onChangeDraftMessage = vi.fn();
   const onOpenModelPicker = vi.fn();
+  const onFreshSession = vi.fn();
   let menu: ReturnType<typeof useComposerCommandMenu> | undefined;
-  function Probe() {
+  function Probe({ text = "fix this /mod" }: { text?: string }) {
     menu = useComposerCommandMenu({
-      draftMessage: "fix this /mod",
+      draftMessage: text,
       ownerKey: "draft",
       environmentId: null,
       projectCwd: null,
@@ -39,6 +40,7 @@ it("/model clears only its trigger and opens the model picker", async () => {
       hasCompactableConversation: false,
       onChangeDraftMessage,
       onOpenModelPicker,
+      onFreshSession,
     });
     return null;
   }
@@ -58,6 +60,12 @@ it("/model clears only its trigger and opens the model picker", async () => {
   expect(onChangeDraftMessage).toHaveBeenLastCalledWith("please fix this ");
   await act(async () => onSelect(model, { text: "fix this /clear", start: 15, end: 15 }));
   expect(onOpenModelPicker).toHaveBeenCalledTimes(3);
+  expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
+  await act(async () => root.render(<Probe key="clear" text="/cl" />));
+  const clear = menu.items.find((item) => item.id === "cmd:clear");
+  if (!clear) throw new Error("Expected /clear in the slash menu");
+  await act(async () => menu?.onSelect(clear, { text: "hello /cl", start: 9, end: 9 }));
+  expect(onFreshSession).not.toHaveBeenCalled();
   expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
   act(() => root.unmount());
 });

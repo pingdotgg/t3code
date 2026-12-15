@@ -152,6 +152,10 @@ export function useVoiceInputController(input: {
     rawAudio: owns && global.rawAudio,
     isBusy,
     freezesEditor: isBusy && (!input.readResetGeneration || sendPending),
+    canApplySuggestion: () =>
+      !latestInput.current.disabled &&
+      latestInput.current.ownerKey === input.ownerKey &&
+      session.getSnapshot().pendingSendOwnerKey !== input.ownerKey,
     blocksSubmission: isBusy,
     start,
     stop: global.stop,

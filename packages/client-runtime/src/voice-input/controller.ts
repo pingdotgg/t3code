@@ -258,18 +258,19 @@ export function resolveTranscriptCommit(
   }
 
   const result = replaceTextRange(text, start, end, insertion);
-  // Keep a caret moved elsewhere while recording. At the insertion point it follows the transcript.
-  const mapCaret = (position: number) => {
-    if (position < start) return position;
-    return result.cursor + Math.max(0, position - end);
-  };
+  // A selection's end is exclusive. Never expand it across the transcript, or the next paste
+  // can erase the spoken words. A range split by the insertion becomes a caret after it.
+  const { selection } = current;
+  const after = (position: number) => result.cursor + Math.max(0, position - end);
   return {
     kind: "commit",
     text: result.text,
-    selection: {
-      start: mapCaret(current.selection.start),
-      end: mapCaret(current.selection.end),
-    },
+    selection:
+      selection.start >= start
+        ? { start: after(selection.start), end: after(selection.end) }
+        : selection.end <= start
+          ? selection
+          : { start: result.cursor, end: result.cursor },
   };
 }
 

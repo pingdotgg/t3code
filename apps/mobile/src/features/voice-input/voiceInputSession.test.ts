@@ -222,11 +222,11 @@ describe("global voice input", () => {
       );
       const rebase = commit.mock.calls[0]![2]!;
       expect(
-        rebase({ ownerKey: "first", text: "typed!", selection: { start: 1, end: 3 } }),
+        rebase({ ownerKey: "first", text: "typed!", selection: { start: 1, end: 6 } }),
       ).toEqual({
         kind: "commit",
         text: "typed! spoken text",
-        selection: { start: 1, end: 3 },
+        selection: { start: 1, end: 6 },
       });
     }
   });

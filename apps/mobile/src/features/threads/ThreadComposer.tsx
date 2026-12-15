@@ -291,7 +291,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextAttachmentCountRef = useRef(0);
-  const pendingNativeImagePasteCountRef = useRef(0);
   const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
   const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
@@ -694,6 +693,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (
       !flushed ||
       !ownsActiveDraft() ||
+      pendingPastedTextAttachmentCountRef.current > 0 ||
+      nativeImageSubmit.deferSend(followUp) ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
     ) {
       inFlightThreadIdsRef.current.delete(threadKey);
@@ -704,7 +705,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
         pendingPastedTextAttachmentCountRef.current === 0 &&
-        pendingNativeImagePasteCountRef.current === 0 &&
+        !nativeImageSubmit.isPending() &&
         draft.text === draftAtSend.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
         draft.attachments.every(
@@ -771,7 +772,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     // Native paste events can precede the render that disables Send.
     if (
       !canTapSend ||
-      pendingNativeImagePasteCountRef.current > 0 ||
+      nativeImageSubmit.isPending() ||
       pendingPastedTextAttachmentCountRef.current > 0
     )
       return;
@@ -957,6 +958,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       !flushed ||
                       !inputRef.current ||
                       !ownsActiveDraft() ||
+                      !voiceInput.canApplySuggestion() ||
+                      inFlightThreadIdsRef.current.has(composerOwnerKey) ||
                       generation !== readResetGeneration()
                     )
                       return;
@@ -1118,15 +1121,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {
                     if (isEditorLocked) return;
-                    pendingNativeImagePasteCountRef.current += 1;
                     setPendingNativeImageCount((count) => count + uris.length);
                     void nativeImageSubmit.pasteImages(uris).finally(() => {
-                      pendingNativeImagePasteCountRef.current -= 1;
                       setPendingNativeImageCount((count) => count - uris.length);
                     });
                   }}
                   onPasteImagesPending={(delta) => {
-                    pendingNativeImagePasteCountRef.current += delta;
+                    nativeImageSubmit.imagesPending(delta);
                     setPendingNativeImageCount((count) => count + delta);
                   }}
                   onPasteText={(paste) => {

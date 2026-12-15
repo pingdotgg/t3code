@@ -309,9 +309,20 @@ export function ComposerEditor({
     setSelection: (nextSelection) =>
       settleViewCommand(nativeRef.current?.setSelection(nextSelection.start, nextSelection.end)),
     flushPendingInput: async () => {
-      const state = await nativeRef.current?.readState?.().catch(() => undefined);
-      if (state && state.pasteEventCount > mostRecentEventCountRef.current) return false;
-      if (state) applyNativeChange(state);
+      const view = nativeRef.current;
+      if (!view) return false;
+      // Android clients built before readState rely on the normal change events.
+      if (!view.readState) return true;
+      const state = await Promise.resolve()
+        .then(() => view.readState?.())
+        .catch(() => undefined);
+      if (
+        !state ||
+        view !== nativeRef.current ||
+        state.pasteEventCount > mostRecentEventCountRef.current
+      )
+        return false;
+      applyNativeChange(state);
       return true;
     },
   }));

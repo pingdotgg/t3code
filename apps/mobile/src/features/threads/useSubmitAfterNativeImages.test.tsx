@@ -54,6 +54,10 @@ function setup() {
 
 it("does not send when conversion finishes without adding an image", async () => {
   using state = setup();
+  state.queue.imagesPending(1);
+  expect(state.queue.deferSend()).toBe(true);
+  act(() => state.queue.imagesPending(-1));
+  expect(state.onSubmit).not.toHaveBeenCalled();
   const paste = state.queue.pasteImages(["image"]);
   expect(state.queue.deferSend()).toBe(true);
   await state.finish(false);
@@ -77,11 +81,13 @@ it("does not send when conversion finishes without adding an image", async () =>
 
 it("waits for other attachment preparation and sends once after all images join the draft", async () => {
   using state = setup();
+  state.queue.imagesPending(2);
+  expect(state.queue.deferSend("queue")).toBe(true);
   const first = state.queue.pasteImages(["first"]);
   const second = state.queue.pasteImages(["second"]);
-  state.queue.deferSend("queue");
   state.queue.deferSend("steer");
   await state.finish(true);
+  act(() => state.queue.imagesPending(-2));
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.setBlocked(true);
   await state.finish(true);
