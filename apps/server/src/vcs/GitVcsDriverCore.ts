@@ -5466,7 +5466,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`],
       ).pipe(Effect.map((stdout) => stdout.trim()));
       if (mappedUpstream.length === 0) {
-        const fetchRefspec = `+refs/heads/${publishBranch}:refs/remotes/${remoteName}/${publishBranch}`;
+        // Use a glob refspec so subsequent remote fetches keep working after the branch is deleted.
+        const fetchRefspec = `+refs/heads/${publishBranch}*:refs/remotes/${remoteName}/${publishBranch}*`;
         yield* executeGitRetryingConfigLock(
           "GitVcsDriver.pushCurrentBranch.recordFetchMapping",
           cwd,

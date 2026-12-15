@@ -10343,6 +10343,71 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
         }),
     );
+
+    it.effect(
+      "records a glob fetch mapping when pushing a new branch in a single-branch clone",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir("git-remote-");
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["branch", "-M", "main"]);
+          yield* git(remote, ["init", "--bare"]);
+          yield* git(cwd, ["remote", "add", "origin", remote]);
+          yield* git(cwd, ["push", "-u", "origin", "main"]);
+          const mainFetchRefspec = "+refs/heads/main:refs/remotes/origin/main";
+          yield* git(cwd, ["config", "--unset-all", "remote.origin.fetch"]);
+          yield* git(cwd, ["config", "--add", "remote.origin.fetch", mainFetchRefspec]);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const branch = "feature/single-branch-push";
+          const expectedGlobRefspec = `+refs/heads/${branch}*:refs/remotes/origin/${branch}*`;
+          yield* git(cwd, ["checkout", "-b", branch]);
+          yield* writeTextFile(cwd, "feature.txt", "first\n");
+          yield* git(cwd, ["add", "-A"]);
+          yield* driver.commit(cwd, "Add feature", "");
+
+          const pushed = yield* driver.pushCurrentBranch(cwd, null);
+          assert.deepInclude(pushed, {
+            status: "pushed",
+            branch,
+            upstreamBranch: `origin/${branch}`,
+            setUpstream: true,
+          });
+          assert.equal(yield* git(cwd, ["config", `branch.${branch}.remote`]), "origin");
+          assert.equal(
+            yield* git(cwd, ["config", `branch.${branch}.merge`]),
+            `refs/heads/${branch}`,
+          );
+          assert.equal(
+            yield* git(cwd, ["rev-parse", "--abbrev-ref", "@{upstream}"]),
+            `origin/${branch}`,
+          );
+          assert.deepEqual(
+            (yield* git(cwd, ["config", "--get-all", "remote.origin.fetch"])).split("\n"),
+            [mainFetchRefspec, expectedGlobRefspec],
+          );
+
+          yield* writeTextFile(cwd, "feature.txt", "second\n");
+          yield* git(cwd, ["add", "-A"]);
+          yield* driver.commit(cwd, "Update feature", "");
+          const repushed = yield* driver.pushCurrentBranch(cwd, null);
+          assert.deepInclude(repushed, {
+            status: "pushed",
+            branch,
+            upstreamBranch: `origin/${branch}`,
+            setUpstream: false,
+          });
+          assert.deepEqual(
+            (yield* git(cwd, ["config", "--get-all", "remote.origin.fetch"])).split("\n"),
+            [mainFetchRefspec, expectedGlobRefspec],
+          );
+
+          // Deleting the remote branch must not break subsequent `git fetch origin`.
+          yield* git(remote, ["--git-dir", remote, "branch", "-D", branch]);
+          yield* git(cwd, ["fetch", "origin"]);
+        }),
+    );
   });
 });
 
