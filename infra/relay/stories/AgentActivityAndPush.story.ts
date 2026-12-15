@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { eq } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ApnsDeliveries from "../src/agentActivity/ApnsDeliveries.ts";
@@ -12,6 +13,7 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const decodeJson = (text: string) => JSON.parse(text) as Record<string, unknown>;
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const parseFcmMessages = (requests: ReadonlyArray<{ readonly bodyText: string }>) =>
   requests.map(
@@ -303,6 +305,23 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
     const busy = Story.Host.ref("env-busy");
     const box = Story.Host.ref("env-results");
     const pixel = Story.Device.android("pixel");
+    const setEnvironmentCard = (liveActivitiesEnabled: boolean) =>
+      Story.do("change Live Activities for the results environment", (state) =>
+        Effect.gen(function* () {
+          const response = yield* state.http(
+            "POST",
+            `/v1/environments/${box.id}/live-activity-preference`,
+            {
+              headers: {
+                authorization: `Bearer ${state.getLinkedHost(box).environmentCredential}`,
+                "content-type": "application/json",
+              },
+              body: encodeJson({ cloudUserId: user.userId, liveActivitiesEnabled }),
+            },
+          );
+          expect(response.body).toEqual({ ok: true });
+        }),
+      );
     let firstJob: unknown;
     return story(
       Story.User.link(user, busy, { managedTunnelsEnabled: false }),
@@ -347,6 +366,11 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           expect(data?.alert_id).toBeUndefined();
         }),
       ]),
+      setEnvironmentCard(false),
+      Story.Host.publishActivity(busy, "worker-0", { headline: "Still running" }),
+      Story.ok(),
+      Story.drainFcm({ acked: 1, retried: 0 }),
+      setEnvironmentCard(true),
       Story.User.unlink(user, busy),
       Story.ok(),
       Story.Host.publishActivity(box, "next"),

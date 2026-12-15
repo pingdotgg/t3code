@@ -92,17 +92,6 @@ const decodeResultKey = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String])),
 );
 
-// Turning off the card clears its rows without re-reading them. Alerts can still be enabled.
-function clearedCardBaseline(stored: typeof LiveActivities.DeliveryBaseline.Type, nowMs: number) {
-  const alertedResults = stored.alertedResults?.filter((key) => {
-    const result = decodeResultKey(key);
-    return Option.isSome(result) && isFreshTerminalNotification(result.value[3], nowMs);
-  });
-  return alertedResults?.length
-    ? { ...stored, activeCount: 0, activities: [], alertedResults }
-    : null;
-}
-
 function androidAlertForAggregate(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
@@ -380,24 +369,20 @@ const make = Effect.gen(function* () {
             ),
           );
       } else if (acknowledgeAggregate) {
-        // A retry can regroup the same results under a different Android alert ID.
-        const recent = states
-          .filter(
-            (row) =>
-              isTerminalPhase(row) &&
-              isFreshTerminalNotification(row.updatedAt, now.epochMilliseconds),
-          )
-          .map(resultKey)
-          .filter((key) => alertedResults.has(key));
+        // A device or environment setting can temporarily hide a result. Keep
+        // its key until it expires so it cannot alert again in a new group.
+        const recent = [...alertedResults].filter((key) => {
+          const decoded = decodeResultKey(key);
+          return (
+            Option.isSome(decoded) &&
+            isFreshTerminalNotification(decoded.value[3], now.epochMilliseconds)
+          );
+        });
         let baseline: typeof LiveActivities.DeliveryBaseline.Type | null = aggregate;
         if (aggregate && recent.length > 0) {
           baseline = { ...aggregate, alertedResults: recent };
-        } else if (
-          stored &&
-          !preferences.value.liveActivitiesEnabled &&
-          preferences.value.notificationsEnabled
-        ) {
-          baseline = clearedCardBaseline(stored, now.epochMilliseconds);
+        } else if (stored && recent.length > 0 && preferences.value.notificationsEnabled) {
+          baseline = { ...stored, activeCount: 0, activities: [], alertedResults: recent };
         }
         yield* devices.markDelivery({
           userId: job.userId,
