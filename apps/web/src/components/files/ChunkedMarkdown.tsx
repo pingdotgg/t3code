@@ -340,6 +340,61 @@ export function findFragmentDestination(
   return findDocumentFragment(getPieces(), ids.decodedId, ids.fallbackId);
 }
 
+/**
+ * The virtualized list mounts only some pieces, so a selection that holds all of it copies the
+ * file's source in its place, keeping any selected text around it.
+ */
+function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, markdown: string) {
+  const list = container.firstElementChild;
+  const { ownerDocument } = container;
+  const selection = ownerDocument.getSelection();
+  if (!list || !event.clipboardData || selection?.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  const listRange = ownerDocument.createRange();
+  listRange.selectNode(list);
+  type Point = readonly [Node, number];
+  const listStart: Point = [listRange.startContainer, listRange.startOffset];
+  const listEnd: Point = [listRange.endContainer, listRange.endOffset];
+  const selectionStart: Point = [range.startContainer, range.startOffset];
+  const selectionEnd: Point = [range.endContainer, range.endOffset];
+  // A span whose end comes before its start collapses to no text.
+  const span = (from: Point, to: Point) => {
+    const part = ownerDocument.createRange();
+    part.setStart(...from);
+    part.setEnd(...to);
+    return part;
+  };
+  // Chromium's Select All can end the selection in the last row's text instead of past the list.
+  if (
+    !range.intersectsNode(list) ||
+    span(listStart, selectionStart).toString().trim() ||
+    span(selectionEnd, listEnd).toString().trim()
+  ) {
+    return;
+  }
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  // Selection text keeps the page's line breaks between blocks; Range.toString drops them.
+  const textOf = (part: Range) => {
+    selection.removeAllRanges();
+    selection.addRange(part);
+    return selection.toString();
+  };
+  const text = [
+    textOf(span(selectionStart, listStart)),
+    markdown,
+    textOf(span(listEnd, selectionEnd)),
+  ]
+    .filter((part) => part.trim())
+    .join("\n");
+  if (anchorNode && focusNode) {
+    selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+  }
+  event.preventDefault();
+  // A rendered piece's own handler may already have written just its part.
+  event.clipboardData.clearData();
+  event.clipboardData.setData("text/plain", text);
+}
+
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
 export function ChunkedMarkdown(props: {
   readonly chunks: readonly MarkdownChunk[];
@@ -528,31 +583,19 @@ export function ChunkedMarkdown(props: {
 
   const list = (
     <div
-      ref={containerRef}
+      ref={(container) => {
+        containerRef.current = container;
+        if (!container) return;
+        // Native Select All selects the whole page, so the copy event fires outside the preview.
+        const { ownerDocument } = container;
+        const copyWholeFile = (event: ClipboardEvent) =>
+          copyEnclosedMarkdown(event, container, joinMarkdownChunks(chunks));
+        ownerDocument.addEventListener("copy", copyWholeFile);
+        return () => ownerDocument.removeEventListener("copy", copyWholeFile);
+      }}
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
-      onCopy={(event) => {
-        // Select All only reaches rendered pieces; copying all of it copies the whole file.
-        const list = event.currentTarget.firstElementChild;
-        const { ownerDocument } = event.currentTarget;
-        const selection = ownerDocument.getSelection();
-        if (!list || !selection?.rangeCount) return;
-        // Chromium's containsNode says false for a list selected through its parent's children.
-        const range = selection.getRangeAt(0);
-        const listRange = ownerDocument.createRange();
-        listRange.selectNode(list);
-        if (
-          range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||
-          range.compareBoundaryPoints(Range.END_TO_END, listRange) < 0
-        ) {
-          return;
-        }
-        event.preventDefault();
-        // A rendered piece's own handler already wrote just its part.
-        event.clipboardData.clearData();
-        event.clipboardData.setData("text/plain", joinMarkdownChunks(chunks));
-      }}
     >
       <LegendList<ChunkItem>
         // The panel keeps this mounted across threads; the initial index only applies on mount.
