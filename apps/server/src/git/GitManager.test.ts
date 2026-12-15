@@ -1333,6 +1333,41 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("starts the conversation read early but answers from the read after the detail", () =>
+    Effect.gen(function* () {
+      let detailRead = false;
+      const activityCalls: Array<"before detail" | "after detail"> = [];
+      const conversation = {
+        comments: [],
+        commentCount: 0,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+      };
+      const { manager } = yield* makeManager({
+        pullRequests: {
+          detail: () =>
+            Effect.sync(() => {
+              detailRead = true;
+              return makePullRequestDetail({ state: "merged" });
+            }),
+          // A read from before a detail refresh may be stale, so the answer must not wait on it.
+          activity: () => {
+            activityCalls.push(detailRead ? "after detail" : "before detail");
+            return detailRead ? Effect.succeed(conversation) : Effect.never;
+          },
+        },
+      });
+      const read = yield* manager.pullRequestRead({
+        cwd: "/unused",
+        reference: { projectId: ProjectId.make("project"), repository: "acme/app", number: 1 },
+        diff: undefined,
+      });
+      expect(read.activity).toBe(conversation);
+      expect(activityCalls).toEqual(["before detail", "after detail"]);
+    }),
+  );
+
   it.effect("lets five batchable branch lookups reach the provider before any reply", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir("t3code-git-manager-");

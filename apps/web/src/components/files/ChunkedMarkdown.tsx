@@ -32,6 +32,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -64,6 +65,7 @@ interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
   readonly homeDirectory?: string | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -80,7 +82,16 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
     return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir, base.homeDirectory);
+    const meta = resolveInlineCodeFileLinkMeta(
+      plainText(node),
+      base.cwd,
+      base.dir,
+      base.homeDirectory,
+    );
+    // ChatMarkdown keeps inline `C:\x` as code on a host that cannot open drive paths.
+    return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
+      ? null
+      : meta;
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
@@ -279,9 +290,7 @@ export function ChunkedMarkdown(props: {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const homeDirectory = useAtomValue(
-    serverEnvironment.configValueAtom(props.threadRef.environmentId),
-  )?.homeDirectory;
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -302,7 +311,8 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory,
+    homeDirectory: config?.homeDirectory,
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];
@@ -476,9 +486,7 @@ export function ChunkedMarkdown(props: {
   const list = (
     <div
       ref={containerRef}
-      // Clicking the text focuses the preview, so Select All stays inside it.
-      tabIndex={-1}
-      className="flex min-h-0 flex-1 flex-col outline-none"
+      className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
       onCopy={(event) => {
@@ -527,7 +535,12 @@ export function ChunkedMarkdown(props: {
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
         drawDistance={800}
         recycleItems={false}
-        className="h-full scrollbar-gutter-both"
+        // Keyboard scrolling only moves the focused element, and clicks keep Select All inside
+        // the preview; F6 and opening the file (from the tree too) land here.
+        tabIndex={-1}
+        data-workspace-focus-default
+        data-file-content-focus
+        className="h-full scrollbar-gutter-both outline-none"
         contentContainerClassName="py-5"
         ListFooterComponent={props.loading ? spinner : null}
         renderItem={({ item }) => {

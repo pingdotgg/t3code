@@ -549,6 +549,22 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps checked and unchecked table cells distinct from empty cells", () => {
+    const checked = new FakeElement("INPUT", [], { type: "checkbox" });
+    checked.checked = true;
+    const table = renderedTable(
+      [new FakeText("Done")],
+      [checked],
+      [new FakeElement("INPUT", [], { type: "checkbox" })],
+      [new FakeElement("INPUT", [], { type: "text" })],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
+    expect(serializeTableElementToMarkdown(table)).toBe(
+      "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
+    );
+  });
+
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {
     // The chat renders a GFM column alignment as the cell's text-align style.
     const th = (value: string, textAlign: string) =>
