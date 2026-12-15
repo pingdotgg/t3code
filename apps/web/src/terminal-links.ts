@@ -95,9 +95,9 @@ const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // The `, line 12` that a Python traceback puts after the quoted file name, the ` line: 12`
-// that Gradle puts after `Build file '...'` and the `: line 12` that Ansible puts after
-// `appears to be in '...'`.
-const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: |': line )(\d+)\b/u;
+// that Gradle puts after `Build file '...'`, the `: line 12` that Ansible puts after
+// `appears to be in '...'` and the ` line 12` that Tcl puts after `(file "..."`.
+const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl and the `, line 3` of
 // Swift runtime errors and macOS `assert` after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
