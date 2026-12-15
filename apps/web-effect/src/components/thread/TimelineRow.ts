@@ -118,7 +118,7 @@ import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import {
   formatChatTimestampTooltip,
   formatDayAwareTimestamp,
@@ -3270,7 +3270,7 @@ function approvalText(h: H, m: M, text: string, label: string, className?: strin
         ),
       );
   if (hiddenLength === 0) return box(parts, "complete", label);
-  const hidden = hiddenLength.toLocaleString();
+  const hidden = hiddenLength.toLocaleString(localeOf(m));
   return [
     box(parts, "cut", label),
     h.span
