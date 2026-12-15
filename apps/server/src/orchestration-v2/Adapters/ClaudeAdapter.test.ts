@@ -5809,6 +5809,21 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("does not offer a prompt suggestion that only explains there is none", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
+      const turn = yield* h.startTurn("Add a subtract function.");
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Next step isn't obvious, so no suggestion."));
+      yield* h.claude.emit(F.promptSuggestion("add tests for subtract"));
+      yield* h.harness.awaitEventOf("prompt_suggestion.updated");
+      assert.deepEqual(
+        h.harness.eventsOf("prompt_suggestion.updated").map((e) => [e.runId, e.text]),
+        [[turn.runId, "add tests for subtract"]],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     {
       name: "default unset",
