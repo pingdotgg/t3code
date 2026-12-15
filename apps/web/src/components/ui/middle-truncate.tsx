@@ -1,4 +1,4 @@
-import { type ComponentProps, useLayoutEffect, useRef } from "react";
+import { type ClipboardEvent, type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
@@ -33,6 +33,7 @@ export function MiddleTruncate({
   }, [head]);
   return (
     <span
+      onCopy={(event) => copyWithoutSegmentBreak(event, value)}
       {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
@@ -61,6 +62,16 @@ export function MiddleTruncate({
       )}
     </span>
   );
+}
+
+// The head and tail are flex items, so a copy puts a line break between them. A selection
+// inside the value has no other text to protect, so its text nodes joined as they are fit.
+function copyWithoutSegmentBreak(event: ClipboardEvent<HTMLElement>, value: string) {
+  const selection = window.getSelection();
+  const text = selection?.rangeCount ? selection.getRangeAt(0).cloneContents().textContent : null;
+  if (!text || !value.includes(text)) return;
+  event.clipboardData.setData("text/plain", text);
+  event.preventDefault();
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous
