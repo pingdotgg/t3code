@@ -1,7 +1,9 @@
 import { sha1 } from "@noble/hashes/legacy";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 import { parseUrl } from "@t3tools/shared/url";
 import type JSZip from "jszip";
+import { base64Bytes } from "../../lib/base64";
 import {
   archivePath,
   escape,
@@ -410,7 +412,8 @@ function svgViewport(node: XmlNode) {
   );
 }
 
-function toBase64(bytes: Uint8Array) {
+function toBase64(bytes: Uint8Array & { toBase64?: () => string }) {
+  if (bytes.toBase64) return bytes.toBase64();
   let binary = "";
   for (let offset = 0; offset < bytes.length; offset += 8192)
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
@@ -645,7 +648,9 @@ export async function openEpub(archive: JSZip) {
           source,
         );
       if (!header) return "";
-      const declared = header[1]?.toLowerCase();
+      // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
+      const type = header[1]?.toLowerCase();
+      const declared = type && !GENERIC_MIME_TYPES.has(type) ? type : undefined;
       const legacy = embeddedLegacy[kind];
       const expectedMime =
         declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
@@ -661,20 +666,20 @@ export async function openEpub(archive: JSZip) {
       );
       const base64 = source.slice(header[0].length).replace(/[\t\n\f\r ]/g, "");
       if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
-      let decoded: string;
+      let bytes: Uint8Array<ArrayBuffer>;
       try {
-        decoded = atob(base64);
+        bytes = base64Bytes(base64);
       } catch {
         return "";
       }
-      if (decoded.length > maxBytes) return "";
-      const bytes = Uint8Array.from(decoded, (char) => char.charCodeAt(0));
+      if (bytes.length > maxBytes) return "";
+      const headerBytes = String.fromCharCode(...bytes.subarray(0, 64));
       let mime: string | undefined;
-      if (kind === "font" && decoded.length >= 12)
-        mime = fontMimeBySignature.get(decoded.slice(0, 4));
+      if (kind === "font" && bytes.length >= 12)
+        mime = fontMimeBySignature.get(headerBytes.slice(0, 4));
       else if (kind === "raster" && previewImageSize(bytes))
         mime = rasterMimeByFirstByte[bytes[0]!];
-      else if (kind === "media") mime = sniffMediaMime(bytes, decoded, expectedMime);
+      else if (kind === "media") mime = sniffMediaMime(bytes, headerBytes, expectedMime);
       if (!mime || (expectedMime && expectedMime !== mime)) return "";
       const url = asset(bytes, mime);
       resources.set(cacheKey, url);

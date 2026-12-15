@@ -523,10 +523,9 @@ function LinkedThreadsRow(props: Rows["linkedThreads"]) {
 /** apps/mobile's WorkflowRunsAbout under the linked threads: the runs about this issue. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = useIssueContext();
-  const { environmentId, input } = issueTarget(params);
+  const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      environmentId={environmentId}
       item={{
         subject: props.detail.url,
         issue: { ...input, host: params.host ?? props.detail.host },
