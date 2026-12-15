@@ -1102,6 +1102,12 @@ describe("ChatMarkdown copy", () => {
     ["> first quoted line\n>\n> second quoted line", "quoted", "quoted", "quoted"],
     ["> [!NOTE]\n> - item a\n> - item b", "item a", "item b", "> [!NOTE]\n> - item a\n> - item b"],
     [
+      "> [!NOTE]\n> first para\n>\n> second para",
+      "first",
+      "second para",
+      "> [!NOTE]\n> first para\n>\n> second para",
+    ],
+    [
       "> [!TIP]\n> > inner one\n> >\n> > inner two",
       "inner one",
       "two",

@@ -1128,11 +1128,9 @@ function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
   return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
 }
 
-const isQuote = (node: Node | null): node is Element =>
-  node instanceof Element && node.tagName === "BLOCKQUOTE";
 // GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
-const isQuoteOrCallout = (node: Node | null): node is Element =>
-  isQuote(node) || (node instanceof Element && node.hasAttribute(ALERT_ATTRIBUTE));
+const isQuote = (node: Node | null): node is Element =>
+  node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
 function enclosingWrappers(node: Node): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
@@ -1143,7 +1141,7 @@ function enclosingWrappers(node: Node): Element[] {
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) {
     const wrappers: Element[] = [node];
-    for (let parent = node.parentElement; isQuoteOrCallout(parent); parent = parent.parentElement) {
+    for (let parent = node.parentElement; isQuote(parent); parent = parent.parentElement) {
       wrappers.push(parent);
     }
     return wrappers;
@@ -1320,13 +1318,6 @@ export function chatMarkdownClipboardPayload(
         htmls.push(sanitizedHtmlFrom(container));
       }
       continue;
-    }
-    // A range spanning exactly one callout's text clones its contents but not the callout.
-    const callout = ancestorElement?.closest(`[${ALERT_ATTRIBUTE}]`);
-    if (callout && range.toString().trim() === (callout.textContent ?? "").trim()) {
-      const wrapper = callout.cloneNode(false) as Element;
-      wrapper.append(...container.childNodes);
-      container.replaceChildren(wrapper);
     }
     const text = serializeRenderedMarkdownFragment(container);
     if (!text) continue;
