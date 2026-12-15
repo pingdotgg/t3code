@@ -6,7 +6,7 @@ import { getPropertyName, isIdentifier, unwrapExpression } from "../utils.ts";
 const TEST_FILE_PATTERN =
   /(?:\.(?:test|spec|story|testkit)\.[cm]?[jt]sx?$|[\\/](?:orchestration-v2[\\/]story|testkit)[\\/].*\.[cm]?[jt]sx?$)/u;
 const VI_MOCK_METHODS = new Set(["mock", "doMock"]);
-const UNUSED_STUB_IDENTIFIER = /^(?:unused|noop|stub)/i;
+const UNUSED_STUB_IDENTIFIER = /^unused/i;
 
 const readMaxOccurrences = (options: ReadonlyArray<unknown>): number => {
   const [first] = options;
@@ -140,7 +140,7 @@ const isProxyServiceDouble = (node: {
 
 const DIE_METHODS = new Set(["die", "dieMessage"]);
 const EFFECT_FN_METHODS = new Set(["fn", "fnUntraced"]);
-const EFFECT_SUCCEED_METHODS = new Set(["succeed", "sync"]);
+const EFFECT_SUCCEED_METHODS = new Set(["succeed", "sync", "gen"]);
 const EFFECT_VOID_PROPS = new Set(["void", "succeedNone"]);
 const STREAM_EMPTY_PROPS = new Set(["empty"]);
 const PROVIDE_SERVICE_METHODS = new Set(["provideService"]);
@@ -325,33 +325,6 @@ const classifyServiceStubProperty = (
   return "real";
 };
 
-const extractServiceObjectExpression = (node: unknown): Option.Option<ESTree.ObjectExpression> => {
-  const unwrapped = unwrapExpression(node);
-  if (Option.isNone(unwrapped)) return Option.none();
-  const expr = unwrapped.value;
-  if (expr.type === "ObjectExpression") return Option.some(expr);
-  if (expr.type === "CallExpression") {
-    // Service.of({ ... })
-    const callee = unwrapExpression(expr.callee);
-    if (
-      Option.isSome(callee) &&
-      callee.value.type === "MemberExpression" &&
-      !(callee.value.computed && callee.value.property.type === "Identifier") &&
-      Option.getOrUndefined(getPropertyName(callee.value.property)) === "of" &&
-      expr.arguments.length === 1
-    ) {
-      return extractServiceObjectExpression(expr.arguments[0]);
-    }
-    // Effect.succeed({ ... }) / Effect.sync(() => ({ ... }))
-    if (isMemberCall(expr, "Effect", EFFECT_SUCCEED_METHODS) && expr.arguments.length === 1) {
-      return extractServiceObjectExpression(expr.arguments[0]);
-    }
-  }
-  const ret = unwrapSingleReturnBody(expr);
-  if (Option.isSome(ret)) return extractServiceObjectExpression(ret.value);
-  return Option.none();
-};
-
 const receiverName = (node: unknown): Option.Option<string> => {
   const unwrapped = unwrapExpression(node);
   if (Option.isNone(unwrapped)) return Option.none();
@@ -362,6 +335,41 @@ const receiverName = (node: unknown): Option.Option<string> => {
   ) {
     return getPropertyName(unwrapped.value.property);
   }
+  return Option.none();
+};
+
+const isServiceOfCall = (expr: ESTree.CallExpression): boolean => {
+  const callee = unwrapExpression(expr.callee);
+  if (
+    Option.isNone(callee) ||
+    callee.value.type !== "MemberExpression" ||
+    (callee.value.computed && callee.value.property.type === "Identifier") ||
+    Option.getOrUndefined(getPropertyName(callee.value.property)) !== "of" ||
+    expr.arguments.length !== 1
+  ) {
+    return false;
+  }
+  const receiver = receiverName(callee.value.object);
+  return !(Option.isSome(receiver) && NON_SERVICE_OF_RECEIVERS.has(receiver.value));
+};
+
+const extractServiceObjectExpression = (node: unknown): Option.Option<ESTree.ObjectExpression> => {
+  const unwrapped = unwrapExpression(node);
+  if (Option.isNone(unwrapped)) return Option.none();
+  const expr = unwrapped.value;
+  if (expr.type === "ObjectExpression") return Option.some(expr);
+  if (expr.type === "CallExpression") {
+    // Service.of({ ... })
+    if (isServiceOfCall(expr)) {
+      return extractServiceObjectExpression(expr.arguments[0]);
+    }
+    // Effect.succeed({ ... }) / Effect.sync(() => ({ ... })) / Effect.gen(function* () { return { ... }; })
+    if (isMemberCall(expr, "Effect", EFFECT_SUCCEED_METHODS) && expr.arguments.length === 1) {
+      return extractServiceObjectExpression(expr.arguments[0]);
+    }
+  }
+  const ret = unwrapSingleReturnBody(expr);
+  if (Option.isSome(ret)) return extractServiceObjectExpression(ret.value);
   return Option.none();
 };
 
@@ -386,18 +394,7 @@ const serviceDoubleObjectFromCall = (
       }));
     }
   }
-  const callee = unwrapExpression(node.callee);
-  if (
-    Option.isSome(callee) &&
-    callee.value.type === "MemberExpression" &&
-    !(callee.value.computed && callee.value.property.type === "Identifier") &&
-    Option.getOrUndefined(getPropertyName(callee.value.property)) === "of" &&
-    node.arguments.length === 1
-  ) {
-    const receiver = receiverName(callee.value.object);
-    if (Option.isSome(receiver) && NON_SERVICE_OF_RECEIVERS.has(receiver.value)) {
-      return Option.none();
-    }
+  if (isServiceOfCall(node)) {
     const obj = unwrapExpression(node.arguments[0]);
     if (Option.isSome(obj) && obj.value.type === "ObjectExpression") {
       return Option.some({ object: obj.value, explicitServiceContext: false });

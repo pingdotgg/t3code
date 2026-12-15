@@ -248,14 +248,58 @@ describe("t3code/no-mock-soup-in-tests", () => {
     },
   );
 
-  rule.valid(
-    "ignores non-service .of constructors such as Array.of",
+  rule.invalid(
+    "reports service stub bags returned from Layer.effect(Service, Effect.gen(...))",
     `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const layer = Layer.effect(
+        MyService,
+        Effect.gen(function* () {
+          return {
+            read: () => Effect.die("unused"),
+            write: () => Effect.die("unused"),
+          };
+        }),
+      );
+    `,
+    (output) => {
+      assert.match(output, /Do not hand-roll a service stub bag/);
+    },
+  );
+
+  rule.valid(
+    "ignores non-service .of constructors such as Array.of, even inside Layer.succeed",
+    `
+      import * as Layer from "effect/Layer";
+
       const items = Array.of({
         one: () => 1,
         two: () => 2,
         three: () => 3,
       });
+      const layer = Layer.succeed(
+        CallbackGroups,
+        Array.of({
+          one: () => 1,
+          two: () => 2,
+          three: () => 3,
+        }),
+      );
+    `,
+  );
+
+  rule.valid(
+    "does not reject Map-backed fakes whose helper references start with stub",
+    `
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+
+      const items = new Map<string, string>();
+      const stubRead = (id: string) => Effect.sync(() => items.get(id));
+      const stubWrite = (id: string, value: string) => Effect.sync(() => void items.set(id, value));
+      const layer = Layer.succeed(Store, { read: stubRead, write: stubWrite });
     `,
   );
 
