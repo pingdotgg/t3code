@@ -90,3 +90,10 @@ it("an ask joins a composer's draft after its text, and asking again adds nothin
     plain,
   );
 });
+
+it("a long field is cut on a whole flag, not half of one, as apps/web (#56048)", () => {
+  const title = `${"a".repeat(995)}🇺🇸${"b".repeat(10)}`;
+  const text = askAboutPullRequestHandoff({ ...pullRequest, title }).reviewComments[0]?.text ?? "";
+  assert.include(text, `titled \`${"a".repeat(995)}...\``);
+  assert.notInclude(text, "🇺...");
+});
