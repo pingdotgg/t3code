@@ -33,6 +33,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["docker/Dockerfile", "docker/Dockerfile"],
+    ["api/Pipfile", "api/Pipfile"],
+    ["deploy/Tiltfile", "deploy/Tiltfile"],
     // punctuation that names a file in a link destination is syntax in code
     ["!dist/index.js", null],
     ["src/a.ts,src/b.ts", null],
@@ -62,6 +64,13 @@ describe("inlineCodeFilePathCandidate", () => {
 });
 
 describe("parseMarkdownFileLink", () => {
+  it.each(["Pipfile", "Tiltfile", "Earthfile", "Snakefile", "Berksfile"])(
+    "links the build file %s by its bare name, as Gemfile links",
+    (name) => {
+      expect(parseMarkdownFileLink(name)).toEqual({ path: name });
+    },
+  );
+
   it.each([
     ["C:%5Crepo%5Cimage.png", "C:\\repo\\image.png"],
     ["app/routes/posts.$postId.tsx", "app/routes/posts.$postId.tsx"],
