@@ -1,7 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { pipe } from "effect/Function";
+import { Atom } from "effect/reactivity";
 import type {
   AssistantCitation,
+  EnvironmentId,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
@@ -27,7 +30,7 @@ import {
   revealThreadPopout,
   showThreadPopoutCitation,
 } from "../threadPopoutStore";
-import { useQuietThreadShell } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -87,10 +90,33 @@ export function withoutAssistantCitationHash(href: string) {
   return hasAssistantCitationHash(href) ? href.slice(0, href.indexOf("#")) : href;
 }
 
-type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
+type SourceThread =
+  | Pick<OrchestrationV2ThreadShell, "lineage">
+  | { readonly sideChatParentId: ThreadId | null }
+  | null;
 
-function sideChatParentId(sourceThread: SourceThread) {
-  return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
+function sideChatParentId(sourceThread: SourceThread): ThreadId | null {
+  if (sourceThread === null) return null;
+  if ("sideChatParentId" in sourceThread) return sourceThread.sideChatParentId;
+  return sourceThread.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
+}
+
+const EMPTY_SIDE_CHAT_PARENT_ID_ATOM = Atom.make<ThreadId | null>(null);
+
+const sideChatParentIdAtomFamily = Atom.family((key: string) => {
+  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+  const ref = scopeThreadRef(environmentId, threadId);
+  return Atom.make((get) =>
+    sideChatParentId(get(environmentThreadShells.quietThreadShellAtom(ref))),
+  ).pipe(Atom.setIdleTTL(5 * 60_000));
+});
+
+export function useCitationSideChatParentId(ref: ScopedThreadRef | null): ThreadId | null {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_SIDE_CHAT_PARENT_ID_ATOM
+      : sideChatParentIdAtomFamily(JSON.stringify([ref.environmentId, ref.threadId])),
+  );
 }
 
 /**
@@ -188,7 +214,7 @@ export function useSideChatCitationReveal(
     routeThreadRef && citation?.environmentId === routeThreadRef.environmentId
       ? scopeThreadRef(citation.environmentId, citation.threadId)
       : null;
-  const parentThreadId = sideChatParentId(useQuietThreadShell(sourceRef));
+  const parentThreadId = useCitationSideChatParentId(sourceRef);
   const environmentId = routeThreadRef?.environmentId;
   const threadId = routeThreadRef?.threadId;
   const sideChatThreadId = sourceRef?.threadId;
