@@ -10204,24 +10204,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
     // Without a source run the digest covers the parent's whole history: inherited fork rows
     // first, so the cap truncates them first, then imported and run items.
+    // Queued messages have not reached the main thread yet.
+    const sideChatParentRuns = sourceRunsAfterFork.filter((run) => run.status !== "queued");
     const sideChatParentRunIds = [
-      // Queued messages have not reached the main thread yet.
-      ...sourceRunsAfterFork.filter((run) => run.status !== "queued").map((run) => run.id),
+      ...sideChatParentRuns.map((run) => run.id),
       ...(sourceRun === null && sourceProjection?.thread.historyOrigin === "v1_import"
         ? [null]
         : []),
     ];
+    // Only what the parent's agent still sees: nothing before its latest fresh-context message.
+    const sideChatParentRunItems =
+      !sideChatFork || sourceProjection === null || sideChatParentRunIds.length === 0
+        ? { boundary: 0, turnItems: [] }
+        : turnItemsSinceContextBoundary({
+            runs: sideChatParentRuns,
+            turnItems: yield* readHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
+          });
     const sideChatParentItems =
       !sideChatFork || sourceProjection === null
         ? []
         : [
-            ...(sideChatWithoutSource ? yield* readInheritedItems(sourceProjection.thread) : []),
-            ...(sideChatParentRunIds.length === 0
-              ? []
-              : visibleConversationItems(
-                  sourceProjection,
-                  yield* readHandoffItems(sourceProjection.thread.id, sideChatParentRunIds),
-                )),
+            ...(sideChatWithoutSource && sideChatParentRunItems.boundary === 0
+              ? yield* readInheritedItems(sourceProjection.thread)
+              : []),
+            ...visibleConversationItems(sourceProjection, sideChatParentRunItems.turnItems),
           ];
     // The framing note goes in even when the parent has no activity after the fork point.
     const sideChatContextHandoff =
