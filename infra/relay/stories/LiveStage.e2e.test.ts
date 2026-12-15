@@ -86,6 +86,13 @@ const optionalTrimmed = (name: string) =>
     Effect.orDie,
   );
 
+const clerkFrontendApiUrl = (publishableKey: string): string | null => {
+  const match = /^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/u.exec(publishableKey.trim());
+  if (!match?.[1]) return null;
+  const decoded = Buffer.from(match[1], "base64").toString("utf8").replace(/\$$/u, "").trim();
+  return decoded.length > 0 ? `https://${decoded}` : null;
+};
+
 const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(function* () {
   const prebuiltToken = yield* optionalTrimmed("RELAY_LIVE_CLERK_TOKEN");
   if (Option.isSome(prebuiltToken)) {
@@ -99,6 +106,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
     );
   }
   const rawSecretKey = Redacted.value(secretKey.value).trim();
+  const isLiveClerk = rawSecretKey.startsWith("sk_live_");
   const clerk = createClerkClient({ secretKey: rawSecretKey });
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
   const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
@@ -109,7 +117,7 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
   let userId = Option.getOrUndefined(existingUserId);
   let createdEphemeralUser = false;
   if (!userId) {
-    if (rawSecretKey.startsWith("sk_live_")) {
+    if (isLiveClerk) {
       return yield* Effect.die(
         "Refusing to create/delete ephemeral users in a live Clerk instance (sk_live_*). Set RELAY_LIVE_CLERK_USER_ID to a dedicated test user (or pass RELAY_LIVE_CLERK_TOKEN).",
       );
@@ -125,15 +133,62 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
     createdEphemeralUser = true;
   }
 
-  const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
+  // Clerk's Backend API `sessions.createSession` only works on development instances (sk_test_*).
+  // On production instances (sk_live_*), mint a single-use sign-in token and exchange it via
+  // Clerk's Frontend API `ticket` strategy to open a real session, then revoke it in cleanup.
+  let sessionId: string;
+  if (isLiveClerk) {
+    const publishableKey = yield* optionalTrimmed("CLERK_PUBLISHABLE_KEY");
+    const fapiBaseUrl = Option.isSome(publishableKey)
+      ? clerkFrontendApiUrl(publishableKey.value)
+      : null;
+    if (!fapiBaseUrl) {
+      return yield* Effect.die(
+        "Live Clerk authentication (sk_live_*) requires CLERK_PUBLISHABLE_KEY to exchange a sign-in ticket.",
+      );
+    }
+    const signInToken = yield* Effect.promise(() =>
+      clerk.signInTokens.createSignInToken({ userId: userId!, expiresInSeconds: 60 }),
+    );
+    const ticketRes = yield* sendJson(`${fapiBaseUrl}/v1/client/sign_ins?_is_native=true`, {
+      method: "POST",
+      contentType: "application/x-www-form-urlencoded",
+      body: new URLSearchParams({
+        strategy: "ticket",
+        ticket: signInToken.token,
+      }).toString(),
+    });
+    if (ticketRes.status !== 200) {
+      return yield* Effect.die(
+        `Clerk ticket sign-in failed (HTTP ${ticketRes.status}): ${ticketRes.text}`,
+      );
+    }
+    const payload = ticketRes.body as {
+      readonly response?: { readonly created_session_id?: string | null };
+      readonly created_session_id?: string | null;
+      readonly client?: { readonly sessions?: ReadonlyArray<{ readonly id: string }> };
+    };
+    const createdSessionId =
+      payload.response?.created_session_id ??
+      payload.created_session_id ??
+      payload.client?.sessions?.[0]?.id;
+    if (!createdSessionId) {
+      return yield* Effect.die(`Clerk ticket sign-in returned no session ID: ${ticketRes.text}`);
+    }
+    sessionId = createdSessionId;
+  } else {
+    const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
+    sessionId = session.id;
+  }
+
   const tokenResult = yield* Effect.promise(() =>
     Option.isSome(resolvedTemplate)
-      ? clerk.sessions.getToken(session.id, resolvedTemplate.value)
-      : clerk.sessions.getToken(session.id),
+      ? clerk.sessions.getToken(sessionId, resolvedTemplate.value)
+      : clerk.sessions.getToken(sessionId),
   );
 
   const cleanup = Effect.promise(async () => {
-    await clerk.sessions.revokeSession(session.id).catch(() => undefined);
+    await clerk.sessions.revokeSession(sessionId).catch(() => undefined);
     if (createdEphemeralUser && userId) {
       await clerk.users.deleteUser(userId).catch(() => undefined);
     }
