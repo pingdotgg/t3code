@@ -627,6 +627,7 @@ function InlineResolvedMarkdown(props: {
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
+  readonly hugsContent?: boolean | undefined;
   readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
@@ -672,6 +673,7 @@ function InlineResolvedMarkdown(props: {
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        hugsContent={props.hugsContent}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
         renderImage={props.renderImage}
@@ -914,6 +916,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
+        hugsContent={props.hugsContent}
         windowsDrivePaths={windowsDrivePaths}
         onImagePress={onImagePress}
         renderImage={renderImage}

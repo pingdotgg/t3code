@@ -185,6 +185,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
             variant={props.variant}
+            hugsContent={props.hugsContent}
             windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
