@@ -20,7 +20,12 @@ import {
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
-import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
+import {
+  isNetworkPath,
+  isSameOrInsideProjectPath,
+  isWslSharePath,
+  normalizeProjectPathForComparison,
+} from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { flattenTemporaryWorktreeBranchName, isTemporaryWorktreeBranch } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -209,6 +214,16 @@ export class TaskFolders extends Context.Service<
     }) => Effect.Effect<TaskFolder, TaskFolderError>;
     /** The task folder that is, or contains, `target`. */
     readonly find: (target: string) => Effect.Effect<TaskFolder | null, TaskFolderError>;
+    /** Records the owning repository for a single-repo worktree created outside the project root. */
+    readonly registerWorktreeRepository: (
+      input: TaskFolderStore.WorktreeRepository,
+    ) => Effect.Effect<void, TaskFolderError>;
+    readonly forgetWorktreeRepository: (
+      worktreePath: string,
+    ) => Effect.Effect<void, TaskFolderError>;
+    readonly findWorktreeRepository: (
+      worktreePath: string,
+    ) => Effect.Effect<TaskFolderStore.WorktreeRepository | null, TaskFolderError>;
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
@@ -1771,6 +1786,72 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const sameFolder = Effect.fnUntraced(function* (left: string, right: string) {
+    const resolvedLeft = path.resolve(left);
+    const resolvedRight = path.resolve(right);
+    if (
+      normalizeProjectPathForComparison(resolvedLeft) ===
+      normalizeProjectPathForComparison(resolvedRight)
+    ) {
+      return true;
+    }
+    return (
+      normalizeProjectPathForComparison(yield* comparable(resolvedLeft)) ===
+      normalizeProjectPathForComparison(yield* comparable(resolvedRight))
+    );
+  });
+
+  const findProjectForWorkspaceRoot = Effect.fnUntraced(function* (cwd: string) {
+    const resolved = path.resolve(cwd);
+    const candidates = [...new Set([cwd, resolved, yield* real(resolved)])];
+    for (const candidate of candidates) {
+      const found = yield* projects
+        .findActiveByWorkspaceRoot(candidate)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(found)) return found.value;
+    }
+    return null;
+  });
+
+  const resolveRemoveWorktreeCwd = Effect.fnUntraced(function* (
+    cwd: string,
+    target: string,
+    recordedOwner: TaskFolderStore.WorktreeRepository | null,
+  ) {
+    if (recordedOwner !== null) {
+      const ownerProject = yield* projects
+        .get(recordedOwner.projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const authorizedRoots = [
+        recordedOwner.projectRoot,
+        recordedOwner.repositoryPath,
+        recordedOwner.worktreePath,
+        target,
+        ...(Option.isSome(ownerProject) ? [ownerProject.value.workspaceRoot] : []),
+      ];
+      for (const authorizedRoot of authorizedRoots) {
+        if (yield* sameFolder(cwd, authorizedRoot)) {
+          return recordedOwner.repositoryPath;
+        }
+      }
+      return cwd;
+    }
+    if (
+      (yield* linkedGitDir({ repositoryPath: path.resolve(cwd), worktreePath: target })) !== null
+    ) {
+      return cwd;
+    }
+    const project = yield* findProjectForWorkspaceRoot(cwd);
+    if (project === null) return cwd;
+    for (const folder of yield* trackedFolders(project)) {
+      const repositoryPath = path.resolve(folder.path);
+      if ((yield* linkedGitDir({ repositoryPath, worktreePath: target })) !== null) {
+        return repositoryPath;
+      }
+    }
+    return cwd;
+  });
+
   const removeWorktree: TaskFolders["Service"]["removeWorktree"] = Effect.fn(
     "TaskFolders.removeWorktree",
   )(function* (input) {
@@ -1801,7 +1882,21 @@ const make = Effect.gen(function* () {
       }
     }
     if (taskFolder === null) {
-      return yield* git.removeWorktree({ cwd: input.cwd, path: input.path, force: input.force });
+      const recordedOwner = yield* store
+        .findWorktreeRepository(target)
+        .pipe(Effect.orElseSucceed(() => null));
+      const removeCwd = yield* resolveRemoveWorktreeCwd(input.cwd, target, recordedOwner);
+      yield* git.removeWorktree({
+        cwd: removeCwd,
+        path: removeCwd === input.cwd ? input.path : target,
+        force: input.force,
+      });
+      if (recordedOwner !== null) {
+        yield* store
+          .removeWorktreeRepository(recordedOwner.worktreePath)
+          .pipe(Effect.ignoreCause({ log: true }));
+      }
+      return;
     }
     const { kept } = yield* removeLocked(taskFolder, {
       force: input.force,
@@ -1993,6 +2088,9 @@ const make = Effect.gen(function* () {
     createForProjectFolder,
     addRepository,
     find: store.findContaining,
+    registerWorktreeRepository: store.putWorktreeRepository,
+    forgetWorktreeRepository: store.removeWorktreeRepository,
+    findWorktreeRepository: store.findWorktreeRepository,
     remove,
     removeWorktree,
     worktreeThreadIds,

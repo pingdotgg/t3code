@@ -151,6 +151,7 @@ import Migration0137 from "./Migrations/137_ProjectMemories.ts";
 import Migration0138 from "./Migrations/138_ProjectLibrary.ts";
 import Migration0139 from "./Migrations/139_CoordinatorRollover.ts";
 import Migration0140 from "./Migrations/140_ProjectContextDeliveries.ts";
+import Migration0141 from "./Migrations/141_WorktreeRepositories.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -294,6 +295,7 @@ const migrationEntries = [
   [138, "ProjectLibrary", Migration0138],
   [139, "CoordinatorRollover", Migration0139],
   [140, "ProjectContextDeliveries", Migration0140],
+  [141, "WorktreeRepositories", Migration0141],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

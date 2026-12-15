@@ -9,6 +9,14 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+
+export interface WorktreeRepository {
+  readonly worktreePath: string;
+  readonly projectId: ProjectId;
+  readonly projectRoot: string;
+  readonly repositoryPath: string;
+}
 
 /**
  * The record of each task folder. Reads live here so the services that only need to know where a
@@ -22,6 +30,16 @@ export class TaskFolderStore extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<TaskFolder>, TaskFolderError>;
     readonly put: (taskFolder: TaskFolder) => Effect.Effect<void, TaskFolderError>;
     readonly remove: (root: string) => Effect.Effect<void, TaskFolderError>;
+    /** The owning repository for a single-repo worktree created outside the project root. */
+    readonly findWorktreeRepository: (
+      target: string,
+    ) => Effect.Effect<WorktreeRepository | null, TaskFolderError>;
+    readonly putWorktreeRepository: (
+      record: WorktreeRepository,
+    ) => Effect.Effect<void, TaskFolderError>;
+    readonly removeWorktreeRepository: (
+      worktreePath: string,
+    ) => Effect.Effect<void, TaskFolderError>;
   }
 >()("t3/workspace/TaskFolderStore") {}
 
@@ -33,6 +51,13 @@ const TaskFolderRow = Schema.Struct({
   projectPath: Schema.String,
   projectIsWorktree: Schema.BooleanFromBit,
   repositories: Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
+});
+
+const WorktreeRepositoryRow = Schema.Struct({
+  worktreePath: Schema.String,
+  projectId: ProjectId,
+  projectRoot: Schema.String,
+  repositoryPath: Schema.String,
 });
 
 const make = Effect.gen(function* () {
@@ -90,6 +115,34 @@ const make = Effect.gen(function* () {
     execute: () => sql`SELECT ${selectColumns} FROM task_folders ORDER BY root`,
   });
 
+  const selectWorktreeRepositoryColumns = sql`
+    worktree_path AS "worktreePath",
+    project_id AS "projectId",
+    project_root AS "projectRoot",
+    repository_path AS "repositoryPath"
+  `;
+
+  const findWorktreeRepositoryRows = SqlSchema.findAll({
+    Request: Schema.Array(Schema.String),
+    Result: WorktreeRepositoryRow,
+    execute: (candidates) => sql`
+      SELECT ${selectWorktreeRepositoryColumns} FROM worktree_repositories
+      WHERE ${sql.in("worktree_path", candidates)} OR ${sql.in("real_worktree_path", candidates)}
+      LIMIT 1
+    `,
+  });
+
+  const findWorktreeRepositoryRowsNoCase = SqlSchema.findAll({
+    Request: Schema.Struct({ named: Schema.String, resolved: Schema.String }),
+    Result: WorktreeRepositoryRow,
+    execute: ({ named, resolved }) => sql`
+      SELECT ${selectWorktreeRepositoryColumns} FROM worktree_repositories
+      WHERE worktree_path = ${named} COLLATE NOCASE
+         OR real_worktree_path = ${resolved} COLLATE NOCASE
+      LIMIT 1
+    `,
+  });
+
   // Every send looks a folder up, so lookups use a reader instead of queuing behind event commits.
   // A lookup that finds one of our writes queued keeps the writer, so it waits to see it. Relies on
   // this store being the only writer of task_folders, outside transactions.
@@ -145,6 +198,74 @@ const make = Effect.gen(function* () {
     writing,
   );
 
+  const findWorktreeRepository: TaskFolderStore["Service"]["findWorktreeRepository"] = Effect.fn(
+    "TaskFolderStore.findWorktreeRepository",
+  )(function* (target) {
+    if (!path.isAbsolute(target)) return null;
+    const named = path.resolve(target);
+    const resolved = yield* realLocation(named);
+    const candidates = [...new Set([named, resolved])];
+    const runRead = <A, E, R>(query: Effect.Effect<A, E, R>) =>
+      (pendingWrites === 0 ? NodeSqliteClient.readOnly(query) : query).pipe(
+        Effect.mapError(failed),
+      );
+    const rows = yield* runRead(findWorktreeRepositoryRows(candidates));
+    if (rows[0] !== undefined || !isWindowsAbsolutePath(named)) return rows[0] ?? null;
+    const caseInsensitiveRows = yield* runRead(
+      findWorktreeRepositoryRowsNoCase({ named, resolved }),
+    );
+    return caseInsensitiveRows[0] ?? null;
+  });
+
+  const putWorktreeRepository: TaskFolderStore["Service"]["putWorktreeRepository"] = Effect.fn(
+    "TaskFolderStore.putWorktreeRepository",
+  )(
+    function* (record) {
+      const worktreePath = path.resolve(record.worktreePath);
+      const realWorktreePath = yield* realLocation(worktreePath);
+      const projectRoot = path.resolve(record.projectRoot);
+      const repositoryPath = path.resolve(record.repositoryPath);
+      const createdAt = DateTime.formatIso(yield* DateTime.now);
+      yield* sql`
+        INSERT INTO worktree_repositories (
+          worktree_path, real_worktree_path, project_id, project_root, repository_path, created_at
+        ) VALUES (
+          ${worktreePath}, ${realWorktreePath}, ${record.projectId}, ${projectRoot},
+          ${repositoryPath}, ${createdAt}
+        )
+        ON CONFLICT (worktree_path) DO UPDATE SET
+          real_worktree_path = excluded.real_worktree_path,
+          project_id = excluded.project_id,
+          project_root = excluded.project_root,
+          repository_path = excluded.repository_path
+      `;
+    },
+    Effect.mapError(failed),
+    writing,
+  );
+
+  const removeWorktreeRepository: TaskFolderStore["Service"]["removeWorktreeRepository"] =
+    Effect.fn("TaskFolderStore.removeWorktreeRepository")(
+      function* (worktreePath) {
+        const named = path.resolve(worktreePath);
+        const resolved = yield* realLocation(named);
+        if (isWindowsAbsolutePath(named)) {
+          yield* sql`
+          DELETE FROM worktree_repositories
+          WHERE worktree_path = ${named} COLLATE NOCASE
+             OR real_worktree_path = ${resolved} COLLATE NOCASE
+        `;
+        } else {
+          yield* sql`
+          DELETE FROM worktree_repositories
+          WHERE worktree_path = ${named} OR real_worktree_path = ${resolved}
+        `;
+        }
+      },
+      Effect.mapError(failed),
+      writing,
+    );
+
   return TaskFolderStore.of({
     findContaining,
     list: listRows(undefined).pipe(Effect.mapError(failed)),
@@ -152,6 +273,9 @@ const make = Effect.gen(function* () {
     remove: Effect.fn("TaskFolderStore.remove")(function* (root) {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(Effect.mapError(failed));
     }, writing),
+    findWorktreeRepository,
+    putWorktreeRepository,
+    removeWorktreeRepository,
   });
 });
 

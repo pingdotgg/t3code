@@ -542,6 +542,8 @@ const cleanupFixture = (
         find: (target: string) => taskFolders.find(target),
         remove: (input: Parameters<TaskFolders.TaskFolders["Service"]["remove"]>[0]) =>
           taskFolders.remove(input),
+        findWorktreeRepository: () => Effect.succeed(null),
+        forgetWorktreeRepository: () => Effect.void,
       } as unknown as TaskFolders.TaskFolders["Service"]),
     );
     return {

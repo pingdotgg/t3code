@@ -1965,8 +1965,15 @@ const make = Effect.gen(function* () {
         const keepNotDue = (reason: string) =>
           detached ? keepChanged : Effect.sync(() => keep(reason));
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
+        const recordedWorktreeRepository =
+          taskFolder !== null
+            ? null
+            : yield* taskFolders.findWorktreeRepository(worktreePath).pipe(
+                Effect.map((owner) => owner?.repositoryPath ?? null),
+                Effect.orElseSucceed(() => null),
+              );
         if (!eligible) {
-          const repositoryCwd = path.resolve(project.workspaceRoot);
+          const repositoryCwd = path.resolve(recordedWorktreeRepository ?? project.workspaceRoot);
           const remotes = yield* git.execute({
             operation: "StorageCleanup.listRemotes",
             cwd: repositoryCwd,
@@ -2218,8 +2225,13 @@ const make = Effect.gen(function* () {
               execute: git.execute,
               run: (args, cwd) => cleanupGit(cwd, [...args], "git worktree remove"),
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
+            if (deleted && recordedWorktreeRepository !== null) {
+              yield* taskFolders
+                .forgetWorktreeRepository(worktreePath)
+                .pipe(Effect.ignoreCause({ log: true }));
+            }
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
-            yield* gitManager.invalidateStatus(project.workspaceRoot);
+            yield* gitManager.invalidateStatus(recordedWorktreeRepository ?? project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
             yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
           }),

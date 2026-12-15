@@ -788,16 +788,38 @@ const make = Effect.gen(function* () {
         ? input.workspaceStrategy.repositoryRoot
         : undefined;
     const worktreeRepoRoot = explicitRepositoryRoot ?? project.workspaceRoot;
+    const usesExternalRepositoryRoot =
+      explicitRepositoryRoot !== undefined &&
+      normalizeProjectPathForComparison(path.resolve(worktreeRepoRoot)) !==
+        normalizeProjectPathForComparison(path.resolve(project.workspaceRoot));
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
+    let registeredWorktreeRepositoryPath: string | null = null;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
     let workspaceReleased = false;
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
+    const registerWorktreeRepository = (claimedPath: string) =>
+      !usesExternalRepositoryRoot || registeredWorktreeRepositoryPath === claimedPath
+        ? Effect.void
+        : taskFolders
+            .registerWorktreeRepository({
+              worktreePath: claimedPath,
+              projectId: project.id,
+              projectRoot: project.workspaceRoot,
+              repositoryPath: worktreeRepoRoot,
+            })
+            .pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  registeredWorktreeRepositoryPath = claimedPath;
+                }),
+              ),
+            );
     if (input.workspaceStrategy.type === "worktree") {
       yield* setupTracker.begin({
         threadId,
@@ -1001,12 +1023,16 @@ const make = Effect.gen(function* () {
         let leftOutDetail: string | undefined;
         let submoduleProgressReportedAt = Number.NEGATIVE_INFINITY;
         const progress: GitVcsDriver.CreateWorktreeProgress = {
-          onWorktreeClaimed: (path) =>
+          onWorktreeClaimed: (claimedPath) =>
             Effect.sync(() => {
-              createdWorktreePath = path;
+              createdWorktreePath = claimedPath;
               // A task folder has already claimed the name its repositories share.
               createdBranch ??= branch;
-            }),
+            }).pipe(
+              Effect.andThen(
+                registerWorktreeRepository(claimedPath).pipe(Effect.ignoreCause({ log: true })),
+              ),
+            ),
           onCheckoutProgress: (progress) =>
             setupTracker.stage(threadId, "checkout", { percent: progress.percent }),
           onSubmodulesStarted: () =>
@@ -1104,6 +1130,11 @@ const make = Effect.gen(function* () {
         branch = worktree.refName;
         createdWorktreePath = worktreePath;
         createdBranch = branch;
+        if (taskPlan === null && usesExternalRepositoryRoot) {
+          yield* registerWorktreeRepository(worktreePath).pipe(
+            Effect.mapError(mapError(input, "provision-worktree", threadId)),
+          );
+        }
         yield* setupTracker.update(threadId, (snapshot) => ({
           ...snapshot,
           worktreePath,
@@ -1413,6 +1444,13 @@ const make = Effect.gen(function* () {
                         force: true,
                       })
                       .pipe(
+                        Effect.andThen(
+                          registeredWorktreeRepositoryPath === null
+                            ? Effect.void
+                            : taskFolders
+                                .forgetWorktreeRepository(registeredWorktreeRepositoryPath)
+                                .pipe(Effect.ignoreCause({ log: true })),
+                        ),
                         Effect.andThen(
                           removedBranch === null
                             ? Effect.void

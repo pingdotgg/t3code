@@ -267,7 +267,11 @@ function makeHarness(options: HarnessOptions = {}) {
     layerServerSettings,
     ProviderRegistryMock.layer(options.providers),
     options.taskFolders ??
-      Layer.mock(TaskFolders.TaskFolders)({ plan: () => Effect.succeed(null) }),
+      Layer.mock(TaskFolders.TaskFolders)({
+        plan: () => Effect.succeed(null),
+        registerWorktreeRepository: () => Effect.void,
+        forgetWorktreeRepository: () => Effect.void,
+      }),
     options.managedFolders ??
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
@@ -3586,4 +3590,177 @@ it.effect(
         );
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+it.live.each([
+  { label: "non-git project root", rootIsGit: false },
+  { label: "different root git repository", rootIsGit: true },
+] as const)(
+  "preserves the owning repository for tracked-folder worktree cleanup ($label)",
+  ({ rootIsGit }) => {
+    const state: TaskFoldersTestState = {
+      workspaceRoot: "/unset",
+      trackedFolders: [],
+      thread: null,
+    };
+    const layerGit = GitVcsDriver.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-launch-tracked-" })),
+      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+      Layer.provide(layerGit),
+      Layer.orDie,
+    );
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const tmp = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-launch-tracked-" }),
+      );
+      const runGit = (cwd: string, ...args: ReadonlyArray<string>) =>
+        git
+          .execute({ operation: "launch-tracked-test", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      const initRepo = Effect.fnUntraced(function* (dir: string) {
+        yield* fileSystem.makeDirectory(dir, { recursive: true });
+        yield* runGit(dir, "init", "-b", "main");
+        yield* runGit(dir, "config", "user.email", "launch@example.test");
+        yield* runGit(dir, "config", "user.name", "Launch");
+        yield* runGit(dir, "commit", "--allow-empty", "-m", "initial");
+      });
+
+      const projectRoot = path.join(tmp, "project-root");
+      if (rootIsGit) {
+        yield* initRepo(projectRoot);
+      } else {
+        yield* fileSystem.makeDirectory(projectRoot, { recursive: true });
+      }
+      const trackedRepo = path.join(tmp, "tracked-repo");
+      yield* initRepo(trackedRepo);
+
+      state.workspaceRoot = projectRoot;
+      state.trackedFolders = [{ path: trackedRepo, name: "tracked-repo" }];
+
+      const customProject: Project = {
+        ...project,
+        workspaceRoot: projectRoot,
+        trackedFolders: [{ path: trackedRepo, name: "tracked-repo" }],
+      };
+      const setupEntered = yield* Deferred.make<void>();
+      const cancelSetupEntered = yield* Deferred.make<void>();
+      const cancelThreadId = ThreadId.make("thread:tracked-repo-cancel");
+
+      yield* Effect.gen(function* () {
+        const realTaskFolders = yield* TaskFolders.TaskFolders;
+        const harness = makeHarness({
+          project: customProject,
+          taskFolders: Layer.succeed(TaskFolders.TaskFolders, realTaskFolders),
+          createWorktree: (input, options) => git.createWorktree(input, options),
+          hasCommit: ({ cwd, refName }) =>
+            git
+              .execute({
+                operation: "launch-tracked-test",
+                cwd,
+                args: ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.map((result) => result.exitCode === 0)),
+          git: {
+            removeWorktree: (input) => git.removeWorktree(input),
+            deleteLocalBranch: (input) => git.deleteLocalBranch(input),
+            repositoryRoot: (cwd) =>
+              git
+                .execute({
+                  operation: "launch-tracked-test",
+                  cwd,
+                  args: ["rev-parse", "--show-toplevel"],
+                  allowNonZeroExit: true,
+                })
+                .pipe(
+                  Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)),
+                ),
+            listLocalBranchNames: (cwd) => git.listLocalBranchNames(cwd),
+          },
+          runSetup: ({ threadId }) =>
+            threadId === cancelThreadId
+              ? Deferred.succeed(cancelSetupEntered, undefined).pipe(Effect.andThen(Effect.never))
+              : Deferred.succeed(setupEntered, undefined).pipe(
+                  Effect.as({ status: "no-script" as const }),
+                ),
+        });
+
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+
+          const launched = yield* launches.launch(
+            launchInput({
+              command: CommandId.make(`launch:tracked-cleanup:${rootIsGit}`),
+              thread: `thread:tracked-cleanup:${rootIsGit}`,
+              workspace: {
+                type: "worktree",
+                baseRef: "main",
+                branch: "feature/tracked-cleanup",
+                repositoryRoot: trackedRepo,
+              },
+            }),
+          );
+          yield* Deferred.await(setupEntered);
+
+          const { thread } = yield* threads.getThreadProjection(launched.threadId);
+          assert.isNotNull(thread.worktreePath);
+          const worktreePath = thread.worktreePath!;
+          assert.isTrue(yield* fileSystem.exists(worktreePath));
+          // Not registered as a multi-repo TaskFolder, but owning repository is preserved.
+          assert.isNull(yield* realTaskFolders.find(worktreePath));
+          assert.deepEqual(yield* realTaskFolders.findWorktreeRepository(worktreePath), {
+            worktreePath: path.resolve(worktreePath),
+            projectId: customProject.id,
+            projectRoot: path.resolve(projectRoot),
+            repositoryPath: path.resolve(trackedRepo),
+          });
+
+          // Simulate deleting the thread (and even untracking the folder) before UI worktree cleanup.
+          state.trackedFolders = [];
+          yield* realTaskFolders.removeWorktree({
+            cwd: projectRoot,
+            path: worktreePath,
+            force: true,
+            projectCommands: "permitted",
+          });
+          assert.isFalse(yield* fileSystem.exists(worktreePath));
+          assert.notInclude(
+            yield* runGit(trackedRepo, "worktree", "list", "--porcelain"),
+            worktreePath,
+          );
+          assert.isNull(yield* realTaskFolders.findWorktreeRepository(worktreePath));
+
+          // Cancelling setup removes both the worktree and the preserved owning-repository record.
+          state.trackedFolders = [{ path: trackedRepo, name: "tracked-repo" }];
+          yield* launches.launch(
+            launchInput({
+              command: CommandId.make(`launch:tracked-cancel:${rootIsGit}`),
+              thread: cancelThreadId,
+              message: "Start",
+              workspace: {
+                type: "worktree",
+                baseRef: "main",
+                branch: "feature/tracked-cancel",
+                repositoryRoot: trackedRepo,
+              },
+            }),
+          );
+          yield* Deferred.await(cancelSetupEntered);
+          const cancellingWorktreePath = (yield* threads.getThreadProjection(cancelThreadId)).thread
+            .worktreePath!;
+          assert.isNotNull(yield* realTaskFolders.findWorktreeRepository(cancellingWorktreePath));
+          assert.isTrue(yield* tracker.cancel(cancelThreadId));
+          assert.isFalse(yield* fileSystem.exists(cancellingWorktreePath));
+          assert.isNull(yield* realTaskFolders.findWorktreeRepository(cancellingWorktreePath));
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(layerTaskFolders));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, layerGit)), Effect.scoped);
+  },
 );
