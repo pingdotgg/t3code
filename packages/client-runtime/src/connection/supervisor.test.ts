@@ -1105,6 +1105,90 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each(["stalled", "recovered", "closed"] as const)(
+    "overlaps the relay dial with the remote silence guard (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const frames = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          prepare: (_, target) => Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          awaitRequest: Effect.void,
+          awaitingReply: (attempt) => Effect.succeed(attempt === 1),
+          inboundFrames: Ref.get(frames),
+          probe: () => Effect.never,
+          checkHost: () => Effect.never,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(
+          {
+            ...LAN_THEN_RELAY_ENTRY,
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: LAN_TARGET.connectionId,
+                environmentId: TARGET.environmentId,
+                label: TARGET.label,
+                httpBaseUrl: "https://environment.example.test/",
+                wsBaseUrl: "wss://environment.example.test/",
+              }),
+            ),
+          },
+          { initiallyDesired: true },
+        ).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* TestClock.adjust("1200 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+        if (scenario === "recovered") yield* Ref.update(frames, (n) => n + 1);
+        if (scenario === "closed") yield* harness.closeLatestSession();
+        yield* TestClock.adjust("1500 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+        yield* TestClock.adjust("200 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(
+          scenario === "stalled" ? 2 : 1,
+        );
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect.each(["early", "late", "down"] as const)(
+    "briefly rechecks only the failed primary after handover (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const checks = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          prepare: (_, target) => Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          probe: () => Effect.never,
+          checkHost: () => Effect.never,
+          preflight: () =>
+            Ref.updateAndGet(checks, (n) => n + 1).pipe(
+              Effect.map((n): ConnectionDriver.RoutePreflight =>
+                scenario === "early" || (scenario === "late" && n >= 3) ? "ready" : "silent",
+              ),
+            ),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("network-changed");
+        yield* TestClock.adjust("1 second");
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+          RELAY_TARGET,
+        );
+        yield* TestClock.adjust("8 seconds");
+        expect(yield* Ref.get(checks)).toBe(1);
+        yield* TestClock.adjust("16 seconds");
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+          scenario === "down" ? RELAY_TARGET : LAN_TARGET,
+        );
+        if (scenario === "down") {
+          yield* TestClock.adjust("96 seconds");
+          expect(yield* Ref.get(checks)).toBe(8);
+        }
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("gives remote sockets time to recover from a slow HTTP response", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
