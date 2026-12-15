@@ -1,7 +1,9 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { createRef, type RefObject } from "react";
+import { createRef, useRef, useState, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { render } from "../../test/render";
+import { userEvent } from "vite-plus/test/browser";
+import { act, render } from "../../test/render";
+import { ComposerStashMenu } from "../components/chat/ComposerStashMenu";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -182,24 +184,49 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
   expect(speech.cancel).toHaveBeenCalledTimes(2);
 });
 
-it("leaves Escape to an open drawer inside the dictating form", async () => {
-  const speech = recording();
-  const formRef = createRef<HTMLFormElement>();
-  await using screen = await render(
-    <>
-      <Probe speech={speech} targetRef={formRef} />
-      <form ref={formRef}>
-        <textarea aria-label="Composer" />
-        <div data-composer-stash-drawer="true" />
-      </form>
-    </>,
-  );
-  const composer = screen.getByRole("textbox", { name: "Composer" }).element();
-  if (!(composer instanceof HTMLElement)) throw new Error("expected the composer");
-  composer.focus();
-  expect(composer.dispatchEvent(escape())).toBe(true);
-  expect(speech.cancel).not.toHaveBeenCalled();
-});
+it.each([
+  ["textbox", "Composer"],
+  ["button", "Stop voice input"],
+] as const)(
+  "closes the open stash drawer on Escape from the %s %s before cancelling dictation",
+  async (role, name) => {
+    const speech = recording();
+    function Composer() {
+      const formRef = useRef<HTMLFormElement>(null);
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <Probe speech={speech} />
+          <form ref={formRef}>
+            <textarea aria-label="Composer" />
+            <button type="button">Stop voice input</button>
+          </form>
+          {open && (
+            <ComposerStashMenu
+              composerFormRef={formRef}
+              entries={[]}
+              stashShortcutLabel={null}
+              onClose={() => setOpen(false)}
+              onRestore={() => {}}
+              onDelete={() => {}}
+            />
+          )}
+        </>
+      );
+    }
+    await using screen = await render(<Composer />);
+    const control = screen.getByRole(role, { name }).element() as HTMLElement;
+    await act(async () => control.focus());
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(screen.getByRole("list", { name: "Stashed prompts" }))
+      .not.toBeInTheDocument();
+    expect(speech.cancel).not.toHaveBeenCalled();
+    await act(async () => control.focus());
+    await userEvent.keyboard("{Escape}");
+    expect(speech.cancel).toHaveBeenCalledOnce();
+  },
+);
 
 it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
   const view = window.open("about:blank", "", "popup,width=480,height=320");

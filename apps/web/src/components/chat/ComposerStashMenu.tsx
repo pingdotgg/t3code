@@ -134,12 +134,16 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
     const drawer = drawerRef.current;
     if (!drawer) return;
     const target = event.target;
+    if (!isElementOfAnyWindow(target)) return;
+    // Escape from any composer control (such as Stop voice input) closes the drawer, because
+    // dictation leaves Escape to it; other keys stay with the composer's buttons.
+    const escapeFromComposer = event.key === "Escape" && composerFormRef.current?.contains(target);
     if (
-      !isElementOfAnyWindow(target) ||
-      (target !== view.document.body &&
-        !target.closest('[data-prompt-stash-badge="true"]') &&
-        !drawer.contains(target) &&
-        !composerFormRef.current?.querySelector(COMPOSER_TEXTBOX_SELECTOR)?.contains(target))
+      !escapeFromComposer &&
+      target !== view.document.body &&
+      !target.closest('[data-prompt-stash-badge="true"]') &&
+      !drawer.contains(target) &&
+      !composerFormRef.current?.querySelector(COMPOSER_TEXTBOX_SELECTOR)?.contains(target)
     ) {
       return;
     }
