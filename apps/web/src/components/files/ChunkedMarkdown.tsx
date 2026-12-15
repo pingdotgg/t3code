@@ -364,11 +364,16 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
     part.setEnd(...to);
     return part;
   };
-  // Chromium's Select All can end the selection in the last row's text instead of past the list.
+  const startsOutside = range.compareBoundaryPoints(Range.START_TO_START, listRange) <= 0;
+  const endsOutside = range.compareBoundaryPoints(Range.END_TO_END, listRange) >= 0;
+  // A page-wide Select All in Chromium can end in the last row's text instead of past the list,
+  // so a side inside the list counts only if it leaves none of the list's text out. A selection
+  // wholly inside the list is left to the rendered pieces.
   if (
+    !(startsOutside || endsOutside) ||
     !range.intersectsNode(list) ||
-    span(listStart, selectionStart).toString().trim() ||
-    span(selectionEnd, listEnd).toString().trim()
+    (!startsOutside && span(listStart, selectionStart).toString().trim()) ||
+    (!endsOutside && span(selectionEnd, listEnd).toString().trim())
   ) {
     return;
   }
