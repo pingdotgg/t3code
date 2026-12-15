@@ -32,7 +32,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
 type Owner = Pick<
-  ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  ProviderAdapter.ProviderAdapterSessionRuntime,
   "discardPreparedCompaction" | "applyPreparedCompaction"
 >;
 type Skipped = { readonly attempt: RunAttemptId } & (
@@ -68,7 +68,7 @@ export class BackgroundCompactions extends Context.Service<
     /** False when the entry was dropped while it was being prepared. */
     readonly finish: (
       source: BackgroundCompactionSource,
-      prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction,
+      prepared: ProviderAdapter.ProviderAdapterPreparedCompaction,
       owner: Owner,
     ) => Effect.Effect<boolean>;
     readonly forFollowUp: (

@@ -40,12 +40,12 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   gitManagerTestLayer,
   pullRequestServiceTestLayer,
   type PullRequestTestThread,
-} from "./testkit/PullRequestFixtures.ts";
+} from "../../testkit/PullRequestFixtures.ts";
 
 const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("sync-project");

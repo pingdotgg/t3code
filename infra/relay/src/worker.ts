@@ -12,7 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import * as Stream from "effect/Stream";
 import * as Unify from "effect/Unify";
 import * as Etag from "effect/http/Etag";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
@@ -564,18 +563,14 @@ export const layer = Api.make(
     yield* Cloudflare.Queues.consumeQueueMessages<unknown>(
       fcmDeliveryQueue,
       {
-        batchSize: 10,
+        // Larger batches put a device's bursts of jobs together so stale ones can be skipped.
+        batchSize: 100,
         maxRetries: 5,
         maxWaitTime: "1 second",
         retryDelay: "30 seconds",
         deadLetterQueue: fcmDeliveryDeadLetterQueue.queueName as unknown as string,
       },
-      (stream) =>
-        stream.pipe(
-          Stream.withSpan("relay.fcm_delivery_queue.process_batch"),
-          Stream.runForEach(FcmDeliveryQueueConsumer.processMessage),
-          Effect.provide(layerRuntime),
-        ),
+      (stream) => FcmDeliveryQueueConsumer.processBatch(stream).pipe(Effect.provide(layerRuntime)),
     );
 
     yield* Cloudflare.Workers.cron("*/5 * * * *", () =>

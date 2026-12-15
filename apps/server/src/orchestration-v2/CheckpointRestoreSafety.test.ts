@@ -33,7 +33,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -41,7 +41,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import { layerNoTaskFolders } from "./testkit/ProviderTurnStartFixtures.ts";
+import { layerNoTaskFolders } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   makeProviderSession,
@@ -52,8 +52,8 @@ import {
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
   checkpointCapturedEvent,
   checkpointScopeCreatedEvent,
@@ -61,7 +61,7 @@ import {
   makeCheckpointScope,
   makeRollbackAdapter,
   workspaceFoldersTestLayer,
-} from "./testkit/CheckpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-20T00:00:00.000Z");
 const DRIVER = ProviderDriverKind.make("codex");
@@ -464,9 +464,9 @@ it.effect.each([
                     cwd: owner === "shared-provider" ? cwd : nested,
                     model: "test",
                     capabilities: {
-                      ...CodexProviderCapabilitiesV2,
+                      ...CodexProviderCapabilities,
                       sessions: {
-                        ...CodexProviderCapabilitiesV2.sessions,
+                        ...CodexProviderCapabilities.sessions,
                         supportsMultipleProviderThreadsPerSession: owner === "shared-provider",
                       },
                     },
@@ -561,6 +561,46 @@ it.effect("counts a task folder's repository worktrees as part of what a restore
 
     assert.isTrue(yield* isolated([]));
     assert.isFalse(yield* isolated([path.join(named, "web")]));
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
+);
+
+it.effect("counts another thread's checkpoint scope folders as shared", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-restore-scope-cwd-" }),
+    );
+    const restored = path.join(parent, "restored");
+    const otherWorktree = path.join(parent, "other");
+    yield* fileSystem.makeDirectory(restored);
+    yield* fileSystem.makeDirectory(otherWorktree);
+    const otherId = ThreadId.make("restore-scope-cwd-other");
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:scope-cwd:other",
+        makeThread(otherId, NOW, {
+          projectId: ProjectId.make("restore-project"),
+          worktreePath: otherWorktree,
+        }),
+      ),
+    );
+    const check = checkIsolated(
+      { id: ThreadId.make("restore-scope-cwd"), worktreePath: restored },
+      { cwd: restored },
+    );
+
+    assert.isTrue(yield* check);
+    yield* projections.apply(
+      checkpointScopeCreatedEvent(
+        "seed:scope-cwd:other:scope",
+        makeCheckpointScope(otherId, CheckpointScopeId.make("restore-scope-cwd-other"), NOW, {
+          cwd: restored,
+        }),
+      ),
+    );
+    assert.isFalse(yield* check);
   }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );
 

@@ -55,8 +55,8 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
   turnItemUpdatedEvent,
-} from "./testkit/PersistenceFixtures.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const database = SqlitePersistence.layerMemory;
 const eventStoreProvided = EventStore.layer.pipe(Layer.provideMerge(database));

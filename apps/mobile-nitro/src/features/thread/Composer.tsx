@@ -75,7 +75,6 @@ import {
   isModelSelectionUnavailable,
 } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
@@ -108,10 +107,10 @@ import {
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { getNativeVoice } from "../../state/voice.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
+  armLiveActivityForThread,
   endQueuedRunEdit,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
@@ -120,7 +119,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import { sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -762,9 +761,9 @@ export function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
-  const hasServerConfig = useAtomValue(
+  const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config !== null,
+    (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
@@ -867,12 +866,9 @@ export function Composer(props: {
     !uploading &&
     !handingOff;
   const canSend = hasContent && sendOpen && !dictating;
-  // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
+  // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
-    sendOpen &&
-    !dictation.rawAudio &&
-    (phase === "recording" || transcribing) &&
-    !dictation.sendQueued;
+    sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -1048,6 +1044,7 @@ export function Composer(props: {
         return;
       }
       settle(null);
+      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
@@ -1102,21 +1099,10 @@ export function Composer(props: {
     else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
-      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
-      const project = shell
-        ? appAtomRegistry
-            .get(environmentProjects.projectsAtom)
-            .find(
-              (entry) =>
-                entry.environmentId === props.threadRef.environmentId &&
-                entry.id === shell.projectId,
-            )
-        : undefined;
-      armLiveActivityForLocalWork({
-        environmentId: props.threadRef.environmentId,
-        threadTitle: shell?.title || reviewComments.text.split("\n")[0]?.slice(0, 60) || "",
-        projectTitle: project?.title ?? "",
-      });
+      armLiveActivityForThread(
+        props.threadRef,
+        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+      );
     }
     settle(failure);
   };
@@ -1125,9 +1111,9 @@ export function Composer(props: {
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && dictation.queueSend()) queuedFollowUp.current = followUp;
   };
-  // The voice session commits the transcript outside React; this render holds that draft.
+  // The voice session updates the draft outside React. This render holds the result.
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed transcript
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed recording or transcript
     if (!dictation.sendReady || !dictation.takeQueuedSend()) return;
     void send(queuedFollowUp.current);
   }, [dictation.sendReady]);
@@ -1310,7 +1296,7 @@ export function Composer(props: {
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
-      supportsFiles={hasServerConfig}
+      supportsFiles={supportsFiles}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
   );
