@@ -7256,7 +7256,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(ownRequest === undefined
                 ? { appName: described.appName }
                 : { pushHooks: ownRequest.pushHooks }),
-              options: described.options,
+              // Codex saves "always" only into config.toml, and T3's servers exist only as
+              // per-thread overrides, so that choice could never stick for them.
+              options: CODEX_T3_MCP_SERVERS.has(payload.serverName)
+                ? described.options.filter((option) => option.decision !== "acceptAlways")
+                : described.options,
             });
             const decision = yield* Deferred.make<ProviderApprovalDecision, never>();
             yield* Ref.update(pendingRuntimeRequests, (current) => {

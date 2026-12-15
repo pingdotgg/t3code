@@ -1056,6 +1056,47 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { serverName: "t3-code-direct", offersAlways: false },
+    { serverName: "deploys", offersAlways: true },
+  ])(
+    "offers Always allow for $serverName tool approvals: $offersAlways",
+    ({ serverName, offersAlways }) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `mcp-persist-${serverName}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName,
+                  mode: "form",
+                  message: `Allow the ${serverName} MCP server to run tool "delegate_task"?`,
+                  _meta: { persist: ["session", "always"] },
+                  requestedSchema: { type: "object", properties: {} },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Delegate a task.", {
+          runtimePolicy: { runtimeMode: "approval-required" },
+        });
+        const request = yield* turn.awaitRequest();
+        const item = harness.turnItems().findLast((entry) => entry.type === "approval_request");
+        const decisions =
+          item?.type === "approval_request"
+            ? (item.options ?? []).map((option) => option.decision)
+            : [];
+        assert.include(decisions, "acceptForSession");
+        assert.equal(decisions.includes("acceptAlways"), offersAlways);
+        yield* turn.respond({ requestId: request.id, decision: "cancel" });
+        yield* turn.awaitTerminal();
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
   ])(
