@@ -1022,12 +1022,31 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  const startNavigation =
+    (isSameDocument: boolean) => (debuggee: ReturnType<typeof makeDebuggee>) =>
+      debuggee.tab.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument });
   it.effect.each([
-    { isSameDocument: false, delivered: [] },
-    { isSameDocument: true, delivered: ["Input.dispatchMouseEvent"] },
+    {
+      name: "a new document starts loading",
+      before: () => {},
+      during: startNavigation(false),
+      delivered: [],
+    },
+    {
+      name: "the loading document commits",
+      before: startNavigation(false),
+      during: (debuggee: ReturnType<typeof makeDebuggee>) => debuggee.navigate(),
+      delivered: [],
+    },
+    {
+      name: "the page changes its own history",
+      before: () => {},
+      during: startNavigation(true),
+      delivered: ["Input.dispatchMouseEvent"],
+    },
   ])(
-    "drops a pending press only if the guest leaves its document during host composition, same document: $isSameDocument",
-    ({ isSameDocument, delivered }) =>
+    "drops a press waiting on host composition only if the guest leaves its document: $name",
+    ({ before, during, delivered }) =>
       Effect.gen(function* () {
         const host = yield* makeDrawnHost;
         const dispatched: Array<string> = [];
@@ -1051,6 +1070,7 @@ describe("DesktopBrowserHost", () => {
         });
         host.attach(key, debuggee.tab);
         const replies = yield* watchReplies(host);
+        before(debuggee);
         const message = {
           id: 1,
           method: "Input.dispatchMouseEvent",
@@ -1061,10 +1081,7 @@ describe("DesktopBrowserHost", () => {
           encodeJson({ type: "cdp", ...key, message: encodeJson(message) }),
         );
         yield* Effect.promise(() => started.promise);
-        debuggee.tab.webContents.emit("did-start-navigation", {
-          isMainFrame: true,
-          isSameDocument,
-        });
+        during(debuggee);
         finished.resolve();
         expect(yield* Queue.take(replies)).toBe(1);
         expect(dispatched).toEqual(delivered);

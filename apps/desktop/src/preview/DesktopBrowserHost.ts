@@ -947,6 +947,8 @@ export const make = Effect.gen(function* () {
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
         dropFocusHolds(tab);
+        // A press taken after the navigation started still aimed at the document it replaced.
+        tab.navigation++;
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,
