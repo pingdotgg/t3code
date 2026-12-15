@@ -121,7 +121,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
   readonly onSelectionChange: (state: ComposerEditorState) => void;
   readonly onFocusChange?: (focused: boolean) => void;
   readonly onSubmit?: (alternate: boolean) => void;
-  readonly onPasteImages?: (urls: ReadonlyArray<string>) => void;
+  readonly onPasteImages?: (urls: ReadonlyArray<string>, loading: boolean) => void;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
@@ -146,7 +146,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
     view.setOnSelectionChange((state) => handlers.current.onSelectionChange(state));
     view.setOnFocusChange((focused) => handlers.current.onFocusChange?.(focused));
     view.setOnSubmit((alternate) => handlers.current.onSubmit?.(alternate));
-    view.setOnPasteImages((urls) => handlers.current.onPasteImages?.(urls));
+    view.setOnPasteImages((urls, loading) => handlers.current.onPasteImages?.(urls, loading));
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>

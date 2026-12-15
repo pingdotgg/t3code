@@ -172,7 +172,7 @@ private constructor(
   private var onSelectionChange: Callback<(state: ComposerEditorState) -> Unit>? = null
   private var onFocusChange: Callback<(focused: Boolean) -> Unit>? = null
   private var onSubmit: Callback<(alternate: Boolean) -> Unit>? = null
-  private var onPasteImages: Callback<(urls: Array<String>) -> Unit>? = null
+  private var onPasteImages: Callback<(urls: Array<String>, loading: Boolean) -> Unit>? = null
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
@@ -194,7 +194,7 @@ private constructor(
       onPasteText?.callAndForget(pastedText, state())
     }
     editor.onImagePaste = { urls ->
-      onPasteImages?.callAndForget(urls.toTypedArray())
+      onPasteImages?.callAndForget(urls.toTypedArray(), false)
     }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
@@ -328,7 +328,7 @@ private constructor(
     onSubmit = listener
   }
 
-  override fun setOnPasteImages(listener: Callback<(urls: Array<String>) -> Unit>?) {
+  override fun setOnPasteImages(listener: Callback<(urls: Array<String>, loading: Boolean) -> Unit>?) {
     onPasteImages = listener
     editor.hasImagePasteHandler = listener != null
   }

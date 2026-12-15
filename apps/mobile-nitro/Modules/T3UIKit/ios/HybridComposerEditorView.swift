@@ -81,7 +81,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.onSubmit = listener
   }
 
-  func setOnPasteImages(listener: (any Callback<([String]), Void>)?) throws {
+  func setOnPasteImages(listener: (any Callback<([String], Bool), Void>)?) throws {
     view.onPasteImages = listener
   }
 
@@ -182,7 +182,8 @@ final class ComposerTextView: UITextView {
   private static let pastedImageDirectoryName = "t3-composer-paste"
   private static let stalePastedImageAge: TimeInterval = 60 * 60
 
-  var onPasteImages: (([String]) -> Void)?
+  var onPasteImages: (([String], Bool) -> Void)?
+  private var pendingImageLoads = 0
   var onPasteText: ((String) -> Void)?
   var onSubmit: ((Bool) -> Void)?
   var textPasteThresholdBytes = 0
@@ -294,7 +295,7 @@ final class ComposerTextView: UITextView {
         Self.writeTemporaryImage($0, fileExtension: "png")
       }
       if !urls.isEmpty {
-        onPasteImages?(urls)
+        onPasteImages?(urls, pendingImageLoads > 0)
         return
       }
     }
@@ -360,6 +361,8 @@ final class ComposerTextView: UITextView {
 
   func loadImages(from providers: [NSItemProvider]) {
     guard !providers.isEmpty else { return }
+    pendingImageLoads += 1
+    onPasteImages?([], true)
     let group = DispatchGroup()
     let lock = NSLock()
     var images = [(data: Data, fileExtension: String)?](repeating: nil, count: providers.count)
@@ -388,11 +391,13 @@ final class ComposerTextView: UITextView {
       }
     }
     group.notify(queue: .main) { [weak self] in
-      guard let self, self.isEditable else { return }
+      guard let self else { return }
+      self.pendingImageLoads -= 1
+      // The editor may have locked for a queued send since it accepted this paste.
       let urls = images.compactMap { $0 }.compactMap {
         Self.writeTemporaryImage($0.data, fileExtension: $0.fileExtension)
       }
-      if !urls.isEmpty { self.onPasteImages?(urls) }
+      self.onPasteImages?(urls, self.pendingImageLoads > 0)
     }
   }
 
@@ -503,7 +508,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onSelectionChange: (any Callback<(ComposerEditorState), Void>)?
   var onFocusChange: (any Callback<(Bool), Void>)?
   var onSubmit: (any Callback<(Bool), Void>)?
-  var onPasteImages: (any Callback<([String]), Void>)?
+  var onPasteImages: (any Callback<([String], Bool), Void>)?
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
@@ -531,7 +536,9 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
         edge.isHidden = true
       }
     }
-    textView.onPasteImages = { [weak self] urls in self?.onPasteImages?.callAndForget(urls) }
+    textView.onPasteImages = { [weak self] urls, loading in
+      self?.onPasteImages?.callAndForget(urls, loading)
+    }
     textView.onPasteText = { [weak self] text in
       guard let self else { return }
       self.onPasteText?.callAndForget(text, self.currentState())

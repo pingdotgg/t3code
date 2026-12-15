@@ -84,14 +84,17 @@ import {
   clearDraftAttachments,
   type DraftAttachment,
   discardAttachmentFiles,
+  draftImportsPending,
   pickDraftAttachments,
   previewDraftAttachments,
+  readDraftAttachments,
   removeDraftAttachment,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
   useAttachmentUploadStatuses,
   useDraftAttachments,
+  useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import {
   clearComposerDraft,
@@ -736,6 +739,14 @@ export function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
+  const [loadingPaste, setLoadingPaste] = useState(false);
+  const loadingPasteRef = useRef(false);
+  const importsPending = useDraftImportsPending(composerKey) || loadingPaste;
+  // A keyboard submit can arrive before React sees an import start or the new attachments.
+  const attachmentsCurrent = () =>
+    !loadingPasteRef.current &&
+    !draftImportsPending(composerKey) &&
+    readDraftAttachments(composerKey) === attachments;
   const uploadStatuses = useAttachmentUploadStatuses();
   const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
@@ -835,6 +846,7 @@ export function Composer(props: {
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
   const sendOpen =
     !workspaceBlocked &&
+    !importsPending &&
     attachmentBlock === null &&
     !operateDenied &&
     !modelUnavailable &&
@@ -887,7 +899,7 @@ export function Composer(props: {
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend) return;
+    if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
     const text = trimMessageText(draftRef.current);
@@ -1085,14 +1097,17 @@ export function Composer(props: {
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
-    if (canSendDictation && dictation.queueSend()) queuedFollowUp.current = followUp;
+    if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
+      queuedFollowUp.current = followUp;
+    }
   };
-  // The voice session updates the draft outside React. This render holds the result.
+  // Leave the send queued until this render holds both the voice result and any late imports.
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed recording or transcript
-    if (!dictation.sendReady || !dictation.takeQueuedSend()) return;
+    if (!dictation.sendReady || importsPending || !attachmentsCurrent()) return;
+    if (!dictation.takeQueuedSend()) return;
     void send(queuedFollowUp.current);
-  }, [dictation.sendReady]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- claim once when the draft and imports settle
+  }, [dictation.sendReady, importsPending, attachments]);
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;
@@ -1584,8 +1599,12 @@ export function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs) => {
-                  if (editable) void addPastedImages({ key: composerKey, environmentId, fileURLs });
+                onPasteImages={(fileURLs, loading) => {
+                  if ((editable || dictation.sendQueued) && fileURLs.length > 0) {
+                    void addPastedImages({ key: composerKey, environmentId, fileURLs });
+                  }
+                  loadingPasteRef.current = loading;
+                  setLoadingPaste(loading);
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}

@@ -76,8 +76,8 @@ export declare class ComposerEditorView extends View {
   setOnFocusChange(listener: ((focused: boolean) => void) | undefined): void;
   /** Hardware keyboard submit; `alternate` for the other follow-up mode's shortcut. */
   setOnSubmit(listener: ((alternate: boolean) => void) | undefined): void;
-  /** `file://` URLs of pasted or dropped images, written to a temporary directory. */
-  setOnPasteImages(listener: ((urls: string[]) => void) | undefined): void;
+  /** New temporary image URLs and whether more pasted or dropped images are still loading. */
+  setOnPasteImages(listener: ((urls: string[], loading: boolean) => void) | undefined): void;
   /** A long paste that was kept out of the draft, with the draft and selection it would replace. */
   setOnPasteText(listener: ((text: string, state: ComposerEditorState) => void) | undefined): void;
   setOnChipPress(

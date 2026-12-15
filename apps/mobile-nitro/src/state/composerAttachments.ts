@@ -74,6 +74,33 @@ const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keep
 const draftAttachmentsAtom = Atom.family((key: string) =>
   Atom.map(draftsAtom, (drafts) => drafts[key]?.attachments ?? EMPTY),
 );
+const pendingImportsAtom = Atom.family((_key: string) => Atom.make(0));
+
+// A picker can dismiss before its files have been copied into the draft.
+function trackImport<Input extends { readonly key: string }, Result>(
+  run: (input: Input) => Promise<Result>,
+) {
+  return async (input: Input) => {
+    const pending = pendingImportsAtom(input.key);
+    const release = appAtomRegistry.mount(pending);
+    appAtomRegistry.update(pending, (count) => count + 1);
+    try {
+      return await run(input);
+    } finally {
+      appAtomRegistry.update(pending, (count) => count - 1);
+      release();
+    }
+  };
+}
+
+export function useDraftImportsPending(key: string): boolean {
+  return useAtomValue(pendingImportsAtom(key)) > 0;
+}
+
+export function draftImportsPending(key: string): boolean {
+  return appAtomRegistry.get(pendingImportsAtom(key)) > 0;
+}
+
 const uploadStatusesAtom = Atom.make<Readonly<Record<string, AttachmentUploadStatus>>>({}).pipe(
   Atom.keepAlive,
 );
@@ -563,7 +590,9 @@ export async function addVoiceRecording(input: {
 }
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
-export async function addPastedImages(input: {
+export const addPastedImages = trackImport(importPastedImages);
+
+async function importPastedImages(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
@@ -616,7 +645,9 @@ export async function addPastedImages(input: {
  * apps/mobile's onNativePasteText: a paste too long for the draft becomes a `pasted-text.txt`
  * attachment. Resolves false when the server cannot take it as a file, so the caller can insert it.
  */
-export async function addPastedTextAttachment(input: {
+export const addPastedTextAttachment = trackImport(importPastedText);
+
+async function importPastedText(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly text: string;
@@ -690,7 +721,9 @@ export function previewDraftAttachments(
  * apps/mobile's Photo Library and Choose Files: picks into the draft up to the per-message cap,
  * alerting what could not be attached.
  */
-export async function pickDraftAttachments(input: {
+export const pickDraftAttachments = trackImport(importPickedAttachments);
+
+async function importPickedAttachments(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly source: "media" | "camera" | "files";
@@ -767,7 +800,9 @@ export async function pickDraftAttachments(input: {
  * Imports files shared from another app (iOS Share Extension or Android Share Intent) into a
  * composer draft, enforcing per-message count and server file-size caps.
  */
-export async function addSharedAttachmentFiles(input: {
+export const addSharedAttachmentFiles = trackImport(importSharedAttachments);
+
+async function importSharedAttachments(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
