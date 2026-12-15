@@ -258,3 +258,45 @@ it.each([
     "The cache is warm.",
   ]);
 });
+
+it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
+  expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First line\nSecond line\n\nNext paragraph.",
+      streaming: false,
+    }),
+  ).toEqual(["First line Second line", "Next paragraph."]);
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        text: "Use $design now",
+        streaming: false,
+      },
+      undefined,
+      [{ name: "design", displayName: "Design" }],
+    ),
+  ).toEqual(["Use Design now"]);
+  expect(
+    searchableMessageSegments({
+      role: "assistant",
+      text: "First\n\t\nSecond\n\n1.\tItem",
+      streaming: false,
+    }),
+  ).toEqual(["First", "Second", "Item"]);
+});
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
+});

@@ -419,10 +419,7 @@ export const RepositoryHooks = Context.Reference<RepositoryHooksPolicy>("t3/vcs/
   defaultValue: () => ({ _tag: "all" }),
 });
 
-/** Set by background discovery so its Git commands run in their own small lane, not the user's. */
-export const BackgroundGitWork = Context.Reference<boolean>("t3/vcs/BackgroundGitWork", {
-  defaultValue: () => false,
-});
+export const BackgroundGitWork = VcsProcess.BackgroundGitWork;
 
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,

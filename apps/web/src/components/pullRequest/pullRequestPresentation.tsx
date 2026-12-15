@@ -568,10 +568,12 @@ export function PullRequestActorLabel({
 }
 
 export function PullRequestDiffStat({
+  formatCount = formatDiffCount,
   additions,
   deletions,
   className,
 }: {
+  formatCount?: typeof formatDiffCount;
   additions: number;
   deletions: number;
   className?: string;
@@ -587,10 +589,10 @@ export function PullRequestDiffStat({
       className={cn("inline-flex items-baseline gap-1 tabular-nums", className)}
     >
       <span aria-hidden="true" className="text-diff-addition-foreground">
-        +{formatDiffCount(additions)}
+        +{formatCount(additions)}
       </span>
       <span aria-hidden="true" className="text-diff-deletion">
-        -{formatDiffCount(deletions)}
+        -{formatCount(deletions)}
       </span>
     </span>
   );

@@ -17,7 +17,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
-} from "../orchestration-v2/testkit/PullRequestFixtures.ts";
+} from "../../testkit/PullRequestFixtures.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { linkCreatedPullRequest } from "./linkCreatedPullRequest.ts";

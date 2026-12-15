@@ -41,7 +41,7 @@ import {
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import { codexAppServerArgs } from "../codexLaunchArgs.ts";
 import { CodexDriver } from "./CodexDriver.ts";
-import * as CodexAdapterV2 from "../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CodexAdapter from "../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
@@ -55,7 +55,7 @@ const layerDeps = ServerConfig.layerTest(process.cwd(), {
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(PortScanner.layerTest),
   Layer.provideMerge(
-    Layer.mock(CodexAdapterV2.CodexAppServerClientFactory)({
+    Layer.mock(CodexAdapter.CodexAppServerClientFactory)({
       open: () => Effect.die("Maintenance resolution must not open a Codex session"),
     }),
   ),
@@ -200,7 +200,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         const serverConfig = yield* ServerConfig.ServerConfig;
         const sharedHome = NodePath.join(serverConfig.stateDir, "shared-codex-home");
         const launches: Array<
-          Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
+          Parameters<CodexAdapter.CodexAppServerClientFactoryShape["open"]>[0]
         > = [];
 
         let interruptedChecks = 0;
@@ -231,8 +231,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
           config: { ...CodexDriver.defaultConfig(), setupMode: "managed", homePath: sharedHome },
         }).pipe(
           Effect.provideService(
-            CodexAdapterV2.CodexAppServerClientFactory,
-            CodexAdapterV2.CodexAppServerClientFactory.of({
+            CodexAdapter.CodexAppServerClientFactory,
+            CodexAdapter.CodexAppServerClientFactory.of({
               open: (launch) =>
                 Effect.sync(() => launches.push(launch)).pipe(
                   Effect.andThen(Effect.die("The fixture stops after recording the launch")),
@@ -313,7 +313,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             threadId,
             providerSessionId: ProviderSessionId.make("managed-account-session"),
             modelSelection: { instanceId, model: "gpt-5.4" },
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "full-access",
               interactionMode: "default",
               cwd: serverConfig.stateDir,
@@ -495,9 +495,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-driver-" });
       const sharedHome = NodePath.join(tempDir, "codex home");
       const shadowHome = NodePath.join(tempDir, "codex shadow");
-      const launches: Array<
-        Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
-      > = [];
+      const launches: Array<Parameters<CodexAdapter.CodexAppServerClientFactoryShape["open"]>[0]> =
+        [];
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
@@ -511,8 +510,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         },
       }).pipe(
         Effect.provideService(
-          CodexAdapterV2.CodexAppServerClientFactory,
-          CodexAdapterV2.CodexAppServerClientFactory.of({
+          CodexAdapter.CodexAppServerClientFactory,
+          CodexAdapter.CodexAppServerClientFactory.of({
             open: (launch) =>
               Effect.sync(() => launches.push(launch)).pipe(
                 Effect.andThen(Effect.die("The fixture stops after recording the launch")),
@@ -526,7 +525,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           threadId: ThreadId.make("shadow-home-thread"),
           providerSessionId: ProviderSessionId.make("shadow-home-session"),
           modelSelection: { instanceId: instance.instanceId, model: "gpt-5.4" },
-          runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: tempDir,

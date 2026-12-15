@@ -69,7 +69,7 @@ export function focusRequestedPermission(open: boolean, trigger: HTMLElement | n
 /** Focuses the checked permission in the menu this trigger opened. */
 export function focusCheckedPermission(trigger: HTMLElement | null): void {
   const popupId = trigger?.getAttribute("aria-controls");
-  const popup = popupId ? document.getElementById(popupId) : null;
+  const popup = trigger && popupId ? trigger.ownerDocument.getElementById(popupId) : null;
   popup
     ?.querySelector<HTMLElement>("[data-composer-permissions] [aria-checked='true']")
     ?.focus({ preventScroll: true });

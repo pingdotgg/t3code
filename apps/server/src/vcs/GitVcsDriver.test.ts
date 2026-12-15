@@ -516,6 +516,12 @@ const makeNestedRepository = ({ git }: CaptureIndexChange) =>
 it.effect.each([
   { name: "nothing changed", reuses: true, change: () => Effect.void },
   {
+    name: "a new scope captures the same workspace after an edit",
+    newScope: true,
+    reuses: true,
+    change: ({ write }: CaptureIndexChange) => write("nested/small.txt", "another thread\n"),
+  },
+  {
     name: "an untracked file was rewritten at the same size",
     reuses: true,
     change: ({ write }: CaptureIndexChange) =>
@@ -779,7 +785,15 @@ it.effect.each([
       ]),
 ])(
   "checkpoint capture through a kept index stages what a rebuilt index would: $name",
-  ({ file = "nested/large.txt", workspace = "", reuses, setup, change, during }) =>
+  ({
+    file = "nested/large.txt",
+    workspace = "",
+    newScope = false,
+    reuses,
+    setup,
+    change,
+    during,
+  }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -832,8 +846,9 @@ it.effect.each([
       rebuilt = 0;
 
       yield* change(context);
-      yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef });
-      // Another scope has no kept index, so it captures the way every capture used to.
+      const target = newScope ? CheckpointRef.make("refs/t3/other/0") : checkpointRef;
+      yield* driver.checkpoints.captureCheckpoint({ cwd: captureCwd, checkpointRef: target });
+      // A fresh driver and scope have no kept index to reuse.
       const freshRef = CheckpointRef.make("refs/t3/fresh/0");
       yield* (yield* GitVcsDriver.makeVcsDriverShape()).checkpoints.captureCheckpoint({
         cwd: captureCwd,
@@ -841,7 +856,7 @@ it.effect.each([
       });
 
       assert.strictEqual(
-        (yield* git(["rev-parse", `${checkpointRef}^{tree}`])).stdout,
+        (yield* git(["rev-parse", `${target}^{tree}`])).stdout,
         (yield* git(["rev-parse", `${freshRef}^{tree}`])).stdout,
       );
       assert.strictEqual(rebuilt === 0, reuses);

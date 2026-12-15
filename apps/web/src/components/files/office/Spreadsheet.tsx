@@ -8,7 +8,6 @@ import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   cellAtPoint,
   normalizeRange,
-  selectionAt,
   selectionKeyReducer,
   extendTo,
   hyperlinkAtCell,
@@ -284,7 +283,6 @@ function SpreadsheetGrid(props: {
     const sheet = info.activeSheet;
     const frozen = { rows: info.frozenRows, cols: info.frozenCols };
     const headers = { width: 44, height: headerHeight };
-    let selection: Selection = initialSelection ?? selectionAt(initialCell ?? { row: 0, col: 0 });
     let painted: Painted | undefined;
     let grid: ReturnType<typeof shiftGrid> | undefined;
     let raf = 0;
@@ -313,9 +311,9 @@ function SpreadsheetGrid(props: {
     let reachY = 0;
     let readController: AbortController | undefined;
     let revealController: AbortController | undefined;
+    const at = (cell: CellAddr) => selectCell(cell, layout.merges, layout.hidden);
+    let selection = initialCell ? at(initialCell) : (initialSelection ?? at({ row: 0, col: 0 }));
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
-    const at = (cell: { row: number; col: number }) =>
-      selectCell(cell, layout.merges, layout.hidden);
     const extend = (from: Selection, cell: CellAddr) => extendSelection(from, cell, layout.merges);
     const schedule = () => {
       if (raf || controller.signal.aborted) return;
@@ -792,10 +790,7 @@ function SpreadsheetGrid(props: {
     window.addEventListener("resize", schedule);
     resizeArea();
     root.scrollTo({ left, top });
-    if (initialCell) {
-      selection = at(initialCell);
-      reveal();
-    }
+    if (initialCell) reveal();
     read();
     schedule();
     return () => {

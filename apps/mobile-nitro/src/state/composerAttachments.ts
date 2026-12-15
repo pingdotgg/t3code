@@ -383,9 +383,11 @@ export function takeDraftAttachments(
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
-  return () => {
-    for (const release of releases) release();
-  };
+  // A failed send releases before it restores, so let go only once the restored draft holds them.
+  return () =>
+    queueMicrotask(() => {
+      for (const release of releases) release();
+    });
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */

@@ -46,7 +46,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { VibeSettings } from "../settings.ts";
-import { makeVibeAdapterV2 } from "./adapter.ts";
+import { makeVibeAdapter } from "./adapter.ts";
 import { VibeDriver } from "./driver.ts";
 import { withVibeAppServerClient } from "./appServerSupport.ts";
 import { readVibeUsage, vibeUsageReader } from "./usage.ts";
@@ -238,13 +238,13 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const instanceId = ProviderInstanceId.make("vibe");
   const threadId = ThreadId.make("vibe-thread");
   const modelSelection = { instanceId, model: "mistral-large" };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: null,
   });
 
-  const adapter = yield* makeVibeAdapterV2({
+  const adapter = yield* makeVibeAdapter({
     instanceId,
     settings: decodeSettings({}),
     environment: {},
@@ -256,7 +256,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     modelSelection,
     runtimePolicy,
   });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped({ startImmediately: true }),
@@ -265,12 +265,12 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const providerThread =
     existingProviderThread ??
     (yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
-  const takeEvent = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(type: T) =>
+  const takeEvent = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(type: T) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(events);
         if (event.type === type)
-          return event as Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>;
+          return event as Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>;
       }
     });
   const notify = (method: string, params: Record<string, unknown>) =>
@@ -302,11 +302,11 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     settledAt: null,
     lastVisitedAt: null,
     deletedAt: null,
-  } satisfies ProviderAdapter.ProviderAdapterV2TurnInput["appThread"];
+  } satisfies ProviderAdapter.ProviderAdapterTurnInput["appThread"];
   const turnInput = (
     ordinal: number,
-    attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"] = [],
-  ): ProviderAdapter.ProviderAdapterV2TurnInput => ({
+    attachments: ProviderAdapter.ProviderAdapterTurnInput["message"]["attachments"] = [],
+  ): ProviderAdapter.ProviderAdapterTurnInput => ({
     threadId,
     providerThread,
     modelSelection,
@@ -646,7 +646,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       yield* snapshot.refreshUsage!();
       expect(accountReads).toEqual([]);
       const modelSelection = { instanceId, model: "mistral-large" };
-      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: null,

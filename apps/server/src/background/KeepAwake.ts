@@ -166,7 +166,10 @@ export const hasActiveWork = Effect.gen(function* () {
     SELECT (
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status IN ('preparing', 'starting', 'running')
       )
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -191,6 +194,7 @@ export const hasActiveWork = Effect.gen(function* () {
       )
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
+          INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
         WHERE thread.deleted_at IS NULL
           AND thread.archived_at IS NULL
           AND (CASE WHEN json_valid(thread.payload_json)

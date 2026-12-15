@@ -134,13 +134,18 @@ export function parseXml(source: string): XmlNode {
   };
 }
 export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
-  return node.children.flatMap((child) =>
-    child.name === skip
-      ? []
-      : child.name === name || (!name.includes(":") && child.name.endsWith(`:${name}`))
-        ? [child]
-        : find(child, name, skip),
-  );
+  const matches: XmlNode[] = [];
+  const suffix = name.includes(":") ? null : `:${name}`;
+  function visit(parent: XmlNode) {
+    for (const child of parent.children) {
+      if (child.name === skip) continue;
+      if (child.name === name || (suffix !== null && child.name.endsWith(suffix)))
+        matches.push(child);
+      else if (child.children.length) visit(child);
+    }
+  }
+  visit(node);
+  return matches;
 }
 export function text(node: XmlNode): string {
   if (node.name === "office:annotation") return "";

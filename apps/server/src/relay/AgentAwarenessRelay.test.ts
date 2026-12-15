@@ -355,6 +355,33 @@ const makeTestRelay = Effect.fnUntraced(function* (
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect.each(["command", "user_input"] as const)(
+    "publishes a second top-level %s wait that replaces the first",
+    (kind) =>
+      Effect.gen(function* () {
+        const { relay, currentShell, publications } = yield* makeTestRelay();
+        const waitOn = (id: string, at: string) => {
+          const time = DateTime.makeUnsafe(at);
+          return Ref.set(
+            currentShell,
+            shell({
+              updatedAt: time,
+              pendingRuntimeRequest: { id: RuntimeRequestId.make(id), kind, createdAt: time },
+            }),
+          );
+        };
+        yield* waitOn("request-a", NOW);
+        yield* relay.publishThread(THREAD_ID);
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+
+        yield* waitOn("request-b", "2026-09-04T12:01:00.000Z");
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 2);
+        assert.equal(publications[1]?.state?.updatedAt, "2026-09-04T12:01:00.000Z");
+      }),
+  );
+
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(
@@ -919,8 +946,8 @@ describe("AgentAwarenessRelay", () => {
 
   it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
     Effect.gen(function* () {
-      let rateLimited = true;
-      const { relay, publications } = yield* makeTestRelay({
+      let rateLimited = false;
+      const { relay, currentShell, publications } = yield* makeTestRelay({
         respond: () =>
           rateLimited
             ? Response.json(
@@ -934,18 +961,42 @@ describe("AgentAwarenessRelay", () => {
               )
             : Response.json({ ok: true, deliveries: [] }),
       });
+      const completed = (id: string, at: DateTime.Utc) =>
+        shell({
+          status: "completed",
+          latestRunId: RunId.make(id),
+          latestRunCompletedAt: at,
+          updatedAt: at,
+        });
+      const first = DateTime.makeUnsafe(NOW);
+      yield* Ref.set(currentShell, completed("first", first));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications[0]?.state?.phase, "completed");
 
-      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = true;
+      yield* Ref.set(currentShell, shell({ latestRunId: RunId.make("next") }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 2);
+
+      // The relay never saw the next run start. Its completion still needs to reach the relay.
       rateLimited = false;
       yield* TestClock.adjust("30 seconds");
+      const next = DateTime.add(first, { seconds: 35 });
+      yield* Ref.set(currentShell, completed("next", next));
       yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications.length, 1);
+      assert.equal(publications.length, 2);
 
       yield* TestClock.adjust("30 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 2);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 3);
+      assert.include(publications[2]?.state, {
+        phase: "completed",
+        updatedAt: DateTime.formatIso(next),
+      });
     }),
   );
 });

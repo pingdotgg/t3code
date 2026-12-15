@@ -19,6 +19,8 @@ export class PendingSettleScripts extends Context.Service<
   PendingSettleScripts,
   {
     readonly has: (threadId: ThreadId) => boolean;
+    /** Whether this settlement's script still waits: another thread's script may have covered it. */
+    readonly isQueued: (threadId: ThreadId, settledAt: DateTime.Utc) => boolean;
     readonly track: (
       threadId: ThreadId,
     ) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -55,6 +57,7 @@ const make = Effect.gen(function* () {
   const counts = new Map<ThreadId, number>();
   return PendingSettleScripts.of({
     has: (threadId) => counts.has(threadId) || queued.has(threadId),
+    isQueued: (threadId, settledAt) => queued.get(threadId) === DateTime.formatIso(settledAt),
     track: (threadId) => (effect) =>
       Effect.acquireUseRelease(
         Effect.sync(() => counts.set(threadId, (counts.get(threadId) ?? 0) + 1)),

@@ -15,7 +15,7 @@ import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { makeVibeTextGeneration } from "./textGeneration.ts";
-import { makeVibeAdapterV2, type VibeAdapterV2Env } from "./adapter.ts";
+import { makeVibeAdapter, type VibeAdapterEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialVibeProviderSnapshot,
@@ -48,7 +48,7 @@ const decodeVibeSettings = Schema.decodeSync(VibeSettings);
 const DRIVER_KIND = VIBE_PROVIDER;
 
 export type VibeDriverEnv =
-  | VibeAdapterV2Env
+  | VibeAdapterEnv
   | ChildProcessSpawner.ChildProcessSpawner
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
@@ -200,7 +200,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       if (latest && !Equal.equals(latest.auth, current.auth)) yield* snapshot.refresh;
     });
 
-    const orchestrationAdapter = yield* makeVibeAdapterV2({
+    const orchestrationAdapter = yield* makeVibeAdapter({
       instanceId,
       settings: effectiveConfig,
       environment: processEnv,

@@ -43,7 +43,7 @@ export function useScheduledTaskThread(
 ) {
   return useAtomValue(
     environmentId !== null && threadId !== null
-      ? environmentThreadShells.threadShellAtom({ environmentId, threadId })
+      ? environmentThreadShells.quietThreadShellAtom({ environmentId, threadId })
       : NO_THREAD_SHELL,
   );
 }
