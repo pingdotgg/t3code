@@ -174,6 +174,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
@@ -4692,6 +4693,7 @@ const CLAUDE_KNOWN_TOOL_CLASSIFICATIONS: Record<
   monitor: { itemType: "dynamic_tool", requestKind: "command" },
   multiedit: { itemType: "file_change", requestKind: "file-change" },
   notebookedit: { itemType: "file_change", requestKind: "file-change" },
+  powershell: { itemType: "command_execution", requestKind: "command" },
   read: { itemType: "dynamic_tool", requestKind: "file-read" },
   sendmessage: { itemType: "dynamic_tool", requestKind: "command" },
   task: { itemType: "dynamic_tool", requestKind: "command" },
@@ -9686,9 +9688,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           );
           // Claude names the project folder after the resolved, possibly hashed, cwd; find the session instead.
           let found: string | undefined;
-          for (const project of yield* fileSystem
-            .readDirectory(projectsDir)
-            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))) {
+          for (const project of yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
+            Effect.map(directoryCandidateNames),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          )) {
             const candidate = path.join(projectsDir, project, context.nativeThreadId, "subagents");
             if (
               yield* fileSystem
@@ -15314,7 +15317,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
           const projectsDir = yield* claudeProjectsDir;
           let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
             const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
             if (Option.isNone(info) || info.value.type !== "File") continue;
@@ -16972,9 +16977,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // Any message in any transcript copy means Claude may still resume it.
           let found = false;
           let unreadable = false;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+          for (const project of directoryCandidateNames(
+            yield* fileSystem.readDirectoryEntries(projectsDir),
+          )) {
             const transcriptPath = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            // Stray files beside the project dirs fail with ENOTDIR.
             if (
               !(yield* fileSystem.exists(transcriptPath).pipe(Effect.orElseSucceed(() => false)))
             ) {

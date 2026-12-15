@@ -318,6 +318,17 @@ describe("server browser element refs", () => {
     expect(await page.locator("#b").inputValue()).toBe("keep");
     await ServerBrowserPage.type(page, { text: "!" });
     expect(await page.locator("#b").inputValue()).toContain("!");
+
+    // The last keydown can also remove the field, so its character never arrives.
+    await page.setContent(
+      `<input id=a onkeydown="this.remove()"><script>keys="";onkeypress=e=>keys+=e.key</script>`,
+    );
+    await expect(ServerBrowserPage.type(page, { locator: "#a", text: "x" })).rejects.toMatchObject({
+      tag: "PreviewAutomationExecutionError",
+    });
+    expect(await page.evaluate("keys")).toBe("");
+    await page.setContent(`<input id=a oninput="if(this.value==='xy')this.remove()">`);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "xy" });
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {

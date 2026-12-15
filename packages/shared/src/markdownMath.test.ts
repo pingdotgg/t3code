@@ -104,10 +104,27 @@ describe("chat math parsing", () => {
         "Edit [routes/$id.tsx](/repo/routes/$id.tsx) and [a/$b.ts](/repo/a/$b.ts).",
         "Edit routes/$id.tsx and a/$b.ts.",
       ],
+      [
+        "Pay $10 to edit [\\_app.$id.tsx](/repo/_app.$id.tsx) and [&#91;$slug&#93;.tsx](/repo/%5B$slug%5D.tsx).",
+        "Pay $10 to edit _app.$id.tsx and [$slug].tsx.",
+      ],
+      [
+        "Pay $10 to edit [page.tsx](/repo/routes/$id/page.tsx) and [the loader](/repo/routes/$id/loader.ts).",
+        "Pay $10 to edit page.tsx and the loader.",
+      ],
     ] as const) {
       expect(formulas(markdown), markdown).toEqual([]);
       expect(text(markdown), markdown).toBe(rendered);
     }
+  });
+
+  it("keeps formulas in other link labels whole while escaping file links", () => {
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
+      ["display", "x"],
+    ]);
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [\\(a$b\\)](https://example.com)")).toEqual([
+      ["inline", "a$b"],
+    ]);
   });
 
   it("keeps TeX escapes inside formulas", () => {

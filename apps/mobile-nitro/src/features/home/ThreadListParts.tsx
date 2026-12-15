@@ -351,6 +351,8 @@ export function ProjectFolderMoreRow(props: {
 /** apps/mobile's ThreadListShowMoreRow under the Settled shelf: the next page of settled rows. */
 export function ShowMoreRow(props: {
   readonly hiddenCount: number;
+  /** Older settled threads are loading, or their last read failed. */
+  readonly state?: "loading" | "failed" | undefined;
   readonly onPress: () => void;
   readonly sidebarPane?: boolean;
 }) {
@@ -360,7 +362,9 @@ export function ShowMoreRow(props: {
   const count = Math.min(props.hiddenCount, THREAD_LIST_SETTLED_PAGE_COUNT);
   return (
     <Pressable
-      onPress={props.onPress}
+      onPress={() => {
+        if (props.state !== "loading") props.onPress();
+      }}
       layout={{
         flexDirection: "row",
         alignItems: "center",
@@ -372,9 +376,13 @@ export function ShowMoreRow(props: {
     >
       <Icon name="chevron.down" size={14} color={color} />
       <Text fontSize={14} color={color} layout={{ flex: 1 }}>
-        {m(
-          msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
-        )}
+        {props.state === "loading"
+          ? m(msg({ context: "older threads are loading" })`Loading`)
+          : props.state === "failed"
+            ? m(msg`Could not load older threads. Retry`)
+            : m(
+                msg`${plural({ count }, { one: part`Show ${{ count }} more`, other: part`Show ${{ count }} more` })}`,
+              )}
       </Text>
     </Pressable>
   );
