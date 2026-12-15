@@ -657,12 +657,25 @@ class Terminal {
         return this.moveTo(this.row - count, 0);
       case "G":
         return this.moveTo(this.row, count - 1);
-      case "Z":
+      case "Z": {
+        // A tab is one cell here but reaches the next stop on screen: [cell, column] past each tab.
+        const text = this.lines[this.row]!.map((run) => run.text).join("");
+        const tabs: Array<[number, number]> = [[0, 0]];
+        for (let start = 0, tab = text.indexOf("\t"); tab !== -1; tab = text.indexOf("\t", start)) {
+          const [cell, column] = tabs.at(-1)!;
+          const width = textWidth(text.slice(start, tab));
+          if (cell + width >= this.col) break;
+          const end = column + width;
+          tabs.push([cell + width + 1, end + SAVED_TAB_WIDTH - (end % SAVED_TAB_WIDTH)]);
+          start = tab + 1;
+        }
+        const [cell, column] = tabs.at(-1)!;
         // Backtab from an exact stop moves to the preceding stop.
-        return this.moveTo(
-          this.row,
-          (Math.ceil(this.col / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH,
-        );
+        const stop =
+          (Math.ceil((column + this.col - cell) / SAVED_TAB_WIDTH) - count) * SAVED_TAB_WIDTH;
+        const [toCell, toColumn] = tabs.findLast(([, at]) => at <= stop) ?? [0, 0];
+        return this.moveTo(this.row, toCell + stop - toColumn);
+      }
       case "d":
         return this.moveTo(count - 1, this.col);
       case "H":

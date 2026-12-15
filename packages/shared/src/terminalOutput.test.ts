@@ -175,6 +175,8 @@ describe("appendTerminalOutput under adversarial output", () => {
     const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
     expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
     expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
+    expect(feed(["Stage\tBAD\u001b[ZOK!"]).text).toBe("Stage\tOK!");
+    expect(feed(["Stage\tBAD\u001b[ZOK!", "\rStage\tBAD\u001b[ZOK2"]).text).toBe("Stage\tOK2");
   });
 });
 
