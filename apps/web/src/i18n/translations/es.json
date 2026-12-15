@@ -13765,6 +13765,10 @@
       }
     }
   ],
+  "21143872c444ccc5": "No se pudieron cargar los artefactos",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Siguiente",
+  "552a619e54d5a384": "No hay artefactos para esta revisión",
   "92bb23bf0e906311": ["Esta rama está desactualizada respecto a ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -14146,6 +14150,7 @@
   "024ec064a9f0b185": "Guía",
   "74e3163daa24f352": "Cronología",
   "260d3f90ee2189e8": "Código",
+  "fbbc0fcfaa7c13a2": "Artefactos",
   "2b93a48530141456": "No se pudo copiar el comando de checkout",
   "3024842038c65a19": [
     "La API del portapapeles no está disponible al copiar la referencia de la ",

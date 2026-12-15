@@ -1,4 +1,5 @@
 import { isCommitSha, normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
+import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   diffFileSection,
   truncateLongDiffLines,
@@ -34,6 +35,7 @@ import {
   type PullRequestAction,
   type PullRequestStackHead,
   type PullRequestActor,
+  type PullRequestArtifacts,
   type PullRequestReferenceCandidate,
   type PullRequestComment,
   type PullRequestCommit,
@@ -153,6 +155,7 @@ import {
   type ProviderRemarkCursor,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
+  type ProviderArtifactsInput,
   type ProviderCheckReference,
   type ProviderCheckRerun,
   type ProviderListCursor,
@@ -702,6 +705,10 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestStack | null, GitHubPullRequestApiError>;
 
+    readonly getPullRequestArtifacts: (
+      input: ProviderArtifactsInput,
+    ) => Effect.Effect<PullRequestArtifacts, GitHubPullRequestApiError>;
+
     readonly getPullRequestConversation: (
       input: {
         readonly cwd: string;
@@ -1007,6 +1014,19 @@ interface LocatedCheckJob {
   readonly runId: number | null;
   readonly detail: string | null;
 }
+
+const decodeArtifacts = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      number: PositiveInt,
+      name: Schema.String,
+      type: Schema.String,
+      body: Schema.String,
+      commit_oid: Schema.NullOr(Schema.String),
+      updated_by_actor: Schema.NullOr(Schema.Struct({ login: Schema.String })),
+    }),
+  ),
+);
 
 function parseRepositorySelector(value: string): {
   readonly owner: string;
@@ -2477,6 +2497,30 @@ export const make = Effect.gen(function* () {
 
     linkPullRequestStack: Effect.fn("GitHubPullRequestApi.linkPullRequestStack")((input) =>
       linkGitHubPullRequestStack(input).pipe(Effect.provideService(GitHubRest.GitHubRest, api)),
+    ),
+
+    getPullRequestArtifacts: Effect.fn("GitHubPullRequestApi.getPullRequestArtifacts")(
+      function* (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        const operation = "getPullRequestArtifacts";
+        const commit = input.headSha ? `&commit_oid=${encodeURIComponent(input.headSha)}` : "";
+        const response = yield* api.rest({
+          host: input.host,
+          operation,
+          path: `repos/${owner}/${name}/pulls/${input.number}/artifacts?per_page=5&page=${input.page}${commit}`,
+        });
+        const rows = yield* decodeWith(input.cwd, operation, decodeArtifacts, response.body);
+        return {
+          items: rows.map((row) => ({
+            number: row.number,
+            name: row.name,
+            author: row.updated_by_actor?.login ?? null,
+            commitSha: row.commit_oid,
+            markdown: row.type === "generic" && row.body.length <= 65_536 ? row.body : null,
+          })),
+          hasNextPage: response.headers.link?.includes('rel="next"') ?? false,
+        };
+      },
     ),
 
     getPullRequestConversation: Effect.fn("GitHubPullRequestApi.getPullRequestConversation")(

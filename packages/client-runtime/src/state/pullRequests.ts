@@ -1981,6 +1981,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    artifacts: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:artifacts",
+      tag: WS_METHODS.pullRequestsArtifacts,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsArtifacts, input),
+      staleTimeMs: 60_000,
+    }),
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",
       tag: WS_METHODS.pullRequestsThreadComments,

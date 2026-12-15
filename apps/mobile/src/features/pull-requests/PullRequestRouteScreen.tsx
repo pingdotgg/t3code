@@ -594,7 +594,9 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
           title: `${params.repository}#${params.number}`,
         }
       : null);
-  const terminology = sourceControlClients.get(identity?.provider).changeRequest;
+  const definition = sourceControlClients.get(identity?.provider);
+  const terminology = definition.changeRequest;
+  const artifactsUrl = pr && definition.changeRequestArtifactsUrl?.(pr.url);
   const permissions = usePullRequestPermissions(params, pr);
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
   const action = usePullRequestAction(params, pr);
@@ -720,6 +722,16 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
               disabled: maintainerEdits.saving,
               subtitle: maintainerEdits.subtitle,
               onPress: maintainerEdits.toggle,
+            },
+          ]
+        : []),
+      ...(artifactsUrl
+        ? [
+            {
+              id: "artifacts",
+              title: gt`View artifacts`,
+              icon: "arrow.up.right",
+              onPress: () => void tryOpenExternalUrl(artifactsUrl, "pull-request"),
             },
           ]
         : []),
