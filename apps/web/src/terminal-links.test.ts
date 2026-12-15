@@ -502,10 +502,17 @@ describe("extractTerminalLinks", () => {
     ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
     ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
     ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
+    ["./deploy.sh: 11: TOKEN: parameter not set or null", "./deploy.sh:11"],
+    ["deploy.sh: 3: nosuchcmd: not found", "deploy.sh:3"],
   ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: line.indexOf(":") },
     ]);
+  });
+
+  it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
+    expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
+    expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
   });
 
   it.each([
