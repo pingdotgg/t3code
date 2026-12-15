@@ -413,11 +413,42 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      String.raw`src\foo.cpp(10)`,
+      ": error C2065: 'x': undeclared identifier",
+      String.raw`src\foo.cpp:10`,
+    ],
+    ["src/foo.cpp(10)", ": fatal error C1083: Cannot open include file", "src/foo.cpp:10"],
+    [
+      "src/Program.fs(10,5)",
+      ": error FS0039: The value 'x' is not defined.",
+      "src/Program.fs:10:5",
+    ],
+    ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+  ])(
+    "offers the closing location in the compiler diagnostic %s as the fallback",
+    (text, rest, fallback) => {
+      expect(extractTerminalLinks(`${text}${rest}`)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: fallback, end: text.length },
+        },
+      ]);
+    },
+  );
+
+  it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
       "/home/dev/my play/site.yml",
     ],
+    ['    (file "/home/dev/app/build.tcl" line 12)', "/home/dev/app/build.tcl"],
+    ['    (file "scripts/build.tcl" line 12)', "scripts/build.tcl"],
+    ['    (file "build.tcl" line 12)', "build.tcl"],
   ])("opens the quoted path at the line that follows it in %s", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
@@ -454,6 +485,21 @@ describe("extractTerminalLinks", () => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:${position}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5)", "/repo/src/App.jsx", "10"],
+    [
+      "[plugin:vite:react-babel] /repo/src/App.jsx: Missing semicolon. (3:4)",
+      "/repo/src/App.jsx",
+      "3",
+    ],
+    ["SyntaxError: /repo/src/App.jsx: Unexpected token (10:5) later", "/repo/src/App.jsx", null],
+  ])("opens the path in the Babel error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: row ? `${path}:${row}` : path, start, end: start + path.length },
     ]);
   });
 
