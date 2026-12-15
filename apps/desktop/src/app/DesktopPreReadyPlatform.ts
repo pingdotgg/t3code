@@ -45,7 +45,7 @@ const earlyEnvironment = (t3Home: Option.Option<string>): NodeJS.ProcessEnv =>
 
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
-  t3Home: Option.Option<string> = Option.none(),
+  t3Home: Option.Option<string>,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
   DesktopEarlyElectronStartup.resolveEarlyLinuxElectronOptions({
     env: earlyEnvironment(t3Home),
