@@ -86,7 +86,7 @@ function resolvePreferenceStorage(
 }
 
 export function pullRequestListPreferences(
-  search: PullRequestListPreferences | Schema.Schema.Type<typeof PullRequestListPreferencesSchema>,
+  search: PullRequestListPreferences | typeof PullRequestListPreferencesSchema.Type,
 ): PullRequestListPreferences {
   return {
     involvement: search.involvement,

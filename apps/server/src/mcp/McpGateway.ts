@@ -180,15 +180,15 @@ const make = Effect.gen(function* () {
         },
       });
     }
-    const previous = (yield* Ref.get(bindings)).get(input.threadId);
-    const same =
-      previous !== undefined &&
-      previous.credentialId === input.credentialId &&
-      previous.providerInstanceId === input.providerInstanceId &&
-      sameUpstreams(previous, candidates, routed);
-    if (!same) {
-      // A changed route ends the old one's relays and its upstream sessions.
-      yield* removeWhere((threadId) => threadId === input.threadId);
+    const freshRevoked = yield* Deferred.make<void>();
+    const displaced = yield* Ref.modify(bindings, (map) => {
+      const previous = map.get(input.threadId);
+      const same =
+        previous !== undefined &&
+        previous.credentialId === input.credentialId &&
+        previous.providerInstanceId === input.providerInstanceId &&
+        sameUpstreams(previous, candidates, routed);
+      if (same) return [undefined, map] as const;
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
@@ -196,11 +196,15 @@ const make = Effect.gen(function* () {
         routed,
         sessions: new Map(),
         signInRequired: new Set(),
-        revoked: yield* Deferred.make<void>(),
+        revoked: freshRevoked,
       };
-      yield* Ref.update(bindings, (map) => new Map(map).set(input.threadId, binding));
+      return [previous, new Map(map).set(input.threadId, binding)] as const;
+    });
+    if (displaced !== undefined) {
+      // A changed or raced route ends the displaced binding's relays immediately.
+      yield* Deferred.succeed(displaced.revoked, undefined);
     }
-    return agentTools(servers, input.tools.disabledSkills);
+    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (

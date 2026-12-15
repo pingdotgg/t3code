@@ -1,5 +1,6 @@
 import {
-  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -78,14 +79,15 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellSnapshot),
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
   const rawLinks = detachPullRequests(json);
-  const snapshot = yield* decodeShellSnapshotJson(json);
+  const { projectIdentities: _projectIdentities, ...snapshot } =
+    yield* decodeShellSnapshotJson(json);
   return rawLinks.some((links) => links !== undefined)
     ? deferPullRequests(snapshot, rawLinks)
     : snapshot;

@@ -27,11 +27,11 @@
 		<string>_nitroui._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Allow T3 Code to access your camera so you can scan pairing QR codes.</string>
+	<string>Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find NitroUI dev servers on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Allow T3 Code to use your microphone for voice input.</string>
+	<string>Allow T3 Code to use your microphone for voice input and video recording.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Allow T3 Code to save images and videos to your photo library.</string>
 	<key>NSSupportsLiveActivities</key>
