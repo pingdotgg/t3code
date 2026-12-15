@@ -67,7 +67,7 @@ function timingWindowText(
     case "night-owl":
       return gt`${{ count: formatted }} runs from 8 PM–4 AM`;
     case "free-spirit":
-      return gt`Active all 24 hours`;
+      return gt`No single peak`;
   }
 }
 
@@ -244,12 +244,14 @@ function WrappedSlideBody({
           {isTied ? <T>runs each</T> : <T>agent runs</T>}
         </Text>
         <Text className="mt-3 text-lg text-muted-foreground">
-          {isTied ? (
+          {model.busiestDays.length === 2 ? (
             <T>
               You hit the same high twice.{" "}
               <Var>{formatWrappedLongDate(model.busiestDays[0] ?? null)}</Var> and{" "}
               <Var>{formatWrappedLongDate(model.busiestDays[1] ?? null)}</Var>.
             </T>
+          ) : model.busiestDays.length > 2 ? (
+            model.busiestDays.map((day) => formatWrappedLongDate(day)).join(" · ")
           ) : (
             <T>
               Your biggest day of the year was{" "}
@@ -417,7 +419,11 @@ function WrappedSlideBody({
               <T>PEAK HOUR</T>
             </Text>
             <Text className="mt-1 text-2xl font-extrabold text-foreground tabular-nums">
-              {model.timing === "free-spirit" ? <T>All 24h</T> : formatWrappedHour(model.peakHour)}
+              {model.timing === "free-spirit" ? (
+                <T>No single peak</T>
+              ) : (
+                formatWrappedHour(model.peakHour)
+              )}
             </Text>
           </View>
         ) : null}
@@ -440,7 +446,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
-  const hasOffline = totalCount > 1 && connectedCount < totalCount;
+  const hasOffline = totalCount > 0 && connectedCount < totalCount;
 
   if (hasOffline && !ignoredOffline) {
     const offlineCount = Math.max(1, totalCount - connectedCount);
@@ -490,7 +496,43 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     );
   }
 
-  if (live.merged === null) {
+  if (live.isPending || live.merged === null) {
+    if (!live.isPending && totalCount > 0) {
+      const deniedDiagnostics = live.environments.every(
+        (env) => !env.isConnected || !env.canReadDiagnostics,
+      );
+      return (
+        <View
+          className="flex-1 justify-between bg-background px-6"
+          style={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 }}
+        >
+          <View className="flex-row items-center justify-between">
+            <Text className="font-mono text-xs font-semibold tracking-widest text-muted-foreground uppercase">
+              <T>
+                WRAPPED <Var>{WRAPPED_YEAR}</Var>
+              </T>
+            </Text>
+            <IconButton accessibilityLabel={gt`Close Wrapped`} icon="xmark" onPress={onClose} />
+          </View>
+          <View className="gap-2">
+            <Text className="text-4xl font-extrabold text-foreground">
+              <T>Could not load</T>
+            </Text>
+            <Text className="text-4xl font-extrabold text-primary">
+              <T>Wrapped.</T>
+            </Text>
+            <Text className="mt-2 text-base text-muted-foreground">
+              {deniedDiagnostics ? (
+                <T>Diagnostics access is required to view Wrapped.</T>
+              ) : (
+                <T>Check your environment connection and try again.</T>
+              )}
+            </Text>
+          </View>
+          <View />
+        </View>
+      );
+    }
     return (
       <View
         className="flex-1 items-center justify-center gap-4 bg-background px-6"

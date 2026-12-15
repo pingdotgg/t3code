@@ -19,6 +19,7 @@ export interface EnvironmentWrappedStatus {
   readonly isPending: boolean;
   readonly isConnected: boolean;
   readonly canReadDiagnostics: boolean;
+  readonly hasError: boolean;
   readonly summary: WrappedSummary | null;
 }
 
@@ -43,9 +44,10 @@ const wrappedByKeyAtom = Atom.family((key: string) =>
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
-          isPending: false,
+          isPending: access.isPending,
           isConnected,
           canReadDiagnostics: false,
+          hasError: isConnected && !access.isPending,
           summary: null,
         });
         continue;
@@ -62,6 +64,7 @@ const wrappedByKeyAtom = Atom.family((key: string) =>
         isPending: result.waiting,
         isConnected,
         canReadDiagnostics: true,
+        hasError: result._tag === "Failure",
         summary: AsyncResult.getOrElse(result, () => null),
       });
     }

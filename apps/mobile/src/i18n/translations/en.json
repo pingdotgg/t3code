@@ -14195,7 +14195,6 @@
   "5c9fda22f96c4be3": [["count"], " runs from 12–5 PM"],
   "c911aa82fdd85e96": [["count"], " runs from 5–8 PM"],
   "2e7976ad287d5007": [["count"], " runs from 8 PM–4 AM"],
-  "221e7a63dd97e5f0": "Active all 24 hours",
   "1a8ee9bb8444c0a5": "Solo act.",
   "b22f98a859c1e3cd": "On repeat.",
   "972c959356d9a04e": "Duet.",
@@ -14234,7 +14233,6 @@
   "d100f3894fe2d2c7": "THREADS",
   "af5d5f051cbd7966": "TOP MODEL",
   "933e38e85e8ab39d": "PEAK HOUR",
-  "185b563daa01a0a8": "All 24h",
   "3a715cdd915d06c5": "Replay",
   "4f7e1f3e9296823d": "One machine",
   "8f9fffc1bb483d73": [["count"], " machines"],
@@ -14355,7 +14353,6 @@
   "683e4a2c932b85f5": "ACTIVE DAYS",
   "790531e866cded9a": "TOP MODEL",
   "4c23296a9177cec5": "PEAK HOUR",
-  "c6fada2b84635768": "All 24h",
   "0e00b6707f2eeab0": [
     "WRAPPED ",
     {
@@ -14384,6 +14381,10 @@
     },
     " machines ready."
   ],
+  "761d0e2892542a1b": "Could not load",
+  "ea5f9535ee18e7e9": "Wrapped.",
+  "3018e58632537f82": "Diagnostics access is required to view Wrapped.",
+  "a21858260b7dd5f5": "Check your environment connection and try again.",
   "fd8a401c71da312e": "Reading your year...",
   "28de21c5967a60ff": "No prompts",
   "fe8402d57690f680": "yet.",

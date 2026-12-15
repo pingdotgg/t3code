@@ -14465,7 +14465,6 @@
   "5c9fda22f96c4be3": [["count"], " Läufe von 12–17 Uhr"],
   "c911aa82fdd85e96": [["count"], " Läufe von 17–20 Uhr"],
   "2e7976ad287d5007": [["count"], " Läufe von 20–4 Uhr"],
-  "221e7a63dd97e5f0": "Rund um die Uhr aktiv",
   "1a8ee9bb8444c0a5": "Solo-Act.",
   "b22f98a859c1e3cd": "Auf Dauerschleife.",
   "972c959356d9a04e": "Duett.",
@@ -14510,7 +14509,6 @@
   "d100f3894fe2d2c7": "THREADS",
   "af5d5f051cbd7966": "TOP-MODELL",
   "933e38e85e8ab39d": "SPITZENSTUNDE",
-  "185b563daa01a0a8": "Alle 24h",
   "3a715cdd915d06c5": "Wiederholen",
   "4f7e1f3e9296823d": "Ein Gerät",
   "8f9fffc1bb483d73": [["count"], " Geräte"],
@@ -14627,7 +14625,6 @@
   "683e4a2c932b85f5": "AKTIVE TAGE",
   "790531e866cded9a": "TOP-MODELL",
   "4c23296a9177cec5": "SPITZENSTUNDE",
-  "c6fada2b84635768": "Alle 24h",
   "0e00b6707f2eeab0": [
     "WRAPPED ",
     {
@@ -14656,6 +14653,10 @@
     },
     " Geräten bereit."
   ],
+  "761d0e2892542a1b": "Konnte nicht laden",
+  "ea5f9535ee18e7e9": "Wrapped.",
+  "3018e58632537f82": "Für Wrapped ist Diagnosezugriff erforderlich.",
+  "a21858260b7dd5f5": "Prüfe deine Umgebungsverbindung und versuche es erneut.",
   "fd8a401c71da312e": "Lese dein Jahr...",
   "28de21c5967a60ff": "Keine Prompts",
   "fe8402d57690f680": "bisher.",

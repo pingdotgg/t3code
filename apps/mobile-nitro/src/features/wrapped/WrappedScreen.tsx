@@ -63,7 +63,7 @@ function timingWindowText(timing: WrappedTimingVariant, count: number, m: Messag
     case "night-owl":
       return m(msg`${{ count: formatted }} runs from 8 PM–4 AM`);
     case "free-spirit":
-      return m(msg("Active all 24 hours"));
+      return m(msg("No single peak"));
   }
 }
 
@@ -257,13 +257,15 @@ function SlideContent({
           {isTied ? m(msg("runs each")) : m(msg("agent runs"))}
         </Text>
         <Text fontSize={16} color={theme.secondary} numberOfLines={0} layout={{ paddingTop: 8 }}>
-          {isTied
+          {model.busiestDays.length === 2
             ? m(
                 msg`You hit the same high twice. ${{ first: formatWrappedLongDate(model.busiestDays[0] ?? null) }} and ${{ second: formatWrappedLongDate(model.busiestDays[1] ?? null) }}.`,
               )
-            : m(
-                msg`Your biggest day of the year was ${{ day: formatWrappedLongDate(model.busiestDays[0] ?? null) }}.`,
-              )}
+            : model.busiestDays.length > 2
+              ? model.busiestDays.map((day) => formatWrappedLongDate(day)).join(" · ")
+              : m(
+                  msg`Your biggest day of the year was ${{ day: formatWrappedLongDate(model.busiestDays[0] ?? null) }}.`,
+                )}
         </Text>
       </View>
     );
@@ -484,7 +486,7 @@ function SlideContent({
               </Text>
               <Text fontSize={22} fontWeight="bold" color={theme.foreground}>
                 {model.timing === "free-spirit"
-                  ? m(msg("All 24h"))
+                  ? m(msg("No single peak"))
                   : formatWrappedHour(model.peakHour)}
               </Text>
             </View>
@@ -539,7 +541,7 @@ function WrappedLoadedRunner() {
     );
   }
 
-  if (live.merged === null) {
+  if (live.isPending || live.merged === null) {
     if (!live.isPending && totalCount > 0) {
       const deniedDiagnostics = live.environments.every(
         (env) => !env.isConnected || !env.canReadDiagnostics,

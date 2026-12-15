@@ -79,6 +79,7 @@ function ScanningScreen({
   environments,
   readyCount,
   onSkipWait,
+  onClose,
 }: {
   readonly environments: readonly {
     readonly environmentId: string;
@@ -89,6 +90,7 @@ function ScanningScreen({
   }[];
   readonly readyCount: number;
   readonly onSkipWait?: (() => void) | undefined;
+  readonly onClose: () => void;
 }) {
   return (
     <GraphicWrappedShell>
@@ -138,15 +140,18 @@ function ScanningScreen({
             })}
           </div>
         ) : null}
-        {readyCount > 0 && onSkipWait ? (
-          <div className="mt-8">
+        <div className="mt-8 flex flex-wrap items-center gap-3">
+          {readyCount > 0 && onSkipWait ? (
             <Button size="lg" variant="outline" onClick={onSkipWait}>
               <T>
                 Continue with <Var>{readyCount}</Var> ready
               </T>
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          <Button size="lg" variant="ghost" onClick={onClose}>
+            <T>Back</T>
+          </Button>
+        </div>
       </div>
     </GraphicWrappedShell>
   );
@@ -157,11 +162,13 @@ function OfflineMachinesScreen({
   totalCount,
   onContinue,
   onRetry,
+  onClose,
 }: {
   readonly readyCount: number;
   readonly totalCount: number;
   readonly onContinue: () => void;
   readonly onRetry: () => void;
+  readonly onClose: () => void;
 }) {
   const offlineCount = Math.max(1, totalCount - readyCount);
   return (
@@ -194,6 +201,9 @@ function OfflineMachinesScreen({
           ) : null}
           <Button size="lg" variant="outline" onClick={onRetry}>
             <T>Retry</T>
+          </Button>
+          <Button size="lg" variant="ghost" onClick={onClose}>
+            <T>Back</T>
           </Button>
         </div>
       </div>
@@ -244,9 +254,7 @@ export function WrappedPage() {
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
   const readyCount = live.environments.filter((env) => env.summary !== null).length;
-  const anyConnectedPending = live.environments.some(
-    (env) => env.isConnected && env.canReadDiagnostics && env.isPending,
-  );
+  const anyConnectedPending = live.environments.some((env) => env.isConnected && env.isPending);
   const hasOffline = totalCount > 0 && connectedCount < totalCount;
   const allFailedOrDenied =
     totalCount > 0 &&
@@ -261,6 +269,7 @@ export function WrappedPage() {
         totalCount={totalCount}
         onContinue={() => setIgnoredOffline(true)}
         onRetry={() => window.location.reload()}
+        onClose={handleClose}
       />
     );
   }
@@ -275,6 +284,7 @@ export function WrappedPage() {
         environments={live.environments}
         readyCount={readyCount}
         onSkipWait={readyCount > 0 ? () => setSkippedPending(true) : undefined}
+        onClose={handleClose}
       />
     );
   }

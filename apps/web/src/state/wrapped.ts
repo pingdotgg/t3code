@@ -57,13 +57,14 @@ const wrappedViewByKeyAtom = Atom.family((key: string) =>
         mSource,
       );
       if (!access.canReadDiagnostics) {
+        if (access.isPending) isPending = true;
         environments.push({
           environmentId,
           label: presentation.entry.target.label,
-          isPending: false,
+          isPending: access.isPending,
           isConnected,
           canReadDiagnostics: false,
-          hasError: isConnected,
+          hasError: isConnected && !access.isPending,
           summary: null,
         });
         continue;

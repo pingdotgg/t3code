@@ -327,7 +327,9 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
 
   const sh = port ? 16 : 14;
   const sy = y + h - z.pad - sh;
-  const shareLabel = top ? `${top.pct}% of prompts` : "No model data";
+  const shareLabel = top
+    ? `${top.pct}% of ${model.modelUsesTokens ? "tokens" : "prompts"}`
+    : "No model data";
   const shareS = fit(shareLabel, z.title, 600, false, -0.024, iw);
   const topInk = top ? graphicModelInk(top.provider, 0)[1] : TERRACOTTA;
   o.push(

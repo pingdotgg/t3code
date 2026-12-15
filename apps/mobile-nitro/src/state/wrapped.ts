@@ -43,10 +43,10 @@ const wrappedByKeyAtom = Atom.family((key: string) =>
         statuses.push({
           environmentId,
           label,
-          isPending: false,
+          isPending: access.isPending,
           isConnected,
           canReadDiagnostics: false,
-          hasError: isConnected,
+          hasError: isConnected && !access.isPending,
           summary: null,
         });
         continue;

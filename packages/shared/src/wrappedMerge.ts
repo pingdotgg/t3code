@@ -312,6 +312,22 @@ export function mergeWrappedSummaries(
   let anyNeedsAccess = false;
   let anySkipped = false;
 
+  const usageStatusRank = (status: WrappedUsageStatus): number => {
+    if (status === "ok") return 3;
+    if (status === "provisional") return 2;
+    if (status === "needs_access") return 1;
+    return 0;
+  };
+  const usageEntries = [...entries].sort((a, b) => {
+    const rankDiff =
+      usageStatusRank(b.summary.usage.status) - usageStatusRank(a.summary.usage.status);
+    if (rankDiff !== 0) return rankDiff;
+    if (b.summary.usage.records !== a.summary.usage.records) {
+      return b.summary.usage.records - a.summary.usage.records;
+    }
+    return b.summary.usage.costUsd - a.summary.usage.costUsd;
+  });
+
   for (const { summary } of entries) {
     const o = summary.orchestration;
     userThreads += o.userThreads;
@@ -403,7 +419,10 @@ export function mergeWrappedSummaries(
     maxSqliteMs = Math.max(maxSqliteMs, summary.timingsMs.sqliteMs);
     maxUsageMs = Math.max(maxUsageMs, summary.timingsMs.usageMs);
     maxTotalMs = Math.max(maxTotalMs, summary.timingsMs.totalMs);
+  }
 
+  // Merge usage sorted by scan completeness so a complete scan claims shared sources before a partial one.
+  for (const { summary } of usageEntries) {
     const u = summary.usage;
     if (u.status === "provisional") anyProvisional = true;
     else if (u.status === "ok") anyOkUsage = true;
