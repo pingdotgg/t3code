@@ -18,6 +18,7 @@ function ArtifactList({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const { environmentId, threadId } = threadRef;
   const { artifacts, counts, error, readMore, retry } = useArtifactList(environmentId, {
     threadId,
+    newest: true,
   });
   if (counts === null)
     return (
@@ -82,7 +83,10 @@ function ArtifactTab({
   readonly threadRef: ScopedThreadRef;
 }) {
   const { environmentId, threadId } = threadRef;
-  const { artifacts, counts, readMore } = useArtifactList(environmentId, { threadId });
+  const { artifacts, counts, readMore } = useArtifactList(environmentId, {
+    threadId,
+    newest: true,
+  });
   const number = Number(surface.key);
   if (!Number.isSafeInteger(number) || number < 1)
     return <p className="p-4 text-sm text-muted-foreground">This artifact is gone.</p>;

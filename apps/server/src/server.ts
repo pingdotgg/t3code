@@ -165,6 +165,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as MoorageLayer from "./moorage/layer.ts";
+import * as ArtifactShareHttp from "./moorage/artifacts/artifactShareHttp.ts";
 import * as MoorageProductsLayer from "./moorage/products/layer.ts";
 import * as MoorageWorkLayer from "./moorage/work/layer.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -1008,6 +1009,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
+    ArtifactShareHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,

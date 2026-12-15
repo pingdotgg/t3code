@@ -127,6 +127,12 @@ const make = Effect.gen(function* () {
       attachmentId: source.file.type === "attachment" ? source.file.attachmentId : null,
       projectId: thread?.projectId ?? null,
       repositoryKey: thread === null ? null : yield* origin.repositoryKey(thread.projectId),
+      series:
+        source.joinsVersions === false
+          ? null
+          : source.file.type === "shown"
+            ? source.file.path
+            : source.fileName,
     } satisfies ArtifactStore.ArtifactDraft;
   });
 

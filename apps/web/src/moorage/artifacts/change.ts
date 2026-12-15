@@ -190,10 +190,15 @@ export async function addNotePicture(environmentId: EnvironmentId, number: numbe
   return answered(await run(artifactsEnvironment.addNotePicture, { environmentId, input })).key;
 }
 
-export async function bringBack(environmentId: EnvironmentId, { number, title }: Artifact) {
+/** With `removedAt`, only what one Remove binned: versions binned before it stay in the bin. */
+export async function bringBack(
+  environmentId: EnvironmentId,
+  { number, title }: Artifact,
+  removedAt?: string,
+) {
   const result = await run(artifactsEnvironment.bringBack, {
     environmentId,
-    input: { numbers: [number] },
+    input: { numbers: [number], ...(removedAt === undefined ? {} : { removedAt }) },
   });
   if (result._tag === "Failure")
     toastManager.add({
@@ -218,6 +223,7 @@ export async function remove(environmentId: EnvironmentId, artifact: Artifact) {
     });
     return false;
   }
+  const { count, removedAt } = result.value;
   const toastId = toastManager.add({
     type: "success",
     title: `“${artifact.title}” is in the bin`,
@@ -226,7 +232,7 @@ export async function remove(environmentId: EnvironmentId, artifact: Artifact) {
       children: "Undo",
       onClick: () => {
         toastManager.close(toastId);
-        void bringBack(environmentId, artifact);
+        if (count > 0) void bringBack(environmentId, artifact, removedAt ?? undefined);
       },
     },
   });

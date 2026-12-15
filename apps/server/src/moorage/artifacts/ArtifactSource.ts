@@ -33,6 +33,8 @@ export const ArtifactSource = Schema.Struct({
   makerThreadId: Schema.NullOr(ThreadId),
   runId: Schema.NullOr(RunId),
   messageId: Schema.NullOr(MessageId),
+  /** False for a file whose name was made up, which says nothing about which file it is. */
+  joinsVersions: Schema.optionalKey(Schema.Boolean),
 });
 export type ArtifactSource = typeof ArtifactSource.Type;
 

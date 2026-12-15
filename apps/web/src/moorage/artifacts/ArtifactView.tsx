@@ -18,6 +18,9 @@ import { PanelHeader } from "../panel/PanelHeader";
 import { WorkItemWhere } from "../panel/WorkItemWhere";
 import { useProducts } from "../products/store";
 import { ArtifactAge } from "./ArtifactAge";
+import { ArtifactComments, CommentSpots, useCommentDraft } from "./ArtifactComments";
+import { ArtifactShare } from "./ArtifactShare";
+import { ArtifactVersions } from "./ArtifactVersions";
 import { bringBack, remove } from "./change";
 import { useMayChangeArtifacts } from "./data";
 import { readFile } from "./files";
@@ -166,6 +169,7 @@ export function ArtifactView({
   // The picture is read when its drawing tools are asked for; the dialog waits for it.
   const [drawing, setDrawing] = useState<Promise<globalThis.File | null> | null>(null);
   const [sending, setSending] = useState(false);
+  const commentDraft = useCommentDraft(number);
   const index = list.findIndex((entry) => entry.number === number);
   const previous = list[index - 1];
   const next = index < 0 ? undefined : list[index + 1];
@@ -224,6 +228,7 @@ export function ArtifactView({
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
+              <ArtifactShare environmentId={environmentId} artifact={artifact} />
               {!inBin ? (
                 isSendable(artifact) ? (
                   <Button size="sm" variant="outline" onClick={() => setSending(true)}>
@@ -258,10 +263,21 @@ export function ArtifactView({
                   artifact={artifact}
                   list={list}
                   onEscape={onClose}
+                  spots={
+                    artifact.comments === undefined ? undefined : (
+                      <CommentSpots artifact={artifact} draft={commentDraft} />
+                    )
+                  }
                 />
               )}
             </Suspense>
           </section>
+          <ArtifactVersions
+            environmentId={environmentId}
+            artifact={artifact}
+            onMove={onMove}
+            onEscape={onClose}
+          />
           {words || facts.length > 0 ? (
             <dl className="mx-4 mb-4 grid grid-cols-[5.75rem_1fr] gap-y-2 text-sm @lg/item:mx-5">
               {[...(words ? [[by, words] as const] : []), ...facts].map(([label, value]) => (
@@ -272,6 +288,11 @@ export function ArtifactView({
               ))}
             </dl>
           ) : null}
+          <ArtifactComments
+            environmentId={environmentId}
+            artifact={artifact}
+            draft={commentDraft}
+          />
           {places.length > 0 ? (
             <div className="border-t px-4 py-4 @lg/item:px-5">
               <WorkItemWhere places={places} />

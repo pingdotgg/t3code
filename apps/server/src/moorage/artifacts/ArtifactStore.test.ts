@@ -3,6 +3,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
@@ -18,6 +19,8 @@ const keptFiles = Effect.gen(function* () {
   });
   return names.map((name) => path.basename(name)).filter((name) => /^[0-9a-f]{64}$/.test(name));
 });
+
+const THREAD = ThreadId.make("thread-1");
 
 const numbersOf = (result: { readonly artifacts: ReadonlyArray<{ readonly number: number }> }) =>
   result.artifacts.map(({ number }) => number);
@@ -45,11 +48,11 @@ describe("ArtifactStore", () => {
       const user = yield* keepContent("user", "shared", { name: "user.png" });
       const alone = yield* keepContent("alone", "alone");
 
-      assert.strictEqual(yield* store.remove([shared, alone]), 2);
+      assert.strictEqual((yield* store.remove([shared, alone])).count, 2);
       assert.deepStrictEqual(numbersOf(yield* store.list({})), [user]);
       assert.deepStrictEqual(numbersOf(yield* store.list({ inBin: true })), [alone, shared]);
       assert.strictEqual(yield* store.bringBack([alone]), 1);
-      assert.strictEqual(yield* store.remove([alone]), 1);
+      assert.strictEqual((yield* store.remove([alone])).count, 1);
 
       assert.strictEqual(yield* store.emptyBin, 2);
       assert.lengthOf(yield* keptFiles, 1);
@@ -171,6 +174,87 @@ describe("ArtifactStore", () => {
       assert.deepStrictEqual(numbersOf(first), [alone, site, menu]);
       const second = yield* store.list({ limit: 3, before: first.next! });
       assert.deepStrictEqual([numbersOf(second), second.next], [[login], null]);
+    }).pipe(Effect.provide(layerStoreMemory)),
+  );
+
+  it.effect("keeps what an agent makes again under its name as the next version", () =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStore.ArtifactStore;
+      const drawn = { name: "drawing.png" };
+      const first = yield* keepContent("first", "one", drawn);
+      const second = yield* keepContent("second", "two", drawn);
+      const third = yield* keepContent("third", "three", drawn);
+      // A person's file of the same name is not a version: pasted pictures share one name.
+      const person = yield* keepContent("person", "four", {
+        ...drawn,
+        draft: { madeBy: { type: "person" } },
+      });
+      const elsewhere = yield* keepContent("elsewhere", "five", {
+        ...drawn,
+        draft: { thread: { id: ThreadId.make("thread-2"), title: null, exists: true } },
+      });
+
+      const versions = (yield* store.versionsOf(first)).map(({ number, version }) => [
+        number,
+        version,
+      ]);
+      assert.deepStrictEqual(versions, [
+        [first, 1],
+        [second, 2],
+        [third, 3],
+      ]);
+      assert.deepStrictEqual(yield* store.versionsOf(person), []);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true })), [
+        elsewhere,
+        person,
+        third,
+      ]);
+      assert.lengthOf((yield* store.list({})).artifacts, 5);
+      assert.strictEqual((yield* store.get(first)).title, "Picture");
+
+      const versionNumbers = (number: number) =>
+        Effect.map(store.versionsOf(number), (all) => all.map((version) => version.number));
+
+      // Back to what the first version was: a new newest version, not the first one again.
+      const again = yield* keepContent("again", "one", drawn);
+      assert.deepStrictEqual(yield* versionNumbers(first), [first, second, third, again]);
+
+      // Any version takes the whole artifact into the bin, and back.
+      assert.strictEqual((yield* store.remove([second])).count, 4);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true, threadId: THREAD })), [
+        person,
+      ]);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true, inBin: true })), [again]);
+      assert.strictEqual(yield* store.bringBack([first]), 4);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true, threadId: THREAD })), [
+        again,
+        person,
+      ]);
+
+      // Made again while every version is in the bin, it still follows them.
+      yield* store.remove([again]);
+      const fifth = yield* keepContent("fifth", "six", drawn);
+      assert.deepStrictEqual(yield* versionNumbers(fifth), [first, second, third, again, fifth]);
+
+      // Undoing a Remove brings back only what it binned; the older versions stay in the bin.
+      yield* TestClock.adjust("1 second");
+      const { removedAt } = yield* store.remove([fifth]);
+      assert.strictEqual(yield* store.bringBack([fifth], removedAt!), 1);
+      assert.deepStrictEqual(numbersOf(yield* store.list({ newest: true, inBin: true })), [again]);
+
+      // Kept after a later one, a file goes where it was made.
+      const late = yield* keepContent("late", "seven", { ...drawn, draft: { madeAt: -1 } });
+      assert.deepStrictEqual(
+        (yield* store.versionsOf(fifth)).map(({ number, version }) => [number, version]),
+        [
+          [late, 1],
+          [first, 2],
+          [second, 3],
+          [third, 4],
+          [again, 5],
+          [fifth, 6],
+        ],
+      );
     }).pipe(Effect.provide(layerStoreMemory)),
   );
 });
