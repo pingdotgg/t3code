@@ -119,7 +119,7 @@ function pdfFindText(runs: readonly string[]) {
     const { char, run } = chars[index]!;
     if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
     // Any other line-end hyphen after a non-space keeps its hyphen and drops the line end.
-    if (char === "\n" && last === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
+    if (char === "\n" && chars[index - 1]?.char === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
     if (/\s/.test(char)) {
       if (!text.endsWith(" ")) {
         text += " ";

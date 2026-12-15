@@ -84,5 +84,12 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "COVID- 19")).toBe(false);
     expect(pdfFindMatchRuns(["see GPT-", "\n", "4 here"], "gpt-4")).toEqual([true, false, true]);
     expect(pdfFindIncludes("a list -\nitem", "list - item")).toBe(true);
+    expect(pdfFindIncludes("COVID-\n\n19", "COVID-19")).toBe(false);
+    expect(pdfFindMatchRuns(["COVID-", "\n", "\n", "19"], "covid-19")).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 });
