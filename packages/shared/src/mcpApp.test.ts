@@ -296,3 +296,23 @@ describe("MCP App cookie bootstrap", () => {
     expect(() => Reflect.get(prototype, "cookie")).toThrow(blocked);
   });
 });
+
+describe("MCP App storage in an opaque document", () => {
+  it("lets startup code that reads localStorage render instead of stopping on SecurityError", () => {
+    const blocked = new DOMException("Opaque origin", "SecurityError");
+    const context = NodeVM.createContext({ blocked });
+    // An opaque sandboxed frame throws on every localStorage read.
+    NodeVM.runInContext(
+      `globalThis.document = { cookie: "" };
+      globalThis.window = Object.defineProperty({}, "localStorage", { configurable: true, get() { throw blocked; } });`,
+      context,
+    );
+    // A vendor viewer probing storage support before it sends ui/initialize.
+    const vendor = `<script>window.localStorage.setItem("probe","1");window.root=window.localStorage.getItem("probe");</script>`;
+    const html = injectMcpAppCookieBootstrap(vendor);
+    for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      NodeVM.runInContext(script[1]!, context);
+    }
+    expect(NodeVM.runInContext("window.root", context)).toBe("1");
+  });
+});
