@@ -4988,45 +4988,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           },
         );
         const markerLinesByFile = new Map<string, Set<number>>();
-        const conflictMarkerSuffix = ": leftover conflict marker";
-        const checkStdout = check.stdout;
-        for (let lineStart = 0; lineStart < checkStdout.length;) {
-          const nextNl = checkStdout.indexOf("\n", lineStart);
-          const lineEnd = nextNl === -1 ? checkStdout.length : nextNl;
-          const suffixStart = lineEnd - conflictMarkerSuffix.length;
-          if (
-            suffixStart > lineStart &&
-            checkStdout.startsWith(conflictMarkerSuffix, suffixStart)
-          ) {
-            let digitsStart = suffixStart;
-            while (digitsStart > lineStart) {
-              const code = checkStdout.charCodeAt(digitsStart - 1);
-              if (code < 48 || code > 57) break;
-              digitsStart -= 1;
-            }
-            if (
-              digitsStart < suffixStart &&
-              digitsStart > lineStart &&
-              checkStdout.charCodeAt(digitsStart - 1) === 58
-            ) {
-              const file = checkStdout.slice(lineStart, digitsStart - 1);
-              const lineIndex = Number(checkStdout.slice(digitsStart, suffixStart)) - 1;
-              let lines = markerLinesByFile.get(file);
-              if (lines === undefined) {
-                lines = new Set<number>();
-                markerLinesByFile.set(file, lines);
-              }
-              lines.add(lineIndex);
-            }
-          }
-          if (nextNl === -1) break;
-          lineStart = nextNl + 1;
+        for (const report of check.stdout.split("\n")) {
+          const match = /^(.*):(\d+): leftover conflict marker$/.exec(report);
+          if (match === null) continue;
+          const lines = markerLinesByFile.get(match[1]!) ?? new Set<number>();
+          lines.add(Number(match[2]) - 1);
+          markerLinesByFile.set(match[1]!, lines);
         }
         const conflicted: string[] = [];
         let emptyTree: string | undefined;
         for (const file of unmergedPaths) {
           const markerLines = markerLinesByFile.get(file);
-          if (markerLines === undefined || markerLines.size === 0) continue;
+          if (markerLines === undefined) continue;
           emptyTree ??= yield* readEmptyTreeHash(cwd);
           // --check numbers lines after working-tree-encoding and clean filters; a diff from the
           // empty tree prints that view. Read it in full so large resolved files can still commit.
@@ -5058,40 +5031,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
             ),
           );
+          const diffLines = fileDiff.split("\n");
+          const lines = diffLines
+            .slice(diffLines.findIndex((line) => line.startsWith("@@")) + 1)
+            .filter((line) => line.startsWith("+"))
+            .map((line) => line.slice(1));
           // Git also reports a lone "=======", which is valid content such as a heading underline.
-          let cursor = 0;
-          const hunkHeaderPos = fileDiff.startsWith("@@") ? 0 : fileDiff.indexOf("\n@@");
-          if (hunkHeaderPos !== -1) {
-            const afterHunkHeader = fileDiff.indexOf(
-              "\n",
-              hunkHeaderPos === 0 ? 0 : hunkHeaderPos + 1,
-            );
-            cursor = afterHunkHeader === -1 ? fileDiff.length + 1 : afterHunkHeader + 1;
-          }
-          let maxMarkerLine = -1;
-          for (const lineIndex of markerLines) {
-            if (lineIndex > maxMarkerLine) maxMarkerLine = lineIndex;
-          }
-          let addedIndex = 0;
-          let hasOpen = false;
-          let hasClose = false;
-          while (cursor <= fileDiff.length) {
-            const nextNl = fileDiff.indexOf("\n", cursor);
-            const lineEnd = nextNl === -1 ? fileDiff.length : nextNl;
-            if (cursor < lineEnd && fileDiff.charCodeAt(cursor) === 43) {
-              if (markerLines.has(addedIndex) && cursor + 1 < lineEnd) {
-                const marker = fileDiff.charCodeAt(cursor + 1);
-                if (marker === 60) hasOpen = true;
-                else if (marker === 62) hasClose = true;
-                if (hasOpen && hasClose) break;
-              }
-              addedIndex += 1;
-              if (addedIndex > maxMarkerLine) break;
-            }
-            if (nextNl === -1) break;
-            cursor = nextNl + 1;
-          }
-          if (hasOpen && hasClose) conflicted.push(file);
+          const reported = (marker: string) =>
+            lines.some((line, index) => markerLines.has(index) && line.startsWith(marker));
+          if (reported("<") && reported(">")) conflicted.push(file);
         }
         if (conflicted.length > 0) {
           return yield* new GitCommandError({

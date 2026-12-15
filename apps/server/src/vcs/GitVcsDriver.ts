@@ -3080,18 +3080,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const batchSize = 4_096;
         for (let start = 0; start < uniqueRefs.length; start += batchSize) {
           const chunk = uniqueRefs.slice(start, start + batchSize);
-          const canBatch = !chunk.some((ref) => ref.includes("\0"));
-          const batchResult = canBatch
-            ? yield* execute({
-                operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
-                cwd: input.cwd,
-                args: ["update-ref", "--stdin", "-z"],
-                stdin: chunk.map((ref) => `delete ${ref}\0\0`).join(""),
-                allowNonZeroExit: true,
-              })
-            : null;
+          const batchResult = yield* execute({
+            operation: "GitVcsDriver.checkpoints.deleteCheckpointRefs",
+            cwd: input.cwd,
+            args: ["update-ref", "--stdin", "-z"],
+            stdin: chunk.map((ref) => `delete ${ref}\0\0`).join(""),
+            allowNonZeroExit: true,
+          });
           // Fall back per ref if a locked or invalid ref aborted the batch transaction.
-          if (batchResult === null || batchResult.exitCode !== 0) {
+          if (batchResult.exitCode !== 0) {
             yield* Effect.forEach(
               chunk,
               (checkpointRef) =>

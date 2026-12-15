@@ -17,7 +17,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
-import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
+import { estimateJsonBytes, estimateSerializedBytes, jsonStringBytes } from "./LiveStreamBudget.ts";
 
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
@@ -195,23 +195,11 @@ export class InvalidThreadHistoryCursorError extends Schema.TaggedError<InvalidT
   }
 }
 
-const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
-
-function jsonStringBytes(value: string): number {
-  return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
-    ? Buffer.byteLength(JSON.stringify(value))
-    : 2 + Buffer.byteLength(value);
-}
-
+// Objects take the cached size, so shared items are measured once across pages.
 function bytesOfJson(value: unknown): number {
-  if (value !== null && typeof value === "object") {
-    return estimateSerializedBytes(value);
-  }
-  if (typeof value === "string") return jsonStringBytes(value);
-  if (typeof value === "number") return Number.isFinite(value) ? String(value).length : 4;
-  if (typeof value === "boolean") return value ? 4 : 5;
-  if (value === null) return 4;
-  return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
+  return value !== null && typeof value === "object"
+    ? estimateSerializedBytes(value)
+    : estimateJsonBytes(value);
 }
 
 export function projectedRowEncodedBytes(row: HistoryRow): number {

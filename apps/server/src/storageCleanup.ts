@@ -576,6 +576,28 @@ const make = Effect.gen(function* () {
     return { projects, threads: [...snapshot.threads, ...snapshot.archivedThreads] };
   });
 
+  const containsProjectRoot = Effect.fn("StorageCleanup.containsProjectRoot")(function* (
+    worktreePaths: ReadonlyArray<string>,
+    projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
+  ) {
+    const contains = (projectPath: string) =>
+      worktreePaths.some(
+        (worktreePath) =>
+          pathKey(projectPath) === pathKey(worktreePath) || inside(worktreePath, projectPath),
+      );
+    for (const project of projects) {
+      const projectPath = path.resolve(project.workspaceRoot);
+      if (contains(projectPath)) return true;
+      // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
+      if (isWslSharePath(project.workspaceRoot)) continue;
+      const realPath = yield* fs
+        .realPath(projectPath)
+        .pipe(Effect.orElseSucceed(() => projectPath));
+      if (contains(realPath)) return true;
+    }
+    return false;
+  });
+
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
     roots: ReadonlyArray<string>,
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
@@ -1557,103 +1579,32 @@ const make = Effect.gen(function* () {
     // Failures are cached too, so one broken repository costs one fetch per sweep.
     const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
-    const canonicalSync = (target: string): string | undefined =>
-      isWslSharePath(target) ? pathKey(target) : canonicalPaths.get(path.resolve(target));
-    const canonicalOrResolve = Effect.fnUntraced(function* (target: string) {
-      return canonicalSync(target) ?? (yield* canonical(target));
-    });
-    const addPathAncestors = <V>(
-      targetKey: string,
-      value: V,
-      map: Map<string, V[]>,
-      seen?: Set<string>,
-    ) => {
-      let current = targetKey;
-      for (;;) {
-        if (seen === undefined || !seen.has(current)) {
-          seen?.add(current);
-          const list = map.get(current);
-          if (list === undefined) map.set(current, [value]);
-          else list.push(value);
-        }
-        const parent = pathKey(path.dirname(current));
-        if (parent === current) break;
-        current = parent;
-      }
-    };
-    const buildFolderIndex = (keys: ReadonlyArray<string>) => {
-      const exactCounts = new Map<string, number>();
-      for (const key of keys) {
-        exactCounts.set(key, (exactCounts.get(key) ?? 0) + 1);
-      }
-      const ancestorCounts = new Map<string, number>();
-      for (const [key, count] of exactCounts) {
-        let current = key;
-        for (;;) {
-          const parent = pathKey(path.dirname(current));
-          if (parent === current) break;
-          ancestorCounts.set(parent, (ancestorCounts.get(parent) ?? 0) + count);
-          current = parent;
-        }
-      }
-      return { exactCounts, ancestorCounts, uniqueKeys: [...exactCounts] as const };
-    };
-    const countElsewhereInFolder = (
-      index: ReturnType<typeof buildFolderIndex>,
+    // Keys are already canonical, so a plain comparison replaces resolving each one again.
+    const threadsElsewhereInFolder = (
+      keys: ReadonlyArray<string>,
       guardedPaths: ReadonlyArray<string>,
       worktreeKey: string,
-    ): number => {
-      const p0 = pathKey(guardedPaths[0]!);
-      const p1 = guardedPaths.length > 1 ? pathKey(guardedPaths[1]!) : p0;
-      if (p0 === p1) {
-        const total = (index.exactCounts.get(p0) ?? 0) + (index.ancestorCounts.get(p0) ?? 0);
-        return p0 === worktreeKey ? total - (index.exactCounts.get(worktreeKey) ?? 0) : total;
-      }
-      const m0 = (index.exactCounts.get(p0) ?? 0) + (index.ancestorCounts.get(p0) ?? 0);
-      const m1 = (index.exactCounts.get(p1) ?? 0) + (index.ancestorCounts.get(p1) ?? 0);
-      if (m0 === 0 && m1 === 0) return 0;
+    ) => {
+      const guardedKeys = guardedPaths.map(pathKey);
       let count = 0;
-      for (const [key, entries] of index.uniqueKeys) {
+      for (const key of keys) {
         if (key === worktreeKey) continue;
-        if (key === p0 || key === p1 || inside(p0, key) || inside(p1, key)) {
-          count += entries;
-        }
+        if (guardedKeys.some((guarded) => key === guarded || inside(guarded, key))) count += 1;
       }
       return count;
     };
-    const containsProjectRoot = Effect.fnUntraced(function* (
-      worktreePaths: ReadonlyArray<string>,
-      projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
-    ) {
-      const worktreeKeys = worktreePaths.map(pathKey);
-      const contains = (projectPathKey: string) =>
-        worktreeKeys.some(
-          (worktreeKey) => projectPathKey === worktreeKey || inside(worktreeKey, projectPathKey),
-        );
-      for (const project of projects) {
-        const projectPath = path.resolve(project.workspaceRoot);
-        if (contains(pathKey(projectPath))) return true;
-        // Touching a WSL share from Windows goes through WSL, and opens its install prompt once WSL is removed.
-        if (isWslSharePath(project.workspaceRoot)) continue;
-        const realKey = yield* canonicalOrResolve(projectPath);
-        if (contains(realKey)) return true;
-      }
-      return false;
-    });
     // A cwd in a deleted folder cannot be resolved, so stored spellings are compared too.
     const occupies = Effect.fnUntraced(function* (
       worktreePaths: ReadonlyArray<string>,
       target: string,
     ) {
-      const targets = [path.resolve(target), yield* canonicalOrResolve(target)];
+      const targets = [path.resolve(target), yield* canonical(target)];
       return worktreePaths.some((worktree) =>
         targets.some((cwd) => pathKey(cwd) === pathKey(worktree) || inside(worktree, cwd)),
       );
     });
     const hasTerminal = Effect.fnUntraced(function* (worktreePaths: ReadonlyArray<string>) {
-      const list = yield* terminals.listMetadata;
-      if (list.length === 0) return false;
-      for (const terminal of list) {
+      for (const terminal of yield* terminals.listMetadata) {
         if (terminal.status !== "starting" && terminal.status !== "running") continue;
         if (
           (terminal.worktreePath !== null &&
@@ -1664,65 +1615,18 @@ const make = Effect.gen(function* () {
       }
       return false;
     });
-    type CleanupSession = Effect.Success<ReturnType<typeof decodeCleanupSession>>;
-    const decodedSessionsByJson = new Map<string, CleanupSession>();
     const readActiveSessions = Effect.fnUntraced(function* () {
       const sessionRows = yield* sql<{ payload_json: string }>`
         SELECT payload_json FROM orchestration_v2_projection_provider_sessions
         WHERE status != 'stopped'
       `.pipe(NodeSqliteClient.readOnly);
-      const sessions: CleanupSession[] = [];
-      for (const row of sessionRows) {
-        let decoded = decodedSessionsByJson.get(row.payload_json);
-        if (decoded === undefined) {
-          decoded = yield* decodeCleanupSession(row.payload_json);
-          decodedSessionsByJson.set(row.payload_json, decoded);
-        }
-        sessions.push(decoded);
-      }
-      return sessions;
+      return yield* Effect.forEach(sessionRows, (row) => decodeCleanupSession(row.payload_json));
     });
-    let sweepSessionsByAncestor: Map<string, CleanupSession[]> | undefined;
-    const getSweepSessionsByAncestor = Effect.fnUntraced(function* () {
-      if (sweepSessionsByAncestor !== undefined) return sweepSessionsByAncestor;
-      const sessions = yield* readActiveSessions();
-      const index = new Map<string, CleanupSession[]>();
-      for (const session of sessions) {
-        const seen = new Set<string>();
-        addPathAncestors(pathKey(path.resolve(session.cwd)), session, index, seen);
-        addPathAncestors(yield* canonicalOrResolve(session.cwd), session, index, seen);
-      }
-      sweepSessionsByAncestor = index;
-      return index;
-    });
-    const hasLiveSessionPrecheck = Effect.fnUntraced(function* (
-      guardedPaths: ReadonlyArray<string>,
-    ) {
-      const index = yield* getSweepSessionsByAncestor();
-      if (index.size === 0) return false;
-      const p0 = pathKey(guardedPaths[0]!);
-      const p1 = guardedPaths.length > 1 ? pathKey(guardedPaths[1]!) : p0;
-      const list0 = index.get(p0);
-      const list1 = p1 === p0 ? undefined : index.get(p1);
-      if (list0 === undefined && list1 === undefined) return false;
-      const checked = list0 !== undefined && list1 !== undefined ? new Set<string>() : undefined;
-      for (const list of [list0, list1]) {
-        if (list === undefined) continue;
-        for (const session of list) {
-          if (checked !== undefined) {
-            if (checked.has(session.id)) continue;
-            checked.add(session.id);
-          }
-          if (yield* providerSessions.isLive(session.id)) return true;
-        }
-      }
-      return false;
-    });
+    let sweepSessions: Effect.Success<ReturnType<typeof readActiveSessions>> | undefined;
     const liveThreads = snapshot.threads.filter((thread) => thread.worktreePath !== null);
     const liveKeys = yield* Effect.forEach(liveThreads, (thread) =>
       canonical(thread.worktreePath!),
     );
-    const liveFolderIndex = buildFolderIndex(liveKeys);
     const groups = Map.groupBy(liveThreads, (_thread, index) => liveKeys[index]!);
     const deletedKeys = yield* Effect.forEach(deletedThreads, (thread) =>
       canonical(thread.worktreePath!),
@@ -1749,7 +1653,7 @@ const make = Effect.gen(function* () {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
       if (!worktreeCleanupEnabled(settings) || isWslSharePath(thread.worktreePath!)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
-      const worktreeKey = yield* canonicalOrResolve(worktreePath);
+      const worktreeKey = yield* canonical(worktreePath);
       const worktreePaths = [worktreePath, worktreeKey];
       const group = groups.get(worktreeKey) ?? [];
       // No project threads have no branch; their folders sit directly in the scratch root.
@@ -1806,7 +1710,7 @@ const make = Effect.gen(function* () {
         // Threads bound to another checkout or a subdirectory inside the removed folder share it.
         if (!exists) return;
         if (deleted && !settings.worktreeOnDelete) return keep("no rules apply");
-        const elsewhere = countElsewhereInFolder(liveFolderIndex, guardedPaths, worktreeKey);
+        const elsewhere = threadsElsewhereInFolder(liveKeys, guardedPaths, worktreeKey);
         if (elsewhere > 0 || (members.length > 1 && worktreeOwner(members) === undefined))
           return keep(`shared by ${members.length + elsewhere} threads`);
         if (project === undefined) return keep("project is unavailable");
@@ -1872,52 +1776,26 @@ const make = Effect.gen(function* () {
           );
         // Only Git-based rules can make a not-yet-due worktree eligible, so skip Git otherwise.
         if (!eligible && !unchangedApplies && !settings.worktreeOnMerge) return keep(notDueReason);
-        // Re-read this path's threads and sessions under the lease so new activity cancels removal.
-        // Pre-lease screening reuses indexed sweep snapshots; final verification under the lease reads fresh state.
+        // Re-read this path's threads and sessions so new activity cancels removal. Screening before
+        // the lease reuses the sweep's snapshot; the check under the lease reads everything again.
         const blockedSinceCheck = Effect.fnUntraced(function* (fresh: boolean) {
-          if (!fresh) {
-            if (yield* containsProjectRoot(guardedPaths, [project, ...snapshot.projects]))
-              return "contains a project checkout";
-            if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
-            if (group.some((member) => pendingSettleScripts.has(member.id)))
-              return waitForStop("settle script is queued");
-            if (deleted) {
-              if (
-                !resolveWorktreeCleanup(yield* settingsService.getSettings, thread.projectId)
-                  .worktreeOnDelete
-              )
-                return "thread or cleanup settings changed since check";
-              const pendingCleanup = yield* sql<{ status: string }>`
-                SELECT status FROM orchestration_v2_effect_outbox
-                WHERE thread_id = ${thread.id} AND status NOT IN ('succeeded', 'cancelled')
-              `.pipe(NodeSqliteClient.readOnly);
-              if (pendingCleanup.some((row) => row.status !== "failed"))
-                return waitForStop("thread deletion is still pending");
-              if (pendingCleanup.length > 0) return "thread deletion is still pending";
-            }
-            if (yield* hasLiveSessionPrecheck(guardedPaths))
-              return waitForStop("provider session is still open");
-            return null;
-          }
-          const latestProjects = yield* projectStore.listShells();
+          const latestProjects = fresh ? yield* projectStore.listShells() : snapshot.projects;
           if (yield* containsProjectRoot(guardedPaths, [project, ...latestProjects]))
             return "contains a project checkout";
-          const bindings = yield* projections.getThreadWorktreePaths({ includeArchived: true });
-          const latest: Array<(typeof bindings)[number]> = [];
-          const p0 = pathKey(guardedPaths[0]!);
-          const p1 = guardedPaths.length > 1 ? pathKey(guardedPaths[1]!) : p0;
-          let latestElsewhere = 0;
-          for (const binding of bindings) {
-            const key = yield* canonicalOrResolve(binding.worktreePath);
-            if (key === worktreeKey) {
-              latest.push(binding);
-            } else if (key === p0 || key === p1 || inside(p0, key) || inside(p1, key)) {
-              latestElsewhere += 1;
-            }
-          }
+          const bindings = fresh
+            ? yield* projections.getThreadWorktreePaths({ includeArchived: true })
+            : [];
+          const bindingKeys = yield* Effect.forEach(bindings, (binding) =>
+            canonical(binding.worktreePath),
+          );
+          const latest = bindings.filter((_binding, index) => bindingKeys[index] === worktreeKey);
+          const latestElsewhere = threadsElsewhereInFolder(bindingKeys, guardedPaths, worktreeKey);
           if (latestElsewhere > 0) return `shared by ${members.length + latestElsewhere} threads`;
           if (yield* hasTerminal(guardedPaths)) return waitForStop("open terminal");
-          if (latest.some((binding) => pendingSettleScripts.has(binding.threadId)))
+          const latestThreadIds = fresh
+            ? latest.map((binding) => binding.threadId)
+            : group.map((member) => member.id);
+          if (latestThreadIds.some((threadId) => pendingSettleScripts.has(threadId)))
             return waitForStop("settle script is queued");
           if (deleted) {
             if (
@@ -1935,61 +1813,64 @@ const make = Effect.gen(function* () {
               return waitForStop("thread deletion is still pending");
             if (pendingCleanup.length > 0) return "thread deletion is still pending";
           }
-          const latestShells = yield* Effect.forEach(
-            latest,
-            (entry) => projections.getThreadShell(entry.threadId),
-            { concurrency: 8 },
-          );
-          const latestGroup = latestShells.filter((shell) => shell !== null);
-          const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
-            shell.worktreePath === null
-              ? Effect.succeed(null)
-              : canonicalOrResolve(shell.worktreePath),
-          );
-          const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
-          if (
-            latestGroup.length !== group.length ||
-            latestOwner?.id !== thread.id ||
-            latestOwner?.branch !== thread.branch ||
-            latestGroup.some((shell, index) => {
-              const previous = group.find((member) => member.id === shell.id);
-              return (
-                previous === undefined ||
-                shell.branch !== thread.branch ||
-                !Equal.equals(shell.settledAt, previous.settledAt) ||
-                (shell.settledAt !== null && !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
-                !storageCleanupThreadIdle(shell, now, serverSettings) ||
-                latestKeys[index] !== worktreeKey ||
-                storageCleanupActivityAt(shell) !== storageCleanupActivityAt(previous)
-              );
-            })
-          )
-            return waitForStop("thread activity or shared worktree changed since check");
-          if (settlementChain.length > 1) {
-            const ancestors = yield* Effect.forEach(
-              settlementChain.slice(1),
-              (ancestor) => projections.getThreadShell(ancestor.id),
+          if (fresh) {
+            const latestShells = yield* Effect.forEach(
+              latest,
+              (entry) => projections.getThreadShell(entry.threadId),
               { concurrency: 8 },
             );
-            const latestSettlement = worktreeSettlementChain(
-              latestGroup.find((shell) => shell.id === thread.id)!,
-              new Map(
-                [...latestGroup, ...ancestors.filter((ancestor) => ancestor !== null)].map(
-                  (ancestor) => [ancestor.id, ancestor],
-                ),
-              ),
-              now,
-              serverSettings,
-            ).at(-1);
+            const latestGroup = latestShells.filter((shell) => shell !== null);
+            const latestKeys = yield* Effect.forEach(latestGroup, (shell) =>
+              shell.worktreePath === null ? Effect.succeed(null) : canonical(shell.worktreePath),
+            );
+            const latestOwner = worktreeOwner(deleted ? [thread, ...latestGroup] : latestGroup);
             if (
-              latestSettlement?.id !== settledThread?.id ||
-              !Equal.equals(latestSettlement?.settledAt, settledThread?.settledAt) ||
-              !Equal.equals(latestSettlement?.updatedAt, settledThread?.updatedAt)
+              latestGroup.length !== group.length ||
+              latestOwner?.id !== thread.id ||
+              latestOwner?.branch !== thread.branch ||
+              latestGroup.some((shell, index) => {
+                const previous = group.find((member) => member.id === shell.id);
+                return (
+                  previous === undefined ||
+                  shell.branch !== thread.branch ||
+                  !Equal.equals(shell.settledAt, previous.settledAt) ||
+                  (shell.settledAt !== null &&
+                    !Equal.equals(shell.updatedAt, previous.updatedAt)) ||
+                  !storageCleanupThreadIdle(shell, now, serverSettings) ||
+                  latestKeys[index] !== worktreeKey ||
+                  storageCleanupActivityAt(shell) !== storageCleanupActivityAt(previous)
+                );
+              })
             )
-              return "parent settlement changed since check";
+              return waitForStop("thread activity or shared worktree changed since check");
+            if (settlementChain.length > 1) {
+              const ancestors = yield* Effect.forEach(
+                settlementChain.slice(1),
+                (ancestor) => projections.getThreadShell(ancestor.id),
+                { concurrency: 8 },
+              );
+              const latestSettlement = worktreeSettlementChain(
+                latestGroup.find((shell) => shell.id === thread.id)!,
+                new Map(
+                  [...latestGroup, ...ancestors.filter((ancestor) => ancestor !== null)].map(
+                    (ancestor) => [ancestor.id, ancestor],
+                  ),
+                ),
+                now,
+                serverSettings,
+              ).at(-1);
+              if (
+                latestSettlement?.id !== settledThread?.id ||
+                !Equal.equals(latestSettlement?.settledAt, settledThread?.settledAt) ||
+                !Equal.equals(latestSettlement?.updatedAt, settledThread?.updatedAt)
+              )
+                return "parent settlement changed since check";
+            }
           }
           // Sessions can outlive their run and can be shared across app threads.
-          const sessions = yield* readActiveSessions();
+          const sessions = fresh
+            ? yield* readActiveSessions()
+            : (sweepSessions ??= yield* readActiveSessions());
           // Ready persisted sessions may have released their runtime; only live sessions protect the path.
           for (const session of sessions) {
             if (

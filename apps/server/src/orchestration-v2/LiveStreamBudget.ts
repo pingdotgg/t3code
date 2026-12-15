@@ -27,7 +27,7 @@ export interface RetainedLiveItem<A> {
 // Escapes grow a string past its UTF-8 length: newlines double, control characters and lone surrogates take six bytes.
 const JSON_STRING_ESCAPE = /["\\\u0000-\u001f]/;
 
-function jsonStringBytes(value: string): number {
+export function jsonStringBytes(value: string): number {
   return JSON_STRING_ESCAPE.test(value) || !value.isWellFormed()
     ? Buffer.byteLength(JSON.stringify(value))
     : 2 + Buffer.byteLength(value);
@@ -35,7 +35,7 @@ function jsonStringBytes(value: string): number {
 
 const MAX_ESTIMATE_DEPTH = 32;
 
-function estimateJsonBytes(value: unknown, depth: number): number {
+export function estimateJsonBytes(value: unknown, depth = 0): number {
   switch (typeof value) {
     case "string":
       return jsonStringBytes(value);

@@ -27,14 +27,12 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
   PHRASE_WORD_ACCENTS,
-  SEARCH_RECENCY_HALF_LIFE_MS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
   rankSearchItems,
   messageMatcher,
   scoreThreadSearch,
-  type ThreadSearchMatch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -611,53 +609,9 @@ const isUntouchedAutomated = (
   ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
     hasAnyUserRoleMessage > 0);
 
-const THREAD_USE_BOOST_LIMIT = 2.5;
-const THREAD_UNTOUCHED_AUTOMATED_BOOST = 0.65;
-const THREAD_PINNED_BOOST = 0.15;
-const THREAD_SETTLED_PENALTY = 0.15;
-
-function computeThreadUse(subject: ThreadSearchSubject, now: number): number {
-  if (subject.untouchedAutomated === true) {
-    return THREAD_UNTOUCHED_AUTOMATED_BOOST;
-  }
-  const recency =
-    subject.activityAt === null
-      ? 0
-      : 2 ** (-Math.max(0, now - subject.activityAt) / SEARCH_RECENCY_HALF_LIFE_MS);
-  const opens = subject.opens
-    ? subject.opens.score *
-      2 **
-        (-Math.max(0, now - (subject.opens.scoredAt ?? subject.opens.openedAt)) /
-          SEARCH_RECENCY_HALF_LIFE_MS)
-    : 0;
-  const lifecycle =
-    (subject.pinned === true ? THREAD_PINNED_BOOST : 0) -
-    (subject.settled === true ? THREAD_SETTLED_PENALTY : 0);
-  return 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle;
-}
-
-function isMissingSearchIndexError(cause: unknown): boolean {
-  const stack: Array<unknown> = [cause];
-  for (let depth = 0; stack.length > 0 && depth < 6; depth += 1) {
-    const current = stack.pop();
-    if (current === null || typeof current !== "object") continue;
-    if (
-      "message" in current &&
-      typeof current.message === "string" &&
-      current.message.includes("no such table") &&
-      current.message.includes("orchestration_v2_message_search")
-    ) {
-      return true;
-    }
-    if ("cause" in current && current.cause !== undefined) stack.push(current.cause);
-  }
-  return false;
-}
-
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  let cachedHasSearchIndex: boolean | undefined;
 
   const searchRows = SqlSchema.findAll({
     Request: SearchRequest,
@@ -782,37 +736,16 @@ export const make = Effect.gen(function* () {
     const limit = input.limit ?? 50;
     const rows = yield* read(
       Effect.gen(function* () {
-        if (cachedHasSearchIndex === undefined) {
-          const index = yield* sql`
-            SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
-          `;
-          cachedHasSearchIndex = index.length > 0;
-        }
-        const excludedThreadIds = [...(input.excludedThreadIds ?? [])];
-        const queryScan = () => {
-          const fallbackSearch = buildMessageSearch(input.query, false);
-          return fallbackSearch === null
-            ? Effect.succeed<Array<typeof SearchRow.Type>>([])
-            : searchRows({
-                ...fallbackSearch,
-                projectIds: input.projectIds,
-                excludedThreadIds,
-              });
-        };
-        if (!cachedHasSearchIndex) return yield* queryScan();
-        const indexedSearch = buildMessageSearch(input.query, true);
-        if (indexedSearch === null) return [];
+        const index = yield* sql`
+          SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
+        `;
+        const messageSearch = buildMessageSearch(input.query, index.length > 0);
+        if (messageSearch === null) return [];
         return yield* searchRows({
-          ...indexedSearch,
+          ...messageSearch,
           projectIds: input.projectIds,
-          excludedThreadIds,
-        }).pipe(
-          Effect.catch((error) => {
-            if (!isMissingSearchIndexError(error)) return Effect.fail(error);
-            cachedHasSearchIndex = false;
-            return queryScan();
-          }),
-        );
+          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+        });
       }),
     );
     const best = new Map<ThreadId, Hit>();
@@ -825,8 +758,8 @@ export const make = Effect.gen(function* () {
     for (const row of rows) {
       // A thread shows a link as its text, so messages are matched as they read. Webhook URL
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
-      const readable =
-        row.hasSearchText === 1 || !row.text.includes("](") ? row.text : plainSearchText(row.text);
+      // search_text is already the readable text; streaming rows have none yet.
+      const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
       const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
       const match = matchMessage(text);
       if (match === null) continue;
@@ -930,26 +863,15 @@ export const make = Effect.gen(function* () {
       latestUserMessagesByThread({ threadIds: matched.map(({ item }) => input.idOf(item)) }),
     );
     const latestById = new Map(latestRows.map((row) => [row.threadId, row] as const));
-    const adjustedByRow = new Map<Row, ThreadSearchMatch>();
-    for (const { item, match } of matched) {
-      const latest = latestById.get(input.idOf(item));
-      if (
-        latest === undefined ||
-        (latest.latestUserMessageAt === null && latest.hasAnyUserRoleMessage === 0)
-      ) {
-        adjustedByRow.set(item, match);
-        continue;
-      }
-      const use = computeThreadUse(input.subjectOf(item, latest), input.now);
-      adjustedByRow.set(item, {
-        ...match,
-        use,
-        score: match.quality * Math.min(THREAD_USE_BOOST_LIMIT, use),
-      });
-    }
     return rankSearchItems(
       matched.map(({ item }) => item),
-      (row) => adjustedByRow.get(row) ?? null,
+      (row, options) =>
+        scoreThreadSearch(
+          input.normalizedQuery,
+          input.subjectOf(row, latestById.get(input.idOf(row)) ?? emptyLatest),
+          input.now,
+          { ...options, picks: input.picks },
+        ),
     );
   });
 
