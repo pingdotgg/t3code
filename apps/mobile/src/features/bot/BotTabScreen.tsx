@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { hasQueueDockContent } from "@t3tools/client-runtime/bot-inbox";
+import {
+  hasQueueDockContent,
+  reconcileBotRouterOverviewWithShells,
+} from "@t3tools/client-runtime/bot-inbox";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -36,7 +39,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ThreadSelectionOverrideContext } from "../../state/use-thread-selection";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ThreadRouteScreen, type BotTabChromeProps } from "../threads/ThreadRouteScreen";
 import { BotQueueDock } from "./BotQueueDock";
@@ -575,8 +578,14 @@ export function BotTabThreadScreen({
   readonly routeParams: { readonly environmentId: string; readonly threadId: string };
 }) {
   const navigation = useNavigation();
+  const threadShells = useQuietThreadShells(active);
   const overviewQuery = useEnvironmentQuery(
     active ? serverEnvironment.botRouterOverview({ environmentId, input: {} }) : null,
+  );
+  const reconciledOverview = reconcileBotRouterOverviewWithShells(
+    overviewQuery.data,
+    environmentId,
+    threadShells,
   );
   const openThread = (threadId: ThreadId) => {
     navigation.dispatch(StackActions.push("Thread", { environmentId, threadId }));
@@ -592,7 +601,7 @@ export function BotTabThreadScreen({
   };
   const inbox = useMobileBotInboxActions({
     environmentId,
-    overview: overviewQuery.data,
+    overview: reconciledOverview,
     onRefresh: () => overviewQuery.refresh(),
     onOpenThread: openThread,
     currentThreadId: threadId,

@@ -11,17 +11,25 @@ import {
   type ServerConfig,
   type ServerSettings,
   type SettingsSecretValue,
-  type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
-import { remainingPercent, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
+import {
+  ownHttpQuotaBinding,
+  readHttpQuotaAccountBindings,
+  remainingPercent,
+  resolveHttpQuotaBindingAccounts,
+  serializeHttpQuotaAccountBindings,
+  usageLimitDisplayPercent,
+} from "@t3tools/shared/usageLimits";
 import { httpQuotaAccountNotice } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useContext, useState } from "react";
+import type { MenuAction } from "@react-native-menu/menu";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -418,9 +426,9 @@ function SourceEditor(props: {
   const [providerInstanceId, setProviderInstanceId] = useState<string>(
     original?.providerInstanceId ? String(original.providerInstanceId) : NO_PROVIDER_INSTANCE,
   );
-  const [accountBindings, setAccountBindings] = useState<
-    NonNullable<UsageLimitSourceConfig["accountBindings"]>
-  >(original?.accountBindings ?? {});
+  const [accountBindings, setAccountBindings] = useState<Record<string, ProviderInstanceId[]>>(() =>
+    readHttpQuotaAccountBindings(original),
+  );
   const [enabled, setEnabled] = useState(original?.enabled ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -453,15 +461,15 @@ function SourceEditor(props: {
   const sourceSnapshot = config?.usageLimitSources?.find((source) => source.id === sourceId);
   const canBind =
     !openAiCosts &&
-    original !== undefined &&
+    (original !== undefined || meituanOidc) &&
     config?.environment.capabilities.httpQuotaAccountBindings === true;
-  const bindingAccountIds = canBind
-    ? [
-        ...new Set([
-          ...(sourceSnapshot?.quotaAccounts ?? []).map((account) => account.id),
-          ...Object.keys(accountBindings),
-        ]),
-      ]
+  const bindingAccounts = canBind
+    ? resolveHttpQuotaBindingAccounts({
+        quotaAccounts: sourceSnapshot?.quotaAccounts ?? [],
+        bindings: accountBindings,
+        savedSource: original,
+        meituanOidc,
+      })
     : [];
   const savedProviderInstance =
     providerInstanceId === NO_PROVIDER_INSTANCE
@@ -501,7 +509,7 @@ function SourceEditor(props: {
         openAiCosts && providerInstanceId !== NO_PROVIDER_INSTANCE
           ? ProviderInstanceId.make(providerInstanceId)
           : null,
-      ...(canBind ? { accountBindings } : {}),
+      ...(canBind ? serializeHttpQuotaAccountBindings(accountBindings) : {}),
       enabled,
     });
     const result = await update({
@@ -648,66 +656,118 @@ function SourceEditor(props: {
               ) : null}
             </>
           ) : null}
-          {canBind && bindingAccountIds.length > 0 ? (
+          {canBind && bindingAccounts.length > 0 ? (
             <View className="gap-3">
               <Text textRole="footnote" className="px-1 font-t3-medium text-foreground-muted">
                 {t("Account bindings")}
               </Text>
-              {bindingAccountIds.map((accountId) => {
-                const account = sourceSnapshot?.quotaAccounts?.find(
-                  (candidate) => candidate.id === accountId,
+              {bindingAccounts.map((account) => {
+                const accountId = account.id;
+                const accountLabel = account.label;
+                const binding = ownHttpQuotaBinding(accountBindings, accountId);
+                const defaultLabels = account.defaultProviderInstanceIds.map(
+                  (id) => instanceLabels.get(id) ?? String(id),
                 );
-                const binding = Object.hasOwn(accountBindings, accountId)
-                  ? accountBindings[accountId]
-                  : undefined;
-                const value =
+                const displayLabel =
                   binding === undefined
-                    ? SOURCE_PROVIDER_INSTANCE
-                    : (binding ?? NO_PROVIDER_INSTANCE);
-                const selectedLabel =
-                  value === SOURCE_PROVIDER_INSTANCE
-                    ? t("Source default")
-                    : value === NO_PROVIDER_INSTANCE
+                    ? defaultLabels.length > 0
+                      ? `${t("Source default")} · ${defaultLabels.join(", ")}`
+                      : t("Source default")
+                    : binding.length === 0
                       ? t("None")
-                      : (instanceOptions.find((option) => option.id === value)?.name ?? value);
+                      : binding.map((id) => instanceLabels.get(id) ?? String(id)).join(", ");
+                const accountInstanceOptions = [
+                  ...instanceOptions,
+                  ...(binding ?? [])
+                    .filter((id) => !instanceLabels.has(id))
+                    .map((id) => ({ id: String(id), name: String(id) })),
+                ];
+                const actions: MenuAction[] = [
+                  {
+                    id: SOURCE_PROVIDER_INSTANCE,
+                    title: t("Source default"),
+                    state: binding === undefined ? "on" : "off",
+                  },
+                  {
+                    id: NO_PROVIDER_INSTANCE,
+                    title: t("None"),
+                    state: binding !== undefined && binding.length === 0 ? "on" : "off",
+                  },
+                  ...accountInstanceOptions.map((option) => ({
+                    id: option.id,
+                    title: option.name,
+                    state:
+                      binding?.includes(ProviderInstanceId.make(option.id)) === true
+                        ? ("on" as const)
+                        : ("off" as const),
+                  })),
+                ];
                 return (
-                  <View key={accountId} className="gap-1">
-                    <Text className="px-1 text-sm text-foreground">
-                      {account?.label ?? accountId}
+                  <View key={accountId} className="gap-1.5">
+                    <Text className="px-1 text-sm font-t3-medium text-foreground">
+                      {accountLabel}
                     </Text>
                     <Menu
-                      actions={[
-                        { id: SOURCE_PROVIDER_INSTANCE, title: t("Source default") },
-                        { id: NO_PROVIDER_INSTANCE, title: t("None") },
-                        ...instanceOptions.map((option) => ({
-                          id: option.id,
-                          title: option.name,
-                        })),
-                      ]}
+                      actions={actions}
+                      accessibilityLabel={t("Provider for {account}", { account: accountLabel })}
                       onPressAction={({ nativeEvent }) => {
                         if (saving || !canWrite) return;
                         const next = nativeEvent.event;
                         if (next === SOURCE_PROVIDER_INSTANCE) {
-                          const copy = { ...accountBindings };
-                          delete copy[accountId];
-                          setAccountBindings(copy);
+                          setAccountBindings((current) => {
+                            const copy = { ...current };
+                            delete copy[accountId];
+                            return copy;
+                          });
+                        } else if (next === NO_PROVIDER_INSTANCE) {
+                          setAccountBindings((current) => ({ ...current, [accountId]: [] }));
                         } else {
-                          setAccountBindings({
-                            ...accountBindings,
-                            [accountId]:
-                              next === NO_PROVIDER_INSTANCE ? null : ProviderInstanceId.make(next),
+                          const instanceId = ProviderInstanceId.make(next);
+                          setAccountBindings((current) => {
+                            const existing = ownHttpQuotaBinding(current, accountId) ?? [];
+                            const updated = existing.includes(instanceId)
+                              ? existing.filter((id) => id !== instanceId)
+                              : [...existing, instanceId];
+                            return { ...current, [accountId]: updated };
                           });
                         }
                       }}
                     >
                       <ControlPill
-                        label={selectedLabel}
+                        label={displayLabel}
                         variant="pill"
                         disabled={saving || !canWrite}
                         autoHeight
                         className="w-full"
                       />
                     </Menu>
+                    {binding && binding.length > 0 ? (
+                      <View className="flex-row flex-wrap gap-1.5 px-0.5">
+                        {binding.map((instanceId) => {
+                          const providerLabel =
+                            instanceLabels.get(instanceId) ?? String(instanceId);
+                          return (
+                            <Chip
+                              key={instanceId}
+                              label={providerLabel}
+                              trailingIcon="xmark"
+                              disabled={saving || !canWrite}
+                              accessibilityLabel={t("Remove {name}", {
+                                name: `${providerLabel} · ${accountLabel}`,
+                              })}
+                              onPress={() =>
+                                setAccountBindings((current) => ({
+                                  ...current,
+                                  [accountId]: (
+                                    ownHttpQuotaBinding(current, accountId) ?? []
+                                  ).filter((id) => id !== instanceId),
+                                }))
+                              }
+                            />
+                          );
+                        })}
+                      </View>
+                    ) : null}
                   </View>
                 );
               })}

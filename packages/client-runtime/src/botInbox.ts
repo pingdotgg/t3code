@@ -2,12 +2,17 @@ import {
   BOT_ROUTER_INBOX_KIND_PRIORITY,
   type BotRouterInboxItem,
   type BotRouterInboxItemKind,
+  type BotRouterOverviewSnapshot,
   type BotSupervisionLaneSummary,
+  type EnvironmentId,
   type OrchestrationV2ShellThreadStatus,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { mFallback, msg, part, plural, type M, type Msg } from "gt-i18n";
+
+import type { EnvironmentThreadShell } from "./state/models.ts";
 
 /** The Bot surface's views, shared by the route, page, and mobile screen. */
 export const BOT_SUPERVISION_VIEWS = ["router", "lanes", "watchdog", "ledger"] as const;
@@ -191,13 +196,14 @@ export type BotInboxPrimaryActionKind =
   | "add_todo"
   | "ignore"
   | "confirm_scope"
+  | "create_mcm"
   | "refresh_delivery"
   | "confirm_create"
   | "recover_now"
   | "reset_circuit";
 
 /** Every action a card can run, including the icon-only dismiss. */
-export type BotInboxActionKind = BotInboxPrimaryActionKind | "dismiss";
+export type BotInboxActionKind = BotInboxPrimaryActionKind | "dismiss" | "skip_release";
 
 export interface BotInboxPrimaryPermissions {
   readonly canAct: boolean;
@@ -205,6 +211,7 @@ export interface BotInboxPrimaryPermissions {
   readonly canRefreshDelivery: boolean;
   readonly canConfirmIssueCreate: boolean;
   readonly canActOnTriage: boolean;
+  readonly canCreateMcm?: boolean;
 }
 
 /**
@@ -224,6 +231,14 @@ export function resolveBotInboxPrimaryKind(
   }
   if (item.kind === "delivery_attention" && item.delivery !== undefined) {
     if (item.delivery.canConfirmScope && permissions.canMutateWorkItem) return "confirm_scope";
+    if (
+      item.delivery.activeMcmThreadId !== undefined ||
+      (item.delivery.canCreateMcm === true &&
+        (permissions.canCreateMcm ??
+          (permissions.canMutateWorkItem && permissions.canRefreshDelivery)))
+    ) {
+      return "create_mcm";
+    }
     if (item.delivery.canRefreshDelivery && permissions.canRefreshDelivery) {
       return "refresh_delivery";
     }
@@ -286,6 +301,15 @@ export function hasQueueDockContent(counts: {
   return counts.items > 0 || counts.lanes > 0 || (counts.receipts ?? 0) > 0;
 }
 
+export const BOT_SUPERVISION_LANE_ERROR_LABEL: string | Msg = msg`Lane error`;
+
+/** A failed supervision lane is surfaced as an error tag without marking the target failed. */
+export function hasBotSupervisionLaneError(
+  lane: Pick<BotSupervisionLaneSummary, "laneStatus" | "targetStatus">,
+): boolean {
+  return lane.targetStatus !== undefined && lane.laneStatus === "failed";
+}
+
 export type BotSupervisionLaneState = "failed" | "attention" | "running" | "idle";
 
 type BotSupervisionLaneStateInput = Pick<
@@ -308,13 +332,18 @@ export function resolveBotSupervisionLaneState(
   if (lane.targetHasPendingApprovals === true || lane.targetHasPendingUserInput === true) {
     return "attention";
   }
-  if (lane.laneStatus === "failed" || lane.targetStatus === "failed") {
-    return "failed";
+  if (lane.targetStatus !== undefined) {
+    if (lane.targetStatus === "failed") return "failed";
+    if (
+      ACTIVE_LANE_SHELL_STATUSES.has(lane.targetStatus) ||
+      (lane.laneStatus !== null && ACTIVE_LANE_SHELL_STATUSES.has(lane.laneStatus))
+    ) {
+      return "running";
+    }
+    return "idle";
   }
-  if (
-    (lane.targetStatus !== undefined && ACTIVE_LANE_SHELL_STATUSES.has(lane.targetStatus)) ||
-    (lane.laneStatus !== null && ACTIVE_LANE_SHELL_STATUSES.has(lane.laneStatus))
-  ) {
+  if (lane.laneStatus === "failed") return "failed";
+  if (lane.laneStatus !== null && ACTIVE_LANE_SHELL_STATUSES.has(lane.laneStatus)) {
     return "running";
   }
   return "idle";
@@ -331,10 +360,134 @@ export function compareBotSupervisionLanes(
   left: BotSupervisionLaneStateInput,
   right: BotSupervisionLaneStateInput,
 ): number {
-  return (
+  const stateDelta =
     LANE_STATE_RANK[resolveBotSupervisionLaneState(left)] -
-    LANE_STATE_RANK[resolveBotSupervisionLaneState(right)]
+    LANE_STATE_RANK[resolveBotSupervisionLaneState(right)];
+  if (stateDelta !== 0) return stateDelta;
+  return Number(hasBotSupervisionLaneError(right)) - Number(hasBotSupervisionLaneError(left));
+}
+
+export type BotSupervisionLiveShell = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "title"
+  | "archivedAt"
+  | "deletedAt"
+  | "settledOverride"
+  | "settledAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "source"
+>;
+
+function isSettledLiveShell(
+  shell: Pick<BotSupervisionLiveShell, "settledOverride" | "settledAt">,
+): boolean {
+  return (
+    shell.settledOverride === "settled" ||
+    (shell.settledOverride !== "active" && shell.settledAt !== null)
   );
+}
+
+/** Reconciles overview lanes with live thread shells so stale failure state and settled targets clear. */
+export function reconcileBotSupervisionLanesWithShells(
+  lanes: ReadonlyArray<BotSupervisionLaneSummary>,
+  environmentId: EnvironmentId,
+  shells: ReadonlyArray<BotSupervisionLiveShell>,
+): ReadonlyArray<BotSupervisionLaneSummary> {
+  if (lanes.length === 0 || shells.length === 0) return lanes;
+  const byId = new Map<ThreadId, BotSupervisionLiveShell>();
+  for (const shell of shells) {
+    if (shell.environmentId === environmentId) byId.set(shell.id, shell);
+  }
+  if (byId.size === 0) return lanes;
+  let changed = false;
+  const next: Array<BotSupervisionLaneSummary> = [];
+  for (const lane of lanes) {
+    const targetShell = byId.get(lane.targetThreadId);
+    if (
+      targetShell !== undefined &&
+      (targetShell.deletedAt !== null ||
+        targetShell.archivedAt !== null ||
+        isSettledLiveShell(targetShell))
+    ) {
+      changed = true;
+      continue;
+    }
+    const laneShell = byId.get(lane.laneThreadId);
+    if (targetShell === undefined && laneShell === undefined) {
+      next.push(lane);
+      continue;
+    }
+    const nextTargetTitle = targetShell === undefined ? lane.targetTitle : targetShell.title;
+    const nextTargetStatus =
+      targetShell === undefined
+        ? lane.targetStatus
+        : (targetShell.source.activityRunStatus ??
+          (backgroundWorkHoldsCompletion(targetShell.source.pendingBackgroundTasks ?? []) &&
+          targetShell.source.status !== "failed"
+            ? "waiting"
+            : targetShell.source.status));
+    const nextTargetHasPendingApprovals =
+      targetShell === undefined ? lane.targetHasPendingApprovals : targetShell.hasPendingApprovals;
+    const nextTargetHasPendingUserInput =
+      targetShell === undefined ? lane.targetHasPendingUserInput : targetShell.hasPendingUserInput;
+    const nextLaneExists = laneShell === undefined ? lane.laneExists : laneShell.deletedAt === null;
+    const nextLaneStatus =
+      laneShell === undefined
+        ? lane.laneStatus
+        : nextLaneExists
+          ? (laneShell.source.activityRunStatus ?? laneShell.source.status)
+          : null;
+    if (
+      nextTargetTitle === lane.targetTitle &&
+      nextTargetStatus === lane.targetStatus &&
+      nextTargetHasPendingApprovals === lane.targetHasPendingApprovals &&
+      nextTargetHasPendingUserInput === lane.targetHasPendingUserInput &&
+      nextLaneExists === lane.laneExists &&
+      nextLaneStatus === lane.laneStatus
+    ) {
+      next.push(lane);
+      continue;
+    }
+    changed = true;
+    next.push({
+      ...lane,
+      targetTitle: nextTargetTitle,
+      ...(nextTargetStatus === undefined ? {} : { targetStatus: nextTargetStatus }),
+      ...(nextTargetHasPendingApprovals === undefined
+        ? {}
+        : { targetHasPendingApprovals: nextTargetHasPendingApprovals }),
+      ...(nextTargetHasPendingUserInput === undefined
+        ? {}
+        : { targetHasPendingUserInput: nextTargetHasPendingUserInput }),
+      laneExists: nextLaneExists,
+      laneStatus: nextLaneStatus,
+    });
+  }
+  return changed ? next : lanes;
+}
+
+/** Reconciles a router overview against live shells, keeping its reference when nothing changed. */
+export function reconcileBotRouterOverviewWithShells(
+  overview: BotRouterOverviewSnapshot | null,
+  environmentId: EnvironmentId,
+  shells: ReadonlyArray<BotSupervisionLiveShell>,
+): BotRouterOverviewSnapshot | null;
+export function reconcileBotRouterOverviewWithShells(
+  overview: BotRouterOverviewSnapshot | null | undefined,
+  environmentId: EnvironmentId,
+  shells: ReadonlyArray<BotSupervisionLiveShell>,
+): BotRouterOverviewSnapshot | null | undefined;
+export function reconcileBotRouterOverviewWithShells(
+  overview: BotRouterOverviewSnapshot | null | undefined,
+  environmentId: EnvironmentId,
+  shells: ReadonlyArray<BotSupervisionLiveShell>,
+): BotRouterOverviewSnapshot | null | undefined {
+  if (overview == null || !Array.isArray(overview.lanes)) return overview;
+  const lanes = reconcileBotSupervisionLanesWithShells(overview.lanes, environmentId, shells);
+  return lanes === overview.lanes ? overview : { ...overview, lanes };
 }
 
 export interface BotSupervisionLaneSummaryCounts {

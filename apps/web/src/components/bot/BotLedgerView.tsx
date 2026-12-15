@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
   type BotLedgerDelivery,
+  type BotLedgerDisplayStatus,
 } from "@t3tools/client-runtime/bot-ledger";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -12,6 +14,7 @@ import {
 import {
   CommandId,
   IssueTrackerKind,
+  isMeituanServiceEnabled,
   type EnvironmentId,
   type IssueProvider,
   type ProjectId,
@@ -19,7 +22,7 @@ import {
   type WorkItemSummary,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -37,6 +40,7 @@ import { Suspense, lazy, useEffect, useState } from "react";
 
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { usePanelCopyReferenceShortcut } from "../../hooks/useActiveCopyReferenceTarget";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import { filterNonBotProjects } from "../../lib/bot";
 import { buildBotWorkItemPrompt, queueBotHandoff } from "../../lib/botHandoff";
@@ -65,7 +69,10 @@ import { IssueCreateDialog, TrackerCreateDialog } from "../requirements/IssueCre
 import { isRequirementTracker, requirementSelection } from "../requirements/requirementPanelSearch";
 import { IssueDetailPanel } from "../requirements/IssueDetailPanel";
 import { IssueDetailPanel as TrackerIssueDetailPanel } from "../issue/IssueDetailPanel";
-import type { TrackerCreateTarget } from "@t3tools/client-runtime/work-item";
+import {
+  canManageMeituanRelease,
+  type TrackerCreateTarget,
+} from "@t3tools/client-runtime/work-item";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestMarkdownPanelContext } from "../pullRequest/PullRequestMarkdown";
 import { RightPanelTabs } from "../RightPanelTabs";
@@ -155,8 +162,20 @@ export function BotLedgerView({
   const canRefreshDelivery = useAtomValue(
     serverEnvironment.refreshWorkItemDelivery.permissionAtom(environmentId),
   );
+  const canCreateMcm = useAtomValue(
+    serverEnvironment.createWorkItemMcmPlan.permissionAtom(environmentId),
+  );
+  const canSkipRelease = useAtomValue(
+    serverEnvironment.mutateWorkItem.permissionAtom(environmentId, { type: "skip_release" }),
+  );
+  const meituanEnabled = useEnvironmentSettings(environmentId, (settings) =>
+    isMeituanServiceEnabled(settings, "requirements"),
+  );
   const mutateWorkItem = useAtomCommand(serverEnvironment.mutateWorkItem, { reportFailure: false });
   const refreshDelivery = useAtomCommand(serverEnvironment.refreshWorkItemDelivery, {
+    reportFailure: false,
+  });
+  const createMcmPlan = useAtomCommand(serverEnvironment.createWorkItemMcmPlan, {
     reportFailure: false,
   });
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -438,6 +457,91 @@ export function BotLedgerView({
       });
   };
 
+  const createMcm = async (delivery: BotLedgerDelivery) => {
+    if (busyId !== null) return;
+    const activeThreadId = delivery.item.deliverySummary?.activeMcmThreadId;
+    if (activeThreadId !== undefined) {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: activeThreadId },
+      });
+      return;
+    }
+    if (!canCreateMcm) return;
+    setBusyId(`${delivery.item.id}:create_mcm`);
+    const result = await createMcmPlan({
+      environmentId,
+      input: { id: delivery.item.id as WorkItemId },
+    });
+    setBusyId(null);
+    if (result._tag === "Success") {
+      workItemsQuery.refresh();
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId, threadId: result.value.threadId },
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not create the MCM plan`,
+        description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+      });
+    }
+  };
+
+  const skipRelease = async (delivery: BotLedgerDelivery) => {
+    const summary = delivery.item.deliverySummary;
+    if (!canSkipRelease || !canRefreshDelivery || busyId !== null || summary === undefined) return;
+    setBusyId(`${delivery.item.id}:skip_release`);
+    const result = await mutateWorkItem({
+      environmentId,
+      input: {
+        type: "skip_release",
+        commandId: CommandId.make(randomUUID()),
+        id: delivery.item.id as WorkItemId,
+        expectedVersion: delivery.item.version,
+        scopeRevision: summary.revision,
+      },
+    });
+    if (result._tag !== "Success") {
+      setBusyId(null);
+      if (!isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not skip release`,
+          description: thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`Try again.`,
+        });
+      }
+      return;
+    }
+    const refreshResult = await refreshDelivery({
+      environmentId,
+      input: { id: delivery.item.id as WorkItemId },
+    });
+    setBusyId(null);
+    workItemsQuery.refresh();
+    if (refreshResult._tag === "Success") {
+      const syncError = refreshResult.value.item.delivery?.syncError;
+      if (syncError && /completed state/iu.test(syncError)) {
+        openWorkItem(delivery.item);
+        toastManager.add({
+          type: "info",
+          title: gt`Choose the completed ONES state`,
+          description: gt`Release was skipped. Select a completed state to finish this delivery.`,
+        });
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(refreshResult)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not refresh delivery`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(refreshResult), m) ?? gt`Try again.`,
+      });
+    }
+  };
+
   const createTodo = async () => {
     const title = todoTitle.trim();
     if (!title || effectiveProjectId === null || !canCreate || busyId !== null) return;
@@ -609,6 +713,9 @@ export function BotLedgerView({
               projects={projects}
               canConfirmScope={canConfirmScope}
               canRefreshDelivery={canRefreshDelivery}
+              canCreateMcm={canCreateMcm}
+              canSkipRelease={canSkipRelease}
+              meituanEnabled={meituanEnabled}
               onSelectProject={setTodoProjectId}
               onTodoTitle={setTodoTitle}
               onCreateTodo={() => void createTodo()}
@@ -618,6 +725,8 @@ export function BotLedgerView({
               onOpenIssue={openDeliveryIssue}
               onConfirmScope={(delivery) => void confirmScope(delivery)}
               onRefresh={(item) => void refreshDeliveryStatus(item)}
+              onCreateMcm={(delivery) => void createMcm(delivery)}
+              onSkipRelease={(delivery) => void skipRelease(delivery)}
               onToggleClosed={() => setShowClosed((value) => !value)}
               onIncludeHistory={() => updateSearch({ includeHistory: true })}
             />
@@ -842,35 +951,50 @@ export function BotLedgerView({
   );
 }
 
-const LEDGER_STATUS_LABELS = {
+const LEDGER_STATUS_LABELS: Readonly<Record<BotLedgerDisplayStatus, string | Msg>> = {
   todo: msg`To do`,
   in_progress: msg`In progress`,
   in_review: msg`In review`,
   done: msg`Done`,
-} as const;
+  archived: msg`Archived`,
+};
 
 function DeliveryRow({
   delivery,
   busy,
   confirming,
   refreshing,
+  creatingMcm,
+  skippingRelease,
   canConfirmScope,
   canRefreshDelivery,
+  canCreateMcm,
+  canSkipRelease,
+  meituanEnabled,
   onOpen,
   onOpenIssue,
   onConfirmScope,
   onRefresh,
+  onCreateMcm,
+  onSkipRelease,
 }: {
   readonly delivery: BotLedgerDelivery;
   readonly busy: boolean;
   readonly confirming: boolean;
   readonly refreshing: boolean;
+  readonly creatingMcm: boolean;
+  readonly skippingRelease: boolean;
   readonly canConfirmScope: boolean;
   readonly canRefreshDelivery: boolean;
+  readonly canCreateMcm: boolean;
+  readonly canSkipRelease: boolean;
+  readonly meituanEnabled: boolean;
   readonly onOpen: () => void;
   readonly onOpenIssue: () => void;
   readonly onConfirmScope: () => void;
   readonly onRefresh: () => void;
+  readonly onCreateMcm: () => void;
+  readonly onSkipRelease: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -884,6 +1008,11 @@ function DeliveryRow({
     summary.error !== null ||
     summary.progress === "awaiting_release" ||
     summary.progress === "partially_released";
+  const canManageRelease =
+    meituanEnabled && item.status !== "done" && canManageMeituanRelease(track, summary);
+  const showOpenMcm = canManageRelease && summary.activeMcmThreadId !== undefined;
+  const showCreateMcm = canManageRelease && summary.activeMcmThreadId === undefined && canCreateMcm;
+  const showSkipRelease = canManageRelease && canSkipRelease && canRefreshDelivery;
   // One title row with room to breathe; the badges and progress live on a compact metadata row so
   // a narrow panel can never squeeze the title down to a sliver.
   return (
@@ -943,7 +1072,7 @@ function DeliveryRow({
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-          {m(LEDGER_STATUS_LABELS[item.status])}
+          {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
         </span>
         <span className="text-2xs tabular-nums text-muted-foreground">
           {gt`PR`} {summary.mergedPullRequests}/{summary.requiredPullRequests}
@@ -957,6 +1086,27 @@ function DeliveryRow({
           <span className="text-2xs text-destructive-foreground">{gt`Needs refresh`}</span>
         ) : null}
       </div>
+      {showOpenMcm || showCreateMcm || showSkipRelease ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          {showOpenMcm ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={onCreateMcm}>
+              {gt`Open MCM session`}
+            </Button>
+          ) : null}
+          {showCreateMcm ? (
+            <Button size="xs" variant="default" disabled={busy} onClick={onCreateMcm}>
+              {creatingMcm ? <Spinner size="xs" /> : null}
+              {gt`Create MCM`}
+            </Button>
+          ) : null}
+          {showSkipRelease ? (
+            <Button size="xs" variant="outline" disabled={busy} onClick={onSkipRelease}>
+              {skippingRelease ? <Spinner size="xs" /> : null}
+              {gt`Skip release & finish`}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -994,7 +1144,7 @@ function TodoRow({
         </span>
         <span className="shrink-0 text-2xs text-muted-foreground">{projectTitle}</span>
         <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-          {m(LEDGER_STATUS_LABELS[item.status])}
+          {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-1">
@@ -1031,6 +1181,9 @@ function LedgerBody({
   projects,
   canConfirmScope,
   canRefreshDelivery,
+  canCreateMcm,
+  canSkipRelease,
+  meituanEnabled,
   onSelectProject,
   onTodoTitle,
   onCreateTodo,
@@ -1040,6 +1193,8 @@ function LedgerBody({
   onOpenIssue,
   onConfirmScope,
   onRefresh,
+  onCreateMcm,
+  onSkipRelease,
   onToggleClosed,
   onIncludeHistory,
 }: {
@@ -1059,6 +1214,9 @@ function LedgerBody({
   }>;
   readonly canConfirmScope: boolean;
   readonly canRefreshDelivery: boolean;
+  readonly canCreateMcm: boolean;
+  readonly canSkipRelease: boolean;
+  readonly meituanEnabled: boolean;
   readonly onSelectProject: (projectId: ProjectId) => void;
   readonly onTodoTitle: (title: string) => void;
   readonly onCreateTodo: () => void;
@@ -1068,6 +1226,8 @@ function LedgerBody({
   readonly onOpenIssue: (delivery: BotLedgerDelivery) => void;
   readonly onConfirmScope: (delivery: BotLedgerDelivery) => void;
   readonly onRefresh: (item: WorkItemSummary) => void;
+  readonly onCreateMcm: (delivery: BotLedgerDelivery) => void;
+  readonly onSkipRelease: (delivery: BotLedgerDelivery) => void;
   readonly onToggleClosed: () => void;
   readonly onIncludeHistory: () => void;
 }) {
@@ -1093,12 +1253,19 @@ function LedgerBody({
                 busy={busyId !== null}
                 confirming={busyId === `${delivery.item.id}:confirm`}
                 refreshing={busyId === `${delivery.item.id}:refresh`}
+                creatingMcm={busyId === `${delivery.item.id}:create_mcm`}
+                skippingRelease={busyId === `${delivery.item.id}:skip_release`}
                 canConfirmScope={canConfirmScope}
                 canRefreshDelivery={canRefreshDelivery}
+                canCreateMcm={canCreateMcm}
+                canSkipRelease={canSkipRelease}
+                meituanEnabled={meituanEnabled}
                 onOpen={() => onOpen(delivery.item)}
                 onOpenIssue={() => onOpenIssue(delivery)}
                 onConfirmScope={() => onConfirmScope(delivery)}
                 onRefresh={() => onRefresh(delivery.item)}
+                onCreateMcm={() => onCreateMcm(delivery)}
+                onSkipRelease={() => onSkipRelease(delivery)}
               />
             ))}
           </div>
@@ -1221,7 +1388,7 @@ function LedgerBody({
                       {item.issue ? `#${item.issue.id}` : projectTitle(item.projectId)}
                     </span>
                     <span className="shrink-0 rounded-full border border-border/60 px-1.5 text-2xs text-muted-foreground">
-                      {m(LEDGER_STATUS_LABELS[item.status])}
+                      {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                     </span>
                   </button>
                 </div>

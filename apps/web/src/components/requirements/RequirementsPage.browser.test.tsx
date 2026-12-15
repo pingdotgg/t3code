@@ -8,19 +8,39 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import type { ComponentProps, ReactNode } from "react";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  WorkItemId,
+  type DeliverySummary,
+  type IssueOption,
+  type WorkItem,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-const mocks = vi.hoisted(() => ({ command: vi.fn(), unifiedOnes: false, remoteOnly: false }));
+const mocks = vi.hoisted(() => ({
+  command: vi.fn(),
+  refreshCommand: vi.fn(),
+  createMcmCommand: vi.fn(),
+  unifiedOnes: false,
+  remoteOnly: false,
+  issueDetailInput: null as unknown,
+  fallbackTransitions: [] as ReadonlyArray<IssueOption>,
+}));
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => vi.fn() }));
 vi.mock(import("~/hooks/useUiTranslation"), async () => {
   const { translateUi } = await import("@t3tools/shared/uiLocale");
   return { useUiTranslation: () => translateUi.bind(null, "en") };
 });
 vi.mock(import("~/state/use-atom-command"), () => ({
-  useAtomCommand: () => mocks.command,
+  useAtomCommand: ((command: { readonly kind?: string } = {}) => {
+    if (command.kind === "refresh") return mocks.refreshCommand;
+    if (command.kind === "createMcm") return mocks.createMcmCommand;
+    return mocks.command;
+  }) as never,
 }));
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
@@ -99,7 +119,18 @@ vi.mock(import("~/state/server"), async () => {
     serverEnvironment: {
       configValueAtom: Atom.family(() => Atom.make({ workItems: true })),
       settingsValueAtom: Atom.family(() => Atom.make(null)),
-      mutateWorkItem: { permissionAtom: Atom.family(() => Atom.make(true)) },
+      mutateWorkItem: {
+        kind: "mutate",
+        permissionAtom: Atom.family(() => Atom.make(true)),
+      },
+      refreshWorkItemDelivery: {
+        kind: "refresh",
+        permissionAtom: Atom.family(() => Atom.make(true)),
+      },
+      createWorkItemMcmPlan: {
+        kind: "createMcm",
+        permissionAtom: Atom.family(() => Atom.make(true)),
+      },
       workItemsLive: ({ environmentId }: { environmentId: string }) => workItems(environmentId),
       issueWorkItems: Atom.family(() => Atom.make(new Map())),
     },
@@ -150,13 +181,20 @@ vi.mock(import("~/state/sourceControl"), async () => {
   const issues = Atom.family((_key: string) =>
     Atom.make(AsyncResult.success({ groups: [], failures: [] })),
   );
+  const details = Atom.family((_key: string) =>
+    Atom.make(() => AsyncResult.success({ transitions: mocks.fallbackTransitions })),
+  );
   return {
     sourceControlEnvironment: {
       issues: ({ environmentId, input }: { environmentId: string; input: { provider: string } }) =>
         issues(`${environmentId}/${input.provider}`),
       createIssue: { permissionAtom: Atom.family(() => Atom.make(true)) },
-    },
-  } as never;
+      issueDetail: ((args: { environmentId: string; input: { id?: string } }) => {
+        mocks.issueDetailInput = args;
+        return details(`${args.environmentId}/${args.input.id ?? ""}`);
+      }) as never,
+    } as never,
+  };
 });
 vi.mock(
   import("../work-items/WorkItemsPage"),
@@ -271,6 +309,7 @@ import { issueEnvironment } from "~/state/issues";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { RequirementBoard, RequirementsPage } from "./RequirementsPage";
+import { RequirementDeliveryPanel } from "./RequirementDeliveryPanel";
 import { Route as requirementsRoute, type RequirementsSearch } from "~/routes/_chat.requirements";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { getWorkspaceFocusRequestVersion, startWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -280,6 +319,13 @@ function setup({ unifiedOnes = false } = {}) {
   mocks.unifiedOnes = unifiedOnes;
   mocks.remoteOnly = false;
   mocks.command.mockReset().mockResolvedValue({ _tag: "Success", value: [] });
+  mocks.refreshCommand.mockReset().mockResolvedValue({ _tag: "Success" });
+  mocks.createMcmCommand.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { threadId: MCM_THREAD, reused: false, item: makeDeliveryItem() },
+  });
+  mocks.issueDetailInput = null;
+  mocks.fallbackTransitions = [];
   const registry = AtomRegistry.make();
   return {
     registry,
@@ -1265,4 +1311,249 @@ it("opens and filters the Labels submenu without missing Menu.FilterProvider", a
   await expect
     .element(page.getByRole("menuitem", { name: "Labels (1)", exact: true }))
     .toHaveFocus();
+});
+
+const DELIVERY_ENV = EnvironmentId.make("local");
+const DELIVERY_PROJECT = ProjectId.make("project");
+const DELIVERY_ITEM_ID = WorkItemId.make("wi-delivery");
+const MCM_THREAD = ThreadId.make("thread:mcm");
+const DELIVERY_NOW = "2026-01-01T00:00:00.000Z";
+
+function makeDeliveryItem(input?: {
+  readonly activeExecutionThreadId?: ThreadId;
+  readonly syncError?: string | null;
+  readonly releaseSkippedRevision?: number;
+}): WorkItem {
+  const execution = input?.activeExecutionThreadId
+    ? {
+        id: "execution:1" as never,
+        workItemId: DELIVERY_ITEM_ID,
+        threadId: input.activeExecutionThreadId,
+        runId: null,
+        assignment: "Create MCM plan",
+        prompt: "Create MCM plan",
+        modelSelection: { instanceId: "claude", model: "claude-sonnet-5-5" } as never,
+        runtimeMode: "approval-required" as const,
+        interactionMode: "default" as const,
+        workspaceStrategy: { type: "root" as const },
+        specRevision: 1,
+        specSnapshot: { description: "", constraints: [], acceptanceCriteria: [] },
+        deliveryRevision: 1,
+        status: "running" as const,
+        summary: "",
+        artifacts: [],
+        submitted: false,
+        stopRequested: false,
+        error: null,
+        createdAt: DELIVERY_NOW,
+        updatedAt: DELIVERY_NOW,
+      }
+    : null;
+  return {
+    id: DELIVERY_ITEM_ID,
+    projectId: DELIVERY_PROJECT,
+    title: "ONES delivery",
+    description: "",
+    constraints: [],
+    acceptanceCriteria: [],
+    specRevision: 1,
+    version: 1,
+    status: "in_progress",
+    priority: "P2",
+    archived: false,
+    sources: [],
+    executions: execution === null ? [] : [execution],
+    submission: null,
+    acceptedAt: null,
+    createdAt: DELIVERY_NOW,
+    updatedAt: DELIVERY_NOW,
+    delivery: {
+      issue: {
+        provider: "meituan",
+        id: "42",
+        url: "https://ones.example/42",
+        repository: "repo",
+      },
+      scope: {
+        revision: 1,
+        confirmedRevision: 1,
+        requiredPullRequests: ["https://github.com/acme/app/pull/1"],
+        changedServices: [{ appkey: "com.sankuai.app", target: "prod", revision: "v1" }],
+      },
+      evidence: {
+        pullRequests: [{ url: "https://github.com/acme/app/pull/1", merged: true }],
+        releases: [],
+        planIds: [],
+        anomaly: null,
+      },
+      ...(input?.releaseSkippedRevision === undefined
+        ? {}
+        : { releaseSkippedRevision: input.releaseSkippedRevision }),
+      syncError: input?.syncError ?? null,
+    },
+  };
+}
+
+function deliverySummary(input?: {
+  readonly activeMcmThreadId?: ThreadId;
+  readonly releaseSkipped?: boolean;
+}): DeliverySummary {
+  return {
+    revision: 1,
+    progress: "awaiting_plan",
+    mergedPullRequests: 1,
+    requiredPullRequests: 1,
+    releasedServices: 0,
+    changedServices: 1,
+    synced: false,
+    error: null,
+    ...(input?.activeMcmThreadId === undefined
+      ? {}
+      : { activeMcmThreadId: input.activeMcmThreadId }),
+    ...(input?.releaseSkipped === true ? { releaseSkipped: true } : {}),
+  };
+}
+
+function deliveryFixture(
+  item: WorkItem,
+  summary: DeliverySummary = deliverySummary(),
+  options?: { readonly transitions?: ReadonlyArray<IssueOption> },
+) {
+  const fixture = setup();
+  fixture.registry.set(
+    serverEnvironment.settingsValueAtom(DELIVERY_ENV) as never,
+    {
+      meituanIntegrationEnabled: true,
+      meituanRequirementsEnabled: true,
+    } as never,
+  );
+  return {
+    ...fixture,
+    panel: (
+      <RegistryContext.Provider value={fixture.registry}>
+        <RequirementDeliveryPanel
+          environmentId={DELIVERY_ENV}
+          item={item}
+          summary={summary}
+          transitions={options?.transitions ?? []}
+        />
+      </RegistryContext.Provider>
+    ),
+  };
+}
+
+it("creates an MCM plan and navigates when the server reuses an existing session", async () => {
+  using fixture = deliveryFixture(makeDeliveryItem());
+  mocks.createMcmCommand.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { threadId: MCM_THREAD, reused: true, item: makeDeliveryItem() },
+  });
+  await using screen = await render(fixture.panel);
+
+  await userEvent.click(screen.getByRole("button", { name: "Create MCM" }));
+  await vi.waitFor(() => expect(mocks.createMcmCommand).toHaveBeenCalledTimes(1));
+  expect(mocks.createMcmCommand).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: { id: DELIVERY_ITEM_ID },
+  });
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toContain("thread%3Amcm"));
+});
+
+it("opens an active MCM session instead of offering another plan", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({ activeExecutionThreadId: MCM_THREAD }),
+    deliverySummary(),
+  );
+  await using screen = await render(fixture.panel);
+
+  await expect.element(screen.getByRole("button", { name: "Open MCM session" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create MCM" }).query()).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Open MCM session" }));
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toContain("thread%3Amcm"));
+});
+
+it("skips release and immediately refreshes the delivery", async () => {
+  using fixture = deliveryFixture(makeDeliveryItem());
+  const calls: string[] = [];
+  mocks.command.mockImplementation(async () => {
+    calls.push("mutate");
+    return { _tag: "Success", value: makeDeliveryItem() };
+  });
+  mocks.refreshCommand.mockImplementation(async () => {
+    calls.push("refresh");
+    return { _tag: "Success" };
+  });
+  await using screen = await render(fixture.panel);
+
+  await userEvent.click(screen.getByRole("button", { name: "Skip release & finish" }));
+  await vi.waitFor(() => expect(mocks.refreshCommand).toHaveBeenCalledTimes(1));
+  expect(mocks.command).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: expect.objectContaining({
+      type: "skip_release",
+      id: DELIVERY_ITEM_ID,
+      expectedVersion: 1,
+      scopeRevision: 1,
+    }),
+  });
+  expect(mocks.refreshCommand).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: { id: DELIVERY_ITEM_ID },
+  });
+  expect(calls).toEqual(["mutate", "refresh"]);
+});
+
+it("marks services as release skipped after skipping", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({ releaseSkippedRevision: 1 }),
+    deliverySummary({ releaseSkipped: true }),
+  );
+  await using screen = await render(fixture.panel);
+
+  expect(screen.container.textContent).toContain("Release skipped");
+  expect(screen.getByRole("button", { name: "Skip release & finish" }).query()).toBeNull();
+});
+
+it("auto-opens the completion state from fallback transitions and refreshes after saving", async () => {
+  using fixture = deliveryFixture(
+    makeDeliveryItem({ syncError: "Choose the completed state for this ONES workflow." }),
+  );
+  mocks.fallbackTransitions = [
+    { value: "done_a", label: "Done A", category: "DONE" },
+    { value: "done_b", label: "Done B", category: "DONE" },
+  ];
+  const calls: string[] = [];
+  mocks.command.mockImplementation(async () => {
+    calls.push("mutate");
+    return { _tag: "Success", value: makeDeliveryItem() };
+  });
+  mocks.refreshCommand.mockImplementation(async () => {
+    calls.push("refresh");
+    return { _tag: "Success" };
+  });
+  await using screen = await render(fixture.panel);
+
+  expect(mocks.issueDetailInput).toEqual({
+    environmentId: DELIVERY_ENV,
+    input: { projectId: DELIVERY_PROJECT, provider: "meituan", scope: "repo", id: "42" },
+  });
+  expect(screen.container.querySelector("details")?.open).toBe(true);
+  await userEvent.click(screen.getByRole("combobox", { name: "Completed workflow state" }));
+  await page.getByRole("option", { name: "Done B" }).click();
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() => expect(mocks.refreshCommand).toHaveBeenCalledTimes(1));
+  expect(mocks.command).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: expect.objectContaining({
+      type: "completion_state",
+      id: DELIVERY_ITEM_ID,
+      expectedVersion: 1,
+      state: "done_b",
+    }),
+  });
+  expect(mocks.refreshCommand).toHaveBeenCalledWith({
+    environmentId: DELIVERY_ENV,
+    input: { id: DELIVERY_ITEM_ID },
+  });
+  expect(calls).toEqual(["mutate", "refresh"]);
 });

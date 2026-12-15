@@ -2483,6 +2483,15 @@ export interface CodexAdapterV2Options {
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
 }
 
+const codexAppliedToolsKey = (
+  mcpSession:
+    | {
+        readonly providerSessionId?: string | undefined;
+        readonly tools?: { readonly fingerprint?: string | undefined } | undefined;
+      }
+    | undefined,
+): string => `${mcpSession?.providerSessionId ?? ""}\0${mcpSession?.tools?.fingerprint ?? ""}`;
+
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
@@ -2831,12 +2840,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const pinnedMcpServers = new Map<string, ReadonlySet<string>>();
         // A loaded thread keeps its agents.* overrides across turns, so a changed policy needs a reload.
         const appliedNativeSubagentPolicyKeys = new Map<string, string>();
+        // The user's tool list is read into config at load; a changed fingerprint needs a reload.
+        const appliedToolsFingerprints = new Map<string, string>();
         // An in-place resume cannot change async compaction, so a changed switch needs a reload.
         const loadedBackgroundCompaction = new Map<string, boolean>();
         const recordLoad = (
           nativeThreadId: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
+          toolsFingerprint: string,
           nativeSubagentPolicy?: NativeSubagentPolicy | undefined,
         ) => {
           pinnedMcpServers.set(
@@ -2847,6 +2859,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId,
             codexNativeSubagentPolicyKey(nativeSubagentPolicy),
           );
+          if (!appliedToolsFingerprints.has(nativeThreadId)) {
+            appliedToolsFingerprints.set(nativeThreadId, toolsFingerprint);
+          }
           if (!loadedBackgroundCompaction.has(nativeThreadId)) {
             loadedBackgroundCompaction.set(nativeThreadId, backgroundCompaction);
           }
@@ -6470,6 +6485,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             threadClosings.delete(payload.threadId);
             pinnedMcpServers.delete(payload.threadId);
             appliedNativeSubagentPolicyKeys.delete(payload.threadId);
+            appliedToolsFingerprints.delete(payload.threadId);
             loadedBackgroundCompaction.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
@@ -8858,6 +8874,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
           nativeSubagentPolicy?: NativeSubagentPolicy | undefined,
+          toolsFingerprint?: string | undefined,
         ) {
           const resume = client.raw.request("thread/resume", { threadId, ...params });
           return yield* resume.pipe(
@@ -8885,6 +8902,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
+                  toolsFingerprint ?? "",
                   nativeSubagentPolicy,
                 ),
               ),
@@ -8928,6 +8946,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               pinnedMcpServers.delete(nativeThreadId);
               appliedNativeSubagentPolicyKeys.delete(nativeThreadId);
+              appliedToolsFingerprints.delete(nativeThreadId);
               loadedBackgroundCompaction.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
@@ -8992,8 +9011,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const backgroundCompactionChanged =
               appliedBackgroundCompaction !== undefined &&
               appliedBackgroundCompaction !== asyncCompaction;
+            const toolsKey = codexAppliedToolsKey(mcpSession);
+            const appliedToolsFingerprint = appliedToolsFingerprints.get(threadId);
+            const toolsFingerprintChanged =
+              appliedToolsFingerprint !== undefined && appliedToolsFingerprint !== toolsKey;
             // One reload covers all: a second resume on the same turn would only re-apply it.
-            if (removedMcpServers || nativeSubagentPolicyChanged || backgroundCompactionChanged) {
+            if (
+              removedMcpServers ||
+              nativeSubagentPolicyChanged ||
+              backgroundCompactionChanged ||
+              toolsFingerprintChanged
+            ) {
               // Only a fresh load drops the removed server's override, replaces agents.*
               // config, or changes async compaction. Like withLoadedThread, resume with the
               // thread's saved model and cwd.
@@ -9001,6 +9029,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // If the resume below fails before `thread/closed`, no stale policy key may survive
               // and make the next turn think the loaded config already matches.
               appliedNativeSubagentPolicyKeys.delete(threadId);
+              appliedToolsFingerprints.delete(threadId);
               loadedBackgroundCompaction.delete(threadId);
               if (removedMcpServers) pinnedMcpServers.delete(threadId);
               yield* resumeNativeThread(
@@ -9021,6 +9050,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }),
                 },
                 currentNativeSubagentPolicy,
+                toolsKey,
               ).pipe(withAppServerDeadline("thread/resume"));
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
@@ -9481,6 +9511,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         }),
                       },
                       policy,
+                      codexAppliedToolsKey(mcpSession),
                     );
                   }),
                 ),
@@ -9685,6 +9716,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                               response.thread.id,
                               mcpServerNames,
                               backgroundCompaction,
+                              codexAppliedToolsKey(mcpSession),
                               policy,
                             );
                           }),
@@ -9764,6 +9796,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     : yield* codexLoadPermissions(threadInput.runtimePolicy)),
                 },
                 policy,
+                codexAppliedToolsKey(mcpSession),
               );
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
@@ -10115,6 +10148,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
                 pinnedMcpServers.delete(nativeThreadId);
                 appliedNativeSubagentPolicyKeys.delete(nativeThreadId);
+                appliedToolsFingerprints.delete(nativeThreadId);
                 loadedBackgroundCompaction.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
@@ -11009,6 +11043,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                   },
                   policy,
+                  codexAppliedToolsKey(mcpSession),
                 );
               }
               const response = yield* ensureInitialized.pipe(
@@ -11105,7 +11140,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       }),
                 ),
               );
-              recordLoad(response.thread.id, mcpServerNames, forkBackgroundCompaction, policy);
+              recordLoad(
+                response.thread.id,
+                mcpServerNames,
+                forkBackgroundCompaction,
+                codexAppliedToolsKey(mcpSession),
+                policy,
+              );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

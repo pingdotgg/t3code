@@ -22,6 +22,7 @@ import {
 import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveOptionalSelfInvocation } from "./meituan/meituanSsoMcpRegistration.ts";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import { routineSpan } from "@t3tools/shared/observability";
 import {
@@ -3233,6 +3234,7 @@ export const layerWsRpc = (
         [WS_METHODS.workItemsAssociateIssue]: (input) =>
           workItems.associateIssue({ ...input, automatic: false }),
         [WS_METHODS.workItemsRefreshDelivery]: (input) => deliverySync.refresh(input.id),
+        [WS_METHODS.workItemsCreateMcmPlan]: (input) => deliveryAutomation.createMcmPlan(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>
@@ -3749,12 +3751,14 @@ export const layerWsRpc = (
               { concurrency: "unbounded", discard: true },
             );
           }
+          const selfInvocation = yield* resolveOptionalSelfInvocation;
           return listAgentTools({
             settings: yield* serverSettings.getSettings,
             projectId,
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
+            ...(selfInvocation === undefined ? {} : { selfInvocation }),
           });
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>

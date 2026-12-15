@@ -16,12 +16,15 @@ import {
   type BotSupervisionLaneSummary,
   type BranchIssueRef,
   type IssueSource,
+  type ModelSelection,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ShellThreadStatus,
   type OrchestrationV2ThreadShell,
+  type ProjectId,
   type ProviderInstanceId,
   type RuntimeRequestId,
   type RunId,
+  type ServerProvider,
   type ServerSettings,
   type ThreadId,
   CommandId,
@@ -34,6 +37,7 @@ import {
   botLaneTargetThreadId,
   botLaneThreadIdFor,
   isBotLaneThreadId,
+  isMeituanServiceEnabled,
   parseBranchIssueUrl,
 } from "@t3tools/contracts";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
@@ -42,8 +46,10 @@ import {
   backgroundWorkNeedsUserAction,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -199,6 +205,8 @@ export class BotSupervisionLaneService extends Context.Service<
     readonly actOnTriageProposal: (
       input: BotRouterActOnTriageInput,
     ) => Effect.Effect<BotRouterActOnTriageResult>;
+    /** Aligns existing supervision lanes to the Bot thread's current healthy model selection. */
+    readonly syncLaneModels: (targetThreadId?: ThreadId) => Effect.Effect<void>;
   }
 >()("t3/assistant/BotSupervisionLaneService") {}
 
@@ -675,15 +683,18 @@ const make = Effect.gen(function* () {
     build: (commandId: CommandId) => OrchestrationV2ServerCommand,
   ) {
     const suffix = yield* randomId();
-    yield* threadManagement
-      .dispatch(build(CommandId.make(`${prefix}:${suffix}`)))
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("Bot supervision lane command failed", { threadId, prefix, cause }),
-        ),
-      );
+    return yield* threadManagement.dispatch(build(CommandId.make(`${prefix}:${suffix}`))).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("Bot supervision lane command failed", {
+              threadId,
+              prefix,
+              cause,
+            }).pipe(Effect.as(false)),
+      ),
+    );
   });
 
   const laneIntro = (input: {
@@ -748,6 +759,85 @@ const make = Effect.gen(function* () {
     return yield* projections
       .getThreadShell(threadId)
       .pipe(Effect.mapError((cause) => new BotLaneEnsureError({ reason: "launch_failed", cause })));
+  });
+
+  const alignExistingLaneModel = Effect.fnUntraced(function* (input: {
+    readonly laneShell: OrchestrationV2ThreadShell;
+    readonly botShell: OrchestrationV2ThreadShell;
+    readonly settings: ServerSettings;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly projectId: ProjectId;
+    readonly now: number;
+  }) {
+    const { laneShell, botShell, settings, providers, projectId, now } = input;
+    const healthySelection: ModelSelection | null = resolveBotModelSelection({
+      settings,
+      providers,
+      projectId,
+      now,
+      preferredSelection: botShell.modelSelection,
+    });
+    if (
+      healthySelection === null ||
+      laneShell.activeRunId !== null ||
+      (laneShell.activityRunStatus ?? null) !== null
+    )
+      return;
+    const needsModelSwitch = !modelSelectionsEqual(laneShell.modelSelection, healthySelection);
+    let modelSwitched = false;
+    if (needsModelSwitch) {
+      modelSwitched = yield* dispatchThreadCommand(laneShell.id, "bot-lane-model", (commandId) => ({
+        type: modelSelectionCommandType(
+          laneShell.providerInstanceId as ProviderInstanceId,
+          healthySelection,
+        ),
+        commandId,
+        threadId: laneShell.id,
+        modelSelection: healthySelection,
+      }));
+      if (!modelSwitched) return;
+      const targetRuntimeMode = resolveRuntimeModeForProvider(
+        laneShell.runtimeMode,
+        providers,
+        healthySelection,
+      );
+      if (targetRuntimeMode !== laneShell.runtimeMode) {
+        yield* dispatchThreadCommand(laneShell.id, "bot-lane-runtime-mode", (commandId) => ({
+          type: "thread.runtime-mode.set",
+          commandId,
+          threadId: laneShell.id,
+          runtimeMode: targetRuntimeMode,
+        }));
+      }
+    }
+    if (typeof projections.getThreadRecords === "function") {
+      const runRecords = yield* projections
+        .getThreadRecords(laneShell.id, ["runs"], {
+          runStatuses: ["queued"],
+          includeLatestExecutedRun: true,
+        })
+        .pipe(Effect.orElseSucceed(() => null));
+      const hasHeldQueuedRun =
+        runRecords !== null &&
+        runRecords.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+      if (hasHeldQueuedRun) {
+        const latestExecuted = latestExecutedRun(runRecords.runs);
+        const canResumeFailureHold =
+          latestExecuted?.status === "failed" &&
+          (modelSwitched || latestExecuted.providerInstanceId !== healthySelection.instanceId);
+        const canResumePreStartProviderHold =
+          latestExecuted === null &&
+          modelSwitched &&
+          laneShell.providerInstanceId !== healthySelection.instanceId;
+        if (canResumeFailureHold || canResumePreStartProviderHold) {
+          yield* dispatchThreadCommand(laneShell.id, "bot-lane-queue-resume", (commandId) => ({
+            type: "queue.resume",
+            commandId,
+            threadId: laneShell.id,
+          }));
+        }
+      }
+    }
   });
 
   const ensureLaneInternal = Effect.fn("BotSupervisionLaneService.ensureLaneInternal")(function* (
@@ -820,6 +910,7 @@ const make = Effect.gen(function* () {
             providers,
             projectId: workspace.projectId,
             now: yield* nowMs(),
+            preferredSelection: botShell.modelSelection,
           });
           if (modelSelection === null) {
             return yield* new BotLaneEnsureError({ reason: "unavailable" });
@@ -909,26 +1000,14 @@ const make = Effect.gen(function* () {
           }));
         }
 
-        const healthySelection = resolveBotModelSelection({
+        yield* alignExistingLaneModel({
+          laneShell,
+          botShell,
           settings,
           providers,
           projectId: workspace.projectId,
           now: yield* nowMs(),
         });
-        if (
-          healthySelection !== null &&
-          !modelSelectionsEqual(laneShell.modelSelection, healthySelection)
-        ) {
-          yield* dispatchThreadCommand(laneThreadId, "bot-lane-model", (commandId) => ({
-            type: modelSelectionCommandType(
-              laneShell.providerInstanceId as ProviderInstanceId,
-              healthySelection,
-            ),
-            commandId,
-            threadId: laneThreadId,
-            modelSelection: healthySelection,
-          }));
-        }
 
         if (input.prompt !== undefined && input.sendPromptIfExisting !== false) {
           const sendId = yield* randomId();
@@ -966,6 +1045,93 @@ const make = Effect.gen(function* () {
     "BotSupervisionLaneService.ensureLane",
   )(function* (input) {
     return yield* ensureLaneInternal({ ...input, sendPromptIfExisting: true });
+  });
+
+  const syncLaneModels: BotSupervisionLaneService["Service"]["syncLaneModels"] = Effect.fn(
+    "BotSupervisionLaneService.syncLaneModels",
+  )(function* (targetThreadId) {
+    yield* laneEnsureMutex.withPermit(
+      Effect.gen(function* () {
+        const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
+        if (!settings?.botEnabled || settings.botThreadId === null) return;
+        const botShell = yield* projections
+          .getThreadShell(settings.botThreadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (botShell === null || botShell.deletedAt !== null || botShell.archivedAt !== null) {
+          return;
+        }
+        const providers = yield* providerRegistry.getProviders.pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (providers === null) return;
+        const now = yield* nowMs();
+        if (targetThreadId !== undefined) {
+          const targetShell = yield* projections
+            .getThreadShell(targetThreadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (
+            targetShell === null ||
+            !isSupervisedTarget(targetShell, settings) ||
+            isSettledTarget(targetShell)
+          ) {
+            return;
+          }
+          const laneShell = yield* projections
+            .getThreadShell(botLaneThreadIdFor(targetThreadId))
+            .pipe(Effect.orElseSucceed(() => null));
+          if (
+            laneShell === null ||
+            laneShell.deletedAt !== null ||
+            laneShell.archivedAt !== null ||
+            isSettledTarget(laneShell)
+          ) {
+            return;
+          }
+          yield* alignExistingLaneModel({
+            laneShell,
+            botShell,
+            settings,
+            providers,
+            projectId: botShell.projectId,
+            now,
+          });
+          return;
+        }
+        const snapshot = yield* projections
+          .getShellSnapshot({ location: "active" })
+          .pipe(Effect.orElseSucceed(() => null));
+        if (snapshot === null) return;
+        const byId = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
+        for (const shell of snapshot.threads) {
+          if (
+            !isBotLaneThreadId(shell.id) ||
+            shell.deletedAt !== null ||
+            shell.archivedAt !== null ||
+            isSettledTarget(shell)
+          ) {
+            continue;
+          }
+          const targetId = botLaneTargetThreadId(shell.id);
+          if (targetId === null) continue;
+          const targetShell = byId.get(targetId);
+          if (
+            targetShell === undefined ||
+            !isSupervisedTarget(targetShell, settings) ||
+            isSettledTarget(targetShell)
+          ) {
+            continue;
+          }
+          yield* alignExistingLaneModel({
+            laneShell: shell,
+            botShell,
+            settings,
+            providers,
+            projectId: botShell.projectId,
+            now,
+          });
+        }
+      }),
+    );
   });
 
   const bumpBypassed = Effect.fnUntraced(function* (input: {
@@ -1586,12 +1752,15 @@ const make = Effect.gen(function* () {
       (backgroundWorkHoldsCompletion(pendingBackgroundTasks) && shell.status !== "failed"
         ? "waiting"
         : shell.status);
+    const laneExists = laneShell !== null && laneShell.deletedAt === null;
     return {
       targetThreadId: shell.id,
       laneThreadId,
       targetTitle: shell.title,
-      laneStatus: (laneShell?.status ?? null) as OrchestrationV2ShellThreadStatus | null,
-      laneExists: laneShell !== null && laneShell.deletedAt === null,
+      laneStatus: (laneExists
+        ? (laneShell.activityRunStatus ?? laneShell.status)
+        : null) as OrchestrationV2ShellThreadStatus | null,
+      laneExists,
       bypassedEventCount: NonNegativeInt.make(state?.bypassedEventCount ?? 0),
       escalatedEventCount: NonNegativeInt.make(state?.escalatedEventCount ?? 0),
       lastEventAt:
@@ -1692,6 +1861,9 @@ const make = Effect.gen(function* () {
         if (deliveryItems.length >= MAX_DELIVERY_BLOCKERS) break;
         const attention = deriveDeliveryAttention(item);
         if (attention === null) continue;
+        const meituanRequirementsEnabled =
+          item.delivery!.issue.provider !== "meituan" ||
+          isMeituanServiceEnabled(settings, "requirements");
         const targetThreadId = item.sources.at(-1)?.threadId ?? null;
         deliveryItems.push({
           id: `delivery:${item.id}:v${item.version}:${attention.reason}`,
@@ -1721,6 +1893,11 @@ const make = Effect.gen(function* () {
             releasedServices: NonNegativeInt.make(attention.releasedServices),
             canConfirmScope: attention.canConfirmScope,
             canRefreshDelivery: attention.canRefreshDelivery,
+            canCreateMcm: meituanRequirementsEnabled && attention.canCreateMcm,
+            canSkipRelease: meituanRequirementsEnabled && attention.canSkipRelease,
+            ...(attention.activeMcmThreadId === undefined
+              ? {}
+              : { activeMcmThreadId: attention.activeMcmThreadId }),
           } satisfies BotRouterInboxDeliveryPayload,
         } satisfies BotRouterInboxItem);
       }
@@ -1790,6 +1967,7 @@ const make = Effect.gen(function* () {
     confirmIssueCreate,
     executeIssueCreateProposal,
     actOnTriageProposal,
+    syncLaneModels,
   });
 });
 

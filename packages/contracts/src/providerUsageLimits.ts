@@ -89,7 +89,10 @@ export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 export const HttpQuotaAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
   label: TrimmedNonEmptyString,
+  /** Primary (or legacy single) bound provider instance; kept for older clients and endpoints. */
   providerInstanceId: Schema.optional(ProviderInstanceId),
+  /** All provider instances bound to this quota account when multiple providers share it. */
+  providerInstanceIds: Schema.optional(Schema.Array(ProviderInstanceId)),
   status: Schema.optional(TrimmedNonEmptyString),
   error: Schema.optional(
     Schema.Struct({

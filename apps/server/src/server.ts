@@ -31,6 +31,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { MEITUAN_SSO_MCP_SERVER_NAME } from "./meituan/meituanSsoMcpRegistration.ts";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -978,6 +979,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
           const before = previous;
           previous = current;
           return sessions.clearStartupFailures(({ name, definedBy, projectId }) => {
+            if (
+              name === MEITUAN_SSO_MCP_SERVER_NAME &&
+              before?.meituanIntegrationEnabled !== current.meituanIntegrationEnabled
+            ) {
+              return true;
+            }
             if (definedBy === "agent") return isAgentMcpServerOff(current, name);
             if (before === undefined) return false;
             const config = (value: typeof current) =>

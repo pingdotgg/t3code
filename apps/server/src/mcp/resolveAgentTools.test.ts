@@ -9,6 +9,10 @@ import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { describe, expect, it } from "vite-plus/test";
 
 import { listAgentTools, resolveAgentTools } from "./resolveAgentTools.ts";
+import {
+  MEITUAN_SSO_MCP_SERVER_NAME,
+  resolveBuiltInMeituanMcpServers,
+} from "../meituan/meituanSsoMcpRegistration.ts";
 
 const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
@@ -104,5 +108,144 @@ describe("resolveAgentTools", () => {
     expect(["figma", "docs", "tracker"].filter((name) => isAgentMcpServerOff(off, name))).toEqual([
       "figma",
     ]);
+  });
+});
+
+describe("built-in mt-sso-mcp gate", () => {
+  const selfInvocation = { command: "/usr/bin/t3", entrypoint: "/app/bin.mjs" } as const;
+  const meituanOn = { ...settings, meituanIntegrationEnabled: true };
+
+  it("exposes nothing when the Meituan integration switch is off", () => {
+    expect(resolveBuiltInMeituanMcpServers(settings, selfInvocation)).toEqual([]);
+    const residualOverride = { mcpServers: { "mt-sso-mcp": true } };
+    const tools = resolveAgentTools(settings, projectId, residualOverride, { selfInvocation });
+    expect(tools.servers.some((server) => server.name === "mt-sso-mcp")).toBe(false);
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "tracker"]);
+    const listed = listAgentTools({
+      settings,
+      projectId,
+      overrides: residualOverride,
+      providers: [],
+      selfInvocation,
+    });
+    expect(listed.mcpServers.some((server) => server.name === "mt-sso-mcp")).toBe(false);
+  });
+
+  it("injects mt-sso-mcp only when enabled and self invocation is known", () => {
+    expect(resolveBuiltInMeituanMcpServers(meituanOn, undefined)).toEqual([]);
+    expect(resolveBuiltInMeituanMcpServers(meituanOn, selfInvocation)).toEqual([
+      {
+        name: MEITUAN_SSO_MCP_SERVER_NAME,
+        transport: {
+          type: "stdio",
+          command: "/usr/bin/t3",
+          args: ["/app/bin.mjs", "mt-sso-mcp"],
+          env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false }],
+        },
+      },
+    ]);
+    const before = JSON.stringify(meituanOn.mcpServers);
+    const tools = resolveAgentTools(
+      { ...meituanOn, disabledAgentMcpServers: ["mt-sso-mcp", "figma"] },
+      null,
+      undefined,
+      { selfInvocation },
+    );
+    expect(tools.servers.map((server) => server.name)).toEqual(["docs", "mt-sso-mcp"]);
+    expect(tools.servers.find((server) => server.name === "mt-sso-mcp")?.transport).toEqual({
+      type: "stdio",
+      command: "/usr/bin/t3",
+      args: ["/app/bin.mjs", "mt-sso-mcp"],
+      env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false }],
+    });
+    expect(tools.disabledAgentMcpServers).toEqual(["figma"]);
+    expect(JSON.stringify(meituanOn.mcpServers)).toBe(before);
+  });
+
+  it("lists the built-in server and honors thread switches and user overrides", () => {
+    const listed = listAgentTools({
+      settings: meituanOn,
+      projectId,
+      overrides: { mcpServers: { "mt-sso-mcp": false } },
+      providers: [],
+      selfInvocation,
+    });
+    expect(listed.mcpServers.find((server) => server.name === "mt-sso-mcp")).toEqual({
+      name: "mt-sso-mcp",
+      summary: "/usr/bin/t3 /app/bin.mjs mt-sso-mcp",
+      definedBy: "settings",
+      settingsEnabled: true,
+      enabled: false,
+    });
+    const disabled = resolveAgentTools(
+      meituanOn,
+      projectId,
+      { mcpServers: { "mt-sso-mcp": false } },
+      {
+        selfInvocation,
+      },
+    );
+    expect(disabled.servers.some((server) => server.name === "mt-sso-mcp")).toBe(false);
+    const turnedOff = resolveAgentTools(
+      { ...meituanOn, meituanIntegrationEnabled: false },
+      null,
+      undefined,
+      {
+        selfInvocation,
+      },
+    );
+    expect(turnedOff.servers.some((server) => server.name === "mt-sso-mcp")).toBe(false);
+
+    const userDefined = {
+      ...meituanOn,
+      mcpServers: {
+        ...meituanOn.mcpServers,
+        "mt-sso-mcp": {
+          enabled: true,
+          transport: { type: "stdio" as const, command: "custom-mcp", args: [], env: [] },
+        },
+      },
+    };
+    const custom = resolveAgentTools(userDefined, null, undefined, { selfInvocation });
+    expect(custom.servers.find((server) => server.name === "mt-sso-mcp")?.transport).toEqual({
+      type: "stdio",
+      command: "custom-mcp",
+      args: [],
+      env: [],
+    });
+  });
+
+  it("lets a project-level switch disable the built-in mt-sso-mcp", () => {
+    const projectOff = {
+      ...meituanOn,
+      projectSettingsOverrides: {
+        ...meituanOn.projectSettingsOverrides,
+        [projectId]: {
+          ...meituanOn.projectSettingsOverrides[projectId],
+          mcpServers: {
+            ...meituanOn.projectSettingsOverrides[projectId]?.mcpServers,
+            "mt-sso-mcp": { enabled: false },
+          },
+        },
+      },
+    };
+    const tools = resolveAgentTools(projectOff, projectId, undefined, { selfInvocation });
+    expect(tools.servers.some((server) => server.name === "mt-sso-mcp")).toBe(false);
+    const listed = listAgentTools({
+      settings: projectOff,
+      projectId,
+      overrides: undefined,
+      providers: [],
+      selfInvocation,
+    });
+    expect(listed.mcpServers.find((server) => server.name === "mt-sso-mcp")).toMatchObject({
+      name: "mt-sso-mcp",
+      definedBy: "settings",
+      settingsEnabled: false,
+      enabled: false,
+    });
+    // Another project still sees the built-in server.
+    const otherProject = resolveAgentTools(projectOff, null, undefined, { selfInvocation });
+    expect(otherProject.servers.some((server) => server.name === "mt-sso-mcp")).toBe(true);
   });
 });

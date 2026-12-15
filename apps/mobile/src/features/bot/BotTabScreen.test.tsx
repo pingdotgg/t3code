@@ -32,6 +32,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     appendDraft: vi.fn(),
     commands: {} as Record<string, ReturnType<typeof vi.fn>>,
     permissions: true,
+    threadShells: [] as ReadonlyArray<unknown>,
   },
 }));
 
@@ -143,13 +144,17 @@ vi.mock("../../state/server", () => {
       botRouterDismissInboxItems: token("dismissInboxItems"),
       mutateWorkItem: token("mutateWorkItem"),
       refreshWorkItemDelivery: token("refreshWorkItemDelivery"),
+      createWorkItemMcmPlan: token("createWorkItemMcmPlan"),
       botRouterConfirmIssueCreate: token("confirmIssueCreate"),
       botRouterActOnTriage: token("actOnTriage"),
       botRouterOverview: () => token("overview"),
     },
   };
 });
-vi.mock("../../state/entities", () => ({ useQuietThreadShell: () => null }));
+vi.mock("../../state/entities", () => ({
+  useQuietThreadShell: () => null,
+  useQuietThreadShells: (enabled = true) => (enabled ? mocks.threadShells : []),
+}));
 vi.mock("../../state/use-composer-drafts", () => ({
   appendComposerDraftText: mocks.appendDraft,
   getComposerDraftSnapshot: () => ({ text: "" }),
@@ -274,6 +279,7 @@ beforeEach(() => {
   mocks.appendDraft.mockClear();
   mocks.commands = {};
   mocks.permissions = true;
+  mocks.threadShells = [];
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -880,6 +886,77 @@ it("yields the running-only queue dock while the keyboard is open, but keeps pen
   );
   expect(withDecision.host.querySelector("button[aria-expanded]")).not.toBeNull();
   withDecision.dispose();
+});
+
+it("shows a failed lane on a completed target as a muted lane error instead of a failed task", () => {
+  mocks.overview = overviewWith(
+    [],
+    [{ ...laneFor(true), targetStatus: "completed", laneStatus: "failed" }],
+  );
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  const dots = () =>
+    [...slot.host.querySelectorAll<HTMLElement>("div")].filter(
+      (element) =>
+        element.className.includes("size-2") && element.className.includes("rounded-full"),
+    );
+  expect(slot.host.textContent).toContain("1 supervised task");
+  expect(slot.host.textContent).not.toContain("1 task failed");
+  expect(dots()[0]?.className).toContain("bg-foreground-muted/50");
+  expect(slot.host.querySelector(".bg-danger-foreground")).toBeNull();
+
+  openQueueSheet(slot.host);
+  expect(slot.host.textContent).toContain("Lane error");
+  expect(slot.host.querySelector(".bg-danger-foreground")).toBeNull();
+  slot.dispose();
+});
+
+it("converges a stale failed target status to the live completed shell", () => {
+  mocks.threadShells = [
+    {
+      environmentId: THREAD_ENV,
+      id: TARGET_THREAD,
+      title: "Lane work",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+    {
+      environmentId: THREAD_ENV,
+      id: TARGET_LANE,
+      title: "Lane: Lane work",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+  ];
+  mocks.overview = overviewWith(
+    [],
+    [{ ...laneFor(true), targetStatus: "failed", laneStatus: "failed" }],
+  );
+  renderThreadScreen();
+  const slot = renderSlot(mocks.threadRoute?.botTab?.composerAccessory);
+  const dots = () =>
+    [...slot.host.querySelectorAll<HTMLElement>("div")].filter(
+      (element) =>
+        element.className.includes("size-2") && element.className.includes("rounded-full"),
+    );
+  expect(slot.host.textContent).toContain("1 supervised task");
+  expect(slot.host.textContent).not.toContain("1 task failed");
+  expect(dots()[0]?.className).toContain("bg-foreground-muted/50");
+  expect(slot.host.querySelector(".bg-danger-foreground")).toBeNull();
+
+  openQueueSheet(slot.host);
+  expect(slot.host.textContent).not.toContain("Lane error");
+  slot.dispose();
 });
 
 it("pins Open supervision inside the queue sheet and opens the supervision route", () => {

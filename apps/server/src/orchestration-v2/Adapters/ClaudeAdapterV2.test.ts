@@ -767,6 +767,38 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD));
   });
 
+  it("passes the built-in mt-sso-mcp stdio server through to Claude", () => {
+    const threadId = ThreadId.make("thread-claude-mt-sso");
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSessionFor(threadId),
+        tools: {
+          servers: [
+            {
+              name: "mt-sso-mcp",
+              transport: {
+                type: "stdio",
+                command: "/usr/bin/t3",
+                args: ["/app/bin.mjs", "mt-sso-mcp"],
+                env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "tools-mt-sso",
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(overrides.mcpServers?.["mt-sso-mcp"], {
+      type: "stdio",
+      command: "/usr/bin/t3",
+      args: ["/app/bin.mjs", "mt-sso-mcp"],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
+    assert.deepEqual(overrides.mcpServers?.["t3-code"], T3_MCP_SERVERS["t3-code"]);
+  });
+
   it("invalidates live-query reuse when MCP credentials, workspace bindings or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = mcpSessionFor(threadId);

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId, WorkItemId } from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -22,6 +22,22 @@ const { Children, mocks } = vi.hoisted(() => ({
     refresh: vi.fn(),
     overview: null as unknown,
     projects: [] as ReadonlyArray<unknown>,
+    workItems: [] as ReadonlyArray<unknown>,
+    threadShells: [] as ReadonlyArray<unknown>,
+    serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
+    onOpenThread: vi.fn(),
+    mutateWorkItem: vi.fn(async (): Promise<unknown> => ({
+      _tag: "Success" as const,
+      value: {},
+    })),
+    refreshDelivery: vi.fn(async (): Promise<unknown> => ({
+      _tag: "Success" as const,
+      value: { item: { delivery: { syncError: null } } },
+    })),
+    createMcmPlan: vi.fn(async (): Promise<unknown> => ({
+      _tag: "Success" as const,
+      value: { threadId: ThreadId.make("thread:mcm"), reused: false, item: {} },
+    })),
   },
 }));
 
@@ -80,8 +96,8 @@ vi.mock("../../lib/cn", () => ({ cn: (...values: unknown[]) => values.filter(Boo
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "receipt-1" }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => mocks.projects,
-  useThreadShells: () => [],
-  useServerConfigs: () => new Map(),
+  useThreadShells: () => mocks.threadShells,
+  useServerConfigs: () => mocks.serverConfigs,
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: { readonly kind?: string } | null) => {
@@ -89,7 +105,7 @@ vi.mock("../../state/query", () => ({
       return { data: mocks.overview, refresh: mocks.refresh };
     }
     if (atom?.kind === "workItems") {
-      return { data: { items: [] }, refresh: mocks.refresh };
+      return { data: { items: mocks.workItems }, refresh: mocks.refresh };
     }
     return { data: null, refresh: mocks.refresh };
   },
@@ -107,6 +123,7 @@ vi.mock("../../state/server", () => {
       botRouterDismissInboxItems: token("dismissMany"),
       mutateWorkItem: token("mutateWorkItem"),
       refreshWorkItemDelivery: token("refreshDelivery"),
+      createWorkItemMcmPlan: token("createWorkItemMcmPlan"),
       botRouterConfirmIssueCreate: token("confirmIssueCreate"),
       botRouterActOnTriage: token("actOnTriage"),
       botLaneEnsure: token("laneEnsure"),
@@ -118,8 +135,13 @@ vi.mock("../../state/server", () => {
   };
 });
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (resource: { readonly kind?: string }) =>
-    resource.kind === "actOnTriage" ? mocks.actOnTriage : vi.fn(async () => ({ _tag: "Success" })),
+  useAtomCommand: (resource: { readonly kind?: string }) => {
+    if (resource.kind === "actOnTriage") return mocks.actOnTriage;
+    if (resource.kind === "mutateWorkItem") return mocks.mutateWorkItem;
+    if (resource.kind === "refreshDelivery") return mocks.refreshDelivery;
+    if (resource.kind === "createWorkItemMcmPlan") return mocks.createMcmPlan;
+    return vi.fn(async () => ({ _tag: "Success" }));
+  },
 }));
 
 import { BotSupervisionScreen } from "./BotSupervisionScreen";
@@ -201,6 +223,23 @@ beforeEach(() => {
   mocks.refresh.mockClear();
   mocks.overview = overview;
   mocks.projects = [];
+  mocks.workItems = [];
+  mocks.threadShells = [];
+  mocks.serverConfigs = new Map([
+    [
+      ENV,
+      {
+        settings: {
+          meituanIntegrationEnabled: true,
+          meituanRequirementsEnabled: true,
+        },
+      },
+    ],
+  ]);
+  mocks.onOpenThread.mockClear();
+  mocks.mutateWorkItem.mockClear();
+  mocks.refreshDelivery.mockClear();
+  mocks.createMcmPlan.mockClear();
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -214,7 +253,7 @@ const renderScreen = () =>
         environmentId={ENV}
         botName="Bot"
         onClose={() => {}}
-        onOpenThread={() => {}}
+        onOpenThread={mocks.onOpenThread}
       />,
     ),
   );
@@ -334,6 +373,85 @@ describe("BotSupervisionScreen", () => {
     });
   });
 
+  it("shows Done for closed deliveries and Archived for archived items in the closed section", () => {
+    const now = "2099-01-01T00:00:00.000Z";
+    const baseItem = {
+      projectId: ProjectId.make("proj:1"),
+      description: "",
+      specRevision: 1,
+      version: 1,
+      priority: "P2",
+      createdAt: now,
+      updatedAt: now,
+      executionCount: 0,
+      activeExecutionCount: 0,
+    };
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [
+      {
+        ...baseItem,
+        id: "legacy-closed",
+        title: "Legacy closed delivery",
+        status: "todo",
+        archived: false,
+        issue: {
+          provider: "meituan",
+          repository: "123",
+          id: "7",
+          url: "https://example.com/7",
+        },
+        deliverySummary: {
+          revision: 1,
+          progress: "delivery_complete",
+          mergedPullRequests: 1,
+          requiredPullRequests: 1,
+          releasedServices: 1,
+          changedServices: 1,
+          synced: true,
+          error: null,
+        },
+      },
+      {
+        ...baseItem,
+        id: "archived-active",
+        title: "Archived active delivery",
+        status: "in_progress",
+        archived: true,
+        issue: {
+          provider: "github",
+          repository: "acme/app",
+          id: "9",
+          url: "https://example.com/9",
+        },
+        deliverySummary: {
+          revision: 1,
+          progress: "awaiting_merge",
+          mergedPullRequests: 0,
+          requiredPullRequests: 1,
+          releasedServices: 0,
+          changedServices: 0,
+          synced: false,
+          error: null,
+        },
+      },
+    ];
+    renderScreen();
+
+    act(() => buttonByLabel("Ledger")!.click());
+    const closedToggle = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent?.includes("Closed & archived"),
+    );
+    expect(closedToggle).toBeDefined();
+    act(() => closedToggle!.click());
+
+    expect(container.textContent).toContain("Legacy closed delivery");
+    expect(container.textContent).toContain("Archived active delivery");
+    expect(container.textContent).toContain("Done");
+    expect(container.textContent).toContain("Archived");
+    expect(container.textContent).not.toContain("To do");
+    expect(container.textContent).not.toContain("In progress");
+  });
+
   it("offers only business projects in the Todo picker", () => {
     mocks.overview = { ...overview, inboxItems: [] };
     mocks.projects = [
@@ -421,4 +539,314 @@ it("paints lane summary rows by derived lane state instead of a default green do
   expect(dots[1]?.className).toContain("bg-adaptive-emerald-600-400");
   expect(dots[2]?.className).toContain("bg-warning-foreground");
   expect(dots[3]?.className).toContain("bg-danger-foreground");
+});
+
+it("labels a failed lane on a completed target as a muted lane error instead of a failed task", () => {
+  mocks.overview = {
+    ...overview,
+    inboxItems: [],
+    lanes: [
+      {
+        targetThreadId: ThreadId.make("thread:completed"),
+        laneThreadId: ThreadId.make("bot:lane:thread:completed"),
+        targetTitle: "Completed lane",
+        laneStatus: "failed",
+        laneExists: true,
+        bypassedEventCount: 0,
+        escalatedEventCount: 0,
+        lastEventAt: null,
+        lastEventSummary: null,
+        lanePath: null,
+        targetStatus: "completed",
+      },
+    ],
+  };
+  renderScreen();
+
+  act(() => buttonByLabel("Lanes")!.click());
+
+  expect(container.textContent).not.toContain("1 task failed");
+  expect(container.textContent).toContain("Lane error");
+  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  );
+  expect(dots).toHaveLength(1);
+  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
+  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
+});
+
+it("converges a stale failed lane overview against live completed shells", () => {
+  mocks.threadShells = [
+    {
+      environmentId: ENV,
+      id: ThreadId.make("thread:stale"),
+      title: "Stale lane",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+    {
+      environmentId: ENV,
+      id: ThreadId.make("bot:lane:thread:stale"),
+      title: "Lane: Stale lane",
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      source: { status: "completed", pendingBackgroundTasks: [] },
+    },
+  ];
+  mocks.overview = {
+    ...overview,
+    inboxItems: [],
+    lanes: [
+      {
+        targetThreadId: ThreadId.make("thread:stale"),
+        laneThreadId: ThreadId.make("bot:lane:thread:stale"),
+        targetTitle: "Stale lane",
+        laneStatus: "failed",
+        laneExists: true,
+        bypassedEventCount: 0,
+        escalatedEventCount: 0,
+        lastEventAt: null,
+        lastEventSummary: null,
+        lanePath: null,
+        targetStatus: "failed",
+      },
+    ],
+  };
+  renderScreen();
+
+  act(() => buttonByLabel("Lanes")!.click());
+
+  expect(container.textContent).not.toContain("Lane error");
+  const dots = [...container.querySelectorAll<HTMLElement>("div")].filter(
+    (element) => element.className.includes("size-2") && element.className.includes("rounded-full"),
+  );
+  expect(dots).toHaveLength(1);
+  expect(dots[0]?.className).toContain("bg-foreground-muted/50");
+  expect(dots[0]?.className).not.toContain("bg-danger-foreground");
+});
+
+const WORK_ITEM_ID = WorkItemId.make("wi:1");
+const MCM_THREAD = ThreadId.make("thread:mcm");
+
+const deliveryInboxItem = (input?: { readonly activeMcmThreadId?: ThreadId }) => ({
+  id: "delivery:1",
+  kind: "delivery_attention" as const,
+  targetThreadId: null,
+  targetTitle: "Ship the delivery card",
+  laneThreadId: null,
+  summary: "",
+  detail: null,
+  requestId: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  delivery: {
+    workItemId: WORK_ITEM_ID,
+    projectId: ProjectId.make("proj:1"),
+    workItemVersion: 1,
+    scopeRevision: 1,
+    provider: "meituan" as const,
+    issueId: "42",
+    issueUrl: "https://ones.example/42",
+    repository: "repo",
+    reason: "awaiting_plan" as const,
+    progress: "awaiting_plan" as const,
+    requiredPullRequests: 1,
+    mergedPullRequests: 1,
+    changedServices: 1,
+    releasedServices: 0,
+    canConfirmScope: false,
+    canRefreshDelivery: true,
+    canCreateMcm: true,
+    canSkipRelease: true,
+    ...(input?.activeMcmThreadId === undefined
+      ? {}
+      : { activeMcmThreadId: input.activeMcmThreadId }),
+  },
+});
+
+function deliverySummaryItem(input?: {
+  readonly id: string;
+  readonly activeMcmThreadId?: ThreadId;
+  readonly status?: string;
+}) {
+  const now = "2099-01-01T00:00:00.000Z";
+  return {
+    id: WorkItemId.make(input?.id ?? "wi-ledger"),
+    projectId: ProjectId.make("proj:1"),
+    title: "ONES ledger delivery",
+    description: "",
+    constraints: [],
+    acceptanceCriteria: [],
+    specRevision: 1,
+    version: 1,
+    status: input?.status ?? "in_progress",
+    priority: "P2",
+    archived: false,
+    sources: [],
+    executions: [],
+    submission: null,
+    acceptedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    issue: {
+      provider: "meituan",
+      repository: "123",
+      id: "42",
+      url: "https://ones.example/42",
+    },
+    deliverySummary: {
+      revision: 1,
+      progress: "awaiting_plan",
+      mergedPullRequests: 1,
+      requiredPullRequests: 1,
+      releasedServices: 0,
+      changedServices: 1,
+      synced: false,
+      error: null,
+      ...(input?.activeMcmThreadId === undefined
+        ? {}
+        : { activeMcmThreadId: input.activeMcmThreadId }),
+    },
+  };
+}
+
+describe("BotSupervisionScreen delivery release actions", () => {
+  it("creates an MCM plan from the inbox card and opens its thread", async () => {
+    mocks.overview = { ...overview, inboxItems: [deliveryInboxItem()] };
+    renderScreen();
+
+    await act(async () => buttonByLabel("Create MCM")!.click());
+
+    expect(mocks.createMcmPlan).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { id: WORK_ITEM_ID },
+    });
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
+  });
+
+  it("opens the active MCM session from the inbox card", async () => {
+    mocks.overview = {
+      ...overview,
+      inboxItems: [deliveryInboxItem({ activeMcmThreadId: MCM_THREAD })],
+    };
+    renderScreen();
+
+    expect(buttonByLabel("Create MCM")).toBeUndefined();
+    await act(async () => buttonByLabel("Open MCM session")!.click());
+
+    expect(mocks.createMcmPlan).not.toHaveBeenCalled();
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
+  });
+
+  it("skips release and refreshes the delivery from the inbox card", async () => {
+    mocks.overview = { ...overview, inboxItems: [deliveryInboxItem()] };
+    renderScreen();
+
+    await act(async () => buttonByLabel("Skip release & finish")!.click());
+    await vi.waitFor(() => expect(mocks.refreshDelivery).toHaveBeenCalledTimes(1));
+
+    expect(mocks.mutateWorkItem).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: expect.objectContaining({
+        type: "skip_release",
+        id: WORK_ITEM_ID,
+        expectedVersion: 1,
+        scopeRevision: 1,
+      }),
+    });
+    expect(mocks.refreshDelivery).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { id: WORK_ITEM_ID },
+    });
+  });
+
+  it("creates an MCM plan and skips release from the ledger", async () => {
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [deliverySummaryItem({ id: "wi-ledger" })];
+    renderScreen();
+    act(() => buttonByLabel("Ledger")!.click());
+
+    expect(buttonByLabel("Skip release & finish")).not.toBeUndefined();
+    await act(async () => buttonByLabel("Create MCM")!.click());
+    expect(mocks.createMcmPlan).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { id: WorkItemId.make("wi-ledger") },
+    });
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
+
+    await vi.waitFor(() => expect(buttonByLabel("Create MCM")!.disabled).toBe(false));
+    await act(async () => buttonByLabel("Skip release & finish")!.click());
+    await vi.waitFor(() => expect(mocks.refreshDelivery).toHaveBeenCalledTimes(1));
+    expect(mocks.mutateWorkItem).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: expect.objectContaining({
+        type: "skip_release",
+        id: WorkItemId.make("wi-ledger"),
+        expectedVersion: 1,
+        scopeRevision: 1,
+      }),
+    });
+  });
+
+  it("opens an active MCM session from the ledger", async () => {
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [deliverySummaryItem({ id: "wi-ledger", activeMcmThreadId: MCM_THREAD })];
+    renderScreen();
+    act(() => buttonByLabel("Ledger")!.click());
+
+    expect(buttonByLabel("Create MCM")).toBeUndefined();
+    await act(async () => buttonByLabel("Open MCM session")!.click());
+    expect(mocks.createMcmPlan).not.toHaveBeenCalled();
+    expect(mocks.onOpenThread).toHaveBeenCalledWith(MCM_THREAD);
+  });
+
+  it("hides ledger release actions for a completed delivery", async () => {
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [
+      deliverySummaryItem({
+        id: "wi-ledger-done",
+        status: "done",
+        activeMcmThreadId: MCM_THREAD,
+      }),
+    ];
+    renderScreen();
+    act(() => buttonByLabel("Ledger")!.click());
+
+    expect(buttonByLabel("Open MCM session")).toBeUndefined();
+    expect(buttonByLabel("Create MCM")).toBeUndefined();
+    expect(buttonByLabel("Skip release & finish")).toBeUndefined();
+  });
+
+  it("disables ledger release actions while a refresh is in flight", async () => {
+    let resolveRefresh!: (value: unknown) => void;
+    mocks.refreshDelivery.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+    );
+    mocks.overview = { ...overview, inboxItems: [] };
+    mocks.workItems = [
+      deliverySummaryItem({ id: "wi-ledger-busy", activeMcmThreadId: MCM_THREAD }),
+    ];
+    renderScreen();
+    act(() => buttonByLabel("Ledger")!.click());
+
+    await act(async () => buttonByLabel("Refresh")!.click());
+    expect(buttonByLabel("Refresh")!.disabled).toBe(true);
+    expect(buttonByLabel("Open MCM session")!.disabled).toBe(true);
+    expect(buttonByLabel("Skip release & finish")!.disabled).toBe(true);
+    await act(async () =>
+      resolveRefresh({ _tag: "Success", value: { item: { delivery: { syncError: null } } } }),
+    );
+  });
 });

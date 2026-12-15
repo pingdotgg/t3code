@@ -117,9 +117,20 @@ const firstNonEmpty = (primary?: string | null, fallback?: string | null) => {
   return first.length > 0 ? first : (fallback?.trim() ?? "");
 };
 
+const DEFAULT_MCM_RELEASE_BRANCHES = new Set(["master", "main"]);
+
+const isDefaultMcmReleaseBranch = (value: string) =>
+  DEFAULT_MCM_RELEASE_BRANCHES.has(
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:refs\/heads\/|origin\/)/u, ""),
+  );
+
 const mcmOperationMatchesBranchRelease = (
   operation: PlanStepOperation,
   service: DeliveryScope["changedServices"][number],
+  options?: { readonly defaultBranchOnly?: boolean },
 ) => {
   const releaseType = firstNonEmpty(
     operation.releaseType,
@@ -128,6 +139,7 @@ const mcmOperationMatchesBranchRelease = (
   if (releaseType !== "BRANCH") return false;
   const releaseValue = firstNonEmpty(operation.releaseValue, operation.repoData?.value);
   if (releaseValue.length === 0) return false;
+  if (options?.defaultBranchOnly === true && !isDefaultMcmReleaseBranch(releaseValue)) return false;
   const rawRepos = firstNonEmpty(operation.repos, operation.repoData?.repo);
   const operationRepos = new Set(
     rawRepos
@@ -149,7 +161,10 @@ const mcmOperationMatchesRevision = (
     .map((pr) => (pr.link ?? "").trim())
     .filter((link) => link.length > 0);
   if (prLinks.length > 0)
-    return prLinks.some((link) => pullRequestUrlsMatch(link, service.revision));
+    return (
+      prLinks.some((link) => pullRequestUrlsMatch(link, service.revision)) ||
+      mcmOperationMatchesBranchRelease(operation, service, { defaultBranchOnly: true })
+    );
   return mcmOperationMatchesBranchRelease(operation, service);
 };
 

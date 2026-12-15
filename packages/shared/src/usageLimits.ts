@@ -16,6 +16,8 @@ import {
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
+  type HttpQuotaAccount,
+  type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 
 import * as DateTime from "effect/DateTime";
@@ -968,6 +970,149 @@ function providerWeeklyRemaining(limits: ServerProvider["usageLimits"]): number 
  * A provider's remaining usage: an explicitly bound HTTP quota first, then its native weekly
  * allowance. Both pick the most constrained window so the reading matches what would block first.
  */
+const MEITUAN_OIDC_QUOTA_ACCOUNTS = [
+  { id: "catpaw-personal", label: "CatPaw Console" },
+  { id: "friday-personal", label: "FRIDAY" },
+] as const;
+
+export function httpQuotaAccountProviderInstanceIds(
+  account: Pick<HttpQuotaAccount, "providerInstanceId" | "providerInstanceIds">,
+): ReadonlyArray<ProviderInstanceId> {
+  const ids: ProviderInstanceId[] = [];
+  for (const id of [
+    ...(account.providerInstanceId ? [account.providerInstanceId] : []),
+    ...(account.providerInstanceIds ?? []),
+  ]) {
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+export function ownHttpQuotaBinding<T extends readonly ProviderInstanceId[]>(
+  bindings: Readonly<Record<string, T>>,
+  accountId: string,
+): T | undefined {
+  return Object.hasOwn(bindings, accountId) ? bindings[accountId] : undefined;
+}
+
+export interface HttpQuotaBindingAccount {
+  readonly id: string;
+  readonly label: string;
+  readonly defaultProviderInstanceIds: ReadonlyArray<ProviderInstanceId>;
+}
+
+/**
+ * Lists the quota accounts the binding UI shows. When the saved source already overrides an
+ * account, the snapshot carries that override rather than the source default, so it is not
+ * offered as a default the user could return to.
+ */
+export function resolveHttpQuotaBindingAccounts(input: {
+  readonly quotaAccounts: ReadonlyArray<HttpQuotaAccount>;
+  readonly bindings: Readonly<Record<string, readonly ProviderInstanceId[]>>;
+  readonly savedSource?:
+    | Pick<UsageLimitSourceConfig, "accountBindings" | "accountProviderBindings">
+    | undefined;
+  readonly meituanOidc: boolean;
+}): ReadonlyArray<HttpQuotaBindingAccount> {
+  const accounts = new Map<string, HttpQuotaBindingAccount>();
+  for (const account of input.quotaAccounts) {
+    accounts.set(account.id, {
+      id: account.id,
+      label: account.label,
+      defaultProviderInstanceIds:
+        readHttpQuotaAccountBinding(input.savedSource, account.id) === undefined
+          ? httpQuotaAccountProviderInstanceIds(account)
+          : [],
+    });
+  }
+  if (input.meituanOidc) {
+    for (const account of MEITUAN_OIDC_QUOTA_ACCOUNTS) {
+      if (!accounts.has(account.id)) {
+        accounts.set(account.id, {
+          id: account.id,
+          label: account.label,
+          defaultProviderInstanceIds: [],
+        });
+      }
+    }
+  }
+  for (const accountId of Object.keys(input.bindings)) {
+    if (!accounts.has(accountId)) {
+      accounts.set(accountId, {
+        id: accountId,
+        label: accountId,
+        defaultProviderInstanceIds: [],
+      });
+    }
+  }
+  return [...accounts.values()];
+}
+
+export function httpQuotaAccountMatchesProvider(
+  account: Pick<HttpQuotaAccount, "providerInstanceId" | "providerInstanceIds">,
+  instanceId: ProviderInstanceId,
+): boolean {
+  return (
+    account.providerInstanceId === instanceId ||
+    account.providerInstanceIds?.includes(instanceId) === true
+  );
+}
+
+export function readHttpQuotaAccountBinding(
+  config: Pick<UsageLimitSourceConfig, "accountBindings" | "accountProviderBindings"> | undefined,
+  accountId: string,
+): readonly ProviderInstanceId[] | undefined {
+  if (config?.accountProviderBindings && Object.hasOwn(config.accountProviderBindings, accountId)) {
+    return [...new Set(config.accountProviderBindings[accountId] ?? [])];
+  }
+  if (config?.accountBindings && Object.hasOwn(config.accountBindings, accountId)) {
+    const value = config.accountBindings[accountId];
+    return value == null ? [] : [value];
+  }
+  return undefined;
+}
+
+export function readHttpQuotaAccountBindings(
+  config: Pick<UsageLimitSourceConfig, "accountBindings" | "accountProviderBindings"> | undefined,
+): Record<string, ProviderInstanceId[]> {
+  if (!config) return {};
+  const entries: Array<[string, ProviderInstanceId[]]> = [];
+  for (const accountId of new Set([
+    ...Object.keys(config.accountBindings ?? {}),
+    ...Object.keys(config.accountProviderBindings ?? {}),
+  ])) {
+    const binding = readHttpQuotaAccountBinding(config, accountId);
+    if (binding !== undefined) entries.push([accountId, [...binding]]);
+  }
+  return Object.fromEntries(entries);
+}
+
+export function serializeHttpQuotaAccountBindings(
+  bindings: Readonly<Record<string, readonly ProviderInstanceId[]>>,
+): {
+  readonly accountBindings: Record<string, ProviderInstanceId | null>;
+  readonly accountProviderBindings?: Record<string, ProviderInstanceId[]>;
+} {
+  const accountBindingEntries: Array<[string, ProviderInstanceId | null]> = [];
+  const accountProviderBindingEntries: Array<[string, ProviderInstanceId[]]> = [];
+  for (const [accountId, rawIds] of Object.entries(bindings)) {
+    const ids = [...new Set(rawIds)];
+    if (ids.length === 0) {
+      accountBindingEntries.push([accountId, null]);
+    } else {
+      accountBindingEntries.push([accountId, ids[0]!]);
+      if (ids.length >= 2) accountProviderBindingEntries.push([accountId, ids]);
+    }
+  }
+  const accountBindings = Object.fromEntries(accountBindingEntries);
+  return accountProviderBindingEntries.length > 0
+    ? {
+        accountBindings,
+        accountProviderBindings: Object.fromEntries(accountProviderBindingEntries),
+      }
+    : { accountBindings };
+}
+
 export function providerUsageSummary(
   instanceId: ProviderInstanceId,
   limits: ServerProvider["usageLimits"],
@@ -976,7 +1121,7 @@ export function providerUsageSummary(
   const windows = sources.flatMap((source) =>
     source.kind === "http" && !source.error
       ? (source.quotaAccounts ?? []).flatMap((account) =>
-          account.providerInstanceId === instanceId ? account.windows : [],
+          httpQuotaAccountMatchesProvider(account, instanceId) ? account.windows : [],
         )
       : [],
   );

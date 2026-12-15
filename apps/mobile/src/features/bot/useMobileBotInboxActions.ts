@@ -61,7 +61,11 @@ interface ReceiptState {
   readonly receipts: ReadonlyArray<MobileBotSettledReceipt>;
 }
 
-function primaryActionLabel(kind: BotInboxPrimaryActionKind, gt: ReturnType<typeof useGT>): string {
+function primaryActionLabel(
+  kind: BotInboxPrimaryActionKind,
+  item: BotRouterInboxItem,
+  gt: ReturnType<typeof useGT>,
+): string {
   switch (kind) {
     case "reset_circuit":
       return gt`Reset circuit`;
@@ -69,6 +73,8 @@ function primaryActionLabel(kind: BotInboxPrimaryActionKind, gt: ReturnType<type
       return gt`Confirm recovery`;
     case "confirm_scope":
       return gt`Confirm scope`;
+    case "create_mcm":
+      return item.delivery?.activeMcmThreadId !== undefined ? gt`Open MCM session` : gt`Create MCM`;
     case "refresh_delivery":
       return gt`Refresh delivery`;
     case "confirm_create":
@@ -96,6 +102,10 @@ function settledActionLabel(kind: BotInboxActionKind, gt: ReturnType<typeof useG
       return gt`Confirmed recovery`;
     case "confirm_scope":
       return gt`Confirmed scope`;
+    case "create_mcm":
+      return gt`Started MCM plan`;
+    case "skip_release":
+      return gt`Skipped release`;
     case "refresh_delivery":
       return gt`Refreshed delivery`;
     case "confirm_create":
@@ -146,6 +156,12 @@ export function useMobileBotInboxActions({
   const canRefreshDelivery = useAtomValue(
     serverEnvironment.refreshWorkItemDelivery.permissionAtom(environmentId),
   );
+  const canCreateMcm = useAtomValue(
+    serverEnvironment.createWorkItemMcmPlan.permissionAtom(environmentId),
+  );
+  const canSkipRelease = useAtomValue(
+    serverEnvironment.mutateWorkItem.permissionAtom(environmentId, { type: "skip_release" }),
+  );
   const canConfirmIssueCreate = useAtomValue(
     serverEnvironment.botRouterConfirmIssueCreate.permissionAtom(environmentId),
   );
@@ -164,6 +180,9 @@ export function useMobileBotInboxActions({
     reportFailure: false,
   });
   const refreshDelivery = useAtomCommand(serverEnvironment.refreshWorkItemDelivery, {
+    reportFailure: false,
+  });
+  const createMcmPlan = useAtomCommand(serverEnvironment.createWorkItemMcmPlan, {
     reportFailure: false,
   });
   const confirmIssueCreate = useAtomCommand(serverEnvironment.botRouterConfirmIssueCreate, {
@@ -478,11 +497,83 @@ export function useMobileBotInboxActions({
       fail(gt`Could not handle the issue proposal`, squashAtomCommandFailure(result));
   };
 
+  const createMcm = async (item: BotRouterInboxItem) => {
+    if (item.delivery === undefined) return;
+    const activeThreadId = item.delivery.activeMcmThreadId;
+    if (activeThreadId !== undefined) {
+      onOpenThread(activeThreadId);
+      return;
+    }
+    if (!canCreateMcm || !begin(item.id, "create_mcm")) return;
+    const result = await createMcmPlan({
+      environmentId,
+      input: { id: item.delivery.workItemId },
+    });
+    end(item.id);
+    if (result._tag === "Success") {
+      recordReceipt(item, "create_mcm");
+      onRefresh();
+      onOpenThread(result.value.threadId);
+      return;
+    }
+    if (!isAtomCommandInterrupted(result))
+      fail(gt`Could not create the MCM plan`, squashAtomCommandFailure(result));
+  };
+
+  const skipRelease = async (item: BotRouterInboxItem) => {
+    if (
+      !canSkipRelease ||
+      !canRefreshDelivery ||
+      item.delivery === undefined ||
+      !begin(item.id, "skip_release")
+    ) {
+      return;
+    }
+    const result = await mutateWorkItem({
+      environmentId,
+      input: {
+        type: "skip_release",
+        commandId: CommandId.make(uuidv4()),
+        id: item.delivery.workItemId,
+        expectedVersion: item.delivery.workItemVersion,
+        scopeRevision: item.delivery.scopeRevision,
+      },
+    });
+    if (result._tag !== "Success") {
+      end(item.id);
+      if (!isAtomCommandInterrupted(result))
+        fail(gt`Could not skip release`, squashAtomCommandFailure(result));
+      return;
+    }
+    const refreshResult = await refreshDelivery({
+      environmentId,
+      input: { id: item.delivery.workItemId },
+    });
+    end(item.id);
+    onRefresh();
+    if (refreshResult._tag === "Success") {
+      const syncError = refreshResult.value.item.delivery?.syncError;
+      if (syncError && /completed state/iu.test(syncError)) {
+        Dialog.alert(
+          gt`Choose the completed ONES state`,
+          gt`Release was skipped. Select a completed state to finish this delivery.`,
+        );
+        return;
+      }
+      recordReceipt(item, "skip_release");
+      return;
+    }
+    if (!isAtomCommandInterrupted(refreshResult))
+      fail(gt`Could not refresh delivery`, squashAtomCommandFailure(refreshResult));
+  };
+
   const permissions = {
     canAct,
     canDismiss,
     canMutateWorkItem,
     canRefreshDelivery,
+    canCreateMcm,
+    canSkipRelease,
     canConfirmIssueCreate,
     canActOnTriage,
   };
@@ -510,6 +601,9 @@ export function useMobileBotInboxActions({
           return;
         case "confirm_scope":
           void confirmScope(item);
+          return;
+        case "create_mcm":
+          void createMcm(item);
           return;
         case "refresh_delivery":
           void refreshDeliveryStatus(item);
@@ -542,7 +636,7 @@ export function useMobileBotInboxActions({
     };
     return {
       kind,
-      label: primaryActionLabel(kind, gt),
+      label: primaryActionLabel(kind, item, gt),
       busy: activeKind === kind,
       disabled: activeKind !== undefined,
       run,
@@ -572,6 +666,8 @@ export function useMobileBotInboxActions({
     confirmScope,
     refreshDeliveryStatus,
     confirmCreate,
+    createMcm,
+    skipRelease,
     runTriageAction,
     resolvePrimaryAction,
   };

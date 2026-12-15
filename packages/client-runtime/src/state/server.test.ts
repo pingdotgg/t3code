@@ -2544,6 +2544,20 @@ describe("derived server query triggers", () => {
         yield* Effect.addFinalizer(() => Effect.sync(remountAfterChange));
         yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
         expect(gatewayCalls).toBe(3);
+
+        // Toggling the Meituan integration refetches toolsList without touching the MCP gateway.
+        registry.set(configAtom, {
+          ...baseConfig,
+          settings: {
+            ...baseConfig.settings,
+            disabledSkills: ["skill-a"],
+            mcpGatewayEnabled: false,
+            meituanIntegrationEnabled: true,
+          },
+        } as unknown as ServerConfig);
+        yield* AtomRegistry.getResult(registry, toolsAtom, { suspendOnWaiting: true });
+        expect(toolsCalls).toBe(3);
+        expect(gatewayCalls).toBe(3);
       }),
     ),
   );

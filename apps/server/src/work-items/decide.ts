@@ -32,9 +32,56 @@ export function decideWorkItem(input: {
         return invalid("Confirm a delivery exception before reopening the issue.");
       return {
         ...item,
+        ...(item.status === "done" && item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         delivery: {
           ...item.delivery,
           reopenRequest: { scopeRevision: item.delivery.scope.revision, state: command.state },
+        },
+        version: item.version + 1,
+        updatedAt: now,
+      };
+    }
+    case "skip_release": {
+      if (item.delivery === undefined) return invalid("Link an external issue first.");
+      if (item.delivery.issue.provider !== "meituan")
+        return invalid("Skipping release is only available for ONES deliveries.");
+      if (item.status === "done") return invalid("This task is already complete.");
+      if (command.scopeRevision !== item.delivery.scope.revision)
+        return invalid("Skip release for the current delivery scope.");
+      if (item.delivery.scope.confirmedRevision !== item.delivery.scope.revision)
+        return invalid("Confirm the current delivery scope first.");
+      if (item.delivery.scope.requiredPullRequests.length === 0)
+        return invalid("Record the required pull requests first.");
+      if (item.delivery.scope.changedServices.length === 0)
+        return invalid("Record the changed services first.");
+      if (item.delivery.evidence.anomaly !== null)
+        return invalid("Resolve the delivery exception first.");
+      if (
+        !item.delivery.scope.requiredPullRequests.every((url) =>
+          item.delivery!.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+        )
+      )
+        return invalid("Wait for every required pull request to merge before skipping release.");
+      if (
+        item.delivery.syncedRevision === item.delivery.scope.revision ||
+        item.delivery.externalStateCategory === "done"
+      )
+        return invalid("This delivery is already complete.");
+      if (item.delivery.releaseSkippedRevision === command.scopeRevision)
+        return invalid("Release was already skipped for this delivery.");
+      return {
+        ...item,
+        executions: item.executions.map((execution) =>
+          execution.deliveryRevision !== undefined && executionIsActive(execution)
+            ? { ...execution, stopRequested: true, status: "stopping" as const, updatedAt: now }
+            : execution,
+        ),
+        delivery: {
+          ...item.delivery,
+          releaseSkippedRevision: command.scopeRevision,
+          syncError: null,
         },
         version: item.version + 1,
         updatedAt: now,
@@ -47,6 +94,11 @@ export function decideWorkItem(input: {
       if (item.delivery === undefined) return invalid("Link an external issue first.");
       return {
         ...item,
+        ...(command.type === "delivery_exception" &&
+        item.status === "done" &&
+        item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         sources:
           command.type === "unlink_issue_thread"
             ? item.sources.filter((source) => source.threadId !== command.threadId)
@@ -107,15 +159,20 @@ export function decideWorkItem(input: {
         return invalid("Each changed service must reference a necessary delivery pull request.");
       if (new Set(command.requiredPullRequests).size !== command.requiredPullRequests.length)
         return invalid("Include each necessary pull request once.");
+      const delivery = { ...item.delivery };
+      delete delivery.releaseSkippedRevision;
       return {
         ...item,
+        ...(item.status === "done" && item.acceptedAt === null
+          ? { status: "in_progress" as const }
+          : {}),
         executions: item.executions.map((execution) =>
           execution.deliveryRevision !== undefined && executionIsActive(execution)
             ? { ...execution, stopRequested: true, status: "stopping" as const }
             : execution,
         ),
         delivery: {
-          ...item.delivery,
+          ...delivery,
           evidence: {
             ...item.delivery.evidence,
             anomaly:
@@ -186,6 +243,13 @@ export function decideWorkItem(input: {
           item.delivery.scope.confirmedRevision !== command.deliveryRevision)
       )
         invalid("The delivery scope changed before this automatic action started.");
+      if (command.deliveryRevision !== undefined && item.delivery?.externalStateCategory === "done")
+        invalid("The external issue is already completed.");
+      if (
+        command.deliveryRevision !== undefined &&
+        item.delivery?.releaseSkippedRevision === command.deliveryRevision
+      )
+        invalid("Release was skipped for this delivery.");
       if (command.specRevision !== item.specRevision)
         invalid("Start from the current requirements version.");
       if (item.status === "done") invalid("Reopen this task before starting another agent.");

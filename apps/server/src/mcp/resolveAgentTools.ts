@@ -16,8 +16,34 @@ import {
   isT3McpServer,
 } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import {
+  MEITUAN_SSO_MCP_SERVER_NAME,
+  resolveBuiltInMeituanMcpServers,
+} from "../meituan/meituanSsoMcpRegistration.ts";
+
+function withBuiltInMeituanServers(
+  settings: ServerSettings,
+  selfInvocation: SelfInvocation | undefined,
+): { readonly settings: ServerSettings; readonly injected: boolean } {
+  const builtIn = resolveBuiltInMeituanMcpServers(settings, selfInvocation);
+  if (builtIn.length === 0 || Object.hasOwn(settings.mcpServers, MEITUAN_SSO_MCP_SERVER_NAME)) {
+    return { settings, injected: false };
+  }
+  const transport = builtIn[0]!.transport;
+  return {
+    injected: true,
+    settings: {
+      ...settings,
+      mcpServers: {
+        ...settings.mcpServers,
+        [MEITUAN_SSO_MCP_SERVER_NAME]: { enabled: true, transport },
+      },
+    },
+  };
+}
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -28,18 +54,20 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  options?: { readonly selfInvocation?: SelfInvocation | undefined },
 ): McpProviderSessionTools {
-  const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
-    threadOverrides,
-  );
+  const withBuiltIn = withBuiltInMeituanServers(settings, options?.selfInvocation);
+  const project = resolveProjectSettings(withBuiltIn.settings, projectId).settings;
+  const effective = applyThreadToolOverrides(project, threadOverrides);
   const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
   // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
   const agentServersOff = settings.disabledAgentMcpServers.filter(
-    (name) => !isT3McpServer(settings, name),
+    (name) =>
+      !isT3McpServer(settings, name) &&
+      !(withBuiltIn.injected && name === MEITUAN_SSO_MCP_SERVER_NAME),
   );
   return agentTools(servers, effective.disabledSkills, agentServersOff);
 }
@@ -78,8 +106,12 @@ export function listAgentTools(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
+  readonly selfInvocation?: SelfInvocation | undefined;
 }): AgentToolsList {
-  const project = resolveProjectSettings(input.settings, input.projectId).settings;
+  const project = resolveProjectSettings(
+    withBuiltInMeituanServers(input.settings, input.selfInvocation).settings,
+    input.projectId,
+  ).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
   const projectEntries =
     input.projectId === null

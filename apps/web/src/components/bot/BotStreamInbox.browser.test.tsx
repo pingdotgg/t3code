@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  WorkItemId,
   type BotRouterOverviewSnapshot,
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -59,6 +60,7 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
       botRouterDismissInboxItems: serverToken("dismissInboxItems"),
       mutateWorkItem: serverToken("mutateWorkItem"),
       refreshWorkItemDelivery: serverToken("refreshWorkItemDelivery"),
+      createWorkItemMcmPlan: serverToken("createWorkItemMcmPlan"),
       botRouterConfirmIssueCreate: serverToken("confirmIssueCreate"),
       botRouterActOnTriage: serverToken("actOnTriage"),
       updateSettings: serverToken("updateSettings"),
@@ -229,6 +231,45 @@ const laneDot = (container: Element) =>
 const dockDotClass = (container: HTMLElement) =>
   container.querySelector<HTMLElement>("[data-bot-queue-dock] [class*='bg-current']")?.className ??
   "";
+
+const WORK_ITEM_ID = WorkItemId.make("wi:1");
+const MCM_THREAD = ThreadId.make("thread:mcm");
+
+const deliveryItem = (input?: { readonly activeMcmThreadId?: ThreadId }) => ({
+  id: "delivery:1",
+  kind: "delivery_attention" as const,
+  targetThreadId: null,
+  targetTitle: "Ship the delivery card",
+  laneThreadId: null,
+  summary: "",
+  detail: null,
+  requestId: null,
+  createdAt: "2026-01-01T00:00:00Z",
+  resolvedAt: null,
+  delivery: {
+    workItemId: WORK_ITEM_ID,
+    projectId: ProjectId.make("proj:1"),
+    workItemVersion: 1,
+    scopeRevision: 1,
+    provider: "meituan" as const,
+    issueId: "42",
+    issueUrl: "https://ones.example/42",
+    repository: "repo",
+    reason: "awaiting_plan" as const,
+    progress: "awaiting_plan" as const,
+    requiredPullRequests: 1,
+    mergedPullRequests: 1,
+    changedServices: 1,
+    releasedServices: 0,
+    canConfirmScope: false,
+    canRefreshDelivery: true,
+    canCreateMcm: true,
+    canSkipRelease: true,
+    ...(input?.activeMcmThreadId === undefined
+      ? {}
+      : { activeMcmThreadId: input.activeMcmThreadId }),
+  },
+});
 
 const overview = (
   inboxItems: ReadonlyArray<unknown>,
@@ -580,6 +621,67 @@ it("does not record handled receipts when batch dismiss confirms zero dismissed 
   expect(page.getByRole("button", { name: /Handled/ }).query()).toBeNull();
 });
 
+it("shows Create MCM and Skip release for an ONES delivery awaiting a plan", async () => {
+  reset();
+  state.overview = overview([deliveryItem()]);
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await expect.element(page.getByRole("button", { name: "Create MCM" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Skip release & finish" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Open MCM session" }).query()).toBeNull();
+});
+
+it("opens the active MCM session from a delivery card", async () => {
+  reset();
+  state.overview = overview([deliveryItem({ activeMcmThreadId: MCM_THREAD })]);
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await expect.element(page.getByRole("button", { name: "Open MCM session" })).toBeVisible();
+  expect(page.getByRole("button", { name: "Create MCM" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Open MCM session" }));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: ENV, threadId: MCM_THREAD },
+  });
+});
+
+it("skips release and refreshes the delivery from a delivery card", async () => {
+  reset();
+  state.overview = overview([deliveryItem()]);
+  const mutateWorkItem = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+  const refreshWorkItemDelivery = vi.fn(async () => ({
+    _tag: "Success" as const,
+    value: { item: { delivery: { syncError: null } } },
+  }));
+  state.commands = { mutateWorkItem, refreshWorkItemDelivery };
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "Skip release & finish" }));
+  await vi.waitFor(() => expect(refreshWorkItemDelivery).toHaveBeenCalledTimes(1));
+  expect(mutateWorkItem).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: expect.objectContaining({
+      type: "skip_release",
+      id: WORK_ITEM_ID,
+      expectedVersion: 1,
+      scopeRevision: 1,
+    }),
+  });
+  expect(refreshWorkItemDelivery).toHaveBeenCalledWith({
+    environmentId: ENV,
+    input: { id: WORK_ITEM_ID },
+  });
+});
+
 function setupDraft(botEnabled: boolean, botGlobalSupervision: boolean) {
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
@@ -717,6 +819,66 @@ it("reports completed and idle lanes as supervised tasks rather than running", a
   await act(() => trigger.click());
   expect(screen.container.textContent).toContain("Supervised tasks");
   expect(screen.container.querySelector('[class*="bg-muted-foreground/50"]')).not.toBeNull();
+});
+
+it("shows a failed lane on a completed target as a muted lane error, not a failed task", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({
+        id: "completed",
+        title: "Completed work",
+        targetStatus: "completed",
+        laneStatus: "failed",
+      }),
+    ],
+  );
+  await using screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 supervised task" });
+  await expect.element(pill).toBeVisible();
+  expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
+  expect(laneDot(pill.element())).toContain("bg-muted-foreground/50");
+  expect(screen.container.querySelector("[data-bot-queue-dock]")?.textContent).toContain(
+    "1 supervised task",
+  );
+  expect(dockDotClass(screen.container)).toContain("text-muted-foreground");
+
+  await userEvent.click(pill);
+  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  expect(items).toHaveLength(1);
+  expect(items[0]?.textContent).toContain("Completed work");
+  expect(items[0]?.textContent).toContain("Lane error");
+  expect(laneDot(items[0]!)).toContain("bg-muted-foreground/50");
+});
+
+it("keeps a failed lane on a completed target out of the failed headline beside a running task", async () => {
+  reset();
+  state.overview = overview(
+    [],
+    [
+      laneWith({
+        id: "completed",
+        title: "Completed work",
+        targetStatus: "completed",
+        laneStatus: "failed",
+      }),
+      laneWith({ id: "running", title: "Running work", targetStatus: "running" }),
+    ],
+  );
+  await using _screen = await render(
+    <Harness overview={state.overview as BotRouterOverviewSnapshot | null} />,
+    { router: false },
+  );
+
+  const pill = page.getByRole("button", { name: "1 task running" });
+  await expect.element(pill).toBeVisible();
+  expect(page.getByRole("button", { name: "1 task failed" }).query()).toBeNull();
+  expect(laneDot(pill.element())).toContain("bg-success");
 });
 
 it("maps running, failed, and attention lanes to their own pill and dock states", async () => {

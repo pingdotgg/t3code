@@ -377,3 +377,86 @@ it.effect(
     }).pipe(Effect.provide(testLayer), Effect.scoped);
   },
 );
+
+it("matches default-branch MCM releases when prList misses the delivery PR", () => {
+  const service = {
+    appkey: "acme.api",
+    target: "prod",
+    revision: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/192/overview",
+  };
+  const planWith = (operation: object) => ({
+    id: 123,
+    status: 8,
+    steps: [{ status: 3, stepOperation: { items: [operation] } }],
+  });
+  const covered = [{ ...service, planId: "123", completed: true }];
+  const baseOperation = {
+    appKey: service.appkey,
+    env: "prod",
+    status: "SUCCEED",
+    prList: [{ link: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/191/overview" }],
+    releaseType: "BRANCH",
+    releaseValue: "master",
+    repos: "git.sankuai.com/scm/SA/Web.git",
+  };
+  for (const releaseValue of ["master", "main", "refs/heads/master", "origin/main", " MAIN "]) {
+    expect(readMcmCoverage(planWith({ ...baseOperation, releaseValue }), [service])).toEqual(
+      covered,
+    );
+  }
+  expect(
+    readMcmCoverage(
+      planWith({
+        appKey: service.appkey,
+        env: "prod",
+        status: "SUCCEED",
+        prList: [{ link: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/191/overview" }],
+        repoData: { repo: "scm/SA/Web", releaseType: "branch", value: "main" },
+      }),
+      [service],
+    ),
+  ).toEqual(covered);
+
+  for (const patch of [
+    { releaseValue: "feature/login" },
+    { releaseType: "TAG" },
+    { releaseType: "LION" },
+    { repos: "git.sankuai.com/scm/SA/Other.git" },
+    { status: "FAILED" },
+    { status: "RUNNING" },
+  ]) {
+    expect(readMcmCoverage(planWith({ ...baseOperation, ...patch }), [service])).toEqual([]);
+  }
+  expect(
+    readMcmCoverage(
+      planWith({
+        appKey: service.appkey,
+        env: "prod",
+        status: "SUCCEED",
+        prList: [{ link: "https://dev.sankuai.com/code/repo-detail/SA/Web/pr/191/overview" }],
+        repoData: { repo: "scm/SA/Web", releaseType: "tag", value: "v1.0.0" },
+      }),
+      [service],
+    ),
+  ).toEqual([]);
+  expect(
+    readMcmCoverage(
+      {
+        id: 123,
+        status: 7,
+        steps: [{ status: 3, stepOperation: { items: [baseOperation] } }],
+      },
+      [service],
+    ),
+  ).toEqual([]);
+  expect(
+    readMcmCoverage(
+      {
+        id: 123,
+        status: 8,
+        steps: [{ status: 2, stepOperation: { items: [baseOperation] } }],
+      },
+      [service],
+    ),
+  ).toEqual([]);
+});

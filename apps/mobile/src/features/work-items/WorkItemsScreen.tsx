@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ProjectId,
   MessageId,
+  type DeliverySummary,
   type ModelSelection,
   type RuntimeMode,
   type ThreadId,
@@ -39,6 +40,7 @@ import {
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { IssuePicker } from "../requirements/IssuePicker";
+import { RequirementDeliveryPanel } from "../requirements/RequirementDeliveryPanel";
 import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 
@@ -224,6 +226,7 @@ export function TaskEditor(props: {
 export function TaskDetail(props: {
   readonly item: WorkItem;
   readonly environmentId: EnvironmentId;
+  readonly deliverySummary?: DeliverySummary | undefined;
   readonly disabled: boolean;
   readonly busy: boolean;
   readonly run: RunCommand;
@@ -305,6 +308,13 @@ export function TaskDetail(props: {
       <Text className="text-foreground-muted">
         {t(WORK_ITEM_STATUS_LABELS[item.status])} · {item.priority} · v{item.specRevision}
       </Text>
+      {item.delivery ? (
+        <RequirementDeliveryPanel
+          environmentId={environmentId}
+          item={item}
+          summary={props.deliverySummary}
+        />
+      ) : null}
       <Disclosure title={t("Goal")}>
         <Text selectable>{item.description || t("No description.")}</Text>
       </Disclosure>

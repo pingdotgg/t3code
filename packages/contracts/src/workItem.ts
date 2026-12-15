@@ -328,6 +328,12 @@ export const WorkItemCommandInput = Schema.Union([
     expectedVersion: Revision,
     state: TrimmedNonEmptyString,
   }),
+  Schema.Struct({
+    type: Schema.Literal("skip_release"),
+    ...Existing,
+    expectedVersion: Revision,
+    scopeRevision: Revision,
+  }),
 ]);
 export type WorkItemCommandInput = typeof WorkItemCommandInput.Type;
 export const WorkItemMutationResult = Schema.Struct({ item: WorkItem });
@@ -347,6 +353,14 @@ export const WorkItemAssociateIssueInput = Schema.Struct({
 });
 export type WorkItemAssociateIssueInput = typeof WorkItemAssociateIssueInput.Type;
 export const WorkItemRefreshDeliveryInput = Schema.Struct({ id: WorkItemId });
+export const WorkItemCreateMcmPlanInput = Schema.Struct({ id: WorkItemId });
+export type WorkItemCreateMcmPlanInput = typeof WorkItemCreateMcmPlanInput.Type;
+export const WorkItemCreateMcmPlanResult = Schema.Struct({
+  item: WorkItem,
+  threadId: ThreadId,
+  reused: Schema.Boolean,
+});
+export type WorkItemCreateMcmPlanResult = typeof WorkItemCreateMcmPlanResult.Type;
 export class WorkItemError extends Schema.TaggedError<
   WorkItemError,
   { readonly brand: unique symbol }

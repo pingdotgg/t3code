@@ -1,9 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { BOT_SUPERVISION_VIEWS, type BotSupervisionView } from "@t3tools/client-runtime/bot-inbox";
 import {
+  BOT_SUPERVISION_LANE_ERROR_LABEL,
+  BOT_SUPERVISION_VIEWS,
+  hasBotSupervisionLaneError,
+  reconcileBotRouterOverviewWithShells,
+  type BotSupervisionView,
+} from "@t3tools/client-runtime/bot-inbox";
+import {
+  botLedgerItemDisplayStatus,
   partitionBotLedgerItems,
   type BotLedgerDelivery,
+  type BotLedgerDisplayStatus,
 } from "@t3tools/client-runtime/bot-ledger";
+import { canManageMeituanRelease } from "@t3tools/client-runtime/work-item";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -18,6 +27,7 @@ import {
   type WorkItemId,
   type WorkItemSummary,
   CommandId,
+  isMeituanServiceEnabled,
 } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
@@ -60,11 +70,12 @@ const TAB_LABELS: Readonly<Record<BotSupervisionView, string | Msg>> = {
   ledger: msg`Ledger`,
 };
 
-const LEDGER_STATUS_LABELS: Readonly<Record<WorkItemSummary["status"], string | Msg>> = {
+const LEDGER_STATUS_LABELS: Readonly<Record<BotLedgerDisplayStatus, string | Msg>> = {
   todo: msg`To do`,
   in_progress: msg`In progress`,
   in_review: msg`In review`,
   done: msg`Done`,
+  archived: msg`Archived`,
 };
 
 const WATCHDOG_STATUS_LABELS: Readonly<Record<string, string | Msg>> = {
@@ -165,6 +176,15 @@ export function BotSupervisionScreen({
   const canRefreshDelivery = useAtomValue(
     serverEnvironment.refreshWorkItemDelivery.permissionAtom(environmentId),
   );
+  const canCreateMcm = useAtomValue(
+    serverEnvironment.createWorkItemMcmPlan.permissionAtom(environmentId),
+  );
+  const canSkipRelease = useAtomValue(
+    serverEnvironment.mutateWorkItem.permissionAtom(environmentId, { type: "skip_release" }),
+  );
+  const createMcmPlan = useAtomCommand(serverEnvironment.createWorkItemMcmPlan, {
+    reportFailure: false,
+  });
   const canCreateWorkItem = useAtomValue(
     serverEnvironment.mutateWorkItem.permissionAtom(environmentId),
   );
@@ -177,6 +197,10 @@ export function BotSupervisionScreen({
   const projects = useProjects();
   const threadShells = useThreadShells();
   const serverConfigs = useServerConfigs();
+  const meituanEnabled = isMeituanServiceEnabled(
+    serverConfigs.get(environmentId)?.settings,
+    "requirements",
+  );
   const environmentProjects = projects.filter(
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt === null,
@@ -203,7 +227,11 @@ export function BotSupervisionScreen({
     [includeHistory, ledgerItems, nowMs],
   );
 
-  const overview = overviewQuery.data;
+  const overview = reconcileBotRouterOverviewWithShells(
+    overviewQuery.data,
+    environmentId,
+    threadShells,
+  );
   const watchdog = watchdogQuery.data;
   const lanes = overview?.lanes ?? [];
   const targets = rankMobileWatchdogTargets(watchdog?.targets ?? []);
@@ -285,6 +313,66 @@ export function BotSupervisionScreen({
     if (result._tag === "Success") workItemsQuery.refresh();
     else if (!isAtomCommandInterrupted(result))
       fail(gt`Could not refresh delivery`, squashAtomCommandFailure(result));
+  };
+
+  const createLedgerMcm = async (delivery: BotLedgerDelivery) => {
+    const activeThreadId = delivery.item.deliverySummary?.activeMcmThreadId;
+    if (activeThreadId !== undefined) {
+      onOpenThread(activeThreadId);
+      return;
+    }
+    if (!canCreateMcm || busyId !== null) return;
+    setBusyId(`${delivery.item.id}:create_mcm`);
+    const result = await createMcmPlan({
+      environmentId,
+      input: { id: delivery.item.id as WorkItemId },
+    });
+    setBusyId(null);
+    if (result._tag === "Success") {
+      workItemsQuery.refresh();
+      onOpenThread(result.value.threadId);
+    } else if (!isAtomCommandInterrupted(result))
+      fail(gt`Could not create the MCM plan`, squashAtomCommandFailure(result));
+  };
+
+  const skipLedgerRelease = async (delivery: BotLedgerDelivery) => {
+    const summary = delivery.item.deliverySummary;
+    if (!canSkipRelease || !canRefreshDelivery || busyId !== null || summary === undefined) return;
+    setBusyId(`${delivery.item.id}:skip_release`);
+    const result = await mutateWorkItem({
+      environmentId,
+      input: {
+        type: "skip_release",
+        commandId: CommandId.make(uuidv4()),
+        id: delivery.item.id as WorkItemId,
+        expectedVersion: delivery.item.version,
+        scopeRevision: summary.revision,
+      },
+    });
+    if (result._tag !== "Success") {
+      setBusyId(null);
+      if (!isAtomCommandInterrupted(result))
+        fail(gt`Could not skip release`, squashAtomCommandFailure(result));
+      return;
+    }
+    const refreshResult = await refreshDelivery({
+      environmentId,
+      input: { id: delivery.item.id as WorkItemId },
+    });
+    setBusyId(null);
+    workItemsQuery.refresh();
+    if (refreshResult._tag === "Success") {
+      const syncError = refreshResult.value.item.delivery?.syncError;
+      if (syncError && /completed state/iu.test(syncError)) {
+        Dialog.alert(
+          gt`Choose the completed ONES state`,
+          gt`Release was skipped. Select a completed state to finish this delivery.`,
+        );
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(refreshResult))
+      fail(gt`Could not refresh delivery`, squashAtomCommandFailure(refreshResult));
   };
 
   const createLedgerTodo = async () => {
@@ -491,6 +579,14 @@ export function BotSupervisionScreen({
                   summary.progress === "partially_released";
                 const busyConfirm = busyId === `${delivery.item.id}:confirm`;
                 const busyRefresh = busyId === `${delivery.item.id}:refresh`;
+                const canManageRelease =
+                  meituanEnabled &&
+                  delivery.item.status !== "done" &&
+                  canManageMeituanRelease(delivery.track, summary);
+                const showOpenMcm = canManageRelease && summary.activeMcmThreadId !== undefined;
+                const showCreateMcm =
+                  canManageRelease && summary.activeMcmThreadId === undefined && canCreateMcm;
+                const showSkipRelease = canManageRelease && canSkipRelease && canRefreshDelivery;
                 return (
                   <View key={delivery.item.id} className="gap-1 border-b border-border/60 pb-3">
                     <View className="flex-row flex-wrap items-center gap-2">
@@ -506,7 +602,7 @@ export function BotSupervisionScreen({
                         {delivery.item.title}
                       </Text>
                       <Text className="rounded-full border border-border/60 px-2 text-2xs text-foreground-muted">
-                        {m(LEDGER_STATUS_LABELS[delivery.item.status])}
+                        {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(delivery.item)])}
                       </Text>
                     </View>
                     <Text className="text-xs text-foreground-muted tabular-nums">
@@ -519,7 +615,10 @@ export function BotSupervisionScreen({
                       <Text className="text-xs text-danger-foreground">{gt`Needs refresh`}</Text>
                     ) : null}
                     {(needsConfirmation && canMutateWorkItem) ||
-                    (refreshable && canRefreshDelivery) ? (
+                    (refreshable && canRefreshDelivery) ||
+                    showOpenMcm ||
+                    showCreateMcm ||
+                    showSkipRelease ? (
                       <View className="mt-1 flex-row flex-wrap gap-2">
                         {needsConfirmation && canMutateWorkItem ? (
                           <Button
@@ -527,6 +626,7 @@ export function BotSupervisionScreen({
                             size="compact"
                             tone="secondary"
                             loading={busyConfirm}
+                            disabled={busyId !== null}
                             onPress={() => void confirmLedgerScope(delivery)}
                           />
                         ) : null}
@@ -536,7 +636,37 @@ export function BotSupervisionScreen({
                             size="compact"
                             tone="secondary"
                             loading={busyRefresh}
+                            disabled={busyId !== null}
                             onPress={() => void refreshLedgerDelivery(delivery.item)}
+                          />
+                        ) : null}
+                        {showOpenMcm ? (
+                          <Button
+                            label={gt`Open MCM session`}
+                            size="compact"
+                            tone="secondary"
+                            disabled={busyId !== null}
+                            onPress={() => void createLedgerMcm(delivery)}
+                          />
+                        ) : null}
+                        {showCreateMcm ? (
+                          <Button
+                            label={gt`Create MCM`}
+                            size="compact"
+                            tone="primary"
+                            loading={busyId === `${delivery.item.id}:create_mcm`}
+                            disabled={busyId !== null}
+                            onPress={() => void createLedgerMcm(delivery)}
+                          />
+                        ) : null}
+                        {showSkipRelease ? (
+                          <Button
+                            label={gt`Skip release & finish`}
+                            size="compact"
+                            tone="secondary"
+                            loading={busyId === `${delivery.item.id}:skip_release`}
+                            disabled={busyId !== null}
+                            onPress={() => void skipLedgerRelease(delivery)}
                           />
                         ) : null}
                       </View>
@@ -622,7 +752,7 @@ export function BotSupervisionScreen({
                         {item.title}
                       </Text>
                       <Text className="text-2xs text-foreground-muted">
-                        {projectTitle} · {m(LEDGER_STATUS_LABELS[item.status])}
+                        {projectTitle} · {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                       </Text>
                     </View>
                     {canCreateWorkItem ? (
@@ -659,7 +789,7 @@ export function BotSupervisionScreen({
                       {item.title}
                     </Text>
                     <Text className="text-2xs text-foreground-muted">
-                      {m(LEDGER_STATUS_LABELS[item.status])}
+                      {m(LEDGER_STATUS_LABELS[botLedgerItemDisplayStatus(item)])}
                     </Text>
                     {item.issue === undefined && item.archived && canCreateWorkItem ? (
                       <Button
@@ -795,6 +925,7 @@ function LaneSummaryRow({
   readonly onOpenThread: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   // Reading the lane contract hits the filesystem, so only fetch it once the row is expanded.
   const [showContract, setShowContract] = useState(false);
   const laneQuery = useEnvironmentQuery(
@@ -818,6 +949,11 @@ function LaneSummaryRow({
         >
           {lane.targetTitle}
         </Text>
+        {hasBotSupervisionLaneError(lane) ? (
+          <Text className="shrink-0 text-2xs font-t3-medium text-warning-foreground">
+            {m(BOT_SUPERVISION_LANE_ERROR_LABEL)}
+          </Text>
+        ) : null}
         <Text className="text-xs text-foreground-muted tabular-nums">
           {lane.bypassedEventCount}
         </Text>

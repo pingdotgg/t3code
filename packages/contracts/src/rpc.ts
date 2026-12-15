@@ -10,6 +10,8 @@ import {
   WorkItemCreateIssueInput,
   WorkItemAssociateIssueInput,
   WorkItemRefreshDeliveryInput,
+  WorkItemCreateMcmPlanInput,
+  WorkItemCreateMcmPlanResult,
 } from "./workItem.ts";
 import { NoiseHttpError, NoiseHttpPart, NoiseHttpRequest, NoiseHttpUpload } from "./noiseHttp.ts";
 import { RelayAgentActivityState } from "./agentActivity.ts";
@@ -894,6 +896,7 @@ export const WS_METHODS = {
   workItemsCreateIssue: "workItems.createIssue",
   workItemsAssociateIssue: "workItems.associateIssue",
   workItemsRefreshDelivery: "workItems.refreshDelivery",
+  workItemsCreateMcmPlan: "workItems.createMcmPlan",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -3227,6 +3230,11 @@ const WsWorkItemsRefreshDeliveryRpc = Rpc.make(WS_METHODS.workItemsRefreshDelive
   success: WorkItemMutationResult,
   error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
 });
+const WsWorkItemsCreateMcmPlanRpc = Rpc.make(WS_METHODS.workItemsCreateMcmPlan, {
+  payload: WorkItemCreateMcmPlanInput,
+  success: WorkItemCreateMcmPlanResult,
+  error: Schema.Union([WorkItemError, EnvironmentAuthorizationError]),
+});
 
 const WsWorkflowsSubscribeRpc = Rpc.make(WS_METHODS.workflowsSubscribe, {
   payload: WorkflowRunsSubscribeInput,
@@ -3496,6 +3504,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkItemsCreateIssueRpc,
   WsWorkItemsAssociateIssueRpc,
   WsWorkItemsRefreshDeliveryRpc,
+  WsWorkItemsCreateMcmPlanRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

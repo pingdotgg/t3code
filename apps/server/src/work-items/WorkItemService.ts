@@ -14,6 +14,7 @@ import {
   WorkItemError,
   WorkItemExecutionId,
   WorkItemId,
+  isMeituanServiceEnabled,
   parseBranchIssueUrl,
   IssueTrackerKind,
   type BranchIssueRef,
@@ -57,7 +58,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { buildWorkItemPrompt, decideWorkItem, executionIsActive } from "./decide.ts";
 import { workItemExecutionScope, WORK_ITEM_UNRELATED_WORK } from "./executionScope.ts";
 import { workItemCodeEvidence } from "./codeEvidence.ts";
-import { decideDelivery } from "./deliveryDecision.ts";
+import {
+  decideDelivery,
+  isDeliverySynced,
+  isReleaseSkipped,
+  resolveDeliveryWorkItemStatus,
+} from "./deliveryDecision.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -152,6 +158,42 @@ const encodeItem = Schema.encodeEffect(Schema.fromJsonString(WorkItem));
 const decodeItem = Schema.decodeUnknownEffect(Schema.fromJsonString(WorkItem));
 const sameExecution = Schema.toEquivalence(WorkItemExecution);
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+const summarizeDelivery = (item: Pick<WorkItem, "executions">, delivery: WorkItemDelivery) => {
+  const releaseSkipped = isReleaseSkipped(delivery);
+  const decision = decideDelivery(
+    delivery.issue.provider,
+    delivery.scope,
+    delivery.evidence,
+    delivery.externalStateCategory,
+    { releaseSkipped },
+  );
+  const activeMcmExecution = item.executions.findLast(
+    (execution) =>
+      execution.deliveryRevision === delivery.scope.revision && executionIsActive(execution),
+  );
+  return {
+    revision: delivery.scope.revision,
+    progress: decision.progress,
+    mergedPullRequests: delivery.scope.requiredPullRequests.filter((url) =>
+      delivery.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
+    ).length,
+    requiredPullRequests: delivery.scope.requiredPullRequests.length,
+    releasedServices: delivery.scope.changedServices.filter((service) =>
+      delivery.evidence.releases.some(
+        (release) =>
+          release.completed &&
+          release.appkey === service.appkey &&
+          release.target === service.target &&
+          release.revision === service.revision,
+      ),
+    ).length,
+    changedServices: delivery.scope.changedServices.length,
+    synced: isDeliverySynced(delivery, decision.progress),
+    error: delivery.syncError ?? delivery.evidence.anomaly ?? null,
+    ...(releaseSkipped ? { releaseSkipped: true } : {}),
+    ...(activeMcmExecution !== undefined ? { activeMcmThreadId: activeMcmExecution.threadId } : {}),
+  };
+};
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -252,30 +294,7 @@ const make = Effect.gen(function* () {
           ? {}
           : {
               issue: item.delivery.issue,
-              deliverySummary: {
-                revision: item.delivery.scope.revision,
-                progress: decideDelivery(
-                  item.delivery.issue.provider,
-                  item.delivery.scope,
-                  item.delivery.evidence,
-                ).progress,
-                mergedPullRequests: item.delivery.scope.requiredPullRequests.filter((url) =>
-                  item.delivery?.evidence.pullRequests.some((pr) => pr.url === url && pr.merged),
-                ).length,
-                requiredPullRequests: item.delivery.scope.requiredPullRequests.length,
-                releasedServices: item.delivery.scope.changedServices.filter((service) =>
-                  item.delivery?.evidence.releases.some(
-                    (release) =>
-                      release.completed &&
-                      release.appkey === service.appkey &&
-                      release.target === service.target &&
-                      release.revision === service.revision,
-                  ),
-                ).length,
-                changedServices: item.delivery.scope.changedServices.length,
-                synced: item.delivery.syncedRevision === item.delivery.scope.revision,
-                error: item.delivery.syncError ?? item.delivery.evidence.anomaly ?? null,
-              },
+              deliverySummary: summarizeDelivery(item, item.delivery),
             }),
       })),
       ...((input.id === undefined && input.issueUrl === undefined) || page[0] === undefined
@@ -687,12 +706,19 @@ const make = Effect.gen(function* () {
               if (row.effect_type === "launch") {
                 if (
                   execution.deliveryRevision !== undefined &&
-                  (item.delivery?.scope.revision !== execution.deliveryRevision ||
+                  (item.delivery?.externalStateCategory === "done" ||
+                    item.delivery?.releaseSkippedRevision === execution.deliveryRevision ||
+                    item.delivery?.scope.revision !== execution.deliveryRevision ||
                     item.delivery.scope.confirmedRevision !== execution.deliveryRevision)
                 ) {
                   yield* updateExecution(item.id, execution.id, {
                     status: "cancelled",
-                    error: "The delivery scope changed before this automatic action started.",
+                    error:
+                      item.delivery?.externalStateCategory === "done"
+                        ? "The external issue is already completed."
+                        : item.delivery?.releaseSkippedRevision === execution.deliveryRevision
+                          ? "Release was skipped for this delivery."
+                          : "The delivery scope changed before this automatic action started.",
                   });
                   yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${execution.id} AND effect_type = 'launch'`;
                   return;
@@ -1013,6 +1039,7 @@ const make = Effect.gen(function* () {
                 "completion_state",
                 "reopen_delivery",
                 "unlink_issue_thread",
+                "skip_release",
               ].includes(input.type)
             ) {
               return yield* new WorkItemError({
@@ -1020,6 +1047,14 @@ const make = Effect.gen(function* () {
                 message: "This action requires the task owner's client.",
               });
             }
+            if (
+              input.type === "skip_release" &&
+              !isMeituanServiceEnabled(yield* settings.getSettings, "requirements")
+            )
+              return yield* new WorkItemError({
+                code: "invalid_state",
+                message: "Enable the Meituan requirements integration first.",
+              });
             const now = yield* nowIso;
             let next: WorkItem;
             if (input.type === "create") {
@@ -1142,7 +1177,11 @@ const make = Effect.gen(function* () {
                 for (const execution of executions) {
                   yield* sql`INSERT INTO work_item_outbox (execution_id, work_item_id, effect_type, command_id, caller_thread_id, caller_limits_json) VALUES (${execution.id}, ${item.id}, 'launch', ${`work-item:${execution.id}:launch`}, ${callerThreadId ?? null}, ${savedLimitsJson})`;
                 }
-              if (input.type === "stop" || input.type === "delivery_scope")
+              if (
+                input.type === "stop" ||
+                input.type === "delivery_scope" ||
+                input.type === "skip_release"
+              )
                 for (const execution of next.executions.filter(
                   (entry) =>
                     entry.stopRequested &&
@@ -1365,13 +1404,19 @@ const make = Effect.gen(function* () {
                 code: "conflict",
                 message: "The delivery scope changed during synchronization.",
               });
+            const status = resolveDeliveryWorkItemStatus(current, delivery);
             const next = {
               ...current,
+              status,
               delivery,
               version: current.version + 1,
               updatedAt: yield* nowIso,
             };
-            yield* save(next, "delivery.updated", { delivery });
+            yield* save(
+              next,
+              "delivery.updated",
+              status === current.status ? { delivery } : { delivery, status },
+            );
             return next;
           }),
         ),

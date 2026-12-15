@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { IsoDateTime, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BranchIssueRef } from "./branchIssues.ts";
+import { RequirementIssueStateCategory } from "./issues.ts";
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const References = Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))).check(
@@ -38,7 +39,9 @@ export const WorkItemDelivery = Schema.Struct({
   dismissedThreadIds: Schema.optional(Schema.Array(ThreadId)),
   completionState: Schema.optional(TrimmedNonEmptyString),
   externalState: Schema.optional(Schema.String),
+  externalStateCategory: Schema.optional(RequirementIssueStateCategory),
   syncedRevision: Schema.optional(Revision),
+  releaseSkippedRevision: Schema.optional(Revision),
   lastSyncedAt: Schema.optional(IsoDateTime),
   syncError: Schema.optional(Schema.NullOr(Schema.String)),
   reopenRequest: Schema.optional(
@@ -63,5 +66,7 @@ export const DeliverySummary = Schema.Struct({
   changedServices: Schema.Int,
   synced: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
+  releaseSkipped: Schema.optional(Schema.Boolean),
+  activeMcmThreadId: Schema.optional(ThreadId),
 });
 export type DeliverySummary = typeof DeliverySummary.Type;
