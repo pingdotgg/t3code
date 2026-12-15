@@ -243,14 +243,11 @@ function ComposerSpeechDownload(props: {
   );
 }
 
-/**
- * While a draft records, a full row of level bars stands in for its text. It subscribes to the
- * level itself, so the editor around it does not re-render many times a second.
- */
+/** Subscribe here so microphone levels never re-render the editor. */
 export function ComposerDictationLevel(props: {
   ownerKey: string;
   live: boolean;
-  /** `row` fills an empty draft; `pill` is the short meter that floats above a draft with text. `compact` shares the controls row. */
+  /** `row` fills an empty draft; `pill` is the short meter that floats above the editor. `compact` shares the controls row. */
   size?: "row" | "pill" | "compact";
 }) {
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
@@ -275,10 +272,6 @@ export function ComposerDictationLevel(props: {
   );
 }
 
-/**
- * The level meter for a draft that already had text when dictation began. It floats above the
- * composer, so the text stays readable while its transcript is on the way.
- */
 export function ComposerDictationLevelPill(props: { ownerKey: string; live: boolean }) {
   return (
     // The capsule is translucent; this backs it so the conversation under it does not show through.

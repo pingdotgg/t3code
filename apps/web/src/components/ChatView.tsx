@@ -3316,7 +3316,7 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
-        // Frozen dictation blurs the composer to the page; keep Ctrl+Enter free for dictation submit on non-Mac.
+        // Leave Ctrl+Enter to dictation submission on non-Mac platforms.
         if (
           (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput()) &&
           event.key === "Enter" &&

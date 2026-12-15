@@ -34,6 +34,7 @@ type ShortcutInput = {
   disabled: boolean;
   terminalOpen: boolean;
   modelPickerOpen: boolean;
+  menuOpen?: boolean;
   /** Resolve the chord as if the preview had focus; the keys arrive relayed from its guest. */
   previewFocus?: boolean;
   /** When set, the chord targets this editor only while it has focus. */
@@ -168,6 +169,7 @@ export function useDictationShortcut(input: ShortcutInput) {
         return;
       if (
         event.key === "Escape" &&
+        !current.current.menuOpen &&
         (held !== null || (speech.state.phase !== "idle" && speech.state.phase !== "error")) &&
         !inOtherShortcutTarget(id.current, event)
       ) {

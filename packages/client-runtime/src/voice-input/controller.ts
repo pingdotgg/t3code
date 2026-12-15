@@ -255,10 +255,18 @@ export function resolveTranscriptCommit(
   }
 
   const result = replaceTextRange(text, start, end, insertion);
+  // Keep a caret moved elsewhere while recording. At the insertion point it follows the transcript.
+  const mapCaret = (position: number) => {
+    if (position < start) return position;
+    return result.cursor + Math.max(0, position - end);
+  };
   return {
     kind: "commit",
     text: result.text,
-    selection: { start: result.cursor, end: result.cursor },
+    selection: {
+      start: mapCaret(current.selection.start),
+      end: mapCaret(current.selection.end),
+    },
   };
 }
 

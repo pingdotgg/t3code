@@ -140,8 +140,6 @@ export type VoiceInputSnapshot = {
   readonly focusedOwners: ReadonlySet<string>;
   /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
-  /** The draft already held text when this recording began, so its meter must not cover it. */
-  readonly draftHadText: boolean;
   readonly rawAudio: boolean;
 };
 
@@ -153,7 +151,6 @@ const EMPTY_SNAPSHOT: VoiceInputSnapshot = {
   levels: SILENT_LEVELS,
   focusedOwners: new Set(),
   pendingSend: null,
-  draftHadText: false,
   rawAudio: false,
 };
 
@@ -177,7 +174,6 @@ function canStartVoice(rawAudio: boolean): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
-  private startText: string | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
@@ -224,12 +220,7 @@ class GlobalVoiceSession {
     if (voiceInputBlocksSubmission(controller.currentState)) return Promise.resolve();
     this.target = target;
     this.setPendingSend(null);
-    this.startText = target.readDraft()?.text ?? null;
-    this.publish({
-      ...this.snapshot,
-      rawAudio,
-      draftHadText: (this.startText?.trim().length ?? 0) > 0,
-    });
+    this.publish({ ...this.snapshot, rawAudio });
     return controller.start();
   }
 
@@ -338,10 +329,7 @@ class GlobalVoiceSession {
       },
       releaseRecording: () => getNativeVoice().releaseRecording(),
       deleteRecording: (path) => getNativeVoice().deleteRecording(path),
-      readDraft: () => {
-        const draft = this.target?.readDraft() ?? null;
-        return draft?.text === this.startText ? draft : null;
-      },
+      readDraft: () => this.target?.readDraft() ?? null,
       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
       onDraftCommitted: () => {
         const pending = this.snapshot.pendingSend;

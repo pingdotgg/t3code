@@ -188,6 +188,30 @@ describe("global voice input", () => {
     },
   );
 
+  it.each([false, true])("keeps edits made during dictation (draft reset: %s)", async (reset) => {
+    const { session } = createSession();
+    let text = "";
+    let generation = 0;
+    const commit = vi.fn();
+    await session.start({
+      ...createVoiceInputTarget(
+        "first",
+        () => text,
+        commit,
+        () => ({
+          start: text.length,
+          end: text.length,
+        }),
+      ),
+      readResetGeneration: () => generation,
+    });
+    text = "typed";
+    if (reset) generation++;
+    await session.controller.stop();
+    if (reset) expect(commit).not.toHaveBeenCalled();
+    else expect(commit).toHaveBeenCalledWith("typed spoken text", { start: 17, end: 17 });
+  });
+
   it("abandons a prepared recorder when dictation was disabled during startup", async () => {
     let enabled = true;
     const releaseRecording = vi.fn(async () => {});

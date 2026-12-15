@@ -58,7 +58,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -176,13 +176,7 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
-const WAVEFORM_BAR_WIDTH = 3;
-const WAVEFORM_BAR_GAP = 2;
-const WAVEFORM_BAR_STEP = WAVEFORM_BAR_WIDTH + WAVEFORM_BAR_GAP;
-const WAVEFORM_BAR_MIN_HEIGHT = 3;
-const WAVEFORM_FALLBACK_BARS = 24;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
-const HIDDEN_EDITOR_STYLE = { opacity: 0 } as const;
 
 type Selection = { readonly start: number; readonly end: number };
 
@@ -318,53 +312,6 @@ function SendButton(props: {
   );
 }
 
-function Waveform(props: {
-  readonly levels: ReadonlyArray<number>;
-  readonly width: number;
-  readonly top: number;
-  readonly height: number;
-}) {
-  const theme = useTheme();
-  const barCount = Math.min(
-    props.levels.length,
-    props.width > 0
-      ? Math.max(1, Math.floor((props.width + WAVEFORM_BAR_GAP) / WAVEFORM_BAR_STEP))
-      : WAVEFORM_FALLBACK_BARS,
-  );
-  const visibleLevels = props.levels.slice(props.levels.length - barCount);
-  const barStyle = { background: theme.secondary, cornerRadius: WAVEFORM_BAR_WIDTH / 2 };
-  const maxDelta = props.height - WAVEFORM_BAR_MIN_HEIGHT;
-  return (
-    <View
-      isUserInteractionEnabled={false}
-      layout={{
-        position: "absolute",
-        top: props.top,
-        left: 0,
-        right: 0,
-        height: props.height,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        overflow: "hidden",
-      }}
-    >
-      {visibleLevels.map((value, index) => (
-        <View
-          // Bars are positional: index is the slot, its height the level shifting through it.
-          // oxlint-disable-next-line react/no-array-index-key
-          key={index}
-          layout={{
-            width: WAVEFORM_BAR_WIDTH,
-            height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
-          }}
-          style={barStyle}
-        />
-      ))}
-    </View>
-  );
-}
-
 /** apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */
 function ComposerSurface(props: { readonly radius: number; readonly children: React.ReactNode }) {
   const theme = useTheme();
@@ -405,12 +352,17 @@ const LEVEL_PILL_HEIGHT = 36;
 // Clears the native scroll-to-latest button: on iOS it is centered in the 50 points above the composer.
 const LEVEL_PILL_GAP = 60;
 const LEVEL_PILL_BAR_HEIGHT = 20;
+const WAVEFORM_BAR_WIDTH = 3;
+const WAVEFORM_BAR_GAP = 2;
+const WAVEFORM_BAR_STEP = WAVEFORM_BAR_WIDTH + WAVEFORM_BAR_GAP;
+const WAVEFORM_BAR_MIN_HEIGHT = 3;
+const LEVEL_PILL_BARS = Math.floor((LEVEL_PILL_WIDTH + WAVEFORM_BAR_GAP) / WAVEFORM_BAR_STEP);
 
-/**
- * The level for a draft that already had text when dictation began. It hangs above the composer
- * column out of flow, so the column's bounds, which set the conversation's inset, do not change.
- */
+/** Floats above the composer so its height doesn't change the conversation's inset. */
 function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
+  const theme = useTheme();
+  const barStyle = { background: theme.secondary, cornerRadius: WAVEFORM_BAR_WIDTH / 2 };
+  const maxDelta = LEVEL_PILL_BAR_HEIGHT - WAVEFORM_BAR_MIN_HEIGHT;
   return (
     <View
       isUserInteractionEnabled={false}
@@ -429,14 +381,23 @@ function DictationLevelPill(props: { readonly levels: ReadonlyArray<number> }) {
             height: LEVEL_PILL_HEIGHT,
             marginLeft: 12,
             marginRight: 12,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
           }}
         >
-          <Waveform
-            levels={props.levels}
-            width={LEVEL_PILL_WIDTH}
-            top={(LEVEL_PILL_HEIGHT - LEVEL_PILL_BAR_HEIGHT) / 2}
-            height={LEVEL_PILL_BAR_HEIGHT}
-          />
+          {props.levels.slice(-LEVEL_PILL_BARS).map((value, index) => (
+            <View
+              // Bars are positional: index is the slot, its height the level shifting through it.
+              // oxlint-disable-next-line react/no-array-index-key
+              key={index}
+              layout={{
+                width: WAVEFORM_BAR_WIDTH,
+                height: WAVEFORM_BAR_MIN_HEIGHT + value * maxDelta,
+              }}
+              style={barStyle}
+            />
+          ))}
         </View>
       </ComposerSurface>
     </View>
@@ -523,21 +484,27 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   );
 }
 
-// Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
-const draftLoaders = new Map<string, (text: string) => void>();
+// Dictation can outlive the composer that started it and finish in a reopened thread.
+const draftLoaders = new Map<
+  string,
+  {
+    readonly replace: (text: string, start?: number, end?: number) => void;
+    readonly selection: RefObject<Selection | null>;
+  }
+>();
 const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
 /** Puts `text` in the thread's composer, if it is on screen. */
 export function loadComposerDraft(ref: ScopedThreadRef, text: string): void {
-  draftLoaders.get(draftKeyOf(ref))?.(text);
+  draftLoaders.get(draftKeyOf(ref))?.replace(text);
 }
 
 /** Puts `text` in the thread's composer now if it is on screen, else its saved draft. */
 export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
   const loader = draftLoaders.get(draftKeyOf(ref));
-  if (loader) loader(text);
+  if (loader) loader.replace(text);
   else setComposerDraftText(draftKeyOf(ref), text);
 }
 
@@ -639,7 +606,6 @@ export function Composer(props: {
     expanded: false,
     inlineWidth: 0,
   });
-  const [editorWidth, setEditorWidth] = useState(0);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   const savingEdit = useQueuedRunEditSaving(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined);
@@ -697,16 +663,17 @@ export function Composer(props: {
     setTrigger((current) => (sameTrigger(current, next) ? current : next));
   };
 
-  const replaceDraft = (text: string, caret = text.length) => {
+  const replaceDraft = (
+    text: string,
+    selectionStart = text.length,
+    selectionEnd = selectionStart,
+  ) => {
     draftRef.current = text;
-    track(text, { start: caret, end: caret });
+    track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
     setComposerDraftText(composerKey, text);
     if (text === "") setTextSize((size) => ({ ...size, expanded: false }));
-    editor.current?.setDocument(
-      { text, selectionStart: caret, selectionEnd: caret },
-      chipsFor(text),
-    );
+    editor.current?.setDocument({ text, selectionStart, selectionEnd }, chipsFor(text));
   };
   // The text and the mention records it named both leave with a send.
   const clearDraft = () => {
@@ -778,9 +745,9 @@ export function Composer(props: {
       : picks.current;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
-  const editable = !uploading && !savingEdit && !handingOff;
+  const canEdit = !uploading && !savingEdit && !handingOff;
   const dictation = useDictation({
-    disabled: !editable,
+    disabled: !canEdit,
     ownerKey: composerKey,
     recordingHandler:
       acceptsAudio && rawAudioEnabled
@@ -795,23 +762,27 @@ export function Composer(props: {
             })
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
-    read: () => {
-      const text = draftRef.current;
+    readDraft: () => {
+      const { text } = readComposerDraft(composerKey);
       return {
         ownerKey: composerKey,
         text,
-        selection: selection.current ?? { start: text.length, end: text.length },
+        selection: draftLoaders.get(composerKey)?.selection.current ?? {
+          start: text.length,
+          end: text.length,
+        },
       };
     },
-    commit: (text, nextSelection) => {
+    commitDraft: (text, nextSelection) => {
       const loader = draftLoaders.get(composerKey);
       if (loader) {
-        replaceDraft(text, nextSelection.end);
+        loader.replace(text, nextSelection.start, nextSelection.end);
       } else {
         setComposerDraftText(composerKey, text);
       }
     },
   });
+  const editable = canEdit && !dictation.sendQueued;
   const showingAudioHint = useRef(false);
   const startVoiceInput = async () => {
     if (showingAudioHint.current) return;
@@ -838,10 +809,6 @@ export function Composer(props: {
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
   const dictating = phase === "preparing" || phase === "recording" || transcribing;
-  // The bars stand in for an empty draft until the transcript lands, so stopping never flashes the
-  // placeholder. A draft that already had text stays readable, and its level floats above instead.
-  const coversDraft = !dictation.draftHadText && (recording || transcribing);
-  const levelFloats = dictation.draftHadText && (recording || phase === "transcribing");
   const dictationBusy = phase === "preparing" || transcribing;
   const attachmentBlock = attachmentSendBlockReason(
     environmentId,
@@ -1142,8 +1109,7 @@ export function Composer(props: {
     editable &&
     controls?.busy !== true &&
     queuedEdit === null &&
-    !freshSession &&
-    !transcribing
+    !freshSession
       ? (props.run?.promptSuggestion ?? null)
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
@@ -1295,7 +1261,7 @@ export function Composer(props: {
   const attachButton = (
     <AttachButton
       size={BUTTON}
-      enabled={editable && !dictating}
+      enabled={editable}
       supportsFiles={supportsFiles}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
@@ -1366,7 +1332,7 @@ export function Composer(props: {
     <View
       ref={(view) => {
         if (view === null) return;
-        draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        draftLoaders.set(composerKey, { replace: replaceDraft, selection });
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
@@ -1384,12 +1350,12 @@ export function Composer(props: {
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={composerKey}
-        trigger={dictating || !editable ? null : trigger}
+        trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         hasThread={props.run !== undefined}
         onEdit={menuEdit}
       />
-      {levelFloats ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard
@@ -1544,9 +1510,7 @@ export function Composer(props: {
               }}
             >
               <ComposerEditor
-                placeholder={
-                  transcribing ? m(msg("Transcribing")) : (offeredPromptSuggestion ?? placeholder)
-                }
+                placeholder={offeredPromptSuggestion ?? placeholder}
                 placeholderHint={
                   offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
                 }
@@ -1556,8 +1520,7 @@ export function Composer(props: {
                 font={uiFonts.regular}
                 lineHeight={LINE_HEIGHT}
                 contentInsetVertical={TEXT_INSET}
-                // A draft edited mid-dictation makes the controller reject the transcript as stale.
-                editable={editable && !dictating}
+                editable={editable}
                 scrollEnabled={editorScrolls}
                 enterBehavior={composerEnterBehavior}
                 submitTitle={presentation.label}
@@ -1574,9 +1537,12 @@ export function Composer(props: {
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
-                  const caret = selection.current?.end ?? text.length;
                   handle.setDocument(
-                    { text, selectionStart: caret, selectionEnd: caret },
+                    {
+                      text,
+                      selectionStart: selection.current?.start ?? text.length,
+                      selectionEnd: selection.current?.end ?? text.length,
+                    },
                     chipsFor(text),
                   );
                   return () => {
@@ -1603,7 +1569,7 @@ export function Composer(props: {
                   track(state.text, { start: state.selectionStart, end: state.selectionEnd })
                 }
                 onSubmit={(alternate) =>
-                  void send(
+                  void (dictating ? sendDictation : send)(
                     alternate && presentation.alternate !== null
                       ? presentation.alternate
                       : undefined,
@@ -1615,11 +1581,6 @@ export function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
-                  if (viewWidth > 0) {
-                    setEditorWidth((current) =>
-                      Math.abs(viewWidth - current) > 0.5 ? viewWidth : current,
-                    );
-                  }
                   setTextSize((size) =>
                     nextComposerTextSize(
                       size,
@@ -1632,17 +1593,8 @@ export function Composer(props: {
                     ),
                   );
                 }}
-                style={coversDraft ? HIDDEN_EDITOR_STYLE : undefined}
                 layout={EDITOR_FILL_LAYOUT}
               />
-              {coversDraft ? (
-                <Waveform
-                  levels={dictation.levels}
-                  width={editorWidth}
-                  top={TEXT_INSET}
-                  height={LINE_HEIGHT}
-                />
-              ) : null}
             </View>
             {expanded ? null : (
               <>

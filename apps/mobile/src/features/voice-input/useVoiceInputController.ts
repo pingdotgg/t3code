@@ -21,6 +21,7 @@ export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
+  readonly readResetGeneration?: () => number;
   readonly selection: ComposerEditorSelection;
   readonly disabled?: boolean;
   readonly hidden?: boolean;
@@ -75,8 +76,12 @@ export function useVoiceInputController(input: {
             latestInput.current.onChangeSelection(selection);
           }
         },
-        captured.selection,
+        () =>
+          captured.readResetGeneration && ownsDraft()
+            ? latestInput.current.selection
+            : captured.selection,
       ),
+      readResetGeneration: captured.readResetGeneration,
       label: captured.label,
       recordingHandler: captured.recordingHandler ?? null,
       open: () => {
@@ -120,6 +125,8 @@ export function useVoiceInputController(input: {
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const sendPending =
+    global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey;
   const isAvailable =
     isBusy || ((global.isAvailable || !!input.recordingHandler) && !global.isBusy);
   const micVisible =
@@ -142,14 +149,13 @@ export function useVoiceInputController(input: {
     draftHadText: owns && global.draftHadText,
     rawAudio: owns && global.rawAudio,
     isBusy,
-    freezesEditor: isBusy,
+    freezesEditor: isBusy && (!input.readResetGeneration || sendPending),
     blocksSubmission: isBusy,
     start,
     stop: global.stop,
     cancel: global.cancel,
     discard: useCallback(() => session.cancel(input.ownerKey), [session, input.ownerKey]),
-    sendPending:
-      global.pendingSendOwnerKey !== null && global.pendingSendOwnerKey === input.ownerKey,
+    sendPending,
     /** Finishes dictation and calls `send` once the transcript is in the draft. */
     queueSend: (send: () => void) =>
       input.ownerKey !== null && session.queueSend(input.ownerKey, send),
