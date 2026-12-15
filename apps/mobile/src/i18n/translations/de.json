@@ -14914,9 +14914,65 @@
   "872fc271c93a323a": ["In ", ["tracker"], " öffnen"],
   "41bac1a94e190990": [
     "Momentaufnahme beim Anhängen; spätere Änderungen in ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " sind nicht enthalten."
   ],
   "dc9c09e98f12f93b": "Lange drücken, um die Verknüpfung mit diesem Issue aufzuheben",
-  "b73ae841244396dc": "Verknüpfung mit Issue aufheben"
+  "b73ae841244396dc": "Verknüpfung mit Issue aufheben",
+  "d17a1c3bda5f5232": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " earlier attempt"],
+        "other": [["count"], " earlier attempts"]
+      }
+    ]
+  ],
+  "fa787a6b535fa336": ["Target ", ["date"]],
+  "4f2a710fb2bfebc8": "Milestones",
+  "d6104a110fd6ff25": ["Completed (", ["count"], ")"],
+  "4a421071315aa466": "This server doesn't support pipelines yet. Update it to use them.",
+  "99c849219b9e1612": "The connection dropped before the pipelines loaded.",
+  "7b735b770f2a73b5": "Could not load pipelines.",
+  "ae8203b28bb73939": "Loading pipelines…",
+  "ce287451460fc92d": "No pipelines yet.",
+  "fba122e4011173f7": "This pipeline no longer exists.",
+  "38442a2fb36c6c6e": "This connection can view pipelines but can't change them.",
+  "0451997e60a86f27": "This environment is disconnected or does not support pipelines. Reconnect before saving.",
+  "61dd2d32e55b0626": [
+    "All steps run in the same workspace, one after another. Each prompt template can use ",
+    ["input"],
+    " (the text you start the pipeline with), ",
+    ["previousOutput"],
+    " and ",
+    ["stepOutput"],
+    "."
+  ],
+  "76ff46389a7f67ff": "Prompt template",
+  "747e2f29dc5ac5bc": "Pause before this step",
+  "0b2e78062d858efb": "Compact after handoff",
+  "e4e13df13256f7e2": "A thread whose last turn ended while background work kept running this long is listed under Possibly stuck. Pull request watches never count. 0 turns it off.",
+  "e31c9644c2ed7106": "Mark threads as possibly stuck after",
+  "c5095b1e1cadff38": "workflow",
+  "fe30f96836f13ad5": "steps",
+  "914e7187c1d89d47": "chain",
+  "08fd2503b5369881": "multi-step",
+  "231418ccab4cde99": "sequence",
+  "df7807d3b2b7abdd": "automation",
+  "453d544d0fba9253": "Quoted",
+  "4d70e4c9daa363f7": ["To step ", ["targetName"]],
+  "31dcfc9f81de6d70": "Your feedback",
+  "93578cfe5d20a3bc": "Send to",
+  "d1f96abbeb55dc15": "Later steps redo their work after this feedback. A later step that is running is stopped.",
+  "e3ceecd710c01ef1": ["Rerun from \"", ["name"], "\"?"],
+  "f36b50e6fc0f9624": "This step and every step after it run again. Earlier steps keep their results.",
+  "a6c16751d3df53a9": "Rerun from here",
+  "84ad523281a9b0bc": "Could not rerun step",
+  "b3c69b7a1a376de3": "Starting prompt",
+  "bd180bd46abc4b4b": "Waiting for your input in this step",
+  "c167a7c4d01eda3f": "Feedback"
 }
