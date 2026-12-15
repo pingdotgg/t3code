@@ -56,9 +56,9 @@ const MAKE_LOCATION = String.raw`^(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
-// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, Terraform `on ... line N,` or GNU Make `:N: ***`.
+// A bare `name.ext` needs `:line:col`, a GHC `:(line,col)-(line,col)` span, a TS, C#, F#, VB or MSVC location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, Terraform `on ... line N,` or GNU Make `:N: ***`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
+  String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|\(\d+(?:,\d+)?\):\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|C)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -84,6 +84,8 @@ const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
 const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
+// The `-12-` that `grep -C` and `rg -C` put after the file name on a context line.
+const CONTEXT_LINE_POSITION_PATTERN = /^(.*?\.[\p{L}\p{N}_]+)-(\d+)-/u;
 // The `:(10,5)-(12,3)` span that GHC puts after a path for an error over several lines: kept on
 // a path that holds parentheses, or read after a bare path that stops before them.
 const SPAN_POSITION_PATTERN = /(?<![\\/]):\((\d+),(\d+)\)-\(\d+,\d+\)$/u;
@@ -95,9 +97,9 @@ const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 // The `, line 12` that a Python traceback puts after the quoted file name, the ` line: 12`
-// that Gradle puts after `Build file '...'` and the `: line 12` that Ansible puts after
-// `appears to be in '...'`.
-const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: |': line )(\d+)\b/u;
+// that Gradle puts after `Build file '...'`, the `: line 12` that Ansible puts after
+// `appears to be in '...'` and the ` line 12` that Tcl puts after `(file "..."`.
+const LINE_AFTER_QUOTE_PATTERN = /^(?:",? line |' line: |': line )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP, the ` line 3` of Perl and the `, line 3` of
 // Swift runtime errors and macOS `assert` after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on|,)? line (\d+)\b/u;
@@ -109,6 +111,10 @@ const DASH_LINE_AFTER_PATH_PATTERN =
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// The `(10:5)` that Babel ends `SyntaxError: /src/App.jsx: Unexpected token (10:5)` with; its
+// column counts from 0, so only the line is read.
+const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
+const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
 // The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
 // columns count from 0, so only the line is read.
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
@@ -266,6 +272,20 @@ function separateMarkdownLinkDestinations(line: string): string {
   });
 }
 
+// The name ends in the last segment before any `//` or `/*` comment in the source, and a colon
+// means grep's `name:text` instead. Each step scans `text` once: hover runs this every frame.
+function toContextLineLocation(text: string): string {
+  const drive = /^[A-Za-z]:/u.test(text) ? 2 : 0;
+  if (text.includes(":", drive)) return text;
+  const comment = text.search(/\/[/*]/u);
+  let end = comment === -1 ? text.length : comment;
+  while (end > 0 && (text[end - 1] === "/" || text[end - 1] === "\\")) end -= 1;
+  const head = text.slice(0, end);
+  const segment = Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\")) + 1;
+  const match = CONTEXT_LINE_POSITION_PATTERN.exec(head.slice(segment));
+  return match ? `${head.slice(0, segment)}${match[1]}:${match[2]}` : text;
+}
+
 function collectMatches(
   line: string,
   kind: TerminalLinkKind,
@@ -313,14 +333,15 @@ function collectMatches(
         : trimmed;
     const located =
       kind === "path" && quotedPath === undefined
-        ? text
-            .replace(SPAN_POSITION_PATTERN, ":$1:$2")
-            .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
-            .replace(BRACKETED_POSITION_PATTERN, toPosition)
-            .replace(LINE_WORD_PATTERN, (word) => {
-              const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
-              return row ? `:${row[1]}` : word;
-            })
+        ? toContextLineLocation(
+            text
+              .replace(SPAN_POSITION_PATTERN, ":$1:$2")
+              .replace(PARENTHESIZED_POSITION_PATTERN, toPosition)
+              .replace(BRACKETED_POSITION_PATTERN, toPosition),
+          ).replace(LINE_WORD_PATTERN, (word) => {
+            const row = NUMBER_AFTER_LINE_WORD_PATTERN.exec(line.slice(start + trimmed.length));
+            return row ? `:${row[1]}` : word;
+          })
         : text;
     const frame =
       kind === "path" && quotedPath === undefined
@@ -337,6 +358,9 @@ function collectMatches(
             ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
             : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
+                ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
               (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
