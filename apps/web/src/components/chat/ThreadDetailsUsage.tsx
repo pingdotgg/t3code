@@ -32,7 +32,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
-import { providerClients } from "../settings/providerDriverMeta";
+import { providerClientLabel } from "@t3tools/client-runtime/provider-clients";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -183,7 +183,7 @@ export function ThreadDetailsUsage({
           const pool = "members" in first ? first : null;
           const label =
             (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
-            (driver ? (providerClients.get(driver)?.label ?? driver) : gt`Usage limits`);
+            (driver ? providerClientLabel(driver) : gt`Usage limits`);
           const count = pool?.columns.length ?? 1;
           const [weekly] = weeklyLimits;
           const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
