@@ -447,8 +447,12 @@ export function acpPerTurnPromptUsage(
   };
 }
 
-/** Native evidence for a settled prompt must belong to this turn and still be fresh. */
+/**
+ * Passed when the deferred finalize asks about a settled prompt. Native evidence counts only
+ * when it falls in `[since, now]`: after the turn started and within the inactivity window.
+ */
 export interface AcpDeferredReplyCheck {
+  /** The previous wait already resumed the reply. */
   readonly replyOpen: boolean;
   readonly since: number;
   readonly now: number;
@@ -11624,9 +11628,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
             const now = yield* Clock.currentTimeMillis;
-            // Native transcript timestamps can have whole seconds. Keep the inactivity cutoff exact.
             const since = Math.max(
-              Math.floor(DateTime.toEpochMillis(context.startedAt) / 1000) * 1000,
+              DateTime.toEpochMillis(context.startedAt),
               now - (promptInactivityTimeoutMillis ?? 0),
             );
             const pendingReply =

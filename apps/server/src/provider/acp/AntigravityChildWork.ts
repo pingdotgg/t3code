@@ -1890,7 +1890,12 @@ export const readAntigravityExecutedModel = Effect.fn("readAntigravityExecutedMo
   },
 );
 
-// A checkpoint can delay finalization once. Only a fresh, running planner can extend the wait.
+/**
+ * True when `agy` has a high-priority wake queued in the session's inbox or already dequeued as
+ * the trailing `SYSTEM_MESSAGE` step in `transcript.jsonl` with no `PLANNER_RESPONSE` yet.
+ * On a deferred finalize, a fresh `CHECKPOINT` (auto-compaction) earns one wait and a running
+ * `PLANNER_RESPONSE` extends it. Fails closed when records are missing, linked, or unreadable.
+ */
 export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingReply")(
   function* (input: {
     readonly profileDirectory: string;
@@ -1909,7 +1914,9 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
       if (deferred !== undefined) {
         const created = parseTranscriptTimestamp(lastStep.created_at);
         const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
-        if (at !== undefined && at >= deferred.since && at <= deferred.now) {
+        // `agy` records whole seconds, so a step from the turn's first second can predate `since`.
+        const since = Math.floor(deferred.since / 1000) * 1000;
+        if (at !== undefined && at >= since && at <= deferred.now) {
           if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
             return isRunningStep(lastStep);
           if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
