@@ -1,16 +1,15 @@
 interface MarkdownAstNode {
   type?: string;
   value?: unknown;
-  data?: {
-    hProperties?: Record<string, unknown>;
-  };
+  data?: { hProperties?: Record<string, unknown> | undefined } | undefined;
+  position?: { start: { line: number; column: number; offset?: number | undefined } } | undefined;
   children?: MarkdownAstNode[];
 }
 
 export const GITHUB_ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r\n|\r|\n|$)/i;
 
 function readGithubAlert(node: MarkdownAstNode): void {
-  if (node.type !== "blockquote") return;
+  if (node.type !== "blockquote" || node.data?.hProperties?.dataAlert) return;
   const paragraph = node.children?.[0];
   const text = paragraph?.children?.[0];
   if (paragraph?.type !== "paragraph" || text?.type !== "text" || typeof text.value !== "string") {
@@ -24,6 +23,11 @@ function readGithubAlert(node: MarkdownAstNode): void {
   const markerEndsItsLine = /[\r\n]$/.test(match[0]);
   if (remainder.length > 0) {
     text.value = remainder;
+    const start = text.position?.start;
+    if (text.position && start?.offset !== undefined) {
+      const offset = start.offset + match[0].length;
+      text.position.start = { line: start.line + 1, column: 1, offset };
+    }
   } else if (markerEndsItsLine || paragraph.children?.length === 1) {
     paragraph.children?.shift();
     if (paragraph.children?.length === 0) {

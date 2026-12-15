@@ -115,7 +115,7 @@ function formatElapsedSeconds(
   if (ms === null) return null;
   const elapsed = Math.max(0, Math.floor((nowMs - ms) / 1000));
   if (elapsed < 2) return null;
-  return resolve(msg("Running for {elapsed}s", { elapsed: String(elapsed) }));
+  return resolve(msg`Running for ${{ elapsed: String(elapsed) }}s`);
 }
 
 /** Checkout progress and the selected thread's own Git result. */

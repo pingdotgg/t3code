@@ -4,11 +4,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { msg } from "gt-react";
+import { getMessages, mSource, msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { shortcutLabelForCommand } from "../keybindings";
 import { announce, cancelAnnouncement } from "../lib/announce";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -32,32 +32,105 @@ type UndoNotice = {
 export const useThreadUndoNotice = create<{ notice: UndoNotice | null }>(() => ({ notice: null }));
 
 const SUMMARY = {
-  Settled: msg("Settled {count, plural, one {{count} thread} other {{count} threads}}"),
-  Snoozed: msg("Snoozed {count, plural, one {{count} thread} other {{count} threads}}"),
-  Unpinned: msg("Unpinned {count, plural, one {{count} thread} other {{count} threads}}"),
-  Archived: msg("Archived {count, plural, one {{count} thread} other {{count} threads}}"),
-  Discarded: msg("Discarded {count, plural, one {{count} draft} other {{count} drafts}}"),
-} satisfies Record<UndoOptions["action"], string>;
+  Settled: ({ count }: { count: number }) =>
+    msg`Settled ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Snoozed: ({ count }: { count: number }) =>
+    msg`Snoozed ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Unpinned: ({ count }: { count: number }) =>
+    msg`Unpinned ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Archived: ({ count }: { count: number }) =>
+    msg`Archived ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Discarded: ({ count }: { count: number }) =>
+    msg`Discarded ${plural(
+      { count },
+      {
+        one: part`${{ count }} draft`,
+        other: part`${{ count }} drafts`,
+      },
+    )}`,
+} satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
 const UNDONE = {
-  Settled: msg("Undid settle of {count, plural, one {{count} thread} other {{count} threads}}"),
-  Snoozed: msg("Undid snooze of {count, plural, one {{count} thread} other {{count} threads}}"),
-  Unpinned: msg("Undid unpin of {count, plural, one {{count} thread} other {{count} threads}}"),
-  Archived: msg("Undid archive of {count, plural, one {{count} thread} other {{count} threads}}"),
-  Discarded: msg("Undid discard of {count, plural, one {{count} draft} other {{count} drafts}}"),
-} satisfies Record<UndoOptions["action"], string>;
+  Settled: ({ count }: { count: number }) =>
+    msg`Undid settle of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Snoozed: ({ count }: { count: number }) =>
+    msg`Undid snooze of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Unpinned: ({ count }: { count: number }) =>
+    msg`Undid unpin of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Archived: ({ count }: { count: number }) =>
+    msg`Undid archive of ${plural(
+      { count },
+      {
+        one: part`${{ count }} thread`,
+        other: part`${{ count }} threads`,
+      },
+    )}`,
+  Discarded: ({ count }: { count: number }) =>
+    msg`Undid discard of ${plural(
+      { count },
+      {
+        one: part`${{ count }} draft`,
+        other: part`${{ count }} drafts`,
+      },
+    )}`,
+} satisfies Record<UndoOptions["action"], (values: { count: number }) => string | Msg>;
 
-function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
-  return m(SUMMARY[notice.action], { count: notice.count });
+function threadUndoNoticeSummary(
+  notice: Pick<UndoNotice, "action" | "count">,
+  m: MessageResolver,
+): string {
+  return m(SUMMARY[notice.action]({ count: notice.count }));
 }
 
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function threadUndoLabel(
   keybindings: Parameters<typeof shortcutLabelForCommand>[0],
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const shortcut = shortcutLabelForCommand(keybindings, "thread.undo");
-  return shortcut ? resolve(msg("{shortcut} to undo", { shortcut })) : resolve(msg("Undo"));
+  return shortcut ? resolve(msg`${{ shortcut }} to undo`) : resolve(msg("Undo"));
 }
 
 let announcedSummary: string | null = null;
@@ -67,15 +140,19 @@ let announcedSummary: string | null = null;
 // separately from the alert that shows it.
 function setNotice(notice: UndoNotice | null) {
   useThreadUndoNotice.setState({ notice });
-  const summary = notice ? threadUndoNoticeSummary(notice) : null;
-  if (summary === announcedSummary) return;
-  announcedSummary = summary;
-  if (summary) {
-    const label = threadUndoLabel(appAtomRegistry.get(primaryServerKeybindingsAtom));
-    announce(m(msg("{summary}, {label}", { summary, label })), "thread-undo-notice");
-  } else {
+  if (!notice) {
+    announcedSummary = null;
     cancelAnnouncement("thread-undo-notice");
+    return;
   }
+  void getMessages().then((m) => {
+    if (useThreadUndoNotice.getState().notice !== notice) return;
+    const summary = threadUndoNoticeSummary(notice, m);
+    if (summary === announcedSummary) return;
+    announcedSummary = summary;
+    const label = threadUndoLabel(appAtomRegistry.get(primaryServerKeybindingsAtom), m);
+    announce(m(msg`${{ summary }}, ${{ label }}`), "thread-undo-notice");
+  });
 }
 
 let liveUndos: UndoOptions[] = [];
@@ -112,11 +189,12 @@ function refreshNotice() {
       let undone = 0;
       await Promise.all(
         current.map(async ({ undo, failureTitle }) => {
+          const m = await getMessages();
           const reportFailure = (error: unknown) => {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: failureTitle,
+                title: m(failureTitle),
                 description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
               }),
             );
@@ -134,7 +212,7 @@ function refreshNotice() {
       );
       // Failures already raise a toast, so only what was actually restored is spoken.
       if (undone > 0) {
-        announce(m(UNDONE[latest.action], { count: undone }));
+        announce((await getMessages())(UNDONE[latest.action]({ count: undone })));
       }
     },
   });

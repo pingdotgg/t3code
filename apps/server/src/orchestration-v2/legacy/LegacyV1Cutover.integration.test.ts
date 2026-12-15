@@ -38,16 +38,16 @@ import Migration0046 from "../../persistence/Migrations/046_RepairAutomaticSettl
 import Migration0047 from "../../persistence/Migrations/047_ProjectionProjectIcon.ts";
 import Migration0048 from "../../persistence/Migrations/048_ProjectionThreadBranchPullRequest.ts";
 import Migration0049 from "../../persistence/Migrations/049_ProjectionThreadsActiveOrderKey.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "../Adapters/CodexAdapter.ts";
 import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as EventStore from "../EventStore.ts";
 import * as LegacyV1ThreadImporter from "./LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../Orchestrator.ts";
-import * as ProjectionReplay from "../testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../../testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -120,18 +120,59 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         `;
       }
 
+      const projectIconJson = JSON.stringify({ kind: "emoji", emoji: "🦊" });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json
+        ) VALUES (
+          'v1:project.created', 'project', ${PROJECT_ID}, 0, 'project.created',
+          '2026-01-01T00:00:00.000Z', 'command:project.created', NULL, 'command:project.created',
+          'client', ${JSON.stringify({
+            projectId: PROJECT_ID,
+            title: "Cutover project",
+            workspaceRoot: workspace,
+            defaultModelSelection: null,
+            faviconPath: null,
+            projectIcon: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          })}, '{}'
+        ), (
+          'v1:project.meta-updated', 'project', ${PROJECT_ID}, 1, 'project.meta-updated',
+          '2026-01-10T00:00:00.000Z', 'command:project.meta-updated', NULL, 'command:project.meta-updated',
+          'client', ${JSON.stringify({
+            projectId: PROJECT_ID,
+            defaultThreadEnvMode: "worktree",
+            autoPull: true,
+            faviconPath: "brand/icon.svg",
+            projectIcon: { kind: "emoji", emoji: "🦊" },
+            updatedAt: "2026-01-10T00:00:00.000Z",
+          })}, '{}'
+        )
+      `;
       yield* sql`
         INSERT INTO projection_projects (
-          project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at
+          project_id, title, workspace_root, default_thread_env_mode, auto_pull,
+          favicon_path, project_icon_json, scripts_json, created_at, updated_at, deleted_at
         ) VALUES (
           ${PROJECT_ID},
           'Cutover project',
           ${workspace},
+          'worktree',
+          1,
+          'brand/icon.svg',
+          ${projectIconJson},
           '[]',
           '2026-01-01T00:00:00.000Z',
           '2026-01-10T00:00:00.000Z',
           NULL
         )
+      `;
+      yield* sql`
+        INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
+        VALUES ('projection.projects', 2, '2026-01-10T00:00:00.000Z')
       `;
 
       const insertThread = (input: {
@@ -449,11 +490,11 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
   ({
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -462,7 +503,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
           status: "ready",
           cwd: sessionInput.runtimePolicy.cwd ?? process.cwd(),
           model: codexModelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -572,7 +613,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
                   failure: null,
                   threadDisposition: "reusable",
                 },
-              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>);
+              ] satisfies ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>);
             }),
           steerTurn: () => Effect.void,
           interruptTurn: () => Effect.void,
@@ -582,7 +623,7 @@ const makeCodexAdapter = (capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>) =
           forkThread: () => unimplemented("forkThread unused in cutover test"),
         };
       }),
-  }) satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+  }) satisfies ProviderAdapter.ProviderAdapter["Service"];
 
 // Await the dispatched run's terminal event on the persisted domain-event stream
 // instead of polling the projection, then drain remaining outbox effects.

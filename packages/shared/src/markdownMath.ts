@@ -5,18 +5,41 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 
+import { escapeFileLinkDollars } from "./markdownLinks.ts";
+
 const mathParser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath, { singleDollarTextMath: true })
   .freeze();
 
-export function parseMarkdownWithMath(source: string) {
-  return mathParser.parse(source);
+export function parseMarkdownWithMath(source: string, parser = mathParser) {
+  const original = parser.parse(source);
+  const escaped = escapeFileLinkDollars(source, (links) =>
+    markdownMathRanges(source, original, links),
+  );
+  if (!escaped) return original;
+  const tree = parser.parse(escaped.source);
+  // Remark offsets exclude the BOM, but the escape map includes it.
+  const bom = source.startsWith("\uFEFF") ? 1 : 0;
+  const toOriginal = (offset: number) => escaped.toOriginal(offset + bom) - bom;
+  const restore = (node: Root | Root["children"][number]) => {
+    if (node.position) {
+      for (const point of [node.position.start, node.position.end]) {
+        if (point.offset === undefined) continue;
+        const start = point.offset - point.column + 1;
+        point.offset = toOriginal(point.offset);
+        point.column = point.offset - toOriginal(start) + 1;
+      }
+    }
+    if ("children" in node) node.children.forEach(restore);
+  };
+  restore(tree);
+  return tree;
 }
 
 /** Closed, parser-owned formulas with authored source for editors. */
-export function markdownMathRanges(source: string, tree?: Root) {
+export function markdownMathRanges(source: string, tree?: Root, linkStarts?: Set<number>) {
   const ranges: Array<{
     start: number;
     end: number;
@@ -29,6 +52,9 @@ export function markdownMathRanges(source: string, tree?: Root) {
   const sourceOffset = source.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Root | Root["children"][number], inTable = false) => {
     const table = inTable || node.type === "tableCell";
+    if (node.type === "link" && node.position?.start.offset !== undefined) {
+      linkStarts?.add(node.position.start.offset + sourceOffset);
+    }
     if (
       node.type === "math" ||
       node.type === "inlineMath" ||
@@ -59,7 +85,7 @@ export function markdownMathRanges(source: string, tree?: Root) {
 }
 
 /** Messages without these characters skip math parsing entirely. */
-function mayContainMath(text: string): boolean {
+export function mayContainMath(text: string): boolean {
   return (
     mayContainDollarMath(text) ||
     text.includes("\\(") ||

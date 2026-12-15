@@ -1,5 +1,6 @@
 import type { ThreadPullRequestKey, ThreadPullRequestLink } from "@t3tools/contracts";
 
+import { foldPullRequestCompletionSearch } from "./pullRequestComposerTrigger.ts";
 import { visibleThreadPullRequests } from "./threadPullRequests.ts";
 
 export interface ComposerPullRequestMatch extends ThreadPullRequestKey {
@@ -84,6 +85,7 @@ export function withLinkedComposerPullRequestsFirst<
   Linked extends ComposerPullRequestMatch & {
     readonly title: string;
     readonly headBranch: string;
+    readonly baseBranch: string;
   },
 >(input: {
   readonly matches: ReadonlyArray<Entry>;
@@ -94,13 +96,13 @@ export function withLinkedComposerPullRequestsFirst<
 }): ReadonlyArray<Entry | Linked> {
   const { keyOf } = input;
   const matchesByKey = new Map(input.matches.map((entry) => [keyOf(entry), entry]));
-  const words = input.query.normalize("NFC").toLowerCase().split(/\s+/u).filter(Boolean);
+  const words = foldPullRequestCompletionSearch(input.query).split(/\s+/u).filter(Boolean);
   const linked = input.linked.flatMap((entry): Array<Entry | Linked> => {
     const match = matchesByKey.get(keyOf(entry));
     if (match !== undefined) return [match];
-    const text = `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch}`
-      .normalize("NFC")
-      .toLowerCase();
+    const text = foldPullRequestCompletionSearch(
+      `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.baseBranch}`,
+    );
     return words.every((word) => text.includes(word)) ? [entry] : [];
   });
   const linkedKeys = new Set(linked.map(keyOf));
