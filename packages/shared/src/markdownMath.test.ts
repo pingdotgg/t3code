@@ -118,6 +118,15 @@ describe("chat math parsing", () => {
     }
   });
 
+  it("keeps formulas in other link labels whole while escaping file links", () => {
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [f$$x$$](https://example.com)")).toEqual([
+      ["display", "x"],
+    ]);
+    expect(formulas("Edit [$id.ts](/r/$id.ts). [\\(a$b\\)](https://example.com)")).toEqual([
+      ["inline", "a$b"],
+    ]);
+  });
+
   it("keeps TeX escapes inside formulas", () => {
     expect(formulas("Cost $a\\$b$ and \\(\\left(x\\right)\\).")).toEqual([
       ["inline", "a\\$b"],

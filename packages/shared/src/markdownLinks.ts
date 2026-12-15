@@ -1135,25 +1135,31 @@ export function escapeFileLinkDollars(
   const dollar = "&#36;";
   const linkStarts = new Set<number>();
   let needsEscape = false;
+  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
   let delimiters: Set<number> | undefined;
   const offsets: number[] = [];
   visitLinkTails(text, (href, from, to, start, image) => {
     if (image) return;
+    const link = text.slice(start + 1, to);
     const label = text.slice(start + 1, from - 1);
-    if (!text.slice(start + 1, to).includes("$") || /`|(?<!\w)\$\$[^$]+\$\$/.test(label)) return;
+    if (!link.includes("$") || label.includes("`")) return;
     // Composer labels escape `_`, `*`, `&` and brackets in file names.
     const shown = decodeString(label);
     const matches = (path: string) =>
       isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    const decoded = decodeString(href);
+    const fileLink = matches(href) || matches(decodeString(href));
     // A literal link inside math or raw HTML has no math delimiter of its own.
-    delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
-    const markers = delimiters;
-    const link = text.slice(start + 1, to);
+    const formulas = (ranges ??= mathRanges(linkStarts));
+    const markers = (delimiters ??= new Set(
+      formulas.flatMap(({ start, end }) => [start, end - 1]),
+    ));
+    // Other links keep their formulas whole and give up only plain dollars.
     const dollars = Array.from(
       link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
       (match) => start + match.index + match[0].length,
-    ).filter((index) => !markers.has(index) || matches(href) || matches(decoded));
+    ).filter(
+      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
+    );
     // Reparse can move an earlier closing dollar into a previously intact link.
     if (dollars.some((index) => markers.has(index))) needsEscape = true;
     else if (!linkStarts.has(start)) return;
