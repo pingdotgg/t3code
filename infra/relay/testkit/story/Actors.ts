@@ -461,7 +461,10 @@ export const User = {
             body: form.toString(),
           });
           if (res.status === 200) {
-            session.accessToken = (res.body as { readonly access_token: string }).access_token;
+            session.accessTokens.set(
+              user.userId,
+              (res.body as { readonly access_token: string }).access_token,
+            );
           }
         }),
     ),

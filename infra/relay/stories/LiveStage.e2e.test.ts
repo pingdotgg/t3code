@@ -44,10 +44,14 @@ const LIVE_DEPLOY = process.env.RELAY_LIVE_DEPLOY === "1";
 const ENABLED = Boolean(LIVE_URL) || LIVE_DEPLOY;
 const LIVE_STAGE = (process.env.ALCHEMY_STAGE ?? process.env.STAGE ?? "").trim().toLowerCase();
 
-const assertNonProdTarget = (baseUrl: string) => {
+const assertNonProdStage = () => {
   if (LIVE_STAGE === "prod" || LIVE_STAGE === "production") {
     throw new Error(`Refusing to run live E2E against production stage '${LIVE_STAGE}'.`);
   }
+};
+
+const assertNonProdTarget = (baseUrl: string) => {
+  assertNonProdStage();
   const hostname = new URL(baseUrl).hostname.toLowerCase();
   if (
     hostname === "relay.t3.codes" ||
@@ -352,6 +356,8 @@ describe.skipIf(!ENABLED || LIVE_DEPLOY)("Live relay stage E2E (existing stage)"
 });
 
 describe.skipIf(!LIVE_DEPLOY)("Live relay stage E2E (Alchemy deploy + destroy)", () => {
+  if (LIVE_DEPLOY) assertNonProdStage();
+
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Layer.mergeAll(
       Axiom.providers(),

@@ -129,7 +129,7 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.drainApns(),
         Story.External.clearRecorded("apns"),
 
-        // Tampered state, rate-limited publish, and replayed jti are rejected.
+        // Tampered state, rate-limited publish, and replayed jti are rejected without mutating DB or queues.
         Story.Host.publishActivity(box, "thread-1", {
           overrideBodyState: Crypto.makeActivityState(box.id, "thread-1", { headline: "Tampered" }),
         }),
@@ -138,11 +138,30 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.Host.publishActivity(box, "thread-1"),
         Story.status(429),
         Story.External.setRateLimit("allowAgentActivityPublish", () => true),
+        Story.expect("rejected publishes write no activity rows and enqueue no pushes", ({ ctx }) =>
+          Effect.promise(() => ctx.db.select().from(RelaySchema.relayAgentActivityRows)).pipe(
+            Effect.map((rows) => {
+              expect(rows).toEqual([]);
+              expect(ctx.queues.apnsJobs).toEqual([]);
+              expect(ctx.queues.fcmJobs).toEqual([]);
+            }),
+          ),
+        ),
 
         Story.Host.publishActivity(box, "thread-1", { jti: fixedJti }),
         Story.ok(),
+        Story.expect("replay rejection leaves queued jobs unchanged", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+        }),
+        Story.do("capture job counts before replay", (state) => {
+          state.lastApnsBatch = [...state.ctx.queues.apnsJobs];
+        }),
         Story.Host.publishActivity(box, "thread-1", { jti: fixedJti }),
         Story.status(401),
+        Story.expect("replayed publish enqueues nothing extra", (state) => {
+          expect(state.ctx.queues.apnsJobs).toHaveLength(state.lastApnsBatch.length);
+          expect(state.ctx.queues.fcmJobs).toEqual([]);
+        }),
 
         // Draining delivers production Live Activity update; quiet device gets nothing; redelivery is deduplicated.
         Story.drainApns(),

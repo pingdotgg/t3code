@@ -50,6 +50,10 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         label: "Doomed iPhone",
         pushToken: "doomed-apns",
       });
+      const survivorPhone = Story.Device.ios("survivor-ios", {
+        label: "Survivor iPhone",
+        pushToken: "survivor-apns",
+      });
 
       return story(
         Story.External.setT3ChatLink(doomed, { email: "doomed@t3.chat", plan: "pro" }),
@@ -58,6 +62,8 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
         // Keep an active connector attached to prove deletion force-disconnects tunnels.
         Story.Cloudflare.setConnections(doomedBox, 1),
         Story.User.registerDevice(doomed, doomedPhone),
+        Story.ok(),
+        Story.User.registerDevice(survivor, survivorPhone),
         Story.ok(),
         Story.User.registerLiveActivity(doomed, doomedPhone, "doomed-la"),
         Story.ok(),
@@ -179,6 +185,15 @@ describe("Spec: Account Deletion and Mobile Telemetry", () => {
                   .where(eq(RelaySchema.relayEnvironmentLinks.userId, survivor.userId)),
               );
               expect(survivorLinks).toHaveLength(1);
+              expect(survivorLinks[0]?.revokedAt).toBeNull();
+
+              const survivorDevices = yield* Effect.promise(() =>
+                state.ctx.db
+                  .select()
+                  .from(RelaySchema.relayMobileDevices)
+                  .where(eq(RelaySchema.relayMobileDevices.userId, survivor.userId)),
+              );
+              expect(survivorDevices.map((d) => d.deviceId)).toEqual(["survivor-ios"]);
 
               const deletionRow = yield* Effect.promise(() =>
                 state.ctx.db

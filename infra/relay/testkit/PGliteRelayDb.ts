@@ -26,26 +26,35 @@ const TxDepth = Context.Reference<number>("effect/sql/SqlClient/TransactionConne
   defaultValue: () => 0,
 });
 
+// Separate from `TxDepth` so helpers that strip `effect/sql/SqlClient/TransactionConnection*`
+// (like `CloudflareApiPause`) do not self-deadlock trying to re-acquire the single-connection lock.
+const HoldsLock = Context.Reference<boolean>("t3code-relay/testkit/PGliteRelayDb/HoldsLock", {
+  defaultValue: () => false,
+});
+
 const execSql = (pg: PGlite, sqlText: string) =>
   Effect.tryPromise({
     try: () => pg.exec(sqlText),
     catch: toSqlError,
   }).pipe(Effect.asVoid);
 
-const makeWithTransaction = (pg: PGlite) => {
-  const lock = Semaphore.makeUnsafe(1);
+const makeWithTransaction = (pg: PGlite, lock: Semaphore.Semaphore) => {
   let savepointCounter = 0;
 
   return <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E | SqlError.SqlError, R> =>
     Effect.gen(function* () {
       const depth = yield* TxDepth;
-      if (depth === 0) {
+      const holdsLock = yield* HoldsLock;
+      if (depth === 0 && !holdsLock) {
         return yield* lock.withPermits(1)(
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               yield* execSql(pg, "BEGIN");
               const exit = yield* Effect.exit(
-                restore(effect).pipe(Effect.provideService(TxDepth, 1)),
+                restore(effect).pipe(
+                  Effect.provideService(TxDepth, 1),
+                  Effect.provideService(HoldsLock, true),
+                ),
               );
               if (Exit.isSuccess(exit)) {
                 yield* execSql(pg, "COMMIT");
@@ -78,19 +87,24 @@ const makeWithTransaction = (pg: PGlite) => {
 
 // Production builders are Effects; PGlite's are promises, so each thenable builder delegates
 // Effect protocol members (pipe, Symbol.iterator, EffectTypeId, etc.) to a lazy Effect.tryPromise.
+// Concurrent non-transactional queries share the connection lock so they cannot interleave with an
+// active BEGIN...ROLLBACK on the single PGlite handle.
 const asEffects = (
   value: object,
   withTransaction: ReturnType<typeof makeWithTransaction>,
+  lock: Semaphore.Semaphore,
 ): unknown => {
   const isThenable = typeof (value as { readonly then?: unknown }).then === "function";
   let cachedEffect: Effect.Effect<unknown, SqlError.SqlError> | undefined;
   const getEffect = () =>
-    (cachedEffect ??= Effect.suspend(() =>
-      Effect.tryPromise({
+    (cachedEffect ??= Effect.gen(function* () {
+      const holdsLock = yield* HoldsLock;
+      const runQuery = Effect.tryPromise({
         try: () => value as PromiseLike<unknown>,
         catch: toSqlError,
-      }),
-    ));
+      });
+      return holdsLock ? yield* runQuery : yield* lock.withPermits(1)(runQuery);
+    }));
 
   return new Proxy(value, {
     has(target, key) {
@@ -121,7 +135,7 @@ const asEffects = (
       return (...args: Array<unknown>) => {
         const result: unknown = member.apply(target, args);
         return typeof result === "object" && result !== null
-          ? asEffects(result, withTransaction)
+          ? asEffects(result, withTransaction, lock)
           : result;
       };
     },
@@ -165,8 +179,9 @@ export const makePgliteRelayDb = Effect.gen(function* () {
     (client) => Effect.promise(() => client.close()),
   );
   const db = drizzle({ client: pg });
-  const withTransaction = makeWithTransaction(pg);
-  const effectDb = asEffects(db, withTransaction) as RelayDb.RelayDb["Service"];
+  const lock = Semaphore.makeUnsafe(1);
+  const withTransaction = makeWithTransaction(pg, lock);
+  const effectDb = asEffects(db, withTransaction, lock) as RelayDb.RelayDb["Service"];
   const layerDb = Layer.succeed(RelayDb.RelayDb, effectDb);
   return {
     pg,

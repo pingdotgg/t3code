@@ -112,7 +112,7 @@ export interface HostEnrollmentState {
 
 export interface DpopSessionState {
   readonly key: Crypto.TestDpopKey;
-  accessToken?: string;
+  readonly accessTokens: Map<string, string>;
   lastExchangeProof?: string;
   lastResourceProof?: string;
 }
@@ -252,7 +252,10 @@ const runStory = Effect.fn("RelayStory.run")(function* (
   const ensureDpop = (ref: DpopRef): DpopSessionState => {
     const existing = dpops.get(ref.name);
     if (existing) return existing;
-    const created: DpopSessionState = { key: Crypto.makeTestDpopKey() };
+    const created: DpopSessionState = {
+      key: Crypto.makeTestDpopKey(),
+      accessTokens: new Map(),
+    };
     dpops.set(ref.name, created);
     return created;
   };
@@ -276,7 +279,8 @@ const runStory = Effect.fn("RelayStory.run")(function* (
     tokenOptions?: { readonly clientId?: RelayPublicClientId; readonly scope?: string },
   ) {
     const session = ensureDpop(dpopRef);
-    if (session.accessToken !== undefined) return session.accessToken;
+    const cachedToken = session.accessTokens.get(userRef.userId);
+    if (cachedToken !== undefined) return cachedToken;
     const user = ensureUser(userRef);
     const clientId = tokenOptions?.clientId ?? RelayMobileClientId;
     const scope =
@@ -310,7 +314,7 @@ const runStory = Effect.fn("RelayStory.run")(function* (
       return yield* Effect.die(`dpop-token exchange failed: ${res.status} ${res.text}`);
     }
     const token = (res.body as { readonly access_token: string }).access_token;
-    session.accessToken = token;
+    session.accessTokens.set(userRef.userId, token);
     session.lastExchangeProof = proof;
     return token;
   });
