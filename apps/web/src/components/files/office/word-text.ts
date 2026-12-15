@@ -86,6 +86,7 @@ type Piece = {
   readonly marker: boolean;
   readonly start: number | undefined;
   readonly end: number | undefined;
+  readonly order: number | undefined;
 };
 
 function regionText(
@@ -198,18 +199,24 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
       primitive.tooltip ??
       (link?.kind === "external" ? link.url : undefined),
     rotation: primitive.rotationDeg ?? 0,
-    line: `${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
+    line: `${primitive.blockKey ?? ""}|${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
     marker: primitive.listMarker ?? false,
     start: primitive.docStart,
     end: primitive.docEnd,
+    order: primitive.logicalOrder,
   };
 }
 
 /** A line paints right-to-left runs in visual order; document positions restore the order they are read in. */
 function logical(line: Piece[]) {
-  if (line.some((piece) => piece.start === undefined)) return line;
+  if (line.every((piece) => piece.start !== undefined))
+    return line.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
 
-  return line.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
+  // Runs with no document positions, such as a text box's, still carry their reading order.
+  if (line.every((piece) => piece.order !== undefined))
+    return line.toSorted((left, right) => (left.order ?? 0) - (right.order ?? 0));
+
+  return line;
 }
 
 /**

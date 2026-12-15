@@ -31,22 +31,32 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
   let state = EMPTY_SHORTCUT_MODIFIER_STATE;
   const listeners = new Set<() => void>();
   let stopTracking: (() => void) | null = null;
+  const heldModifierCodes = new Map<string, keyof ShortcutModifierState>();
 
   const updateState = (next: ShortcutModifierState) => {
     if (areShortcutModifierStatesEqual(state, next)) return;
     state = next;
     for (const listener of listeners) listener();
   };
-  const onKeyboardEvent = (event: KeyboardEvent) => {
-    updateState(
-      ignoreEditable && isEditableFocused(event.target)
-        ? EMPTY_SHORTCUT_MODIFIER_STATE
-        : shortcutModifierStateAfterKeyboardEvent(state, event),
-    );
-  };
   // Dictation tools can omit Meta keyup after synthetic paste, leaving jump hints stuck.
   const onResetEvent = () => {
+    heldModifierCodes.clear();
     updateState(EMPTY_SHORTCUT_MODIFIER_STATE);
+  };
+  const onKeyboardEvent = (event: KeyboardEvent) => {
+    if (ignoreEditable && isEditableFocused(event.target)) return onResetEvent();
+    const modifier = normalizeModifierKey(event.key);
+    if (modifier && event.type === "keydown") heldModifierCodes.set(event.code, modifier);
+    if (modifier && event.type === "keyup") heldModifierCodes.delete(event.code);
+    const next = shortcutModifierStateAfterKeyboardEvent(state, event);
+    // Chromium reports the flag as released while the other side is still down, so trust tracked keys.
+    // A lost keyup is pruned below by the next event whose flags drop the modifier.
+    const otherSideHeld = modifier !== null && [...heldModifierCodes.values()].includes(modifier);
+    const nextState = otherSideHeld ? { ...next, [modifier]: true } : next;
+    for (const [code, held] of heldModifierCodes) {
+      if (!nextState[held]) heldModifierCodes.delete(code);
+    }
+    updateState(nextState);
   };
   const onFocus = (event: FocusEvent) => {
     if (ignoreEditable && isEditableFocused(event.target)) onResetEvent();
@@ -63,6 +73,7 @@ function createShortcutModifierStore(ignoreEditable: boolean) {
       window.removeEventListener("keyup", onKeyboardEvent, true);
       window.removeEventListener("paste", onResetEvent, true);
       window.removeEventListener("blur", onResetEvent);
+      heldModifierCodes.clear();
       state = EMPTY_SHORTCUT_MODIFIER_STATE;
     };
   };

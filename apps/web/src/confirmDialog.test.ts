@@ -1,15 +1,12 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import {
-  completeConfirmDialogClose,
-  readConfirmDialogState,
+  confirmDialogsFor,
   requestConfirmDialog,
   resetConfirmDialogForTests,
-  respondToConfirmDialog,
-  subscribeConfirmDialogHost,
 } from "./confirmDialog";
 
-const mountHost = () => subscribeConfirmDialogHost(() => {});
+const main = confirmDialogsFor(globalThis.window);
 
 function requireConfirmation(confirmation: Promise<boolean> | undefined): Promise<boolean> {
   if (!confirmation) {
@@ -24,64 +21,50 @@ describe("confirm dialog coordinator", () => {
   });
 
   it("serializes concurrent confirmations", async () => {
-    const unregister = mountHost();
+    const unregister = main.subscribe(() => {});
     const first = requireConfirmation(
       requestConfirmDialog("Delete the project?", { initialFocus: "confirm" }),
     );
     const second = requireConfirmation(requestConfirmDialog("Delete the worktree too?"));
 
-    respondToConfirmDialog(false);
+    const firstQuestion = main.read();
+    main.respond(firstQuestion, false);
     await expect(first).resolves.toBe(false);
-    expect(readConfirmDialogState()).toEqual({
+    expect(main.read()).toEqual({
       status: "closing",
       message: "Delete the project?",
       variant: "default",
       initialFocus: "confirm",
     });
 
-    completeConfirmDialogClose();
-    expect(readConfirmDialogState()).toEqual({
+    main.completeClose(main.read());
+    main.respond(firstQuestion, true);
+    expect(main.read()).toEqual({
       status: "confirming",
       message: "Delete the worktree too?",
       variant: "default",
     });
 
-    respondToConfirmDialog(true);
+    main.respond(main.read(), true);
     await expect(second).resolves.toBe(true);
-    completeConfirmDialogClose();
-    expect(readConfirmDialogState()).toEqual({ status: "idle" });
+    main.completeClose(main.read());
+    expect(main.read()).toEqual({ status: "idle" });
     unregister();
   });
 
-  it("cancels active and queued confirmations if the last host unmounts", async () => {
-    const unregister = mountHost();
-    const active = requireConfirmation(requestConfirmDialog("Delete the thread?"));
-    const queued = requireConfirmation(requestConfirmDialog("Delete the worktree too?"));
-
-    unregister();
-
-    await expect(Promise.all([active, queued])).resolves.toEqual([false, false]);
-    expect(readConfirmDialogState()).toEqual({ status: "idle" });
-  });
-
-  it("has no host until one subscribes", () => {
-    expect(requestConfirmDialog("Continue?")).toBeUndefined();
-    const unsubscribe = mountHost();
-    expect(requestConfirmDialog("Continue?")).toBeDefined();
-    unsubscribe();
-    expect(requestConfirmDialog("Continue?")).toBeUndefined();
-  });
-
-  it("ignores responses after the active dialog has been closed", () => {
-    const unregister = mountHost();
-    const confirmation = requireConfirmation(requestConfirmDialog("Continue?"));
-
-    respondToConfirmDialog(true);
-    respondToConfirmDialog(false);
-    completeConfirmDialogClose();
-
-    expect(readConfirmDialogState()).toEqual({ status: "idle" });
-    unregister();
-    return expect(confirmation).resolves.toBe(true);
+  it("cancels every unanswered request in a closed window and leaves main alone", async () => {
+    const view = {} as Window;
+    const popout = confirmDialogsFor(view);
+    const closeMain = main.subscribe(() => {});
+    const closePopout = popout.subscribe(() => {});
+    const keep = requireConfirmation(requestConfirmDialog("Continue?"));
+    const first = requireConfirmation(requestConfirmDialog("Close terminal?", undefined, view));
+    const second = requireConfirmation(requestConfirmDialog("Delete worktree?", undefined, view));
+    closePopout();
+    await expect(Promise.all([first, second])).resolves.toEqual([false, false]);
+    expect(main.read()).toMatchObject({ status: "confirming", message: "Continue?" });
+    main.respond(main.read(), true);
+    await expect(keep).resolves.toBe(true);
+    closeMain();
   });
 });

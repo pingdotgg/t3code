@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -58,7 +59,14 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
 const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const policy = yield* spawner
-    .string(ChildProcess.make("apt-cache", ["policy", name], { stdin: "ignore", stderr: "ignore" }))
+    .string(
+      ChildProcess.make("apt-cache", ["policy", name], {
+        stdin: "ignore",
+        stderr: "ignore",
+        env: { LC_ALL: "C" },
+        extendEnv: true,
+      }),
+    )
     .pipe(Effect.orElseSucceed(() => ""));
   const candidate = /Candidate:\s*(\S+)/.exec(policy)?.[1];
   return candidate !== undefined && candidate !== "(none)";
@@ -68,10 +76,14 @@ const installedBrowser = Effect.fn("browserSetup.installedBrowser")(function* (b
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = path.join(baseDir, "tools", "chrome-headless-shell");
-  for (const platform of yield* fs.readDirectory(root).pipe(Effect.orElseSucceed(() => []))) {
-    for (const version of yield* fs
-      .readDirectory(path.join(root, platform))
-      .pipe(Effect.orElseSucceed(() => []))) {
+  for (const platform of yield* fs.readDirectoryEntries(root).pipe(
+    Effect.map(directoryCandidateNames),
+    Effect.orElseSucceed(() => []),
+  )) {
+    for (const version of yield* fs.readDirectoryEntries(path.join(root, platform)).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed(() => []),
+    )) {
       const executable = path.join(root, platform, version, "chrome-headless-shell");
       if (yield* fs.exists(executable).pipe(Effect.orElseSucceed(() => false))) {
         return Option.some(executable);
@@ -127,7 +139,14 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           ? new PreviewBrowserHost.PreviewBrowserRootError().message
           : undefined;
 
-      const needsProfile = yield* PreviewBrowserHost.sandboxBlocked;
+      const restricted = yield* PreviewBrowserHost.usernsRestricted;
+      // The kernel can lack a profile that is on disk, as on a host restored from an image,
+      // and only root can read the loaded list, so root reloads it on every run.
+      const needsProfile = isRoot ? restricted : yield* PreviewBrowserHost.sandboxBlocked;
+      const reloadHint =
+        restricted && !isRoot
+          ? `\nIf the browser still reports a blocked sandbox, the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} is not loaded. To load it, run:\n\n  ${setupCommand}\n`
+          : "";
       const browser = yield* installedBrowser(baseDirPath);
       const missing = Option.isSome(browser)
         ? yield* PreviewBrowserHost.missingLibraries(browser.value)
@@ -140,7 +159,8 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
           rootWarning ??
             (Option.isSome(browser)
               ? "This host is ready for T3's browser."
-              : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again."),
+              : "Chrome's sandbox is allowed here. T3's browser installs on first use; if it then reports missing libraries, run this again.") +
+              reloadHint,
         );
       }
 
@@ -162,25 +182,35 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
       }
 
       if (needsProfile) {
-        yield* fs
-          .writeFileString(
-            PreviewBrowserHost.APPARMOR_PROFILE_PATH,
-            PreviewBrowserHost.APPARMOR_PROFILE,
-          )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new BrowserSetupStepError({
-                  step: `write ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
-                  detail: cause.message,
-                }),
-            ),
-          );
+        // An existing profile may carry an administrator's edits, so it is reloaded as is.
+        const profileOnDisk = yield* fs
+          .exists(PreviewBrowserHost.APPARMOR_PROFILE_PATH)
+          .pipe(Effect.orElseSucceed(() => false));
+        if (!profileOnDisk) {
+          yield* fs
+            .writeFileString(
+              PreviewBrowserHost.APPARMOR_PROFILE_PATH,
+              PreviewBrowserHost.APPARMOR_PROFILE,
+            )
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new BrowserSetupStepError({
+                    step: `write ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`,
+                    detail: cause.message,
+                  }),
+              ),
+            );
+        }
         yield* runStep("load the AppArmor profile", "apparmor_parser", [
           "-r",
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
         ]);
-        yield* Console.log("Allowed Chrome's sandbox for T3's browser.");
+        yield* Console.log(
+          profileOnDisk
+            ? `Reloaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`
+            : `Wrote and loaded the AppArmor profile at ${PreviewBrowserHost.APPARMOR_PROFILE_PATH} that allows Chrome's sandbox for T3's browser.`,
+        );
       }
 
       if ((missing.length > 0 || needsFonts) && !hasApt) {

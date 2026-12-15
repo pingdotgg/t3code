@@ -13,6 +13,7 @@ import {
   WorkspaceSlotOptionsContext,
 } from "./v5-workspace-context";
 import type { ColorValue } from "react-native";
+import type { StackHeaderMenuIOS } from "react-native-screens";
 
 export {
   nativeHeaderScrollEdgeEffects,
@@ -30,6 +31,9 @@ export type AppNativeStackNavigationOptions = Omit<
   readonly unstable_headerLeftItems?: unknown;
   readonly unstable_headerRightItems?: unknown;
   readonly unstable_headerSubtitle?: unknown;
+  readonly headerTitleMenu?: StackHeaderMenuIOS | undefined;
+  /** Read by the iOS V5 header; other headers ignore it. */
+  readonly headerSubtitleStyle?: { readonly color?: string; readonly fontSize?: number };
   readonly unstable_headerToolbarItems?: unknown;
   readonly unstable_navigationItemStyle?: unknown;
   readonly unstable_headerMinimizationBehavior?: unknown;
@@ -190,7 +194,8 @@ export function NativeStackScreenOptions(props: {
 }) {
   const navigation = useNativeStackNavigation();
   const setOptions = useScreenOptionsWriter();
-  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const tabActivity = use(NativeWorkspaceTabActivityContext);
+  const tabActive = tabActivity ? tabActivity.active || tabActivity.headerOnly === true : true;
   const lastAppliedOptionsSignatureRef = useRef<string | undefined>(undefined);
   const latestOptionFunctionsRef = useRef(new Map<string, (...args: unknown[]) => unknown>());
   const optionFunctionWrappersRef = useRef(new Map<string, (...args: unknown[]) => unknown>());

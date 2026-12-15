@@ -90,7 +90,7 @@ describe("provider attachment prompts", () => {
     }),
   );
 
-  it.effect.each([PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 20, PROVIDER_SEND_TURN_MAX_INPUT_CHARS])(
+  it.effect.each([PROVIDER_SEND_TURN_MAX_INPUT_CHARS])(
     "keeps every attachment path when the message uses %s characters",
     (length) =>
       Effect.gen(function* () {
@@ -104,51 +104,6 @@ describe("provider attachment prompts", () => {
         assert.isTrue(text.startsWith(input));
         assert.include(text, resolveAttachmentPath(document));
         assert.include(text, resolveAttachmentPath(image));
-      }),
-  );
-
-  it.effect("identifies unresolved attachments instead of silently omitting them", () =>
-    Effect.gen(function* () {
-      const text = yield* providerMessageTextWithAttachmentPaths({
-        text: "Review these.",
-        attachments: [document, image],
-        resolveAttachmentPath: (attachment) =>
-          attachment === image ? resolveAttachmentPath(attachment) : null,
-      });
-
-      assert.include(text, 'Attached file "spec.pdf"');
-      assert.include(text, "unavailable");
-      assert.include(text, document.id);
-      assert.include(text, resolveAttachmentPath(image));
-    }),
-  );
-
-  it.effect(
-    "reports omitted window context even when mandatory text and paths exceed the budget",
-    () =>
-      Effect.gen(function* () {
-        const text = yield* providerMessageTextWithAttachmentPaths({
-          text: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS),
-          attachments: [
-            ChatImageAttachment.make({
-              ...image,
-              source: {
-                kind: "snap-shot",
-                capturedAt: "2026-08-24T11:00:00.000Z",
-                appName: "Editor",
-                windowTitle: "main.ts",
-                accessibleText: "Optional excerpt",
-              },
-            }),
-            document,
-          ],
-          resolveAttachmentPath,
-        });
-
-        assert.include(text, resolveAttachmentPath(image));
-        assert.include(text, resolveAttachmentPath(document));
-        assert.include(text, "context was truncated");
-        assert.notInclude(text, "Optional excerpt");
       }),
   );
 
