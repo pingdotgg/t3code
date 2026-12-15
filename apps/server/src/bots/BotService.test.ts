@@ -54,7 +54,7 @@ import * as BotWorkspace from "./BotWorkspace.ts";
 import * as BotWriteWindows from "./BotWriteWindows.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { allBlockedNotice, formatResetTime } from "./BotProviderFailover.ts";
+import { allBlockedNotice, formatResetTime } from "../provider/ProviderFailover.ts";
 
 const projectId = ProjectId.make("project-1");
 const botsProjectId = ProjectId.make("project-bots");
@@ -2937,6 +2937,64 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             );
             if (stayed?.type !== "message.dispatch") return assert.fail("no wake dispatch");
             assert.isUndefined(stayed.modelSelection);
+          }),
+        );
+      }),
+    );
+
+    it.effect("applies a model changed in bot settings to the bot's current thread", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(botInput());
+            const wake = (wakeId: string) =>
+              bots.wake({
+                botId: bot.id,
+                channel: "team-relay",
+                conversationKey: "root-1",
+                // The owner, who may use a provider that cannot fence tools.
+                asker: { ...relayAsker, verifiedOwnerDm: true },
+                text: "next question",
+                wakeId,
+              });
+            const sentModel = Effect.gen(function* () {
+              const [sent] = (yield* Ref.get(world.commands)).filter(
+                (command) => command.type === "message.dispatch",
+              );
+              if (sent?.type !== "message.dispatch") return assert.fail("no wake dispatch");
+              return sent.modelSelection;
+            });
+            yield* wake("event-1");
+            // The thread's last turn ran on the bot's old model.
+            yield* Ref.set(world.failoverRecords, {
+              runs: [failedRun("run-1", 1, claudeModel, "2026-01-01T12:00:00.000Z", "completed")],
+              turnItems: [],
+              messages: [],
+            });
+
+            const opus = { instanceId: claude, model: "claude-opus-4-6" };
+            yield* bots.upsert({ ...botInput({ modelSelection: opus }), id: bot.id });
+            yield* Ref.set(world.commands, []);
+            yield* wake("event-2");
+            assert.deepStrictEqual(yield* sentModel, opus);
+
+            yield* bots.upsert({ ...botInput({ modelSelection: codexModel }), id: bot.id });
+            yield* Ref.set(world.commands, []);
+            yield* wake("event-3");
+            assert.deepStrictEqual(yield* sentModel, codexModel);
+
+            // Once the thread runs on the new model, wakes leave the selection alone.
+            yield* Ref.set(world.failoverRecords, {
+              runs: [failedRun("run-2", 2, codexModel, "2026-01-01T12:10:00.000Z", "completed")],
+              turnItems: [],
+              messages: [],
+            });
+            yield* Ref.set(world.commands, []);
+            yield* wake("event-4");
+            assert.isUndefined(yield* sentModel);
           }),
         );
       }),

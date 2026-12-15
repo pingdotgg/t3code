@@ -1261,6 +1261,15 @@ const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "provider-failover",
+    title: msg("Switch provider automatically"),
+    to: "/settings/providers",
+    searchTerms: [
+      msg("failover fallback usage rate limit quota credits sign in expired switch provider order"),
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "text-generators",
     title: msg("Text generators"),
     to: "/settings/providers",

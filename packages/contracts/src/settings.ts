@@ -1267,6 +1267,12 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+const PROVIDER_FAILOVER_MODEL_SELECTIONS_MAX = 8;
+export const ProviderFailoverModelSelections = Schema.Array(ModelSelection).check(
+  Schema.isMaxLength(PROVIDER_FAILOVER_MODEL_SELECTIONS_MAX),
+);
+export type ProviderFailoverModelSelections = typeof ProviderFailoverModelSelections.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1594,6 +1600,12 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A thread whose provider hits a limit moves to the next fallback and resends its turn. */
+  providerFailoverEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The fallback order for threads; empty means the other signed-in providers in settings order. */
+  providerFailoverModelSelections: ProviderFailoverModelSelections.pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2355,6 +2367,8 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  providerFailoverEnabled: Schema.optionalKey(Schema.Boolean),
+  providerFailoverModelSelections: Schema.optionalKey(ProviderFailoverModelSelections),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

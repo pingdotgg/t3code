@@ -3,6 +3,8 @@ import type {
   OrchestrationV2ProviderFailure,
   OrchestrationV2Run,
   ProviderInstanceId,
+  ProviderOptionDescriptor,
+  RunId,
 } from "@t3tools/contracts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
@@ -243,10 +245,15 @@ export function switchBackNotice(input: { readonly fromName: string; readonly to
   return `Switched back from ${input.fromName} to ${input.toName}: its limit has reset.`;
 }
 
-export function allBlockedNotice(earliestResetMs: number, timeZone?: string): string {
+export function allBlockedNotice(
+  earliestResetMs: number,
+  timeZone?: string,
+  subject: "bot" | "thread" = "bot",
+): string {
+  const who = subject === "bot" ? "this bot" : "this thread";
   return Number.isFinite(earliestResetMs)
-    ? `Every provider this bot can use has hit a limit. The earliest resets at ${formatResetTime(earliestResetMs, timeZone)}; send a message then to continue.`
-    : "Every provider this bot can use has hit a limit. Send a message once one is available to continue.";
+    ? `Every provider ${who} can use has hit a limit. The earliest resets at ${formatResetTime(earliestResetMs, timeZone)}; send a message then to continue.`
+    : `Every provider ${who} can use has hit a limit. Send a message once one is available to continue.`;
 }
 
 /** The text a failover turn sends: the interrupted request again, with why it moved. */
@@ -260,4 +267,210 @@ export function failoverContinuationText(input: {
   return input.originalText.trim() === ""
     ? header
     : `${header}\n\nThe request that turn was working on:\n\n${input.originalText}`;
+}
+
+/** A person's thread's failover turn sends this message id, naming the run it continues. */
+const THREAD_FAILOVER_MESSAGE_PREFIX = "thread-failover:";
+
+const sameModel = (left: ModelSelection, right: ModelSelection) =>
+  left.instanceId === right.instanceId && left.model === right.model;
+
+/**
+ * While a thread still sits on the model an automatic failover chose, the model it had before
+ * the first failover. A manual pick or a switch back ends that state, so this returns undefined.
+ */
+function threadFailoverOrigin(input: {
+  readonly runs: ReadonlyArray<
+    Pick<OrchestrationV2Run, "id" | "ordinal" | "userMessageId" | "modelSelection">
+  >;
+  readonly threadSelection: ModelSelection;
+}):
+  | { readonly primary: ModelSelection; readonly current: ModelSelection; readonly runId: RunId }
+  | undefined {
+  const isFailover = (run: { readonly userMessageId: string }) =>
+    run.userMessageId.startsWith(THREAD_FAILOVER_MESSAGE_PREFIX);
+  const latest = input.runs
+    .filter(isFailover)
+    .reduce<(typeof input.runs)[number] | undefined>(
+      (best, run) => (best === undefined || run.ordinal > best.ordinal ? run : best),
+      undefined,
+    );
+  if (latest === undefined || !sameModel(latest.modelSelection, input.threadSelection)) {
+    return undefined;
+  }
+  const byId = new Map(input.runs.map((run) => [run.id as string, run]));
+  let origin = latest;
+  for (let hops = 0; hops < input.runs.length && isFailover(origin); hops++) {
+    const source = byId.get(origin.userMessageId.slice(THREAD_FAILOVER_MESSAGE_PREFIX.length));
+    if (source === undefined) return undefined;
+    origin = source;
+  }
+  if (isFailover(origin)) return undefined;
+  return { primary: origin.modelSelection, current: latest.modelSelection, runId: latest.id };
+}
+
+const REASONING_OPTION_IDS = new Set([
+  "effort",
+  "reasoningEffort",
+  "reasoning_effort",
+  "thinkingLevel",
+  "thought_level",
+]);
+const isReasoningOption = (id: string, descriptor?: ProviderOptionDescriptor) =>
+  REASONING_OPTION_IDS.has(id) ||
+  (descriptor?.type === "select" && descriptor.role === "reasoning");
+
+/**
+ * The fallback selection with the interrupted turn's reasoning effort, when the fallback model
+ * offers that level and its entry does not already set one.
+ */
+export function carryReasoningEffort(input: {
+  readonly from: ModelSelection;
+  readonly to: ModelSelection;
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined;
+}): ModelSelection {
+  const effort = input.from.options?.find((option) => isReasoningOption(option.id))?.value;
+  if (typeof effort !== "string") return input.to;
+  if (input.to.options?.some((option) => isReasoningOption(option.id))) return input.to;
+  const descriptor = input.descriptors?.find(
+    (candidate) => candidate.type === "select" && isReasoningOption(candidate.id, candidate),
+  );
+  if (descriptor?.type !== "select" || !descriptor.options.some((choice) => choice.id === effort)) {
+    return input.to;
+  }
+  return {
+    ...input.to,
+    options: [...(input.to.options ?? []), { id: descriptor.id, value: effort }],
+  };
+}
+
+export interface ThreadFailoverRecords {
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+  readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+}
+
+const latestRun = <Run extends { readonly ordinal: number }>(runs: ReadonlyArray<Run>) =>
+  runs.reduce<Run | undefined>(
+    (best, run) => (best === undefined || run.ordinal > best.ordinal ? run : best),
+    undefined,
+  );
+
+export type ThreadFailoverPlan =
+  | { readonly type: "none" }
+  | { readonly type: "all_blocked"; readonly notice: string }
+  | {
+      readonly type: "switch";
+      readonly to: ModelSelection;
+      readonly messageId: string;
+      readonly text: string;
+      readonly notice: string;
+      /** When the thread's own provider resets, to switch back if it is idle then. */
+      readonly switchBackAtMs: number | undefined;
+    };
+
+/** What a thread does after `runId` failed: move to its next provider, say all are limited, or nothing. */
+export function planThreadFailover(input: {
+  readonly records: ThreadFailoverRecords & {
+    readonly messages: ReadonlyArray<{ readonly id: string; readonly text: string }>;
+  };
+  readonly runId: string;
+  readonly threadSelection: ModelSelection;
+  readonly instances: ReadonlyArray<FailoverInstance>;
+  readonly fallbacks: ReadonlyArray<ModelSelection> | undefined;
+  readonly nameOf: (instanceId: string) => string;
+  readonly descriptorsOf: (
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => ReadonlyArray<ProviderOptionDescriptor> | undefined;
+  readonly nowMs: number;
+}): ThreadFailoverPlan {
+  const { runs, turnItems, messages } = input.records;
+  const run = runs.find((candidate) => candidate.id === input.runId);
+  // Only the thread's latest turn; a later one already moved on.
+  if (run?.status !== "failed" || latestRun(runs)?.id !== run.id) return { type: "none" };
+  const limit = providerLimitFromFailure(latestRootProviderFailure(run, turnItems));
+  if (limit === null) return { type: "none" };
+  const primary =
+    threadFailoverOrigin({ runs, threadSelection: input.threadSelection })?.primary ??
+    run.modelSelection;
+  const chain = botFailoverChain({
+    primary,
+    fallbacks: input.fallbacks,
+    instances: input.instances,
+    requiresBotToolPolicy: false,
+  });
+  const blocks = providerBlocksFromRuns({ runs, turnItems });
+  const decision = chooseFailover({
+    chain,
+    currentInstanceId: run.providerInstanceId,
+    blocks,
+    nowMs: input.nowMs,
+  });
+  if (decision.type === "none") return decision;
+  if (decision.type === "all_blocked") {
+    return {
+      type: "all_blocked",
+      notice: allBlockedNotice(decision.earliestResetMs, undefined, "thread"),
+    };
+  }
+  const to = carryReasoningEffort({
+    from: run.modelSelection,
+    to: decision.to,
+    descriptors: input.descriptorsOf(decision.to.instanceId, decision.to.model),
+  });
+  const fromName = input.nameOf(run.providerInstanceId);
+  const toName = input.nameOf(to.instanceId);
+  const originalText = messages.find((message) => message.id === run.userMessageId)?.text ?? "";
+  const primaryUntilMs = blockedAt(blocks, primary.instanceId, input.nowMs)?.untilMs;
+  return {
+    type: "switch",
+    to,
+    messageId: `${THREAD_FAILOVER_MESSAGE_PREFIX}${run.id}`,
+    text: failoverContinuationText({ fromName, toName, limit, originalText }),
+    notice: failoverNotice({ fromName, toName, limit }),
+    switchBackAtMs: primaryUntilMs,
+  };
+}
+
+export type ThreadSwitchBackPlan =
+  | { readonly type: "none" }
+  | { readonly type: "wait"; readonly untilMs: number }
+  | {
+      readonly type: "switch";
+      readonly to: ModelSelection;
+      readonly afterRunId: string;
+      readonly notice: string;
+    };
+
+/**
+ * At a turn boundary, whether a thread an automatic failover moved goes back to its own model.
+ * Waits while that provider is still limited; a manual pick or a running turn leaves it alone.
+ */
+export function planThreadSwitchBack(input: {
+  readonly records: ThreadFailoverRecords;
+  readonly threadSelection: ModelSelection;
+  readonly nameOf: (instanceId: string) => string;
+  readonly nowMs: number;
+}): ThreadSwitchBackPlan {
+  const { runs } = input.records;
+  if (runs.some((run) => run.completedAt === null)) return { type: "none" };
+  const origin = threadFailoverOrigin({ runs, threadSelection: input.threadSelection });
+  if (origin === undefined || origin.primary.instanceId === origin.current.instanceId) {
+    return { type: "none" };
+  }
+  const block = blockedAt(
+    providerBlocksFromRuns(input.records),
+    origin.primary.instanceId,
+    input.nowMs,
+  );
+  if (block !== undefined) return { type: "wait", untilMs: block.untilMs };
+  return {
+    type: "switch",
+    to: origin.primary,
+    afterRunId: latestRun(runs)!.id,
+    notice: switchBackNotice({
+      fromName: input.nameOf(origin.current.instanceId),
+      toName: input.nameOf(origin.primary.instanceId),
+    }),
+  };
 }

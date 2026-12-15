@@ -33,7 +33,6 @@ import {
   type BotOwnerGateway,
   type BotToolPolicy,
   DEFAULT_BOT_OWNER_GATEWAY,
-  DEFAULT_MODEL_BY_PROVIDER,
   LEGACY_BOT_OWNER_GATEWAY,
   type BotUpsertInput,
   type BotWakeResult,
@@ -95,13 +94,13 @@ import {
   botFailoverChain,
   chooseFailover,
   chooseSwitchBack,
-  type FailoverInstance,
   failoverContinuationText,
   failoverNotice,
   providerBlocksFromRuns,
   providerLimitFromFailure,
   switchBackNotice,
-} from "./BotProviderFailover.ts";
+} from "../provider/ProviderFailover.ts";
+import { listFailoverInstances } from "../provider/providerFailoverInstances.ts";
 
 /** No answer from the asker in this long is No. */
 const BOT_APPROVAL_TIMEOUT = Duration.minutes(10);
@@ -1286,7 +1285,7 @@ const make = Effect.gen(function* () {
           threadId,
           runId: switchBack.fromRunId,
           signal: `bot-switch-back:${messageId}`,
-          title: "Switched back",
+          title: switchBack.title,
           message: switchBack.notice,
           level: "info",
         }).pipe(
@@ -1297,7 +1296,7 @@ const make = Effect.gen(function* () {
         yield* audit({
           botId: bot.id,
           kind: "admin",
-          subject: "provider-switch-back",
+          subject: switchBack.subject,
           outcome: switchBack.outcome,
           ref: `switch-back:${messageId}`,
         }).pipe(Effect.mapError(failed("Could not record the switch.", bot.id)));
@@ -1978,50 +1977,21 @@ const make = Effect.gen(function* () {
 
   /** The bot's primary then its usable fallbacks, and a display name for each instance. */
   const failoverChainFor = Effect.fnUntraced(function* (bot: Bot) {
-    const listed = Option.isSome(providerInstances)
-      ? yield* providerInstances.value.listInstances
-      : [];
-    const instanceIds = [
-      ...new Set([
-        ...listed.map((instance) => instance.instanceId),
+    const { instances, nameOf } = yield* listFailoverInstances({
+      registry: providerInstances,
+      adapters,
+      named: [
         bot.modelSelection.instanceId,
         ...(bot.fallbackModelSelections ?? []).map((selection) => selection.instanceId),
-      ]),
-    ];
-    const names = new Map<string, string>();
-    const instances: Array<FailoverInstance> = [];
-    for (const instanceId of instanceIds) {
-      const instance = listed.find((candidate) => candidate.instanceId === instanceId);
-      const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
-      const capabilities = yield* adapters.get(instanceId).pipe(
-        Effect.flatMap((adapter) => adapter.getCapabilities()),
-        Effect.option,
-      );
-      names.set(instanceId, instance?.displayName ?? snapshot?.displayName ?? instanceId);
-      instances.push({
-        instanceId,
-        enabled: instance?.enabled ?? Option.isSome(capabilities),
-        ready:
-          snapshot === undefined
-            ? Option.isSome(capabilities)
-            : snapshot.installed &&
-              snapshot.status !== "error" &&
-              snapshot.status !== "disabled" &&
-              snapshot.auth.status !== "unauthenticated",
-        supportsBotToolPolicy:
-          Option.isSome(capabilities) && supportsBotToolPolicy(capabilities.value),
-        defaultModel:
-          snapshot?.models[0]?.slug ??
-          (instance === undefined ? undefined : DEFAULT_MODEL_BY_PROVIDER[instance.driverKind]),
-      });
-    }
+      ],
+    });
     const chain = botFailoverChain({
       primary: bot.modelSelection,
       fallbacks: bot.fallbackModelSelections,
       instances,
       requiresBotToolPolicy: bot.kind === "team",
     });
-    return { chain, nameOf: (instanceId: string) => names.get(instanceId) ?? instanceId };
+    return { chain, nameOf };
   });
 
   const readFailoverRecords = (threadId: ThreadId, messageRunIds: ReadonlyArray<RunId>) =>
@@ -2104,7 +2074,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** At a turn boundary, the bot's higher-priority provider whose limit has lifted, if any. */
+  /**
+   * At a turn boundary, the model the bot's thread should move to: a higher-priority provider
+   * whose limit has lifted, or the model set in the bot's settings since the last turn.
+   */
   const switchBackSelection = Effect.fnUntraced(function* (bot: Bot, threadId: ThreadId) {
     const records = yield* readFailoverRecords(threadId, []);
     const latest = records.runs
@@ -2113,26 +2086,41 @@ const make = Effect.gen(function* () {
         (best, run) => (best === undefined || run.ordinal > best.ordinal ? run : best),
         undefined,
       );
-    if (latest === undefined || latest.providerInstanceId === bot.modelSelection.instanceId) {
-      return undefined;
-    }
+    if (latest === undefined) return undefined;
+    const primary = bot.modelSelection;
+    const onPrimaryInstance = latest.providerInstanceId === primary.instanceId;
+    if (onPrimaryInstance && latest.modelSelection.model === primary.model) return undefined;
+    const blocks = providerBlocksFromRuns(records);
     const { chain, nameOf } = yield* failoverChainFor(bot);
-    const selection = chooseSwitchBack({
-      chain,
-      currentInstanceId: latest.providerInstanceId,
-      blocks: providerBlocksFromRuns(records),
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-    });
+    const selection = onPrimaryInstance
+      ? primary
+      : chooseSwitchBack({
+          chain,
+          currentInstanceId: latest.providerInstanceId,
+          blocks,
+          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+        });
     if (selection === undefined) return undefined;
-    return {
-      selection,
-      fromRunId: latest.id,
-      notice: switchBackNotice({
-        fromName: nameOf(latest.providerInstanceId),
-        toName: nameOf(selection.instanceId),
-      }),
-      outcome: `${latest.providerInstanceId}->${selection.instanceId}`,
-    };
+    const fromName = nameOf(latest.providerInstanceId);
+    const toName = nameOf(selection.instanceId);
+    // A provider that hit a limit on this thread is coming back; otherwise the settings changed.
+    return blocks.has(selection.instanceId)
+      ? {
+          selection,
+          fromRunId: latest.id,
+          title: "Switched back",
+          notice: switchBackNotice({ fromName, toName }),
+          subject: "provider-switch-back",
+          outcome: `${latest.providerInstanceId}->${selection.instanceId}`,
+        }
+      : {
+          selection,
+          fromRunId: latest.id,
+          title: "Model changed",
+          notice: `Now using ${toName} (${selection.model}), as set in this bot's settings.`,
+          subject: "provider-settings-applied",
+          outcome: `${latest.providerInstanceId}:${latest.modelSelection.model}->${selection.instanceId}:${selection.model}`,
+        };
   });
 
   // Runs for every domain event; most return after one indexed lookup.

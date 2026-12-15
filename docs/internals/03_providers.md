@@ -135,6 +135,9 @@ Traps that have broken multiple adapters:
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
-  available) rather than generic failures.
+  available) rather than generic failures, and give sign-in failures a structured code
+  (`authentication_failed`, `api_error_401`). Automatic provider failover
+  ([ProviderFailover.ts](../../apps/server/src/provider/ProviderFailover.ts)) reads only the
+  failure's class and code, never its text, so an unclassified limit never fails over.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.

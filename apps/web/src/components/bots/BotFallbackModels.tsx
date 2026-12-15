@@ -7,6 +7,7 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { NO_PROVIDER_MODEL_SELECTION, type ProviderInstanceEntry } from "../../providerInstances";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
@@ -15,7 +16,7 @@ import { getDisplayModelName } from "../chat/providerIconUtils";
 import { Button } from "../ui/button";
 import { addFallback, moveFallback } from "./botEditor.logic";
 
-/** The ordered models a bot switches to when its model hits a limit. */
+/** The ordered models a bot, or every thread, switches to when its model hits a limit. */
 export function BotFallbackModels(props: {
   environmentId: EnvironmentId;
   disabled: boolean;
@@ -26,6 +27,8 @@ export function BotFallbackModels(props: {
   isUsable: (instanceId: ProviderInstanceId) => boolean;
   unusableReason: string;
   onChange: (fallbacks: ReadonlyArray<ModelSelection>) => void;
+  /** Replaces the bot wording: the list's title and its hint with and without entries. */
+  copy?: { readonly title: ReactNode; readonly empty: ReactNode; readonly listed: ReactNode };
 }) {
   const gt = useGT();
   const { fallbacks, onChange } = props;
@@ -46,10 +49,16 @@ export function BotFallbackModels(props: {
   return (
     <div className="space-y-2 pt-2">
       <p className="text-sm font-medium text-foreground">
-        <T>Fallback models</T>
+        {props.copy?.title ?? <T>Fallback models</T>}
       </p>
       <p className="text-pretty text-sm text-muted-foreground">
-        {fallbacks.length === 0 ? (
+        {props.copy !== undefined ? (
+          fallbacks.length === 0 ? (
+            props.copy.empty
+          ) : (
+            props.copy.listed
+          )
+        ) : fallbacks.length === 0 ? (
           <T>
             When the model hits a usage or rate limit, the bot switches to your other signed-in
             providers and continues. Add models to choose the order.

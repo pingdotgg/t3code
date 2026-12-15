@@ -8468,6 +8468,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, JSON.stringify(cwd));
       assert.notInclude(terminal.failure.message, "repeated API errors");
+      // Failover reads the code, never the text: the assistant frame's own error type names it.
+      assert.equal(terminal.failure.code, "authentication_failed");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
