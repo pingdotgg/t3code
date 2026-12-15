@@ -1,4 +1,5 @@
 import { Command, Component, type Renderer, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ARCHIVE_MAX_BYTES } from "@t3tools/client-runtime/zip/bounded-zip";
@@ -636,6 +637,8 @@ export const BinaryPreviewNoDeps = Html.component({
 
     const archive = model.archive;
     const rows = archive === null ? [] : folderRows(archive, model.folder);
+    const heading =
+      model.selectedPath ?? (model.folder || model.volume || m(msg("Archive contents")));
     const archiveBar =
       archive === null
         ? null
@@ -650,10 +653,8 @@ export const BinaryPreviewNoDeps = Html.component({
               ).ref(ArchiveBackRef),
               h.span
                 .class("min-w-0 flex-1 truncate")
-                .children(
-                  model.selectedPath ??
-                    (model.folder || model.volume || m(msg("Archive contents"))),
-                ),
+                .attr("dir", textDirection(heading))
+                .children(heading),
               h.span
                 .class("shrink-0 text-muted-foreground")
                 .children(
@@ -832,7 +833,10 @@ export const BinaryPreviewNoDeps = Html.component({
                               item.directory ? Folder : File,
                               "size-4 shrink-0 text-muted-foreground",
                             ),
-                            h.span.class("truncate").children(item.path.slice(model.folder.length)),
+                            h.span
+                              .class("truncate")
+                              .attr("dir", textDirection(item.path.slice(model.folder.length)))
+                              .children(item.path.slice(model.folder.length)),
                             item.link
                               ? h.span
                                   .class("min-w-0 shrink-[4] truncate text-muted-foreground")

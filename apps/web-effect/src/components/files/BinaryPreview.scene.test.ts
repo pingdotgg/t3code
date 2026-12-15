@@ -138,3 +138,24 @@ it.effect(
         .expectMount(ShowDownloadSize({ src: url, locale: "en" }));
     }),
 );
+
+it.effect(
+  "an archive lays out right-to-left entry names in their own direction, as apps/web (#56296)",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
+        url: "/files/notes.zip?token=t",
+        name: "notes.zip",
+        kind: "archive",
+        theme: "dark",
+      });
+      s.resolve(
+        OpenBinary,
+        BinaryPreviewMessage.ReceivedArchive({
+          entries: [{ path: "ملاحظات.txt", size: 4, modified: null, directory: false }],
+        }),
+      )
+        .expect(Locator.text("ملاحظات.txt"))
+        .toHaveAttribute("dir", "rtl");
+    }),
+);
