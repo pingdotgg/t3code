@@ -53,6 +53,7 @@ import {
   asKnownContextRecord,
   fileContextReference,
   imageContextReference,
+  isResponseContextRecord,
   reviewCommentContextId,
   reviewCommentContextReference,
   reviewCommentFromRecord,
@@ -175,6 +176,138 @@ export async function startFanoutThread(input: {
 }
 
 /**
+ * Puts a sent message's text, mentions, context and attachments (as `files`, in attachment order)
+ * into a composer draft after any text already there. A reply comes back as the draft's reply when
+ * it has none. Returns the draft's new prompt and the names of attachments the draft had no room for.
+ */
+export function restoreMessageToDraft(input: {
+  readonly message: ChatMessage;
+  readonly draftTarget: ScopedThreadRef | DraftId;
+  readonly threadId: ThreadId;
+  readonly files: ReadonlyArray<File>;
+}): { readonly prompt: string; readonly unrestoredNames: ReadonlyArray<string> } {
+  const { message, draftTarget, threadId, files } = input;
+  const store = useComposerDraftStore.getState();
+  const images: ComposerImageAttachment[] = [];
+  const restoredFiles: ComposerFileAttachment[] = [];
+  const chipsByAttachmentId = new Map<string, string>();
+  files.forEach((file, index) => {
+    const attachment = {
+      id: randomUUID(),
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      file,
+    };
+    const original = message.attachments?.[index];
+    let reference;
+    if (original?.type === "image") {
+      const image = {
+        ...attachment,
+        type: "image" as const,
+        previewUrl: URL.createObjectURL(file),
+      };
+      images.push(image);
+      reference = imageContextReference(image);
+    } else {
+      const restoredFile = { ...attachment, type: "file" as const };
+      restoredFiles.push(restoredFile);
+      reference = fileContextReference(restoredFile);
+    }
+    if (original) chipsByAttachmentId.set(original.id, formatInlineContextReference(reference));
+  });
+  // The sent text names attachments by their old chip ids; point those chips at the copies.
+  const attachmentChips = new Map(
+    (message.context?.records ?? []).flatMap((record) => {
+      const chip =
+        (record.kind === "image" || record.kind === "file") && "attachmentId" in record
+          ? chipsByAttachmentId.get(record.attachmentId)
+          : undefined;
+      return chip === undefined ? [] : [[record.contextId, chip] as const];
+    }),
+  );
+  // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
+  const heldTerminalContexts = store.getComposerDraft(draftTarget)?.terminalContexts ?? [];
+  const terminalContexts: TerminalContextDraft[] = [];
+  for (const candidate of message.context?.records ?? []) {
+    const record = asKnownContextRecord(candidate);
+    if (record?.kind !== "terminal") continue;
+    const held = [...heldTerminalContexts, ...terminalContexts];
+    const imported = terminalContextDraftFromRecord(record, threadId);
+    const kept = held.find(
+      (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(imported),
+    );
+    const restored =
+      kept ??
+      (held.some((entry) => entry.id === imported.id)
+        ? { ...imported, id: randomUUID() }
+        : imported);
+    if (!kept) terminalContexts.push(restored);
+    attachmentChips.set(
+      record.contextId,
+      formatInlineContextReference(terminalContextReference(restored)),
+    );
+  }
+  // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
+  const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
+  const reviewComments: ReviewCommentContext[] = [];
+  for (const candidate of message.context?.records ?? []) {
+    const record = asKnownContextRecord(candidate);
+    if (record?.kind !== "review-comment") continue;
+    const imported = reviewCommentFromRecord(record);
+    const restored = [...heldReviewComments, ...reviewComments].some(
+      (entry) => entry.id === imported.id,
+    )
+      ? { ...imported, id: randomUUID() }
+      : imported;
+    reviewComments.push(restored);
+    attachmentChips.set(
+      record.contextId,
+      formatInlineContextReference(reviewCommentContextReference(restored)),
+    );
+  }
+  const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
+  const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
+  const nextPrompt =
+    restoredPrompt.length === 0
+      ? currentPrompt
+      : currentPrompt.length > 0
+        ? `${currentPrompt}\n\n${restoredPrompt}`
+        : restoredPrompt;
+  store.setPrompt(draftTarget, nextPrompt);
+  // The restored prompt already carries the chips; these add only their records.
+  store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
+  store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
+    appendReference: false,
+  });
+  store.addTerminalContexts(
+    draftTarget,
+    terminalContexts.filter((context) =>
+      restoredPrompt.includes(terminalContextReference(context).contextId),
+    ),
+    { appendReference: false },
+  );
+  for (const comment of reviewComments) {
+    if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
+      store.addReviewComment(draftTarget, comment, { appendReference: false });
+    }
+  }
+  const reply = message.context?.records.find(isResponseContextRecord);
+  if (reply !== undefined && store.getComposerDraft(draftTarget)?.replyTo == null) {
+    store.setReplyTo(draftTarget, reply);
+  }
+  const addedImageIds = new Set(store.addImages(draftTarget, images, { allowDuplicates: true }));
+  const addedFileIds = new Set(
+    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true }).addedIds,
+  );
+  const unrestoredNames = [
+    ...images.filter((image) => !addedImageIds.has(image.id)),
+    ...restoredFiles.filter((file) => !addedFileIds.has(file.id)),
+  ].map((attachment) => attachment.name);
+  return { prompt: nextPrompt, unrestoredNames };
+}
+
+/**
  * Reverts the thread to before `message` and puts that message's text, mentions
  * and attachments back in the composer draft. Returns the restored prompt, or the
  * error to show; on error the draft is untouched.
@@ -267,112 +400,12 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const images: ComposerImageAttachment[] = [];
-    const restoredFiles: ComposerFileAttachment[] = [];
-    const chipsByAttachmentId = new Map<string, string>();
-    files.forEach((file, index) => {
-      const attachment = {
-        id: randomUUID(),
-        name: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        file,
-      };
-      const original = message.attachments?.[index];
-      let reference;
-      if (original?.type === "image") {
-        const image = {
-          ...attachment,
-          type: "image" as const,
-          previewUrl: URL.createObjectURL(file),
-        };
-        images.push(image);
-        reference = imageContextReference(image);
-      } else {
-        const restoredFile = { ...attachment, type: "file" as const };
-        restoredFiles.push(restoredFile);
-        reference = fileContextReference(restoredFile);
-      }
-      if (original) chipsByAttachmentId.set(original.id, formatInlineContextReference(reference));
-    });
-    // The sent text names attachments by their old chip ids; point those chips at the copies.
-    const attachmentChips = new Map(
-      (message.context?.records ?? []).flatMap((record) => {
-        const chip =
-          (record.kind === "image" || record.kind === "file") && "attachmentId" in record
-            ? chipsByAttachmentId.get(record.attachmentId)
-            : undefined;
-        return chip === undefined ? [] : [[record.contextId, chip] as const];
-      }),
-    );
-    // Terminal excerpts go back as drafts; one the draft already holds keeps its chip.
-    const heldTerminalContexts = store.getComposerDraft(draftTarget)?.terminalContexts ?? [];
-    const terminalContexts: TerminalContextDraft[] = [];
-    for (const candidate of message.context?.records ?? []) {
-      const record = asKnownContextRecord(candidate);
-      if (record?.kind !== "terminal") continue;
-      const held = [...heldTerminalContexts, ...terminalContexts];
-      const imported = terminalContextDraftFromRecord(record, input.threadId);
-      const kept = held.find(
-        (entry) => terminalContextDedupKey(entry) === terminalContextDedupKey(imported),
-      );
-      const restored =
-        kept ??
-        (held.some((entry) => entry.id === imported.id)
-          ? { ...imported, id: randomUUID() }
-          : imported);
-      if (!kept) terminalContexts.push(restored);
-      attachmentChips.set(
-        record.contextId,
-        formatInlineContextReference(terminalContextReference(restored)),
-      );
-    }
-    // Diff comments go back as drafts; the store replaces by id, so a held id gets a fresh one.
-    const heldReviewComments = store.getComposerDraft(draftTarget)?.reviewComments ?? [];
-    const reviewComments: ReviewCommentContext[] = [];
-    for (const candidate of message.context?.records ?? []) {
-      const record = asKnownContextRecord(candidate);
-      if (record?.kind !== "review-comment") continue;
-      const imported = reviewCommentFromRecord(record);
-      const restored = [...heldReviewComments, ...reviewComments].some(
-        (entry) => entry.id === imported.id,
-      )
-        ? { ...imported, id: randomUUID() }
-        : imported;
-      reviewComments.push(restored);
-      attachmentChips.set(
-        record.contextId,
-        formatInlineContextReference(reviewCommentContextReference(restored)),
-      );
-    }
-    const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message, attachmentChips);
-    const nextPrompt =
-      restoredPrompt.length === 0
-        ? currentPrompt
-        : currentPrompt.length > 0
-          ? `${currentPrompt}\n\n${restoredPrompt}`
-          : restoredPrompt;
-    store.setPrompt(draftTarget, nextPrompt);
-    // The restored prompt already carries the chips; these add only their records.
-    store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
-    store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
-      appendReference: false,
-    });
-    store.addTerminalContexts(
+    const { prompt: nextPrompt } = restoreMessageToDraft({
+      message,
       draftTarget,
-      terminalContexts.filter((context) =>
-        restoredPrompt.includes(terminalContextReference(context).contextId),
-      ),
-      { appendReference: false },
-    );
-    for (const comment of reviewComments) {
-      if (restoredPrompt.includes(reviewCommentContextId(comment.id))) {
-        store.addReviewComment(draftTarget, comment, { appendReference: false });
-      }
-    }
-    store.addImages(draftTarget, images, { allowDuplicates: true });
-    store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
+      threadId: input.threadId,
+      files,
+    });
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {

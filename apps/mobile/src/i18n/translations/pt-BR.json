@@ -14281,5 +14281,26 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Direcionamento retirado",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "O anexo não foi restaurado. Anexe-o de novo antes de enviar.",
+        "other": [
+          "Os ",
+          ["count"],
+          " anexos não foram restaurados. Anexe-os de novo antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Opções do direcionamento",
+  "397bdfe23e4050e6": "Interrompe o que o agente está fazendo",
+  "1756db41a46dea28": "Pare a entrada de voz antes de editar esta orientação.",
+  "e2f7089776d11fe7": "Não foi possível alterar a orientação",
+  "0b1f6cb133020874": "O agente já leu esta orientação.",
+  "4ce81b182a321e91": "A conexão caiu ao retirar a orientação. Ela ainda pode chegar ao agente. Verifique a conversa antes de enviar este rascunho."
 }

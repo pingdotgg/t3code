@@ -14342,5 +14342,26 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Réorientation reprise",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sa pièce jointe n’a pas été restaurée. Joignez-la de nouveau avant d’envoyer.",
+        "other": [
+          "Ses ",
+          ["count"],
+          " pièces jointes n’ont pas été restaurées. Joignez-les de nouveau avant d’envoyer."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Options de la réorientation",
+  "397bdfe23e4050e6": "Arrête ce que fait l’agent",
+  "1756db41a46dea28": "Arrêtez la saisie vocale avant de modifier ce message de guidage.",
+  "e2f7089776d11fe7": "Impossible de modifier le message de guidage",
+  "0b1f6cb133020874": "L’agent a déjà lu ce message de guidage.",
+  "4ce81b182a321e91": "La connexion a été interrompue pendant le retrait du message de guidage. Il peut encore parvenir à l’agent. Vérifiez la conversation avant d’envoyer ce brouillon."
 }

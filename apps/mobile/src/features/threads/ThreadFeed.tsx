@@ -387,6 +387,7 @@ import {
 } from "../files/filePath";
 import { waitForThreadShell, watchShownPage } from "./threadForkNavigation";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
+import { UnreadSteerMenu, type UnreadSteerAction } from "./UnreadSteerMenu";
 import { fileChipClipboardPath, fileChipMenu, resolveFileChipTarget } from "./fileChipMenu";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
@@ -469,6 +470,11 @@ export interface ThreadFeedProps {
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly onEditPendingMessage: ((message: QueuedThreadMessage) => void) | null;
+  /** Send now, Edit or Remove an unread steer; null where the thread has no composer. */
+  readonly onUnreadSteerAction?:
+    | ((projectedItem: OrchestrationV2ProjectedTurnItem, action: UnreadSteerAction) => void)
+    | null;
+  readonly unreadSteerBusyMessageId?: MessageId | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   /** Null while the thread's creation is queued: reading detail then caches a not-found as deleted. */
@@ -2140,6 +2146,8 @@ function renderFeedEntry(
     | "skills"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
+    | "onUnreadSteerAction"
+    | "unreadSteerBusyMessageId"
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
@@ -2576,13 +2584,12 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-      const intentBadge = props.userMessageGrouping.continuesSteer
-        ? null
-        : resolveUserMessageIntentBadge(
-            message.inputIntent,
-            message.projectedItem?.item.status === "pending",
-            props.m,
-          );
+      const unreadSteer = message.projectedItem?.item.status === "pending";
+      // Each unread steer keeps its badge, so each can be acted on alone.
+      const intentBadge =
+        props.userMessageGrouping.continuesSteer && !unreadSteer
+          ? null
+          : resolveUserMessageIntentBadge(message.inputIntent, unreadSteer, props.m);
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
       );
@@ -2885,6 +2892,16 @@ function renderFeedEntry(
                 >
                   <SymbolView name="pencil" size={14} tintColor={iconSubtleColor} />
                 </Pressable>
+              ) : null}
+              {props.onUnreadSteerAction && unreadSteer && message.projectedItem ? (
+                <UnreadSteerMenu
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  projectedItem={message.projectedItem}
+                  busy={props.unreadSteerBusyMessageId != null}
+                  onAction={props.onUnreadSteerAction}
+                  tintColor={iconSubtleColor}
+                />
               ) : null}
               {renderedText.trim().length > 0 ? (
                 <UserMessageCopyButton
@@ -4221,6 +4238,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
+    unreadSteerBusyMessageId: props.unreadSteerBusyMessageId,
     unsettledTurnId,
     copiedRowId,
     expandedWorkGroups,
@@ -5097,6 +5115,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,
+            onUnreadSteerAction: props.onUnreadSteerAction,
+            unreadSteerBusyMessageId: props.unreadSteerBusyMessageId,
             onOpenAgents: props.onOpenAgents,
             onUseArtifactTemplate: props.onUseArtifactTemplate,
             onCiteAssistantText: props.onCiteAssistantText,

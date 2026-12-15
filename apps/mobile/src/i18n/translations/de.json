@@ -14334,5 +14334,26 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Umlenkung zurückgenommen",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Ihr Anhang wurde nicht wiederhergestellt. Hänge ihn vor dem Senden erneut an.",
+        "other": [
+          "Ihre ",
+          ["count"],
+          " Anhänge wurden nicht wiederhergestellt. Hänge sie vor dem Senden erneut an."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Optionen für die Umlenkung",
+  "397bdfe23e4050e6": "Stoppt, was der Agent gerade tut",
+  "1756db41a46dea28": "Beende die Spracheingabe, bevor du diese Steuernachricht bearbeitest.",
+  "e2f7089776d11fe7": "Die Steuernachricht konnte nicht geändert werden",
+  "0b1f6cb133020874": "Der Agent hat diese Steuernachricht bereits gelesen.",
+  "4ce81b182a321e91": "Die Verbindung brach beim Zurücknehmen der Steuernachricht ab. Sie kann den Agenten noch erreichen. Prüfe den Thread, bevor du diesen Entwurf sendest."
 }

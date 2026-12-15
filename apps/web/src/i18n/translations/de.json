@@ -23651,5 +23651,15 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Umlenkung bearbeiten",
+  "976f13470fa96d17": "Stoppe, was der Agent gerade tut, und lass ihn das jetzt lesen",
+  "1df075c53f45d195": "Umlenkung entfernen",
+  "6e1b6c1caac2ab5c": "Entfernen, bevor der Agent es liest",
+  "0b1f6cb133020874": "Der Agent hat diese Steuernachricht bereits gelesen.",
+  "e2f7089776d11fe7": "Die Steuernachricht konnte nicht geändert werden",
+  "916e8f2b3e934b62": "Bearbeite zuerst die Nachricht in der Warteschlange fertig.",
+  "0cf0c250c16ab8b2": "Entferne zuerst die Antwort aus dem Eingabefeld.",
+  "d2b786fc8a6443c3": "Die Verbindung brach beim Zurücknehmen der Steuernachricht ab",
+  "cdff3be95d85348e": "Sie kann den Agenten noch erreichen. Prüfe den Thread, bevor du diesen Entwurf sendest."
 }

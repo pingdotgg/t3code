@@ -14297,5 +14297,26 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Redirección retirada",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Su archivo adjunto no se restauró. Adjúntalo de nuevo antes de enviar.",
+        "other": [
+          "Sus ",
+          ["count"],
+          " archivos adjuntos no se restauraron. Adjúntalos de nuevo antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Opciones de la redirección",
+  "397bdfe23e4050e6": "Detiene lo que está haciendo el agente",
+  "1756db41a46dea28": "Detén la entrada de voz antes de editar esta indicación.",
+  "e2f7089776d11fe7": "No se pudo cambiar la indicación",
+  "0b1f6cb133020874": "El agente ya leyó esta indicación.",
+  "4ce81b182a321e91": "La conexión se cortó al retirar la indicación. Puede que aún llegue al agente. Revisa el hilo antes de enviar este borrador."
 }

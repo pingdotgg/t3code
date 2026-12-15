@@ -23580,5 +23580,15 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Editar redirección",
+  "976f13470fa96d17": "Detén lo que está haciendo el agente y haz que lo lea ahora",
+  "1df075c53f45d195": "Quitar redirección",
+  "6e1b6c1caac2ab5c": "Quitarlo antes de que el agente lo lea",
+  "0b1f6cb133020874": "El agente ya leyó esta indicación.",
+  "e2f7089776d11fe7": "No se pudo cambiar la indicación",
+  "916e8f2b3e934b62": "Termina primero de editar el mensaje en cola.",
+  "0cf0c250c16ab8b2": "Quita primero la respuesta del editor.",
+  "d2b786fc8a6443c3": "La conexión se cortó al retirar la indicación",
+  "cdff3be95d85348e": "Puede que aún llegue al agente. Revisa el hilo antes de enviar este borrador."
 }

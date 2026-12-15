@@ -23417,5 +23417,15 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Redigera omstyrning",
+  "976f13470fa96d17": "Stoppa det agenten gör och låt den läsa det här nu",
+  "1df075c53f45d195": "Ta bort omstyrning",
+  "6e1b6c1caac2ab5c": "Ta bort innan agenten läser det",
+  "0b1f6cb133020874": "Agenten har redan läst den här styrningen.",
+  "e2f7089776d11fe7": "Det gick inte att ändra styrningen",
+  "916e8f2b3e934b62": "Gör klart redigeringen av meddelandet i kön först.",
+  "0cf0c250c16ab8b2": "Ta bort svaret från inmatningsfältet först.",
+  "d2b786fc8a6443c3": "Anslutningen bröts när styrningen togs tillbaka",
+  "cdff3be95d85348e": "Den kan fortfarande nå agenten. Kontrollera tråden innan du skickar det här utkastet."
 }

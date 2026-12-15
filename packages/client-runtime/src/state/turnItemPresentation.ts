@@ -29,6 +29,11 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
   );
 }
 
+/** A steer the user took back before the agent read it. */
+export function turnItemIsWithdrawnSteer(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "user_message" && item.withdrawn === true;
+}
+
 export function workspacePreparationRetryRunIds(
   runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "status" | "startedAt" | "workspacePreparation">

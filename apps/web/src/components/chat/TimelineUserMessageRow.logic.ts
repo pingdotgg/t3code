@@ -1,5 +1,10 @@
 import { type ChatFileAttachment, type ChatImageAttachment } from "../../types";
-import type { ComposerContextRecord, KnownComposerContextRecord } from "@t3tools/contracts";
+import type {
+  ComposerContextRecord,
+  KnownComposerContextRecord,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { asKnownContextRecord } from "~/lib/composerContextRecords";
@@ -31,5 +36,30 @@ export function resolvePreviewAnnotationImage(input: {
     input.userImages.find(
       (image) => image.name === `preview-annotation-${input.record.annotationId}.png`,
     ) ?? null
+  );
+}
+
+/** The server's own check: an unread steer whose provider session can act on it. */
+export function unreadSteerCanBeControlled(
+  projection: Pick<ThreadStructure, "providerThreads" | "providerSessions"> | null,
+  item: OrchestrationV2TurnItem | undefined,
+): boolean {
+  if (
+    item?.type !== "user_message" ||
+    (item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer") ||
+    item.status !== "pending" ||
+    item.withdrawn === true ||
+    item.providerThreadId === null ||
+    projection === null
+  ) {
+    return false;
+  }
+  const sessionId = projection.providerThreads.find(
+    (thread) => thread.id === item.providerThreadId,
+  )?.providerSessionId;
+  return (
+    sessionId != null &&
+    projection.providerSessions.find((session) => session.id === sessionId)?.capabilities.turns
+      .canControlUnreadSteer === true
   );
 }

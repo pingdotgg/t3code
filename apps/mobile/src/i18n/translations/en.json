@@ -14064,5 +14064,26 @@
         "stopped": "Stopped searching T3 tools"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Steer taken back",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Its attachment was not restored. Attach it again before you send.",
+        "other": [
+          "Its ",
+          ["count"],
+          " attachments were not restored. Attach them again before you send."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Steer options",
+  "397bdfe23e4050e6": "Stops what the agent is doing",
+  "1756db41a46dea28": "Stop voice input before editing this steer.",
+  "e2f7089776d11fe7": "Could not change the steer",
+  "0b1f6cb133020874": "The agent already read this steer.",
+  "4ce81b182a321e91": "The connection dropped while taking the steer back. It may still reach the agent. Check the thread before you send this draft."
 }

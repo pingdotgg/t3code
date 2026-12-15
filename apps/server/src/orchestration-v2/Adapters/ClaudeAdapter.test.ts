@@ -3817,6 +3817,79 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("withdraws or sends now a steer only while Claude has not started it", () =>
+    Effect.gen(function* () {
+      const cancelled: Array<string> = [];
+      let cancelAnswer = true;
+      let offersAtInterrupt: number | undefined;
+      const h = yield* makeClaudeHarness({
+        query: {
+          onCancelAsyncMessage: (uuid) =>
+            Effect.sync(() => {
+              cancelled.push(uuid);
+              return cancelAnswer;
+            }),
+          onInterrupt: () =>
+            Effect.sync(() => {
+              offersAtInterrupt = h.claude.offers().length;
+            }),
+        },
+      });
+      const turn = yield* h.startTurn("Run the slow build.");
+      const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: ClaudeAdapter.CLAUDE_PROVIDER,
+        nativeTurnId: `turn:${turn.attemptId}`,
+      });
+      const steer = (id: string) =>
+        h.steerTurn(turn, `Steer ${id}`, { messageId: MessageId.make(id) });
+      const control = (id: string, action: "withdraw" | "send_now") =>
+        h.runtime.controlUnreadSteer!({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId,
+          messageId: MessageId.make(id),
+          action,
+        });
+      const steerStatuses = () =>
+        Object.fromEntries(h.harness.eventsOf("steer.updated").map((e) => [e.messageId, e.status]));
+      yield* steer("message-steer-kept");
+      yield* steer("message-steer-taken");
+      yield* steer("message-steer-urgent");
+      yield* steer("message-steer-late");
+
+      assert.equal(yield* control("message-steer-taken", "withdraw"), "withdrawn");
+      assert.equal(h.claude.interrupts(), 0);
+      assert.equal(yield* control("message-steer-urgent", "send_now"), "sent_now");
+      assert.deepEqual(cancelled, [h.claude.promptUuid(2), h.claude.promptUuid(3)]);
+      // Send now interrupts the step Claude is in, then offers the same message again as "now".
+      assert.equal(h.claude.interrupts(), 1);
+      assert.equal(offersAtInterrupt, 5);
+      const sentNow = h.claude.offers()[5];
+      assert.equal(sentNow?.priority, "now");
+      assert.deepEqual(sentNow?.message, h.claude.offers()[3]?.message);
+
+      // Claude already dequeued this one, so it stays in the turn.
+      cancelAnswer = false;
+      assert.equal(yield* control("message-steer-late", "withdraw"), "already_read");
+
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(1), "started"));
+      yield* h.claude.emitAndWait(F.commandLifecycle(h.claude.promptUuid(5), "started"));
+      // A started steer is no longer Claude's to cancel.
+      assert.equal(yield* control("message-steer-kept", "send_now"), "already_read");
+      assert.equal(cancelled.length, 3);
+      const expected = {
+        "message-steer-kept": "completed",
+        "message-steer-taken": "withdrawn",
+        "message-steer-urgent": "completed",
+        "message-steer-late": "pending",
+      };
+      yield* h.harness.awaitMatchingEvent(
+        () => JSON.stringify(steerStatuses()) === JSON.stringify(expected),
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "sends the model id Claude Code reported for the selected catalog model and pins alias custom models",
     () =>

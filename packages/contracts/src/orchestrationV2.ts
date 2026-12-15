@@ -393,6 +393,8 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   // Only where a steer leaves a running automatic compaction intact; otherwise clients queue.
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,
+  // Withdraws or sends now a steer the agent has not read yet (`orchestration.controlUnreadSteer`).
+  canControlUnreadSteer: Schema.optional(Schema.Boolean),
   supportsQueuedMessages: Schema.Boolean,
   terminalStatusQuality: Schema.Literals(["strong", "weak", "none"]),
 });
@@ -2191,6 +2193,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       workflowScript: OrchestrationV2ConversationMessage.fields.workflowScript,
       freshContext: OrchestrationV2Run.fields.freshContext,
       inputIntent: OrchestrationV2UserMessageInputIntent,
+      /** A steer the user took back before the agent read it; clients hide it. */
+      withdrawn: Schema.optional(Schema.Literal(true)),
       text: Schema.String,
       /** Same as the text of message `messageId`. */
       textOmitted: DedupedBodyMarker,
@@ -4408,6 +4412,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  controlUnreadSteer: "orchestration.controlUnreadSteer",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -5005,6 +5010,39 @@ export class OrchestrationV2ForceStopThreadError extends Schema.TaggedError<Orch
   }
 }
 
+export const OrchestrationV2ControlUnreadSteerInput = Schema.Struct({
+  threadId: ThreadId,
+  messageId: MessageId,
+  /** `withdraw` takes the steer out of the turn; `send_now` makes the agent read it right away. */
+  action: Schema.Literals(["withdraw", "send_now"]),
+});
+export type OrchestrationV2ControlUnreadSteerInput =
+  typeof OrchestrationV2ControlUnreadSteerInput.Type;
+
+export const OrchestrationV2ControlUnreadSteerResult = Schema.Struct({
+  /** `already_read`: the agent took the steer first, or its turn ended and it runs as the next one. */
+  outcome: Schema.Literals(["withdrawn", "sent_now", "already_read"]),
+});
+export type OrchestrationV2ControlUnreadSteerResult =
+  typeof OrchestrationV2ControlUnreadSteerResult.Type;
+
+export class OrchestrationV2ControlUnreadSteerError extends Schema.TaggedError<OrchestrationV2ControlUnreadSteerError>()(
+  "OrchestrationV2ControlUnreadSteerError",
+  {
+    threadId: ThreadId,
+    messageId: MessageId,
+    /** `unsupported`: the message is not an unread steer this thread's agent can act on. */
+    reason: Schema.optional(Schema.Literal("unsupported")),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return this.reason === "unsupported"
+      ? "The agent has already read this steer."
+      : "Failed to update the steer.";
+  }
+}
+
 export const OrchestrationV2GetWorkflowScriptInput = Schema.Struct({
   threadId: ThreadId,
   scriptPath: TrimmedNonEmptyString,
@@ -5266,6 +5304,10 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  controlUnreadSteer: {
+    input: OrchestrationV2ControlUnreadSteerInput,
+    output: OrchestrationV2ControlUnreadSteerResult,
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

@@ -22,6 +22,9 @@ import {
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
+  OrchestrationV2ControlUnreadSteerError,
+  type OrchestrationV2ControlUnreadSteerInput,
+  type OrchestrationV2ControlUnreadSteerResult,
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
@@ -590,6 +593,13 @@ export interface ThreadManagementServiceShape {
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
+  /** Withdraws or sends now a steer the agent has not read yet, where its provider can. */
+  readonly controlUnreadSteer: (
+    input: OrchestrationV2ControlUnreadSteerInput,
+  ) => Effect.Effect<
+    OrchestrationV2ControlUnreadSteerResult,
+    OrchestrationV2ControlUnreadSteerError
+  >;
   readonly awaitBackgroundTasks: (input: {
     readonly threadId: ThreadId;
     readonly taskIds: ReadonlyArray<string>;
@@ -680,6 +690,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isControlUnreadSteerError = Schema.is(OrchestrationV2ControlUnreadSteerError);
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -1919,6 +1930,77 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const controlUnreadSteer: ThreadManagementServiceShape["controlUnreadSteer"] = Effect.fn(
+    "ThreadManagementService.controlUnreadSteer",
+  )(
+    function* (input) {
+      const unsupported = new OrchestrationV2ControlUnreadSteerError({
+        threadId: input.threadId,
+        messageId: input.messageId,
+        reason: "unsupported",
+      });
+      const { messages } = yield* orchestrator.getThreadRecords(input.threadId, ["messages"], {
+        messageIds: [input.messageId],
+      });
+      const runId = messages.find((message) => message.id === input.messageId)?.runId;
+      if (runId == null) return yield* unsupported;
+      const { turnItems, providerThreads } = yield* orchestrator.getThreadRecords(
+        input.threadId,
+        ["turnItems", "providerThreads"],
+        { turnItemRunIds: [runId], turnItemTypes: ["user_message"] },
+      );
+      const item = turnItems.find(
+        (candidate) => candidate.type === "user_message" && candidate.messageId === input.messageId,
+      );
+      if (
+        item?.type !== "user_message" ||
+        (item.inputIntent !== "steer" && item.inputIntent !== "promoted_queued_to_steer")
+      ) {
+        return yield* unsupported;
+      }
+      if (item.withdrawn === true) {
+        return input.action === "withdraw" ? { outcome: "withdrawn" as const } : yield* unsupported;
+      }
+      if (item.status === "completed") return { outcome: "already_read" as const };
+      const providerThread = providerThreads.find(
+        (candidate) => candidate.id === item.providerThreadId,
+      );
+      const providerSessionId = providerThread?.providerSessionId ?? null;
+      if (
+        item.status !== "pending" ||
+        item.runId === null ||
+        item.providerTurnId == null ||
+        providerThread === undefined ||
+        providerSessionId === null
+      ) {
+        return yield* unsupported;
+      }
+      const session = Option.getOrUndefined(yield* sessions.get(providerSessionId));
+      if (session?.controlUnreadSteer === undefined) return yield* unsupported;
+      const outcome = yield* session.controlUnreadSteer({
+        threadId: input.threadId,
+        runId: item.runId,
+        providerThread,
+        providerTurnId: item.providerTurnId,
+        messageId: input.messageId,
+        action: input.action,
+      });
+      return { outcome };
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isControlUnreadSteerError(cause)
+            ? cause
+            : new OrchestrationV2ControlUnreadSteerError({
+                threadId: input.threadId,
+                messageId: input.messageId,
+                cause,
+              }),
+        ),
+      ),
+  );
+
   const stopWorkflow: ThreadManagementServiceShape["stopWorkflow"] = Effect.fn(
     "ThreadManagementService.stopWorkflow",
   )(
@@ -2349,6 +2431,7 @@ const make = Effect.gen(function* () {
     stopDelegatedTasks,
     stopWorkflow,
     forceStopThread,
+    controlUnreadSteer,
     awaitBackgroundTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,

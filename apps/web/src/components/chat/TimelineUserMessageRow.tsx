@@ -105,6 +105,7 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { UnreadSteerActions } from "./UnreadSteerActions";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -587,6 +588,7 @@ function UserTimelineRow({
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
+  const unread = row.projectedItem?.item.status === "pending";
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     row.message.linkedSender ??
@@ -1083,10 +1085,16 @@ function UserTimelineRow({
       ) : null}
       {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
-      !row.continuesSteer ? (
+      // Each unread steer keeps its marker, so each can be acted on alone.
+      (!row.continuesSteer || unread) ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
+          unread={unread}
+          action={
+            unread ? (
+              <UnreadSteerActions item={row.projectedItem?.item} message={row.message} />
+            ) : null
+          }
         />
       ) : null}
       {mediaAboveText ? (
@@ -1319,32 +1327,35 @@ const ACTIONS_REVEAL_CLASS_NAME =
 function UserMessageIntentMarker({
   intent,
   unread,
+  action,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
   readonly unread: boolean;
+  readonly action?: ReactNode;
 }) {
   const gt = useGT();
   return (
-    <SharedTooltipTrigger
-      render={
-        <div
-          className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
-          data-user-message-intent={intent}
-        />
-      }
-      label={
-        unread
-          ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : intent === "promoted_queued_to_steer"
-            ? gt`Originally queued, then promoted to steer the active turn`
-            : gt`Steered the active turn`
-      }
+    <div
+      className="me-1 flex items-center justify-end gap-2 text-xs leading-none text-muted-foreground"
+      data-user-message-intent={intent}
     >
-      <Redo2Icon aria-hidden="true" className="size-3" />
-      {unread
-        ? gt`Steer · waiting to be read`
-        : gt({ context: "noun, a message that steers the running turn" })`Steer`}
-    </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        render={<span className="flex items-center gap-1" />}
+        label={
+          unread
+            ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
+            : intent === "promoted_queued_to_steer"
+              ? gt`Originally queued, then promoted to steer the active turn`
+              : gt`Steered the active turn`
+        }
+      >
+        <Redo2Icon aria-hidden="true" className="size-3" />
+        {unread
+          ? gt`Steer · waiting to be read`
+          : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      </SharedTooltipTrigger>
+      {action}
+    </div>
   );
 }
 

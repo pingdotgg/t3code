@@ -15406,5 +15406,27 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Sterowanie cofnięte",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Załącznik nie został przywrócony. Dołącz go ponownie przed wysłaniem.",
+        "other": [["count"], " załącznika nie przywrócono. Dołącz je ponownie przed wysłaniem."],
+        "few": [
+          ["count"],
+          " załączniki nie zostały przywrócone. Dołącz je ponownie przed wysłaniem."
+        ],
+        "many": [["count"], " załączników nie przywrócono. Dołącz je ponownie przed wysłaniem."]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Opcje sterowania",
+  "397bdfe23e4050e6": "Zatrzymuje to, co robi agent",
+  "1756db41a46dea28": "Zatrzymaj wprowadzanie głosowe przed edycją tej wskazówki.",
+  "e2f7089776d11fe7": "Nie udało się zmienić wskazówki",
+  "0b1f6cb133020874": "Agent już przeczytał tę wskazówkę.",
+  "4ce81b182a321e91": "Połączenie zostało przerwane podczas wycofywania wskazówki. Może nadal dotrzeć do agenta. Sprawdź wątek, zanim wyślesz ten szkic."
 }

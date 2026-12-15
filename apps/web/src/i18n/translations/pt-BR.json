@@ -23589,5 +23589,15 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Editar direcionamento",
+  "976f13470fa96d17": "Interrompe o que o agente está fazendo e faz ele ler isto agora",
+  "1df075c53f45d195": "Remover direcionamento",
+  "6e1b6c1caac2ab5c": "Remover antes que o agente leia",
+  "0b1f6cb133020874": "O agente já leu esta orientação.",
+  "e2f7089776d11fe7": "Não foi possível alterar a orientação",
+  "916e8f2b3e934b62": "Termine de editar a mensagem na fila primeiro.",
+  "0cf0c250c16ab8b2": "Remova a resposta do editor primeiro.",
+  "d2b786fc8a6443c3": "A conexão caiu ao retirar a orientação",
+  "cdff3be95d85348e": "Ela ainda pode chegar ao agente. Verifique a conversa antes de enviar este rascunho."
 }
