@@ -23,10 +23,14 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { BotAccessModeToggle, BotFullAccessNote } from "./BotAccessMode";
+import { BotFullAccessOffer } from "./BotFullAccessOffer";
 import {
   BOT_ABILITY_LEVELS,
   BOT_ABILITY_PRESETS,
+  allowForAccessMode,
   applyBotAbilityLevels,
+  botAccessMode,
   botPresetLevels,
   canViewBotAdvanced,
   type BotAbilityPreset,
@@ -45,6 +49,7 @@ import {
 } from "./BotCapabilitySummary";
 import {
   EMPTY_GATEWAY,
+  ownerGatewayDraft,
   withGlobs,
   type BotDraft,
   type BotGatewayDraft,
@@ -213,6 +218,7 @@ function Abilities({
   const [gatewayPending, setGatewayPending] = useState<
     Readonly<Record<string, AbilityAccessLevel>>
   >({});
+  const fullAccess = botAccessMode(allowLines) === "full";
   const applyPreset = (preset: BotAbilityPreset) =>
     set({
       allow: applyBotAbilityLevels(allowLines, botPresetLevels(preset), draft.workspaceMode).join(
@@ -227,6 +233,20 @@ function Abilities({
       description={gt`Choose which files, websites and other bots it can work with.`}
     >
       <FieldRow>
+        {ownerGateway.savedBot === undefined ? null : (
+          <BotFullAccessOffer
+            environmentId={ownerGateway.environmentId}
+            bot={ownerGateway.savedBot}
+            canOperate={canOperate}
+            // The server now stores the answer; the draft follows it, so a later save keeps it.
+            onAnswered={(answered) =>
+              set({
+                allow: answered.toolPolicy.allow.join("\n"),
+                ...ownerGatewayDraft(answered.toolPolicy.ownerGateway),
+              })
+            }
+          />
+        )}
         <BotCapabilityList
           summary={capabilitySummary}
           mcpServers={activeMcpServers}
@@ -234,38 +254,61 @@ function Abilities({
         />
       </FieldRow>
       <ControlRow
-        title={<T>Start from</T>}
-        description={<T>Sets the abilities below; you can still change each one.</T>}
+        title={<T>Access</T>}
+        description={
+          <T>
+            New bots get full access. Narrow it to what this bot needs; deny lines in Advanced still
+            apply.
+          </T>
+        }
         control={
-          <ToggleGroup
-            className="max-w-full flex-wrap *:flex-auto"
-            aria-label={gt`Ability preset`}
+          <BotAccessModeToggle
+            allow={allowLines}
             disabled={!canOperate}
-            value={[]}
-            onValueChange={(next) => {
-              const preset = BOT_ABILITY_PRESETS.find((candidate) => candidate === next[0]);
-              if (preset !== undefined) applyPreset(preset);
-            }}
-          >
-            {BOT_ABILITY_PRESETS.map((preset) => (
-              <ToggleGroupItem key={preset} value={preset}>
-                {preset === "assistant" ? (
-                  <T>Assistant</T>
-                ) : preset === "coding" ? (
-                  <T>Coding</T>
-                ) : preset === "triage" ? (
-                  <T>Triage</T>
-                ) : preset === "research" ? (
-                  <T>Research</T>
-                ) : (
-                  <T>Chat only</T>
-                )}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+            onChange={(mode) => set({ allow: allowForAccessMode(mode, allowLines).join("\n") })}
+          />
         }
       />
-      {BOT_ABILITIES.map((ability) => {
+      {fullAccess ? (
+        <FieldRow>
+          <BotFullAccessNote />
+        </FieldRow>
+      ) : null}
+      {fullAccess ? null : (
+        <ControlRow
+          title={<T>Start from</T>}
+          description={<T>Sets the abilities below; you can still change each one.</T>}
+          control={
+            <ToggleGroup
+              className="max-w-full flex-wrap *:flex-auto"
+              aria-label={gt`Ability preset`}
+              disabled={!canOperate}
+              value={[]}
+              onValueChange={(next) => {
+                const preset = BOT_ABILITY_PRESETS.find((candidate) => candidate === next[0]);
+                if (preset !== undefined) applyPreset(preset);
+              }}
+            >
+              {BOT_ABILITY_PRESETS.map((preset) => (
+                <ToggleGroupItem key={preset} value={preset}>
+                  {preset === "assistant" ? (
+                    <T>Assistant</T>
+                  ) : preset === "coding" ? (
+                    <T>Coding</T>
+                  ) : preset === "triage" ? (
+                    <T>Triage</T>
+                  ) : preset === "research" ? (
+                    <T>Research</T>
+                  ) : (
+                    <T>Chat only</T>
+                  )}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          }
+        />
+      )}
+      {(fullAccess ? [] : BOT_ABILITIES).map((ability) => {
         const copy = abilityCopy(ability);
         return (
           <ControlRow

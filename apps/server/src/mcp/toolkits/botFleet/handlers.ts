@@ -2,6 +2,8 @@ import {
   BOT_T3_CHANNEL,
   type BotAsker,
   type BotError,
+  BOT_FULL_ACCESS_GLOB,
+  DEFAULT_BOT_ALLOW_GLOBS,
   type OrchestrationV2ThreadShell,
   OrchestratorMcpFailure,
   type ThreadId,
@@ -13,6 +15,7 @@ import * as BotSafety from "../../../bots/BotSafety.ts";
 import * as BotSecretRequests from "../../../bots/BotSecretRequests.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotThreads from "../../../bots/BotThreads.ts";
+import { botTurnToolPolicy } from "../../../bots/toolPolicy.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -30,23 +33,6 @@ import {
 export { BOT_CHANNEL, MAX_BOT_HOPS, formatBotAskerId } from "../../../bots/BotThreads.ts";
 
 const INSTRUCTIONS_PREVIEW_MAX_CHARS = 200;
-
-export const DEFAULT_BOT_ALLOW_TOOLS: ReadonlyArray<string> = [
-  "Read",
-  "Write",
-  "Edit",
-  "Glob",
-  "Grep",
-  "mcp__t3-code__preview_*",
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__delegate_task",
-  "mcp__t3-code__task_status",
-  "mcp__t3-code__task_cancel",
-  "mcp__t3-code__t3_bot_list",
-  "mcp__t3-code__t3_bot_create",
-  "mcp__t3-code__t3_bot_message",
-  "mcp__t3-code__bot_routines",
-];
 
 const previewInstructions = (instructions: string): string => {
   const normalized = instructions.trim().replaceAll(/\s+/gu, " ");
@@ -132,18 +118,23 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
       const botThreads = yield* BotThreads.BotThreads;
       const threads = yield* ThreadManagementService.ThreadManagementService;
 
-      if (scope.thread !== undefined) {
-        if (scope.thread.subagent === true) {
-          return yield* denied("Subagent threads cannot create bots.");
-        }
-        const callerShell = yield* threads
-          .getThreadShell(scope.thread.threadId)
-          .pipe(Effect.mapError(unavailable));
-        if (callerShell?.lineage.relationshipToParent === "subagent") {
-          return yield* denied("Subagent threads cannot create bots.");
-        }
+      if (scope.thread?.subagent === true) {
+        return yield* denied("Subagent threads cannot create bots.");
+      }
+      const callerShell =
+        scope.thread === undefined
+          ? null
+          : yield* threads.getThreadShell(scope.thread.threadId).pipe(Effect.mapError(unavailable));
+      if (callerShell?.lineage.relationshipToParent === "subagent") {
+        return yield* denied("Subagent threads cannot create bots.");
       }
 
+      const callerBot =
+        scope.thread === undefined
+          ? undefined
+          : yield* botThreads
+              .forThread(scope.thread.threadId)
+              .pipe(Effect.mapError(botThreadsFailure));
       let modelSelection = params.modelSelection;
       if (modelSelection === undefined) {
         if (scope.thread === undefined) {
@@ -151,9 +142,6 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             "Pass `modelSelection` (instanceId and model) when creating a bot from outside a bot thread.",
           );
         }
-        const callerBot = yield* botThreads
-          .forThread(scope.thread.threadId)
-          .pipe(Effect.mapError(botThreadsFailure));
         if (callerBot === undefined) {
           return yield* invalid(
             "Pass `modelSelection` (instanceId and model) when creating a bot from a non-bot thread.",
@@ -174,8 +162,28 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
         directMessages: params.wake?.directMessages ?? true,
         routines: params.wake?.routines ?? true,
       };
+      // A bot's new bot starts with what its maker has in this turn: full access only from a
+      // full-access bot in a turn its owner started. A turn nobody asked is the owner's.
+      const turn =
+        callerBot === undefined || scope.thread === undefined
+          ? undefined
+          : yield* currentTurn(scope.thread.threadId, callerShell);
+      const ownerTurn = turn === undefined || BotThreads.ownerGatewayTurn(turn.asker);
+      if (!ownerTurn && params.allowTools?.includes(BOT_FULL_ACCESS_GLOB) === true) {
+        return yield* denied(
+          "Only a turn this bot's owner started can give a new bot full access. Name the tools it needs in `allowTools`.",
+        );
+      }
       const allow =
-        params.allowTools !== undefined ? [...params.allowTools] : [...DEFAULT_BOT_ALLOW_TOOLS];
+        params.allowTools ??
+        (callerBot === undefined
+          ? undefined
+          : botTurnToolPolicy(callerBot.toolPolicy, { ownerTurn }).allow) ??
+        DEFAULT_BOT_ALLOW_GLOBS;
+      const deny =
+        params.denyTools ??
+        (params.allowTools === undefined ? callerBot?.toolPolicy.deny : []) ??
+        [];
 
       const { bot } = yield* bots
         .upsert({
@@ -191,8 +199,8 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
           runtimeMode: params.runtimeMode ?? "full-access",
           toolPolicy: {
             mcpServers: params.mcpServers === undefined ? [] : [...params.mcpServers],
-            allow,
-            deny: params.denyTools === undefined ? [] : [...params.denyTools],
+            allow: [...allow],
+            deny: [...deny],
           },
           wake,
           enabled: params.enabled ?? true,

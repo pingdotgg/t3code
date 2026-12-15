@@ -1,4 +1,6 @@
 import {
+  BOT_FULL_ACCESS_GLOB,
+  BOT_SHARED_ALLOW_GLOBS,
   type BotKind,
   type BotToolPolicy,
   LEGACY_BOT_OWNER_GATEWAY,
@@ -12,11 +14,12 @@ export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapab
 export const T3_MCP_SERVER_NAME = "t3-code";
 
 /**
- * Tools that start work outside the bot's thread, or answer its approvals, never run for a bot:
- * that work would escape both the tool policy and the asker's Yes/No. `delegate_task` is not
- * here: its helper inherits the bot's fence (see OrchestratorMcpService.delegateTask).
+ * Tools that start work outside the bot's thread, or answer its approvals, never run for a bot,
+ * full access included: that work would escape both the tool policy and the asker's Yes/No.
+ * `delegate_task` is not here: its helper inherits the bot's fence (see
+ * OrchestratorMcpService.delegateTask).
  */
-const NEVER_FOR_BOTS = new Set([
+export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   "Agent",
   "Task",
   "TaskCreate",
@@ -37,6 +40,9 @@ const NEVER_FOR_BOTS = new Set([
     "t3_environment_link",
     "t3_environment_unlink",
     "t3_pending_request",
+    // Workflow runs start agents elsewhere and answer their questions; an import starts a run.
+    "t3_workflow",
+    "t3_thread_import",
     "create_threads",
     "schedule_task",
     "run_scheduled_task_now",
@@ -165,10 +171,15 @@ export function botToolHardNo(toolName: string): boolean {
   );
 }
 
-/** A tool runs only when no hard no forbids it, an allow glob matches it and no deny glob does. */
+/**
+ * A tool runs only when no hard no forbids it, its MCP server is attached, an allow glob matches it
+ * and no deny glob does.
+ */
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  const server = /^mcp__(.+?)__/su.exec(toolName)?.[1];
+  if (server !== undefined && !botMcpServerAllowed(policy, server)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
@@ -184,6 +195,21 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   const permission = memoryPermission.get(toolName);
   if (permission !== undefined && botToolAllowed(policy, permission)) return true;
   return policy.allow.some((glob) => globMatches(glob, toolName));
+}
+
+/**
+ * Full access is its owner's: a turn the owner started, or the owner's routine, gets every tool.
+ * Anyone else's turn gets the policy's other allow globs, which an older bot kept when it accepted
+ * full access, or else what a new bot got before full access was the default. A policy the owner
+ * narrowed applies as written to every turn.
+ */
+export function botTurnToolPolicy(
+  policy: BotToolPolicy,
+  input: { readonly ownerTurn: boolean },
+): BotToolPolicy {
+  if (input.ownerTurn || !policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return policy;
+  const kept = policy.allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB);
+  return { ...policy, allow: kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS] };
 }
 
 export function botMcpServerAllowed(policy: BotToolPolicy, server: string): boolean {

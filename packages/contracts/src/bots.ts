@@ -97,9 +97,48 @@ export const LEGACY_BOT_OWNER_GATEWAY: BotOwnerGateway = {
 };
 
 /**
+ * The allow glob that means full access: every tool a normal thread has, in turns its owner
+ * started and its routines. Anyone else's turn gets the policy's other allow globs, or
+ * `BOT_SHARED_ALLOW_GLOBS` when there are none. Deny globs, the hard nos and the tools no bot may
+ * call still apply.
+ */
+export const BOT_FULL_ACCESS_GLOB = "*";
+
+/** What a new bot may use: full access, which its owner is encouraged to narrow. */
+export const DEFAULT_BOT_ALLOW_GLOBS: ReadonlyArray<string> = [BOT_FULL_ACCESS_GLOB];
+
+/**
+ * What a new bot got before full access became the default, and what a full-access bot gives a
+ * turn its owner didn't start: files, its browser, its routines and its helper bots, but no shell.
+ */
+export const BOT_SHARED_ALLOW_GLOBS: ReadonlyArray<string> = [
+  "Read",
+  "Write",
+  "Edit",
+  "Glob",
+  "Grep",
+  "mcp__t3-code__preview_*",
+  "mcp__t3-code__orchestrator_capabilities",
+  "mcp__t3-code__delegate_task",
+  "mcp__t3-code__task_status",
+  "mcp__t3-code__task_cancel",
+  "mcp__t3-code__t3_bot_list",
+  "mcp__t3-code__t3_bot_create",
+  "mcp__t3-code__t3_bot_message",
+  "mcp__t3-code__bot_routines",
+];
+
+/**
+ * How a bot stands with the full-access default: made with it (`not-offered`), or its owner's
+ * answer to the one-time offer. Left out only on bots made before it, which are offered it once.
+ */
+export const BotFullAccessOffer = Schema.Literals(["not-offered", "accepted", "dismissed"]);
+export type BotFullAccessOffer = typeof BotFullAccessOffer.Type;
+
+/**
  * What a bot's turns may use. A tool runs only when an `allow` glob matches it and no `deny` glob
- * does, so a new tool is denied until a glob allows it. MCP servers outside `mcpServers`, and
- * outside the owner's gateway when `ownerGateway` inherits it, are not attached at all.
+ * does; `BOT_FULL_ACCESS_GLOB` matches every tool. MCP servers outside `mcpServers`, and outside
+ * the owner's gateway when `ownerGateway` inherits it, are not attached at all.
  */
 export const BotToolPolicy = Schema.Struct({
   mcpServers: Schema.Array(TrimmedNonEmptyString),
@@ -107,6 +146,8 @@ export const BotToolPolicy = Schema.Struct({
   deny: Schema.Array(ToolGlob),
   /** Left out only on bots made before it existed, which means `LEGACY_BOT_OWNER_GATEWAY`. */
   ownerGateway: Schema.optionalKey(BotOwnerGateway),
+  /** Stamped by the server; a save that leaves it out keeps the stored value. */
+  fullAccessOffer: Schema.optionalKey(BotFullAccessOffer),
 });
 export type BotToolPolicy = typeof BotToolPolicy.Type;
 
@@ -212,6 +253,12 @@ export const Bot = Schema.Struct({
    * may turn the gateway on, or turn the offer down, once (`bots.answerOwnerGatewayOffer`).
    */
   ownerGatewayOffer: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Set by the server for a bot made before full access became the default, whose owner hasn't
+   * answered: they may give it full access, or turn the offer down, once
+   * (`bots.answerFullAccessOffer`).
+   */
+  fullAccessOffer: Schema.optionalKey(Schema.Boolean),
   wake: BotWake,
   enabled: Schema.Boolean,
   /** Most recent T3 Code conversation thread with this bot, if one exists. */
@@ -264,6 +311,13 @@ export const BotAnswerOwnerGatewayOfferInput = Schema.Struct({
   accept: Schema.Boolean,
 });
 export type BotAnswerOwnerGatewayOfferInput = typeof BotAnswerOwnerGatewayOfferInput.Type;
+
+/** The owner's answer to `Bot.fullAccessOffer`; either one ends the offer for that bot. */
+export const BotAnswerFullAccessOfferInput = Schema.Struct({
+  id: BotId,
+  accept: Schema.Boolean,
+});
+export type BotAnswerFullAccessOfferInput = typeof BotAnswerFullAccessOfferInput.Type;
 
 export const BotDeleteInput = Schema.Struct({ id: BotId });
 export type BotDeleteInput = typeof BotDeleteInput.Type;

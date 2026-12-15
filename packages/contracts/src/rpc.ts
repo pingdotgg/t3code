@@ -545,6 +545,7 @@ import {
   BotRoutinesOverviewInput,
   BotSetEnabledInput,
   BotAnswerOwnerGatewayOfferInput,
+  BotAnswerFullAccessOfferInput,
   BotBrainFileReadInput,
   BotBrainFileReadResult,
   BotBrainFilesInput,
@@ -789,6 +790,7 @@ export const WS_METHODS = {
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
   botsAnswerOwnerGatewayOffer: "bots.answerOwnerGatewayOffer",
+  botsAnswerFullAccessOffer: "bots.answerFullAccessOffer",
   botsDelete: "bots.delete",
   botsMessage: "bots.message",
   botsPlanRoutineImport: "bots.planRoutineImport",
@@ -2898,6 +2900,12 @@ const WsBotsAnswerOwnerGatewayOfferRpc = Rpc.make(WS_METHODS.botsAnswerOwnerGate
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsAnswerFullAccessOfferRpc = Rpc.make(WS_METHODS.botsAnswerFullAccessOffer, {
+  payload: BotAnswerFullAccessOfferInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsAuditListRpc = Rpc.make(WS_METHODS.botsAuditList, {
   payload: BotAuditListInput,
   success: BotAuditListResult,
@@ -3287,6 +3295,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
   WsBotsAnswerOwnerGatewayOfferRpc,
+  WsBotsAnswerFullAccessOfferRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,
   WsBotsSecretRequestListRpc,
