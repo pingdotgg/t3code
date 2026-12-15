@@ -410,6 +410,7 @@ export function ProjectBadge(h: H, project: SidebarProject | undefined, size: "s
 // apps/web's TOP_STATUS_ICONS: states that ask or report draw filled, running ones outlined.
 const FILLED_STATUS_ICONS = {
   input: "circleHelp",
+  action: "userAlert",
   request: "user",
   approval: "shieldAlert",
   failed: "circleAlert",

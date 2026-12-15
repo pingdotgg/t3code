@@ -91,6 +91,49 @@ describe("BackgroundWorkLine", () => {
     }),
   );
 
+  it.effect("work only the user can finish gets its own Waiting on you line, as apps/web", () =>
+    Effect.gen(function* () {
+      const unlock: BackgroundWork = [
+        {
+          task: {
+            taskId: "unlock-1",
+            kind: "command",
+            description: "Unlock your phone",
+            needsUserAction: true,
+          },
+          line: null,
+          detail: null,
+        },
+      ];
+      const props = {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
+      } as const;
+      const forUser = yield* HtmlScene.make(BackgroundWorkLine, { ...props, forUser: true });
+      forUser
+        .shared(I18n, { locale: "en" })
+        .loaded("work", [...unlock, ...shell])
+        .expect(Locator.text("Waiting on you"))
+        .toExist()
+        // The thread's own work keeps the one Stop.
+        .expect(button("Stop"))
+        .toBeAbsent();
+      const rest = yield* HtmlScene.make(BackgroundWorkLine, props);
+      rest
+        .shared(I18n, { locale: "en" })
+        .loaded("work", [...unlock, ...shell])
+        .expectMount(MarkTextCutOff({}))
+        .expect(Locator.text("Running · pnpm dev"))
+        .toExist()
+        .expect(button("Stop"))
+        .toExist();
+    }),
+  );
+
   it.effect("subagents the agent waits on read as a count with the newest one's progress", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BackgroundWorkLine, {

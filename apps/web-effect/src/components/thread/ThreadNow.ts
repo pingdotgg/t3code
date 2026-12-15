@@ -54,7 +54,7 @@ import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
 import { LinkedThreadTarget } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
-import { LucideIcon } from "../../ui/Lucide.ts";
+import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
 import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
 import {
   linkedThreadOpenOf,
@@ -342,6 +342,8 @@ const BackgroundWorkLineProps = Schema.Struct({
   appearance: Appearance,
   /** A Stop in progress shows in its place; the line stays mounted so its own Stop survives. */
   hidden: Schema.Boolean,
+  /** apps/web's "Waiting on you" line: only the work the user must finish, apart from the rest. */
+  forUser: Schema.optional(Schema.Boolean),
 });
 
 /** apps/web's Stop on the work line: interrupts the thread, which ends its background work. */
@@ -372,6 +374,22 @@ const StopRequest = Schema.Struct({
 
 const workOf = (result: AsyncResult.AsyncResult<BackgroundWork, unknown>): BackgroundWork =>
   Option.getOrElse(AsyncResult.value(result), (): BackgroundWork => []);
+
+const forUserTask = (entry: BackgroundWork[number]) => entry.task.needsUserAction === true;
+
+/** The tasks a line lists: those only the user can finish, or the thread's own. */
+const lineWorkOf = (
+  result: AsyncResult.AsyncResult<BackgroundWork, unknown>,
+  forUser: boolean | undefined,
+): BackgroundWork => workOf(result).filter((entry) => forUserTask(entry) === (forUser === true));
+
+// Tabler's user-exclamation; Lucide has no person with an exclamation mark.
+const USER_EXCLAMATION: LucideIconNode = [
+  ["path", { d: "M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0" }],
+  ["path", { d: "M6 21v-2a4 4 0 0 1 4 -4h4c.348 0 .686 .045 1.008 .128" }],
+  ["path", { d: "M19 16v3" }],
+  ["path", { d: "M19 22v.01" }],
+];
 
 /** As apps/web: an accepted Stop stays pending while the tasks it named are listed. */
 function stopping(stop: typeof StopRequest.Type | null, work: BackgroundWork): boolean {
@@ -447,12 +465,15 @@ function loneSection(
   m: M,
   streamsOutput: boolean,
   outputSeenFor: TurnItemId | null,
+  /** The "Waiting on you" line names no task, so Details always adds to it. */
+  forUser = false,
 ) {
   const presentation = presentPendingBackgroundWork(
     work.map((entry) => entry.task),
     m,
   );
-  const lineLabel = presentation?.items.length === 1 ? presentation.items[0]?.label : undefined;
+  const lineLabel =
+    !forUser && presentation?.items.length === 1 ? presentation.items[0]?.label : undefined;
   const sections = detailSectionsOf(work, m, streamsOutput, lineLabel);
   const [only] = sections.length === 1 ? sections : [];
   const probedItemId =
@@ -572,7 +593,7 @@ export const BackgroundWorkLine = Html.component({
       query: LiveCommandOutput,
       args: ({ props, model, queries, reads }) => {
         const { only, probedItemId } = loneSection(
-          workOf(queries.work),
+          lineWorkOf(queries.work, props.forUser),
           messagesFor(reads.i18n.locale),
           props.streamsOutput,
           model.outputSeenFor,
@@ -600,7 +621,7 @@ export const BackgroundWorkLine = Html.component({
         model.detailsOpen
           ? [
               ...new Set(
-                workOf(queries.work).flatMap(({ detail }) =>
+                lineWorkOf(queries.work, props.forUser).flatMap(({ detail }) =>
                   detail?.remoteChild ? [detail.remoteChild.environmentId] : [],
                 ),
               ),
@@ -630,7 +651,7 @@ export const BackgroundWorkLine = Html.component({
       ClosedDetails: ($) => $.evolve({ detailsOpen: false }),
       SawCommandOutput: ($) => {
         const { probedItemId } = loneSection(
-          workOf($.queries.work),
+          lineWorkOf($.queries.work, $.props.forUser),
           messagesFor($.reads.i18n.locale),
           $.props.streamsOutput,
           $.model.outputSeenFor,
@@ -701,7 +722,10 @@ export const BackgroundWorkLine = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const work = workOf(h.queries.work);
+      const forUser = h.props.forUser === true;
+      const work = lineWorkOf(h.queries.work, forUser);
+      // One Stop interrupts the whole run, so it goes on one line only.
+      const showStop = !forUser || workOf(h.queries.work).every(forUserTask);
       const presentation = presentPendingBackgroundWork(
         work.map((entry) => entry.task),
         m,
@@ -725,36 +749,46 @@ export const BackgroundWorkLine = Html.component({
         m,
         h.props.streamsOutput,
         model.outputSeenFor,
+        forUser,
       );
       // apps/web styles a lone command label inside its title; the title splits around it.
       const styledOnly =
         only !== undefined &&
         only.item.label !== only.item.kind &&
         (labelIsCommand(only.entry.line, only.item.label) || only.item.label.includes("\n"));
-      const title = styledOnly
-        ? (presentation.waiting
-            ? m(msg`Waiting · ${{ label: "\u0000" }}`)
-            : m(msg`Running · ${{ label: "\u0000" }}`)
-          )
-            .split("\u0000")
-            .flatMap((piece, index) =>
-              index === 0 ? [piece] : [label(h, only.entry, only.item.label), piece],
+      const title = forUser
+        ? m(msg("Waiting on you"))
+        : styledOnly
+          ? (presentation.waiting
+              ? m(msg`Waiting · ${{ label: "\u0000" }}`)
+              : m(msg`Running · ${{ label: "\u0000" }}`)
             )
-        : presentation.title;
-      const description = only
-        ? (only.entry.line?.activity ?? null)
-        : newest
-          ? labelIsCommand(newest.entry.line, newest.item.label)
-            ? [label(h, newest.entry, newest.item.label), `: ${newest.entry.line?.activity ?? ""}`]
-            : `${newest.item.label}: ${newest.entry.line?.activity ?? ""}`
-          : compactBackgroundWorkLabels(
-              rows.map((row) => ({
-                taskId: row.item.taskId,
-                kind: row.item.kind,
-                label: label(h, row.entry, row.item.label),
-              })),
-              m,
-            ).flatMap((row, index) => [index > 0 ? ", " : "", row.label]);
+              .split("\u0000")
+              .flatMap((piece, index) =>
+                index === 0 ? [piece] : [label(h, only.entry, only.item.label), piece],
+              )
+          : presentation.title;
+      const listed = () =>
+        compactBackgroundWorkLabels(
+          rows.map((row) => ({
+            taskId: row.item.taskId,
+            kind: row.item.kind,
+            label: label(h, row.entry, row.item.label),
+          })),
+          m,
+        ).flatMap((row, index) => [index > 0 ? ", " : "", row.label]);
+      const description = forUser
+        ? listed()
+        : only
+          ? (only.entry.line?.activity ?? null)
+          : newest
+            ? labelIsCommand(newest.entry.line, newest.item.label)
+              ? [
+                  label(h, newest.entry, newest.item.label),
+                  `: ${newest.entry.line?.activity ?? ""}`,
+                ]
+              : `${newest.item.label}: ${newest.entry.line?.activity ?? ""}`
+            : listed();
       // The kit dialog gives focus back to its trigger, Details, when it closes.
       const details = Dialog.Root(h, {
         key: "background-work-details",
@@ -791,10 +825,15 @@ export const BackgroundWorkLine = Html.component({
         .children(
           nowLine(h, {
             key: "line",
-            icon: LucideIcon(
-              h,
-              rows.every((row) => row.item.kind !== "subagent") ? Terminal : CircleDashed,
-            ),
+            icon: forUser
+              ? LucideIcon(h, USER_EXCLAMATION).attr(
+                  "class",
+                  "pointer-events-none shrink-0 text-info-foreground",
+                )
+              : LucideIcon(
+                  h,
+                  rows.every((row) => row.item.kind !== "subagent") ? Terminal : CircleDashed,
+                ),
             title,
             measureCutOff: repeatsLine,
             description:
@@ -805,14 +844,15 @@ export const BackgroundWorkLine = Html.component({
               startedAtMs !== null &&
                 Elapsed(h, { key: String(startedAtMs), props: { sinceMs: startedAtMs } }),
               details,
-              InlineButton(h, {
-                disabled: h.props.stopDisabled || isStopping,
-                onPress: BackgroundWorkLineMessage.PressedStop(),
-              }).children(
-                isStopping
-                  ? m(msg("Stopping..."))
-                  : m(msg({ context: "verb, stops background work" })`Stop`),
-              ),
+              showStop &&
+                InlineButton(h, {
+                  disabled: h.props.stopDisabled || isStopping,
+                  onPress: BackgroundWorkLineMessage.PressedStop(),
+                }).children(
+                  isStopping
+                    ? m(msg("Stopping..."))
+                    : m(msg({ context: "verb, stops background work" })`Stop`),
+                ),
             ],
           }),
         );
@@ -1179,42 +1219,46 @@ export const ThreadNow = Html.component({
                 }),
               });
             })();
+      const backgroundLine = (key: string, forUser: boolean) =>
+        BackgroundWorkLine(h, {
+          key,
+          props: {
+            environmentId: h.props.environmentId,
+            threadId: h.props.threadId,
+            // Interrupt stops the active run first, not this work; the composer owns that Stop.
+            stopDisabled: h.props.runIsLive || !h.props.canOperate,
+            streamsOutput: h.props.streamsOutput,
+            appearance: h.props.appearance,
+            hidden: stop?.state === "stopping",
+            forUser,
+          },
+          onEmit: (event) => {
+            switch (event._tag) {
+              case "RequestedOpenThread":
+                return ThreadNowMessage.RequestedOpenThread({ threadId: event.threadId });
+              case "RequestedOpenRemoteThread":
+                return ThreadNowMessage.PressedOpenChild({
+                  environmentId: event.environmentId,
+                  threadId: event.threadId,
+                });
+              case "RequestedOpenLinkedThread":
+                return ThreadNowMessage.RequestedOpenLinkedThread({
+                  target: event.target,
+                  intent: event.intent,
+                });
+              case "FailedStop":
+                return ThreadNowMessage.FailedAction({ message: event.message });
+            }
+          },
+        });
       return h.div
         .attr("data-thread-now", "")
         .class("contents")
         .children(
           attention,
           stop?.state === "stopping" && stopLine,
-          BackgroundWorkLine(h, {
-            key: "background-work",
-            props: {
-              environmentId: h.props.environmentId,
-              threadId: h.props.threadId,
-              // Interrupt stops the active run first, not this work; the composer owns that Stop.
-              stopDisabled: h.props.runIsLive || !h.props.canOperate,
-              streamsOutput: h.props.streamsOutput,
-              appearance: h.props.appearance,
-              hidden: stop?.state === "stopping",
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "RequestedOpenThread":
-                  return ThreadNowMessage.RequestedOpenThread({ threadId: event.threadId });
-                case "RequestedOpenRemoteThread":
-                  return ThreadNowMessage.PressedOpenChild({
-                    environmentId: event.environmentId,
-                    threadId: event.threadId,
-                  });
-                case "RequestedOpenLinkedThread":
-                  return ThreadNowMessage.RequestedOpenLinkedThread({
-                    target: event.target,
-                    intent: event.intent,
-                  });
-                case "FailedStop":
-                  return ThreadNowMessage.FailedAction({ message: event.message });
-              }
-            },
-          }),
+          backgroundLine("user-action", true),
+          backgroundLine("background-work", false),
           goalLine,
         );
     },

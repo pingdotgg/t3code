@@ -400,8 +400,9 @@ export function threadStatusPill(thread: SidebarThread, m: M): ThreadStatusPill 
         "bg-amber-500 dark:bg-amber-300/90",
       );
     case "input":
+    case "action":
       return pill(
-        m(msg("Awaiting Input")),
+        status === "action" ? m(msg("Needs you")) : m(msg("Awaiting Input")),
         "text-indigo-600 dark:text-indigo-300/90",
         "bg-indigo-500 dark:bg-indigo-300/90",
       );

@@ -197,6 +197,8 @@ export const ThreadItem = Schema.Struct({
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   pendingRequestKind: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The wait on the user asks no question: only the user can finish the work it waits on. */
+  waitsOnUserAction: Schema.optional(Schema.Boolean),
   /** When the newest open question or wait on the user began, so it wakes a snooze once. */
   pendingUserInputAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** What a subagent or side chat under this thread waits on the user for. */
@@ -701,6 +703,10 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   pendingRequestKind:
     thread.pendingRuntimeRequest?.kind ??
     (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []) ? "user_input" : null),
+  ...(thread.pendingRuntimeRequest?.kind !== "user_input" &&
+  backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])
+    ? { waitsOnUserAction: true }
+    : {}),
   pendingUserInputAt: pendingUserInputAt(thread),
   pendingGuestMessageCount: thread.pendingGuestMessageCount ?? 0,
   lastErrorClass: thread.lastErrorClass ?? null,

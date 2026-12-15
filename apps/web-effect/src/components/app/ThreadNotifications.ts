@@ -115,7 +115,8 @@ export const notificationKindOf = (
   prev: SeenThread,
 ): ThreadNotificationKind | null => {
   const request = pendingRequestOf(thread);
-  if (request !== null && !prev.approval) return request;
+  // A wait only the user can finish still asks for them, as apps/web's coordinator announces it.
+  if (request !== null && !prev.approval) return request === "action" ? "input" : request;
   // apps/web's coordinator also announces a run that failed or hit a usage limit, and a guest's
   // new message waiting for the host.
   if (threadFailed(thread) && !prev.failed) {

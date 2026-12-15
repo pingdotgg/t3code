@@ -84,6 +84,31 @@ describe("sidebar rows", () => {
     assert.strictEqual(groupPullRequestCount([stack, fork, legacy]), 3);
   });
 
+  it("a thread waiting only on work the user must finish reads Needs you, as apps/web", () => {
+    const waits = {
+      ...thread("running", "a"),
+      hasPendingApproval: true,
+      pendingRequestKind: "user_input",
+      waitsOnUserAction: true,
+    };
+    assert.strictEqual(resolveThreadStatus(waits), "action");
+    assert.strictEqual(
+      resolveTopStatus({
+        thread: waits,
+        status: resolveThreadStatus(waits),
+        isUnread: false,
+        isWoke: false,
+      })?.label,
+      "Needs you",
+    );
+    assert.strictEqual(resolveFolderDot([waits]), "attention");
+    // A subagent's question still asks for input.
+    assert.strictEqual(
+      resolveThreadStatus({ ...waits, pendingSubagentRequest: "user_input" }),
+      "input",
+    );
+  });
+
   it("keep a collapsed group blue while a thread works or waits, as apps/web (#55414)", () => {
     assert.strictEqual(resolveFolderDot([thread("waiting")]), "working");
     assert.strictEqual(
@@ -193,7 +218,7 @@ describe("pending requests from the shell, as apps/web (#51045)", () => {
       }).threads.map((row) => [row.id, resolveThreadStatus(sidebarThreadOf(row))]),
     );
 
-  it("asks for input while the agent waits on work only the user can finish", () => {
+  it("needs the user while the agent waits on work only the user can finish", () => {
     const login = (needsUserAction: object) => ({
       pendingBackgroundTasks: [
         { taskId: "login", kind: "command", awaited: true, ...needsUserAction },
@@ -204,7 +229,7 @@ describe("pending requests from the shell, as apps/web (#51045)", () => {
       statuses([
         shell("login", login({ needsUserAction: true, needsUserActionAt: "2026-12-07T11:00:00Z" })),
       ]),
-      { login: "input" },
+      { login: "action" },
     );
   });
 

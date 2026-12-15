@@ -207,6 +207,7 @@ export type SidebarSection = "pinned" | "active" | "working" | "snoozed" | "sett
 export type SidebarThreadStatus =
   | "approval"
   | "input"
+  | "action"
   | "request"
   | "preparing"
   | "working"
@@ -264,15 +265,24 @@ export function wokeAtUnseen(thread: SidebarThread, now: string): string | null 
  * order: approvals first, its own then a child's.
  */
 export function pendingRequestOf(
-  thread: Pick<ThreadState, "hasPendingApproval" | "pendingRequestKind" | "pendingSubagentRequest">,
-): "approval" | "input" | null {
+  thread: Pick<
+    ThreadState,
+    "hasPendingApproval" | "pendingRequestKind" | "pendingSubagentRequest" | "waitsOnUserAction"
+  >,
+): "approval" | "input" | "action" | null {
   const own = thread.hasPendingApproval
     ? thread.pendingRequestKind === "user_input"
       ? "input"
       : "approval"
     : null;
   if (own === "approval" || thread.pendingSubagentRequest === "approval") return "approval";
-  return own ?? (thread.pendingSubagentRequest === "user_input" ? "input" : null);
+  const input = own ?? (thread.pendingSubagentRequest === "user_input" ? "input" : null);
+  // client-runtime's waitsOnlyOnUserAction: no question to answer, only work the user can finish.
+  return input === "input" &&
+    thread.waitsOnUserAction === true &&
+    thread.pendingSubagentRequest !== "user_input"
+    ? "action"
+    : input;
 }
 
 export function resolveThreadStatus(thread: ThreadState): SidebarThreadStatus {
@@ -296,6 +306,7 @@ export type TopStatusIcon =
   | "working"
   | "waiting"
   | "input"
+  | "action"
   | "request"
   | "approval"
   | "failed"
@@ -388,6 +399,17 @@ export function resolveTopStatus(input: {
         icon: "input",
         className: "text-info-foreground",
       };
+    case "action":
+      return {
+        label: m(
+          msg({
+            context:
+              "thread status: the agent waits until the user does something outside the thread",
+          })`Needs you`,
+        ),
+        icon: "action",
+        className: "text-info-foreground",
+      };
     case "request":
       return {
         label: m(msg({ context: "thread status: guest request" })`Request`),
@@ -432,7 +454,8 @@ export function shouldRecede(input: {
   readonly isSelected: boolean;
 }): boolean {
   if (input.isActive || input.isSelected) return false;
-  if (input.status === "input" || input.status === "request") return false;
+  if (input.status === "input" || input.status === "action" || input.status === "request")
+    return false;
   if (input.status === "preparing" || input.status === "working" || input.status === "waiting") {
     return true;
   }
@@ -836,6 +859,7 @@ export function resolveFolderDot(
   const statuses = new Set(threads.map(resolveThreadStatus));
   if (
     statuses.has("input") ||
+    statuses.has("action") ||
     statuses.has("approval") ||
     statuses.has("request") ||
     statuses.has("limited")
