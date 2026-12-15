@@ -293,18 +293,14 @@ export const keepLinkedThreadView = (
  * after a wait, with what was read kept; any other failure ends the stream.
  */
 export const followLinkedThread = <E, R, E2, R2>(source: {
-  readonly items:
-    | Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>
-    | ((options: {
-        readonly acceptTextDeltas: boolean;
-      }) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>);
+  readonly items: (options: {
+    readonly acceptTextDeltas: boolean;
+  }) => Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
   readonly historyPage: (cursor: string) => Effect.Effect<OrchestrationV2ThreadHistoryPage, E2, R2>;
   readonly previous?: LinkedThreadView | null;
 }): Stream.Stream<LinkedThreadView, E, R | R2> =>
   Stream.unwrap(
     Effect.gen(function* () {
-      const items = source.items;
-      const openItems = typeof items === "function" ? items : () => items;
       const requests = yield* Queue.unbounded<LinkedHistoryRequest | null>();
       let requested = false;
       let previous = source.previous ?? null;
@@ -414,7 +410,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           Effect.gen(function* () {
             const resync = yield* Deferred.make<Duration.Input | null>();
             activeAttempt = resync;
-            return openItems({ acceptTextDeltas: deltaResyncs < MAX_TEXT_DELTA_RESYNCS }).pipe(
+            return source.items({ acceptTextDeltas: deltaResyncs < MAX_TEXT_DELTA_RESYNCS }).pipe(
               Stream.interruptWhen(Deferred.await(resync)),
               Stream.map((item): StreamUpdate => ({ kind: "item", attempt: resync, item })),
               Stream.concat(Stream.succeed<StreamUpdate>({ kind: "eof", attempt: resync })),

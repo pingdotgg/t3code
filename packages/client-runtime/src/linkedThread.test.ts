@@ -65,7 +65,7 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
     let opened = 0;
     const views = yield* Queue.unbounded<LinkedThreadView>();
     const following = yield* followLinkedThread({
-      items: Stream.suspend(() => attempts[opened++]!),
+      items: () => Stream.suspend(() => attempts[opened++]!),
       historyPage: () => Effect.die("unused"),
     }).pipe(
       Stream.runForEach((view) => Queue.offer(views, view)),
@@ -105,7 +105,7 @@ it.effect("loads the turns before a snapshot's window once per request", () =>
     };
     const views = yield* Queue.unbounded<LinkedThreadView>();
     yield* followLinkedThread({
-      items: Stream.make(snapshot(1, "cursor-1")).pipe(Stream.concat(Stream.never)),
+      items: () => Stream.make(snapshot(1, "cursor-1")).pipe(Stream.concat(Stream.never)),
       historyPage: (cursor) =>
         Effect.sync(() => {
           asked.push(cursor);
@@ -156,7 +156,7 @@ it.effect("preserves older loaded messages across a same-sequence linked snapsho
     const items = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
     const views = yield* Queue.unbounded<LinkedThreadView>();
     yield* followLinkedThread({
-      items: Stream.fromQueue(items),
+      items: () => Stream.fromQueue(items),
       historyPage: () => Effect.succeed(page),
     }).pipe(
       Stream.runForEach((view) => Queue.offer(views, view)),
