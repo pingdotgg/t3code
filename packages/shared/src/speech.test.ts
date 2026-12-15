@@ -83,7 +83,11 @@ describe("resolveSpeechVocabulary", () => {
     }));
     const resolved = resolveSpeechVocabulary({
       personal,
-      project: [{ term: "effect", aliases: ["a fact"] }],
+      project: [
+        { term: "effect", aliases: ["a fact"] },
+        { term: "Word0", aliases: [], learned: true },
+        { term: "Learned", aliases: [], learned: true },
+      ],
       hints: ["  T3   Code ", "word1", "", "x".repeat(51), "t3 code"],
     });
     expect(resolved.speechHints).toEqual(["T3 Code"]);

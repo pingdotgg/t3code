@@ -7,6 +7,7 @@ import { it as effectIt } from "@effect/vitest";
 import { expect, vi } from "vite-plus/test";
 import {
   AuthSessionId,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -35,6 +36,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import type * as NetAddress from "effect/net/NetAddress";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ProjectDictionary from "./ProjectDictionary.ts";
 import * as SpeechService from "./SpeechService.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
@@ -137,6 +139,9 @@ const makeSpeechService = (overrides: Partial<SpeechService.SpeechService["Servi
 const serverConfigLayer = ServerConfig.layerTest(process.cwd(), { prefix: "t3-speech-http-" });
 const serverSettingsLayer = ServerSettings.ServerSettingsService.layerTest();
 const baseDependencies = Layer.mergeAll(
+  Layer.succeed(ProjectDictionary.ProjectDictionary, {
+    discover: () => Effect.succeed(["Harbour"]),
+  }),
   ProviderRegistry.layerEmpty,
   serverSettingsLayer,
   MathSpeech.layer,
@@ -516,6 +521,22 @@ effectIt.effect(
         ),
       );
       expect(link.status).toBe(403);
+      const discover = () =>
+        Effect.promise(() =>
+          handler(
+            new Request("http://localhost/api/voice/project-words", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ projectId: "project" }),
+            }),
+            context,
+          ),
+        );
+      expect((yield* discover()).status).toBe(403);
+      scopes.add(AuthFilesystemReadScope);
+      const found = yield* discover();
+      expect(yield* Effect.promise(() => found.json())).toEqual({ terms: ["Harbour"] });
+      scopes.delete(AuthFilesystemReadScope);
       const listed = yield* Effect.promise(() =>
         handler(new Request("http://localhost/api/voice/models"), context),
       );

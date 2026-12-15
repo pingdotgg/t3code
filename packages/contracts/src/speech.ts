@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const CloudSpeechApiKey = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096),
@@ -144,6 +144,8 @@ const SpeechCustomWord = Schema.String.check(Schema.isMinLength(1), Schema.isMax
 export const SpeechCustomWords = Schema.Array(
   Schema.Struct({
     term: SpeechCustomWord,
+    /** An unedited project suggestion steers recognition without forcing a spelling. */
+    learned: Schema.optionalKey(Schema.Literal(true)),
     aliases: Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(8)),
   }),
 ).check(
@@ -385,6 +387,11 @@ export const SpeechPostProcessingOptions = Schema.Struct({
   speechCorrectionWord: Schema.optionalKey(SpeechCorrectionCue),
 });
 export type SpeechPostProcessingOptions = typeof SpeechPostProcessingOptions.Type;
+
+export const EnvironmentSpeechProjectWordsRequest = Schema.Struct({ projectId: ProjectId });
+export const EnvironmentSpeechProjectWordsResult = Schema.Struct({
+  terms: Schema.Array(SpeechCustomWord).check(Schema.isMaxLength(40)),
+});
 
 export const EnvironmentSpeechPostProcessingRequest = Schema.Struct({
   options: SpeechPostProcessingOptions,

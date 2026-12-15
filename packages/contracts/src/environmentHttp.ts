@@ -86,6 +86,8 @@ import {
   EnvironmentSpeechModelDownload,
   EnvironmentSpeechModels,
   EnvironmentSpeechModelUnloadTimeoutRequest,
+  EnvironmentSpeechProjectWordsRequest,
+  EnvironmentSpeechProjectWordsResult,
   EnvironmentSpeechPostProcessingRequest,
   EnvironmentSpeechPostProcessingResult,
   EnvironmentSpeechStatus,
@@ -1148,6 +1150,14 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     })
       .middleware(EnvironmentVoiceBodyLimit)
       .middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("projectWords", "/api/voice/project-words", {
+      headers: OptionalBearerHeaders,
+      payload: EnvironmentSpeechProjectWordsRequest,
+      success: EnvironmentSpeechProjectWordsResult,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
     HttpApiEndpoint.post("postProcess", "/api/voice/post-process", {

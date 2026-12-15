@@ -53,4 +53,17 @@ export const cases = [
     rubric:
       "Keep the button label 'scratch that' and the negation. Punctuation and capitalization may change.",
   },
+  {
+    id: "project-dictionary",
+    source:
+      "Project dictionary discovery with a package name, a component and a linked environment.",
+    sources: [
+      "Harbour",
+      "Dockyard",
+      "WestLab",
+      "Harbour deploys to Vercel and stores sessions in Supabase. The worker keeps a log.",
+    ],
+    rubric:
+      "Include Vercel and Supabase verbatim, one term per line. No prose, invented names or ordinary words like worker and log.",
+  },
 ] as const;

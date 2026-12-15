@@ -503,6 +503,25 @@ it.effect("decodes negotiated PCM16 and leaves out partial text the client decli
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
+it.effect("suggests project names without recasing ordinary speech", () => {
+  const { native, layer } = makeHarness();
+  return Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const options = {
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechCustomWords: [{ term: "Drizzle", aliases: [], learned: true as const }],
+    };
+    for (const supported of [true, false]) {
+      native.supportsVocabulary = supported;
+      native.transcribe.mockResolvedValueOnce({ text: "A little drizzle." });
+      expect(yield* speech.transcribe(pcm(), options)).toBe("A little drizzle.");
+      expect(native.transcribe.mock.lastCall?.[1].vocabulary).toEqual(
+        supported ? ["Drizzle"] : undefined,
+      );
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("matches straight and curly apostrophes in exact dictionary entries", () => {
   const { native, layer } = makeHarness();
   return Effect.gen(function* () {

@@ -45,6 +45,7 @@ The **Model** line downloads the selected model. To pick another, open **Advance
 
 - **Language & translation**: Pick a language or **Auto** (plus **Translate to English** where supported).
 - **Personal & project dictionaries**: Add custom terms and common misspelling aliases in **Settings → Voice** (device-level) or scoped to a project/environment under **Advanced → Dictionary** (up to 100 combined entries; project entries take priority).
+- **Learn words from project**: In **Settings → Voice**, select one project or checkout. Under **Advanced → Dictionary**, turn on **Learn words from project** to fill the project dictionary once. The project's text generation model receives common file and folder names, excerpts from README.md and AGENTS.md, the repository name, and names of projects and linked environments known to that server. Learned words guide compatible speech models. Add an alias to keep a word and correct its spelling. Turn the switch off to remove the remaining learned words, or back on to scan again.
 - **Silence filtering & filler removal**: Skip silence (on by default) and strip hesitation words.
 - **Transcript cleanup** (off by default): Sends the finished transcript and surrounding draft text (never audio) to your [text generation model](./text-generation.md) (or a dedicated **Cleanup model**) to fix punctuation, numbers, and spoken self-corrections (optionally using a custom **Correction cue** like "scratch that"). Press **Skip** during cleanup to insert raw text.
 

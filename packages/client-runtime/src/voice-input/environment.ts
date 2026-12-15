@@ -18,6 +18,7 @@ import type {
   CloudSpeechModelId,
   CloudSpeechProvider,
   EnvironmentSpeechModelDownload,
+  ProjectId,
   SettingsSecretValue,
   SpeechAcceleration,
   SpeechModelUnloadTimeout,
@@ -336,6 +337,16 @@ export const transcribeEnvironmentPcm = (
         headers,
         payload: encodeSpeechPcmRequest(uploadablePcm(prepared, pcm), options),
       }),
+  });
+
+export const getEnvironmentProjectWords = (prepared: PreparedConnection, projectId: ProjectId) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.projectWords(),
+    timeoutMs: INFERENCE_OR_DOWNLOAD_TIMEOUT_MS,
+    run: ({ client, headers }) => client.projectWords({ headers, payload: { projectId } }),
   });
 
 /** Sends the transcript and draft context to a provider on `prepared`; a separate opt-in. */

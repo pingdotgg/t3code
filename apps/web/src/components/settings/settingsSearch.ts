@@ -739,6 +739,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "speech-learn-words",
+    title: msg("Learn words from project"),
+    to: "/settings/voice",
+    scope: "project",
+    searchTerms: [msg("Project dictionary")],
+  },
+  {
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "/settings/voice",

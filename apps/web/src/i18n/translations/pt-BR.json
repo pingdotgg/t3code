@@ -23571,6 +23571,11 @@
       }
     ]
   ],
+  "39f578ddd0f9737c": "Nenhuma palavra nova encontrada",
+  "e21269dce07db59d": "Não foi possível aprender as palavras",
+  "a6e9a5f28a9a688a": "Aprender palavras do projeto",
+  "d849e5d2e92f2045": "Envie nomes de arquivos, trechos da documentação e nomes de projetos e ambientes ao modelo de geração de texto. Desativar remove as palavras aprendidas, exceto as que têm aliases.",
+  "3371db3fe3e50894": "Aprendida",
   "0bbbf11cb77ddc50": [
     [
       "status",

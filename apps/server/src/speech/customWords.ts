@@ -242,6 +242,7 @@ export function makeSpeechTextCorrector(
   const escapeSpelling = (value: string) => escapePattern(value).replace(/['’]/g, "['’]");
 
   const spellings = dictionary
+    .filter((word) => !word.learned)
     .flatMap(({ term, aliases }) => [term, ...aliases].map((spelling) => ({ spelling, term })))
     .sort((left, right) => right.spelling.length - left.spelling.length);
   if (spellings.length === 0) return apply;
@@ -297,7 +298,7 @@ const normalizeWord = (word: string) => word.replace(/\s+/g, " ").trim();
 export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCustomWords {
   const seen = new Set<string>();
   return words
-    .flatMap(({ term, aliases }) => {
+    .flatMap(({ term, aliases, learned }) => {
       const preferred = normalizeWord(term);
       const key = preferred.toLocaleLowerCase();
       if (!preferred || preferred.length > 50 || seen.has(key)) return [];
@@ -309,7 +310,13 @@ export function normalizeSpeechCustomWords(words: SpeechCustomWords): SpeechCust
         seen.add(aliasKey);
         return [value];
       });
-      return [{ term: preferred, aliases: normalizedAliases.slice(0, 8) }];
+      return [
+        {
+          term: preferred,
+          aliases: normalizedAliases.slice(0, 8),
+          ...(learned ? { learned } : {}),
+        },
+      ];
     })
     .slice(0, 100);
 }

@@ -755,8 +755,11 @@ const make = Effect.gen(function* () {
             });
             const vadPath = yield* silenceModelPath(loaded, options, false);
             const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-            const customWords = dictionary.map(({ term }) => term);
-            const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
+            const customWords = dictionary.filter((word) => !word.learned).map(({ term }) => term);
+            const recognitionWords = speechRecognitionWords(
+              options.speechHints,
+              dictionary.map(({ term }) => term),
+            );
             // The vocabulary capability guarantees plain transcription, not translation.
             const vocabularyFor = (inference: LoadedModel) =>
               inference.supportsVocabulary && !translateToEnglish ? recognitionWords : [];
@@ -891,8 +894,11 @@ const make = Effect.gen(function* () {
     if (downloading?.modelId === definition.id) return yield* new SpeechBusyError({ operation });
     const language = effectiveSpeechLanguage(definition, options.speechLanguage);
     const dictionary = normalizeSpeechCustomWords(options.speechCustomWords);
-    const customWords = dictionary.map(({ term }) => term);
-    const recognitionWords = speechRecognitionWords(options.speechHints, customWords);
+    const customWords = dictionary.filter((word) => !word.learned).map(({ term }) => term);
+    const recognitionWords = speechRecognitionWords(
+      options.speechHints,
+      dictionary.map(({ term }) => term),
+    );
     let correct: (text: string) => string = (text) => text;
     const [modelPath, installedVadPath] = yield* Effect.all(
       [installedModelPath(definition), store.installedPath(SILERO_VAD)],

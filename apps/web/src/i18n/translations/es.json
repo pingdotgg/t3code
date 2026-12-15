@@ -23562,6 +23562,11 @@
       }
     ]
   ],
+  "39f578ddd0f9737c": "No se encontraron palabras nuevas",
+  "e21269dce07db59d": "No se pudieron aprender palabras",
+  "a6e9a5f28a9a688a": "Aprender palabras del proyecto",
+  "d849e5d2e92f2045": "Envía nombres de archivos, fragmentos de documentación y nombres de proyectos y entornos al modelo de generación de texto. Al desactivarlo, se eliminan las palabras aprendidas. Se conservan las que tienen alias.",
+  "3371db3fe3e50894": "Aprendida",
   "0bbbf11cb77ddc50": [
     [
       "status",

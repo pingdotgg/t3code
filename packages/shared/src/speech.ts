@@ -174,8 +174,12 @@ export function resolveSpeechVocabulary(input: {
   readonly hints?: ReadonlyArray<string>;
 }): { readonly speechCustomWords: SpeechCustomWords; readonly speechHints: string[] } {
   const seen = new Set<string>();
-  const speechCustomWords = [...input.project, ...input.personal]
-    .flatMap(({ term, aliases }) => {
+  const speechCustomWords = [
+    ...input.project.filter((word) => !word.learned),
+    ...input.personal,
+    ...input.project.filter((word) => word.learned),
+  ]
+    .flatMap(({ term, aliases, learned }) => {
       if (seen.has(vocabularyKey(term))) return [];
       seen.add(vocabularyKey(term));
       const uniqueAliases = aliases.filter((alias) => {
@@ -183,7 +187,7 @@ export function resolveSpeechVocabulary(input: {
         seen.add(vocabularyKey(alias));
         return true;
       });
-      return [{ term, aliases: uniqueAliases }];
+      return [{ term, aliases: uniqueAliases, ...(learned ? { learned } : {}) }];
     })
     .slice(0, 100);
   const known = new Set(

@@ -23670,6 +23670,11 @@
       }
     ]
   ],
+  "39f578ddd0f9737c": "Aucun nouveau mot trouvé",
+  "e21269dce07db59d": "Impossible d’apprendre les mots",
+  "a6e9a5f28a9a688a": "Apprendre les mots du projet",
+  "d849e5d2e92f2045": "Envoie les noms de fichiers, des extraits de documentation et les noms des projets et environnements au modèle de génération de texte. La désactivation supprime les mots appris, sauf ceux qui ont un alias.",
+  "3371db3fe3e50894": "Appris",
   "0bbbf11cb77ddc50": [
     [
       "status",

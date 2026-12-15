@@ -17,6 +17,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import { makeCodexTextGeneration } from "../../apps/server/src/textGeneration/CodexTextGeneration.ts";
 import { buildTranscriptionPostProcessingPrompt } from "../../apps/server/src/textGeneration/TranscriptionPostProcessing.ts";
+import { projectDictionaryPrompt } from "../../apps/server/src/speech/ProjectDictionary.ts";
 import { cases } from "./cases.ts";
 import { makeOpenCodeTextGeneration } from "./opencode.ts";
 
@@ -74,16 +75,23 @@ await Effect.runPromise(
     const review = [];
     const key = [];
     for (const fixture of fixtures) {
-      const start = fixture.before.length;
-      const prompt = buildTranscriptionPostProcessingPrompt(
-        "instructions" in fixture ? fixture.instructions : DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
-        fixture.transcript,
-        {
-          text: fixture.before + fixture.selection + fixture.after,
-          selection: { start, end: start + fixture.selection.length },
-        },
-        fixture.cue,
-      );
+      const prompt =
+        "sources" in fixture
+          ? projectDictionaryPrompt(fixture.sources)
+          : buildTranscriptionPostProcessingPrompt(
+              "instructions" in fixture
+                ? fixture.instructions
+                : DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
+              fixture.transcript,
+              {
+                text: fixture.before + fixture.selection + fixture.after,
+                selection: {
+                  start: fixture.before.length,
+                  end: fixture.before.length + fixture.selection.length,
+                },
+              },
+              fixture.cue,
+            );
       for (let sample = 1; sample <= samples; sample++) {
         const previous = baseline.find((row) => row.id === fixture.id && row.sample === sample);
         if (values.baseline && !previous)

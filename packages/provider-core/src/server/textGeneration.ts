@@ -112,6 +112,7 @@ export type ReviewGuideGenerationResult = Omit<
 >;
 
 export interface TranscriptionPostProcessingInput {
+  projectId?: ProjectId | null | undefined;
   cwd: string;
   prompt: string;
   modelSelection: ModelSelection;

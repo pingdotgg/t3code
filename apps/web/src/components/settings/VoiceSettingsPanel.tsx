@@ -6,6 +6,7 @@ import {
   downloadEnvironmentSpeechModel,
   installEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
+  getEnvironmentProjectWords,
   getEnvironmentSpeechStatus,
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
@@ -17,6 +18,7 @@ import {
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CloudSpeechProvider,
@@ -28,11 +30,12 @@ import {
   type ProjectId,
   type SpeechAcceleration,
   type SpeechBenchmarkTier,
-  type SpeechCustomWords,
+  SpeechCustomWords,
   type SpeechModelUnloadTimeout,
   type VoiceShortcutMode,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
 import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serverSettings";
 import {
@@ -105,6 +108,7 @@ import { TraitsPicker } from "../chat/TraitsPicker";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { Skeleton } from "../ui/skeleton";
 import { Input } from "../ui/input";
 import {
@@ -137,7 +141,11 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useUpdateScopedSettings,
+  useClearScopedSettings,
+} from "./useScopedSettings";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const OFF = "off";
@@ -438,11 +446,16 @@ function DictionaryEditor(props: {
           aria-label={`${label} entries`}
           className="mt-2.5 flex flex-col gap-1.5 @min-[32rem]/settings-row:flex-row @min-[32rem]/settings-row:flex-wrap"
         >
-          {words.map(({ term, aliases }) => (
+          {words.map(({ term, aliases, learned }) => (
             <li
               key={term}
               className="flex items-center gap-1 rounded-md border border-border/60 bg-muted/30 py-0.5 pl-2 pr-0.5 text-xs"
             >
+              {learned ? (
+                <Badge variant="outline">
+                  <T>Learned</T>
+                </Badge>
+              ) : null}
               <bdi dir={textDirection(term)} className="font-medium">
                 {term}
               </bdi>
@@ -510,6 +523,108 @@ function DictionaryEditor(props: {
         </ul>
       ) : null}
     </>
+  );
+}
+
+const sameDictionary = Schema.toEquivalence(SpeechCustomWords);
+
+function LearnProjectWords({
+  environmentId,
+  projectId,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}) {
+  const words = useScopedSettings((settings) => settings.speechProjectCustomWords);
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const prepared = Option.getOrNull(usePreparedConnection(environmentId));
+  const canRead = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const update = useUpdateScopedSettings();
+  const clear = useClearScopedSettings();
+  const { environment } = useSettingsScope();
+  const [pending, setPending] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- discard results when the user leaves this project
+  useEffect(() => () => request.current?.abort(), []);
+  const enabled = words.some((word) => word.learned);
+  const append = useStableCallback((terms: readonly string[]) => {
+    if (enabled || !canWrite) return;
+    const known = spellingsOf(words);
+    const added = terms
+      .flatMap((term) => {
+        const key = term.toLocaleLowerCase();
+        if (known.has(key)) return [];
+        known.add(key);
+        return [{ term, aliases: [], learned: true as const }];
+      })
+      .slice(0, 100 - words.length);
+    if (!added.length) {
+      toastManager.add({ type: "info", title: gt`No new words found` });
+      return;
+    }
+    update({ speechProjectCustomWords: [...words, ...added] });
+  });
+  const toggle = (checked: boolean) => {
+    if (!checked) {
+      if (request.current) {
+        request.current.abort();
+        return;
+      }
+      const kept = words.filter((word) => !word.learned);
+      const shared = environment?.serverConfig?.settings.speechProjectCustomWords;
+      if (shared && sameDictionary(kept, shared)) clear(["speechProjectCustomWords"]);
+      else update({ speechProjectCustomWords: kept });
+      return;
+    }
+    if (!prepared || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    void runEnvironmentSpeech(getEnvironmentProjectWords(prepared, projectId), {
+      signal: controller.signal,
+    })
+      .then(({ terms }) => {
+        if (!controller.signal.aborted) append(terms);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          toastManager.add({
+            type: "error",
+            title: gt`Could not learn words`,
+            description: thrownErrorMessage(error),
+          });
+      })
+      .finally(() => {
+        request.current = null;
+        setPending(false);
+      });
+  };
+  return (
+    <SettingsRow
+      {...setting("speech-learn-words")}
+      managedPaths={["speechProjectCustomWords"]}
+      title={gt`Learn words from project`}
+      description={gt`Send file names, doc excerpts, and project and environment names to the text generation model. Turn off to remove learned words. Words with aliases stay.`}
+      control={
+        <div className="flex items-center gap-2">
+          {pending ? <Spinner /> : null}
+          <Switch
+            aria-label={gt`Learn words from project`}
+            checked={enabled || pending}
+            disabled={
+              !canWrite ||
+              (!pending &&
+                !enabled &&
+                (!canRead || !canOperate || !prepared || words.length >= 100))
+            }
+            onCheckedChange={toggle}
+          />
+        </div>
+      }
+    />
   );
 }
 
@@ -1518,6 +1633,7 @@ export function VoiceSettingsPanel() {
     "transcription-test",
     "voice-dictionary",
     "speech-project-dictionary",
+    "speech-learn-words",
     "speech-post-processing-model",
     "speech-correction-word",
   ];
@@ -1962,6 +2078,13 @@ export function VoiceSettingsPanel() {
           ) : null}
           {settingsScope !== null ? (
             <AdvancedGroup id="voice-dictionary" title={gt`Dictionary`}>
+              {members?.length === 1 && target?.projectId ? (
+                <LearnProjectWords
+                  key={JSON.stringify([target.environmentId, target.projectId])}
+                  environmentId={target.environmentId}
+                  projectId={target.projectId}
+                />
+              ) : null}
               <ProjectDictionaryRow />
             </AdvancedGroup>
           ) : null}

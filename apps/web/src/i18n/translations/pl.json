@@ -25251,6 +25251,11 @@
       }
     ]
   ],
+  "39f578ddd0f9737c": "Nie znaleziono nowych słów",
+  "e21269dce07db59d": "Nie udało się nauczyć słów",
+  "a6e9a5f28a9a688a": "Ucz się słów z projektu",
+  "d849e5d2e92f2045": "Wyślij nazwy plików, fragmenty dokumentacji oraz nazwy projektów i środowisk do modelu generowania tekstu. Wyłączenie usuwa poznane słowa z wyjątkiem tych z aliasami.",
+  "3371db3fe3e50894": "Poznane",
   "0bbbf11cb77ddc50": [
     [
       "status",

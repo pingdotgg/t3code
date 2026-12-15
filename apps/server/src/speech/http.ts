@@ -29,6 +29,7 @@ import {
   failEnvironmentInvalidRequest,
   requireEnvironmentScope,
 } from "../auth/http.ts";
+import * as ProjectDictionary from "./ProjectDictionary.ts";
 import * as SpeechPostProcessing from "./postProcessing.ts";
 import * as CloudSpeech from "./CloudSpeech.ts";
 import * as OpenRouterSignIn from "./OpenRouterSignIn.ts";
@@ -162,6 +163,7 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
           LocalSynthesisInstallFailed: (error) => failEnvironmentInternal("internal_error", error),
         }),
       );
+    const dictionary = yield* ProjectDictionary.ProjectDictionary;
     const postProcessing = yield* SpeechPostProcessing.SpeechPostProcessing;
     const guard = Effect.fnUntraced(function* (
       endpoint: string,
@@ -492,6 +494,21 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
             .transcribe(decoded.value.audio, decoded.value.options, decoded.value.encoding)
             .pipe(mapSpeechError);
           return { text };
+        }),
+      )
+      .handle(
+        "projectWords",
+        Effect.fn("environment.voice.projectWords")(function* (args) {
+          yield* guard(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthSettingsWriteScope);
+          yield* requireEnvironmentScope(AuthFilesystemReadScope);
+          return yield* dictionary.discover(args.payload.projectId).pipe(
+            Effect.map((terms) => ({ terms })),
+            Effect.catchTags({
+              ProjectDictionaryMissing: () => failEnvironmentInvalidRequest("invalid_command"),
+              SpeechOperationError: (error) => failEnvironmentInternal("internal_error", error),
+            }),
+          );
         }),
       )
       .handle(
