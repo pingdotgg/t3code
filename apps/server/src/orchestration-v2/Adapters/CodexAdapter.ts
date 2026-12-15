@@ -5,6 +5,8 @@ import {
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
 import { pipe } from "effect/Function";
+import { CodexAppServerClientFactory } from "./CodexAppServerClientFactory.ts";
+import { codexViewedIdlePolicy } from "./CodexViewedIdlePolicy.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -386,11 +388,6 @@ const CODEX_CLIENT_CAPABILITIES = {
   optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
 } as const;
-
-export const codexViewedIdlePolicy = (invalidated: Effect.Effect<void> = Effect.never) => ({
-  timeoutMs: 8 * 60 * 1000,
-  invalidated,
-});
 
 export const CodexProviderCapabilities = {
   sessions: {
@@ -1813,6 +1810,8 @@ type CodexSubAgentActivityItem = Extract<
   { readonly type: "subAgentActivity" }
 >;
 
+export { codexViewedIdlePolicy } from "./CodexViewedIdlePolicy.ts";
+
 export interface CodexAppServerClientFactoryShape {
   readonly open: (input: {
     readonly instanceId: ProviderInstanceId;
@@ -1830,10 +1829,7 @@ export interface CodexAppServerClientFactoryShape {
   >;
 }
 
-export class CodexAppServerClientFactory extends Context.Service<
-  CodexAppServerClientFactory,
-  CodexAppServerClientFactoryShape
->()("t3/orchestration-v2/Adapters/CodexAdapter/CodexAppServerClientFactory") {}
+export { CodexAppServerClientFactory } from "./CodexAppServerClientFactory.ts";
 
 /** MCP startup grace in milliseconds; the 1 s default excludes cold npx/uvx servers from the first model request. */
 export const CODEX_THREAD_CONFIG = {

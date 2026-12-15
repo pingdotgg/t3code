@@ -18,7 +18,7 @@ import { ChildProcessSpawner } from "effect/process";
 import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
-import { makeLazyProviderAdapterV2 } from "../LazyProviderAdapter.ts";
+import { makeLazyProviderAdapter } from "../LazyProviderAdapter.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -218,7 +218,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         );
       }).pipe(Effect.provide(adapterContext)),
     );
-    const orchestrationAdapter = makeLazyProviderAdapterV2({
+    const orchestrationAdapter = makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
       hasNeedsOwnTurn: true,

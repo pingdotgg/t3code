@@ -25,7 +25,9 @@ import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
 import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
-import { createCodexAdapter } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import type { CodexAdapterDriverEnv } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { codexViewedIdlePolicy } from "../../orchestration-v2/Adapters/CodexViewedIdlePolicy.ts";
+import { makeLazyProviderAdapter } from "../LazyProviderAdapter.ts";
 import {
   checkCodexProviderStatus,
   makePendingCodexProvider,
@@ -340,21 +342,26 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // Launch settings bind the refresh command to the signed-in profile. The registry
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
-  const orchestrationAdapter = yield* createCodexAdapter(input, {
-    onUsageLimits: (update) => snapshot.applyUsageLimits(update),
-    models,
-    resolveRuntime: runtime.resolve,
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderDriverError({
-          driver: DRIVER,
-          instanceId,
-          detail: "Failed to build Codex orchestration adapter.",
-          cause,
-        }),
-    ),
+  const adapterContext = yield* Effect.context<CodexAdapterDriverEnv | Scope.Scope>();
+  const loadOrchestrationAdapter = yield* Effect.cached(
+    Effect.gen(function* () {
+      const adapterModule = yield* Effect.promise(
+        () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
+      );
+      return yield* adapterModule.createCodexAdapter(input, {
+        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        models,
+        resolveRuntime: runtime.resolve,
+      });
+    }).pipe(Effect.provide(adapterContext)),
   );
+  const orchestrationAdapter = makeLazyProviderAdapter({
+    instanceId,
+    driver: DRIVER,
+    requiresInstallationWhileRunning: true,
+    viewedIdlePolicy: codexViewedIdlePolicy,
+    load: loadOrchestrationAdapter,
+  });
   const nativeGeneration = yield* makeCodexTextGeneration(
     config,
     undefined,

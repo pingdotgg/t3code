@@ -1,21 +1,28 @@
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcessSpawner } from "effect/process";
 
-import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import * as CodexAdapter from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { ClaudeAgentSdkQueryRunner } from "../orchestration-v2/Adapters/ClaudeAgentSdkQueryRunner.ts";
+import { CodexAppServerClientFactory } from "../orchestration-v2/Adapters/CodexAppServerClientFactory.ts";
+import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderProcesses from "../process/providerProcesses.ts";
 import type * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
 import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/CursorAgentSdkProcessRunner";
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export type ProviderOrchestrationAdapterInfrastructure =
-  | ClaudeAdapter.ClaudeAgentSdkQueryRunner
-  | CodexAdapter.CodexAppServerClientFactory
+  | ClaudeAgentSdkQueryRunner
+  | CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
   | IdAllocator.IdAllocatorV2;
@@ -58,10 +65,71 @@ const resolveCursorWorkerLaunch = Effect.gen(function* () {
   };
 });
 
+const layerClaudeQueryRunner = Layer.effect(
+  ClaudeAgentSdkQueryRunner,
+  Effect.gen(function* () {
+    const runnerServices = yield* Effect.context<
+      | ChildProcessSpawner.ChildProcessSpawner
+      | FileSystem.FileSystem
+      | SecureRandom.SecureRandom
+      | Path.Path
+      | PortScanner.PortDiscovery
+      | ProviderEventLoggers.ProviderEventLoggers
+      | Scope.Scope
+    >();
+    const loadContext = yield* Effect.cached(
+      Effect.promise(() => import("../orchestration-v2/Adapters/ClaudeAdapter.ts")).pipe(
+        Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerQueryRunner)),
+        Effect.provide(runnerServices),
+      ),
+    );
+    const runner = (context: Context.Context<ClaudeAgentSdkQueryRunner>) =>
+      Context.get(context, ClaudeAgentSdkQueryRunner);
+    return ClaudeAgentSdkQueryRunner.of({
+      allocateSessionId: Effect.flatMap(
+        loadContext,
+        (context) => runner(context).allocateSessionId,
+      ),
+      open: (input) => Effect.flatMap(loadContext, (context) => runner(context).open(input)),
+      forkSession: (input) =>
+        Effect.flatMap(loadContext, (context) => runner(context).forkSession(input)),
+      subagentLaunchToolUseId: (input) =>
+        Effect.flatMap(loadContext, (context) => runner(context).subagentLaunchToolUseId(input)),
+      subagentModel: (input) =>
+        Effect.flatMap(loadContext, (context) => runner(context).subagentModel(input)),
+      assertComplete: Effect.flatMap(loadContext, (context) => runner(context).assertComplete),
+    });
+  }),
+);
+
+const layerCodexAppServerClientFactory = Layer.effect(
+  CodexAppServerClientFactory,
+  Effect.gen(function* () {
+    const factoryServices = yield* Effect.context<
+      | ChildProcessSpawner.ChildProcessSpawner
+      | PortScanner.PortDiscovery
+      | ProviderEventLoggers.ProviderEventLoggers
+      | Scope.Scope
+    >();
+    const loadContext = yield* Effect.cached(
+      Effect.promise(() => import("../orchestration-v2/Adapters/CodexAdapter.ts")).pipe(
+        Effect.flatMap((adapterModule) => Layer.build(adapterModule.layerAppServerClientFactory)),
+        Effect.provide(factoryServices),
+      ),
+    );
+    return CodexAppServerClientFactory.of({
+      open: (input) =>
+        Effect.flatMap(loadContext, (context) =>
+          Context.get(context, CodexAppServerClientFactory).open(input),
+        ),
+    });
+  }),
+);
+
 /** Reuse the continuation worker's exact layer reference so memoization shares one queue. */
 export const layer = Layer.mergeAll(
-  ClaudeAdapter.layerQueryRunner,
-  CodexAdapter.layerAppServerClientFactory,
+  layerClaudeQueryRunner,
+  layerCodexAppServerClientFactory,
   Layer.unwrap(
     Effect.gen(function* () {
       const path = yield* Path.Path;

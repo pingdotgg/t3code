@@ -21,13 +21,14 @@ import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
 import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
-import { makeLazyProviderAdapterV2 } from "../LazyProviderAdapter.ts";
+import { makeLazyProviderAdapter } from "../LazyProviderAdapter.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import type { CodexAdapterDriverEnv } from "../../orchestration-v2/Adapters/CodexAdapter.ts";
+import { codexViewedIdlePolicy } from "../../orchestration-v2/Adapters/CodexViewedIdlePolicy.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
@@ -301,7 +302,7 @@ export const CodexDriver: ProviderDriver<
             environment,
             enabled,
             config: homeConfig,
-            viewedIdlePolicy: () => adapterModule.codexViewedIdlePolicy(Deferred.await(loginChanged)),
+            viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
           },
           {
             onUsageLimits: (update) => snapshot.applyUsageLimits(update),
@@ -313,10 +314,12 @@ export const CodexDriver: ProviderDriver<
         );
       }).pipe(Effect.provide(adapterContext)),
     );
-    const orchestrationAdapter = makeLazyProviderAdapterV2({
+    const orchestrationAdapter = makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
       ...(installation.compatibility === undefined ? {} : { checksVersionAtHandshake: true }),
+      requiresInstallationWhileRunning: true,
+      viewedIdlePolicy: () => codexViewedIdlePolicy(Deferred.await(loginChanged)),
       load: loadOrchestrationAdapter,
     });
 

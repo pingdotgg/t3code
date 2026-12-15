@@ -38,7 +38,6 @@ import {
   makeClaudeEnvironment,
 } from "../provider/Drivers/ClaudeHome.ts";
 import { readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
-import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
@@ -267,17 +266,22 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         : undefined;
     const fastMode =
       fastModeDescriptor?.type === "boolean" ? fastModeDescriptor.currentValue : undefined;
-    const launchArgSettings = yield* readClaudeLaunchArgSettings({
-      settings: claudeSettings,
-      // The investigated checkout holds the change under review, not the user's files.
-      cwd: investigate?.projectCwd ?? cwd,
-      fileSystem,
-      path,
-    }).pipe(
-      Effect.mapError(
-        (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
-      ),
+    const adapterModule = yield* Effect.promise(
+      () => import("../orchestration-v2/Adapters/ClaudeAdapter.ts"),
     );
+    const launchArgSettings = yield* adapterModule
+      .readClaudeLaunchArgSettings({
+        settings: claudeSettings,
+        // The investigated checkout holds the change under review, not the user's files.
+        cwd: investigate?.projectCwd ?? cwd,
+        fileSystem,
+        path,
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new TextGenerationError({ operation, detail: cause.message, cause }),
+        ),
+      );
     const settings = {
       ...(investigate
         ? investigationSettings(

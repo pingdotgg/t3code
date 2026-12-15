@@ -11,17 +11,21 @@ const constructionFailure = (driver: ProviderDriverKind, cause: unknown) =>
   });
 
 /** Defers construction of a provider runtime until an orchestration path first uses it. */
-export const makeLazyProviderAdapterV2 = (input: {
+export const makeLazyProviderAdapter = (input: {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
+  readonly requiresInstallationWhileRunning?: boolean;
+  readonly viewedIdlePolicy?: () => ProviderAdapter.ViewedIdlePolicy;
   readonly hasNeedsOwnTurn?: boolean;
-  readonly load: Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], unknown>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] => {
+  readonly load: Effect.Effect<ProviderAdapter.ProviderAdapter["Service"], unknown>;
+}): ProviderAdapter.ProviderAdapter["Service"] => {
   const loadAs = (
-    mapError: (cause: unknown) => ProviderAdapter.ProviderAdapterV2Error,
-  ): Effect.Effect<ProviderAdapter.ProviderAdapterV2["Service"], ProviderAdapter.ProviderAdapterV2Error> =>
-    input.load.pipe(Effect.mapError(mapError));
+    mapError: (cause: unknown) => ProviderAdapter.ProviderAdapterError,
+  ): Effect.Effect<
+    ProviderAdapter.ProviderAdapter["Service"],
+    ProviderAdapter.ProviderAdapterError
+  > => input.load.pipe(Effect.mapError(mapError));
 
   const service = {
     instanceId: input.instanceId,
@@ -29,6 +33,10 @@ export const makeLazyProviderAdapterV2 = (input: {
     ...(input.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: input.checksVersionAtHandshake }),
+    ...(input.requiresInstallationWhileRunning === undefined
+      ? {}
+      : { requiresInstallationWhileRunning: input.requiresInstallationWhileRunning }),
+    ...(input.viewedIdlePolicy === undefined ? {} : { viewedIdlePolicy: input.viewedIdlePolicy }),
     getCapabilities: () =>
       Effect.flatMap(
         loadAs(
@@ -42,7 +50,7 @@ export const makeLazyProviderAdapterV2 = (input: {
       ),
     planSelectionTransition: (
       transition: Parameters<
-        ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"]
+        ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"]
       >[0],
     ) =>
       Effect.flatMap(
@@ -54,7 +62,7 @@ export const makeLazyProviderAdapterV2 = (input: {
           needsOwnTurn: (turnInput: {
             readonly text: string;
             readonly providerThreadId: Parameters<
-              NonNullable<ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"]>
+              NonNullable<ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"]>
             >[0]["providerThreadId"];
           }) =>
             Effect.flatMap(
@@ -67,7 +75,7 @@ export const makeLazyProviderAdapterV2 = (input: {
         }
       : {}),
     openSession: (
-      openInput: Parameters<ProviderAdapter.ProviderAdapterV2["Service"]["openSession"]>[0],
+      openInput: Parameters<ProviderAdapter.ProviderAdapter["Service"]["openSession"]>[0],
     ) =>
       Effect.flatMap(
         loadAs(
@@ -82,5 +90,5 @@ export const makeLazyProviderAdapterV2 = (input: {
       ),
   };
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: optional service fields are conditionally spread above.
-  return service as ProviderAdapter.ProviderAdapterV2["Service"];
+  return service as ProviderAdapter.ProviderAdapter["Service"];
 };
