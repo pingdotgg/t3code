@@ -481,21 +481,11 @@ const bootedSimulatorHost = DeviceHost.DeviceHost.of({
   stopAgent: Effect.void,
   stop: Effect.void,
 });
-const layerManagedProjectFoldersNoop = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-  scratchRoot: Effect.succeedNone,
-  settledScratchRoot: Effect.succeedNone,
-  ensureScratchProject: Effect.die("unused ensureScratchProject"),
-  isScratchProject: () => Effect.succeed(false),
-  folderForThread: () => Effect.succeedNone,
-  namedProjectsRoot: "/projects",
-  createNamedProject: () => Effect.die("unused createNamedProject"),
-});
-
 const layerThreadLaunchBase = ThreadLaunchService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerProjectSetupScriptRunnerNoScript,
-      layerManagedProjectFoldersNoop,
+      ManagedProjectFolders.layer,
       CommandReceiptStore.layer,
       RuntimeLayer.layerEventSink,
       IdAllocator.layer,
@@ -529,7 +519,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   layerBaseRuntime,
   layerScheduledTasksForCleanup,
 ).pipe(
-  Layer.provide(
+  Layer.provideMerge(
     ResourceCleanupService.layer.pipe(
       Layer.provide(layerScheduledTasksForCleanup),
       Layer.provide(PreviewManager.layer),
@@ -556,6 +546,27 @@ const layerProjectDeletionTest = Layer.mergeAll(
 );
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
+  it.effect(
+    "cleanupAttachments removes attachment files, extracted sidecars, and orphaned sidecars",
+    () =>
+      Effect.gen(function* () {
+        const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const attachmentId = "thread-1-00000000-0000-4000-8000-0000000000aa-ipynb";
+        const filePath = path.join(config.attachmentsDir, `${attachmentId}.ipynb`);
+        yield* fileSystem.writeFileString(filePath, "{}");
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "extracted");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(filePath));
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+        yield* fileSystem.writeFileString(`${filePath}.txt`, "orphaned extraction");
+        yield* cleanup.cleanupAttachments([attachmentId]);
+        assert.isFalse(yield* fileSystem.exists(`${filePath}.txt`));
+      }),
+  );
+
   it.effect.each(["thread"] as const)(
     "deleting a %s removes its thread-bound automations through the effect worker",
     (deletion) =>

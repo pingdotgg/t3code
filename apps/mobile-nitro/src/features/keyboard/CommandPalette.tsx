@@ -39,7 +39,7 @@ import {
   useState,
 } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListRenderers,
   renderRoot,
@@ -751,20 +751,21 @@ function CommandPaletteContent() {
     };
   });
 
-  const [dataSource] = useState(() =>
-    createListDataSource<PaletteListRow>({
-      isContentEqualByType: {
-        section: (left, right) => left.data.title === right.data.title,
-        status: (left, right) =>
-          left.data.text === right.data.text && left.data.footer === right.data.footer,
-        item: (left, right) =>
-          left.data.item.key === right.data.item.key &&
-          left.data.item.title === right.data.item.title &&
-          left.data.index === right.data.index &&
-          left.data.selected === right.data.selected &&
-          left.data.detail === right.data.detail,
-      },
-    }),
+  const [dataSource] = useState(
+    () =>
+      new ListDataSource<PaletteListRow>({
+        isContentEqualByType: {
+          section: (left, right) => left.data.title === right.data.title,
+          status: (left, right) =>
+            left.data.text === right.data.text && left.data.footer === right.data.footer,
+          item: (left, right) =>
+            left.data.item.key === right.data.item.key &&
+            left.data.item.title === right.data.item.title &&
+            left.data.index === right.data.index &&
+            left.data.selected === right.data.selected &&
+            left.data.detail === right.data.detail,
+        },
+      }),
   );
 
   const listItems = useMemo(() => {
