@@ -1,4 +1,5 @@
 import {
+  BOT_SHARED_ALLOW_GLOBS,
   BotError,
   BotId,
   DEFAULT_UNIFIED_SETTINGS,
@@ -8,6 +9,7 @@ import {
   ProviderInstanceId,
   ThreadId,
   type Bot,
+  type BotSecretRequest,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -18,6 +20,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { BotSecretRequestCards } from "../bots/BotSecretRequestCards";
 import { botUpsertInput, EMPTY_BOT_DRAFT } from "../bots/botEditor.logic";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { BotsSection } from "./BotsSettings";
@@ -73,6 +76,7 @@ const state = vi.hoisted(() => ({
   upsert: vi.fn(),
   setEnabled: vi.fn(),
   answerOffer: vi.fn(),
+  answerFullAccess: vi.fn(),
   remove: vi.fn(),
   message: vi.fn(),
   navigate: vi.fn(),
@@ -80,6 +84,9 @@ const state = vi.hoisted(() => ({
   acceptSkill: vi.fn(),
   discardSkill: vi.fn(),
   setBehaviours: vi.fn(),
+  secretRequests: [] as BotSecretRequest[],
+  answerSecret: vi.fn(),
+  cancelSecret: vi.fn(),
 }));
 const allowed = Atom.make(true);
 
@@ -89,6 +96,7 @@ vi.mock("../../state/bots", () => ({
     upsert: { run: state.upsert, permissionAtom: () => allowed },
     setEnabled: { run: state.setEnabled, permissionAtom: () => allowed },
     answerOwnerGatewayOffer: { run: state.answerOffer, permissionAtom: () => allowed },
+    answerFullAccessOffer: { run: state.answerFullAccess, permissionAtom: () => allowed },
     delete: { run: state.remove, permissionAtom: () => allowed },
     message: { run: state.message, permissionAtom: () => allowed },
     skills: () => "skills",
@@ -98,11 +106,19 @@ vi.mock("../../state/bots", () => ({
     removeSkill: { run: vi.fn(), permissionAtom: () => allowed },
     setBehaviours: { run: state.setBehaviours, permissionAtom: () => allowed },
     runProactiveNow: { run: vi.fn(), permissionAtom: () => allowed },
+    secretRequests: () => "secretRequests",
+    answerSecretRequest: { run: state.answerSecret, permissionAtom: () => allowed },
+    cancelSecretRequest: { run: state.cancelSecret, permissionAtom: () => allowed },
   },
 }));
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
-    data: atom === "skills" ? skillsResult : { bots: state.bots },
+    data:
+      atom === "skills"
+        ? skillsResult
+        : atom === "secretRequests"
+          ? { requests: state.secretRequests }
+          : { bots: state.bots },
     error: null,
     isPending: false,
     refresh: () => {},
@@ -184,6 +200,7 @@ function setup() {
   state.upsert.mockReset().mockResolvedValue(success({ bot }));
   state.setEnabled.mockReset().mockResolvedValue(success({ bot }));
   state.answerOffer.mockReset();
+  state.answerFullAccess.mockReset();
   state.remove.mockReset().mockResolvedValue(success({ id: bot.id }));
   state.message.mockReset();
   state.navigate.mockReset();
@@ -191,27 +208,35 @@ function setup() {
   state.acceptSkill.mockReset().mockResolvedValue(success(skillsResult));
   state.discardSkill.mockReset().mockResolvedValue(success(skillsResult));
   state.setBehaviours.mockReset().mockResolvedValue(success(skillsResult));
+  state.secretRequests = [];
+  state.answerSecret.mockReset();
+  state.cancelSecret.mockReset();
 }
+
+const BOT_CHAT = ThreadId.make("bot-chat");
+const SECRET = "glsa_never_shown_0123456789";
+
+const secretRequest = (overrides: Partial<BotSecretRequest> = {}): BotSecretRequest => ({
+  requestId: "bsr_pending",
+  actorPersonId: "owner",
+  botRef: { _tag: "local", environmentId, botId: bot.id },
+  environmentId,
+  keyName: "GRAFANA_API_KEY",
+  serviceTitle: "Grafana",
+  approvedHost: "grafana.example.com",
+  accessRecipients: [{ label: "Helper", ref: { _tag: "local", environmentId, botId: bot.id } }],
+  expiresAt: "2099-01-01T00:30:00.000Z",
+  singleUse: true,
+  state: "pending",
+  threadId: BOT_CHAT,
+  ...overrides,
+});
 
 const level = (ability: string, name: string) =>
   page.getByRole("group", { name: `${ability} access level` }).getByRole("button", { name });
 
-const DEFAULT_ALLOW_GLOBS = [
-  "Read",
-  "Write",
-  "Edit",
-  "Glob",
-  "Grep",
-  "mcp__t3-code__preview_*",
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__delegate_task",
-  "mcp__t3-code__task_status",
-  "mcp__t3-code__task_cancel",
-  "mcp__t3-code__t3_bot_list",
-  "mcp__t3-code__t3_bot_create",
-  "mcp__t3-code__t3_bot_message",
-  "mcp__t3-code__bot_routines",
-];
+/** A bot narrowed to what new bots got before full access was the default. */
+const DEFAULT_ALLOW_GLOBS = [...BOT_SHARED_ALLOW_GLOBS];
 
 const personalBot: Bot = {
   ...bot,
@@ -272,9 +297,9 @@ describe("BotsSection", () => {
       runtimeMode: "full-access",
       toolPolicy: {
         mcpServers: [],
-        allow: DEFAULT_ALLOW_GLOBS,
+        // A new bot gets full access, and its owner's MCP gateway.
+        allow: ["*"],
         deny: [],
-        // A new bot uses the owner's MCP gateway.
         ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
       },
       wake: { mentions: true, directMessages: true, routines: true },
@@ -330,6 +355,7 @@ describe("BotsSection", () => {
       wake: { mentions: false, directMessages: true, routines: false },
       enabled: false,
       gateway,
+      access: { mode: "everyone", people: [] },
     } as const;
     state.bots = [{ ...bot, ...input, gateway: { ...gateway, clientSecretSet: true } }];
     await using _ = await render(<BotsSection />);
@@ -459,6 +485,155 @@ describe("BotsSection", () => {
     await expect
       .element(page.getByRole("textbox", { name: "Allowed tools" }))
       .toHaveValue("mcp__custom__search\nmcp__t3-code__bot_routines");
+  });
+
+  describe("full access", () => {
+    const fullBot: Bot = {
+      ...personalBot,
+      toolPolicy: { mcpServers: [], allow: ["*"], deny: [], fullAccessOffer: "not-offered" },
+    };
+    const access = (name: string) =>
+      page.getByRole("group", { name: "Access" }).getByRole("button", { name });
+    const note = () => page.getByRole("note");
+    const openAbilities = async () => {
+      await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
+      await userEvent.click(page.getByRole("button", { name: "What it can use" }));
+    };
+
+    it("shows full access with a nudge, and one click narrows it to a preset", async () => {
+      setup();
+      state.bots = [fullBot];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await expect.element(access("Full access")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(note()).toBeVisible();
+      await expect
+        .element(note().getByText(/can use every tool a normal thread can/))
+        .toBeVisible();
+      await expect
+        .element(page.getByRole("group", { name: "Browse the web access level" }))
+        .not.toBeInTheDocument();
+      await userEvent.click(access("Files only"));
+      await expect.element(access("Files only")).toHaveAttribute("aria-pressed", "true");
+      await expect.element(note()).not.toBeInTheDocument();
+      await expect.element(level("Browse the web", "Off")).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(page.getByRole("button", { name: "Save" }));
+      expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual([
+        "Read",
+        "Glob",
+        "Grep",
+        "Write",
+        "Edit",
+      ]);
+    });
+
+    it("spells full access out for Custom, so turning one ability off narrows it", async () => {
+      setup();
+      state.bots = [fullBot];
+      await using _ = await render(<BotsSection />);
+      await openAbilities();
+      await userEvent.click(page.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(access("Custom"));
+      await expect.element(level("Browse the web", "On")).toHaveAttribute("aria-pressed", "true");
+      await userEvent.click(level("Browse the web", "Off"));
+      const allowed = page.getByRole("textbox", { name: "Allowed tools" });
+      await expect.element(allowed).not.toHaveValue(expect.stringContaining("*"));
+      await expect.element(allowed).toHaveValue(expect.stringContaining("Bash"));
+      await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+      // And back: Full access is one click.
+      await userEvent.click(access("Full access"));
+      await expect.element(allowed).toHaveValue("*");
+    });
+
+    describe("offer for a bot made before the default", () => {
+      // The server marks such a bot until its owner answers; its gateway offer waits behind it.
+      const legacyBot: Bot = { ...personalBot, fullAccessOffer: true, ownerGatewayOffer: true };
+      const answered = (accept: boolean): Bot => {
+        const { fullAccessOffer: _offer, ...rest } = legacyBot;
+        return accept
+          ? {
+              ...rest,
+              ownerGatewayOffer: undefined as never,
+              toolPolicy: {
+                mcpServers: [],
+                // The server keeps the bot's own list beside the wildcard, for anyone else.
+                allow: ["*", ...DEFAULT_ALLOW_GLOBS],
+                deny: [],
+                fullAccessOffer: "accepted",
+                ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
+              },
+            }
+          : { ...rest, toolPolicy: { ...rest.toolPolicy, fullAccessOffer: "dismissed" } };
+      };
+      const offer = () => page.getByRole("region", { name: "Full access offer" });
+      const gatewayOffer = () => page.getByRole("region", { name: "MCP gateway offer" });
+
+      it("keeps the bot's list, one card at a time, until the owner answers", async () => {
+        setup();
+        state.bots = [legacyBot];
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await expect.element(offer()).toBeVisible();
+        await expect.element(gatewayOffer()).not.toBeInTheDocument();
+        await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual(
+          DEFAULT_ALLOW_GLOBS,
+        );
+        expect(state.answerFullAccess).not.toHaveBeenCalled();
+      });
+
+      it("gives full access when accepted, and the draft follows so a save keeps it", async () => {
+        setup();
+        state.bots = [legacyBot];
+        state.answerFullAccess.mockImplementation(async () => {
+          state.bots = [answered(true)];
+          return success({ bot: answered(true) });
+        });
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await userEvent.click(offer().getByRole("button", { name: "Give full access" }));
+        expect(state.answerFullAccess).toHaveBeenCalledWith({
+          environmentId,
+          input: { id: legacyBot.id, accept: true },
+        });
+        await expect.element(offer()).not.toBeInTheDocument();
+        await expect.element(access("Full access")).toHaveAttribute("aria-pressed", "true");
+        await expect
+          .element(page.getByRole("switch", { name: "Use your MCP gateway" }))
+          .toBeChecked();
+        await userEvent.click(page.getByRole("button", { name: "Save" }));
+        expect(state.upsert.mock.calls[0]?.[0].input.toolPolicy.allow).toStrictEqual([
+          "*",
+          ...DEFAULT_ALLOW_GLOBS,
+        ]);
+      });
+
+      it("keeps its tools and never asks again once the owner says no", async () => {
+        setup();
+        state.bots = [legacyBot];
+        state.answerFullAccess.mockImplementation(async () => {
+          state.bots = [answered(false)];
+          return success({ bot: answered(false) });
+        });
+        {
+          await using _ = await render(<BotsSection />);
+          await openAbilities();
+          await userEvent.click(offer().getByRole("button", { name: "Keep its tools" }));
+          expect(state.answerFullAccess).toHaveBeenCalledWith({
+            environmentId,
+            input: { id: legacyBot.id, accept: false },
+          });
+          await expect.element(offer()).not.toBeInTheDocument();
+          await expect.element(access("Custom")).toHaveAttribute("aria-pressed", "true");
+        }
+        await using _ = await render(<BotsSection />);
+        await openAbilities();
+        await expect.element(offer()).not.toBeInTheDocument();
+        // The gateway's own offer comes next.
+        await expect.element(gatewayOffer()).toBeVisible();
+      });
+    });
   });
 
   describe("MCP gateway offer for a bot made before the setting", () => {
@@ -649,5 +824,69 @@ describe("BotsSection", () => {
         behaviours: { ...skillsResult.behaviours, intro: { enabled: true } },
       },
     });
+  });
+
+  it("shows a bot's pending secret request in settings and cancels it", async () => {
+    setup();
+    state.secretRequests = [
+      secretRequest({ threadId: ThreadId.make("another-chat") }),
+      secretRequest({ requestId: "bsr_expired", expiresAt: "2020-01-01T00:00:00.000Z" }),
+    ];
+    state.cancelSecret.mockResolvedValue(success({ request: secretRequest() }));
+    await using _ = await render(<BotsSection />);
+    const card = page.getByRole("form", { name: "Secret request from Helper" });
+    await expect.element(card).toBeVisible();
+    // The expired request is not shown at all.
+    expect(page.getByRole("form", { name: "Secret request from Helper" }).all()).toHaveLength(1);
+    await expect.element(card.getByText("GRAFANA_API_KEY")).toBeVisible();
+    await expect.element(card.getByText("grafana.example.com")).toBeVisible();
+    await userEvent.click(card.getByRole("button", { name: "Cancel" }));
+    expect(state.cancelSecret).toHaveBeenCalledWith({
+      environmentId,
+      input: { requestId: "bsr_pending" },
+    });
+    await expect.element(card).not.toBeInTheDocument();
+  });
+});
+
+describe("BotSecretRequestCards", () => {
+  it("shows the chat's request, saves the value only through answer, and never shows it", async () => {
+    setup();
+    state.secretRequests = [
+      secretRequest(),
+      secretRequest({ requestId: "bsr_other_chat", threadId: ThreadId.make("another-chat") }),
+      secretRequest({ requestId: "bsr_expired", expiresAt: "2020-01-01T00:00:00.000Z" }),
+    ];
+    state.answerSecret
+      .mockResolvedValueOnce({ _tag: "Failure", cause: Cause.fail(new Error(SECRET)) })
+      .mockResolvedValueOnce(success({ request: secretRequest({ state: "fulfilled" }) }));
+    await using screen = await render(
+      <BotSecretRequestCards environmentId={environmentId} botId={bot.id} threadId={BOT_CHAT} />,
+    );
+    const card = page.getByRole("form", { name: "Secret request from Helper" });
+    await expect.element(card).toBeVisible();
+    expect(page.getByRole("form", { name: "Secret request from Helper" }).all()).toHaveLength(1);
+    const input = card.getByLabelText("Grafana needs a secret");
+    await expect.element(input).toHaveAttribute("type", "password");
+    await userEvent.fill(input, SECRET);
+
+    // A transport failure keeps the value to retry, but its text never reaches the page.
+    await userEvent.click(card.getByRole("button", { name: "Save" }));
+    await expect
+      .element(card.getByRole("alert"))
+      .toHaveTextContent("Could not save the secret. Try again.");
+    expect(screen.container.textContent).not.toContain(SECRET);
+    await expect.element(input).toHaveValue(SECRET);
+
+    await userEvent.click(card.getByRole("button", { name: "Save" }));
+    expect(state.answerSecret).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { requestId: "bsr_pending", value: SECRET },
+    });
+    await expect.element(card).not.toBeInTheDocument();
+    expect(screen.container.textContent).not.toContain(SECRET);
+    for (const field of screen.container.querySelectorAll("input")) {
+      expect(field.value).not.toContain(SECRET);
+    }
   });
 });

@@ -30,13 +30,13 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
   );
 });
 
-// TruCode ships to TestFlight and Play internal testing under Truly Free's own identity.
+// The phone app ships to TestFlight and Play internal testing as TruHub, under Truly Free's identity.
 it.each([
-  [undefined, "TruCode", "com.trulyfree.trucode"],
-  ["production", "TruCode", "com.trulyfree.trucode"],
-  ["preview", "TruCode Preview", "com.trulyfree.trucode.preview"],
-  ["development", "TruCode Dev", "com.trulyfree.trucode.dev"],
-])("resolves only TruCode identity for APP_VARIANT=%j", async (value, name, identifier) => {
+  [undefined, "TruHub", "com.trulyfree.truhub"],
+  ["production", "TruHub", "com.trulyfree.truhub"],
+  ["preview", "TruHub Preview", "com.trulyfree.truhub.preview"],
+  ["development", "TruHub Dev", "com.trulyfree.truhub.dev"],
+])("resolves only TruHub identity for APP_VARIANT=%j", async (value, name, identifier) => {
   const config = await loadConfig(value);
   expect(config.name).toBe(name);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
@@ -60,9 +60,31 @@ it.each([
   expect(config.updates).toEqual({ enabled: false });
 
   const resolved = JSON.stringify(config);
-  for (const upstream of ["t3tools", "pingdotgg", "ARK85ZXQ4Z", "u.expo.dev", "d763fcb8"]) {
-    expect(resolved).not.toContain(upstream);
+  for (const stale of [
+    "t3tools",
+    "pingdotgg",
+    "ARK85ZXQ4Z",
+    "u.expo.dev",
+    "d763fcb8",
+    "com.trulyfree.trucode",
+  ]) {
+    expect(resolved).not.toContain(stale);
   }
+});
+
+it.each([
+  ["production", "production"],
+  ["preview", "preview"],
+])("uses the TruHub icons for APP_VARIANT=%j", async (value, tile) => {
+  const config = await loadConfig(value);
+  expect(config.icon).toBe(`./assets/truhub/${tile}-ios-1024.png`);
+  expect(config.ios?.icon).toBe(`./assets/truhub/${tile}-ios-1024.png`);
+  expect(config.android?.adaptiveIcon).toMatchObject({
+    foregroundImage: "./assets/truhub/android-foreground.png",
+    backgroundImage: `./assets/truhub/${tile}-android-background.png`,
+    monochromeImage: "./assets/truhub/android-monochrome.png",
+  });
+  expect(JSON.stringify(config)).not.toMatch(/assets\/(prod|nightly)\//);
 });
 
 it("keeps copied thread links on the hosted app's host", async () => {

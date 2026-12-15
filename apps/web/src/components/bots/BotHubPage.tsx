@@ -96,7 +96,9 @@ import {
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
+import { BotFullAccessOffer } from "./BotFullAccessOffer";
 import { BotOwnerGatewayOffer } from "./BotOwnerGatewayOffer";
+import { BotSecretRequestCards } from "./BotSecretRequestCards";
 import { BotRoutineProposals } from "./BotRoutineProposals";
 
 const PreviewPanel = lazy(() =>
@@ -817,6 +819,12 @@ function BotChatCanvas({
     };
     return (
       <div className="flex min-h-0 flex-1 flex-col">
+        <BotFullAccessOffer
+          environmentId={environmentId}
+          bot={bot}
+          canOperate={canOperate}
+          className="mx-auto w-full max-w-3xl px-4 pt-3"
+        />
         <BotOwnerGatewayOffer
           environmentId={environmentId}
           bot={bot}
@@ -836,6 +844,14 @@ function BotChatCanvas({
               embedded={panel}
               hideModelPicker
               botConversation={bot}
+              composerBanner={
+                <BotSecretRequestCards
+                  environmentId={environmentId}
+                  botId={bot.id}
+                  threadId={activeThreadId}
+                  placement="composer"
+                />
+              }
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>
@@ -845,6 +861,12 @@ function BotChatCanvas({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <BotFullAccessOffer
+        environmentId={environmentId}
+        bot={bot}
+        canOperate={canOperate}
+        className="mx-auto w-full max-w-3xl px-4 pt-3"
+      />
       <BotOwnerGatewayOffer
         environmentId={environmentId}
         bot={bot}
@@ -858,6 +880,13 @@ function BotChatCanvas({
         bot={bot}
         canOperate={canOperate}
         onStartedThread={onStartedThread}
+        composerBanner={
+          <BotSecretRequestCards
+            environmentId={environmentId}
+            botId={bot.id}
+            placement="composer"
+          />
+        }
       />
     </div>
   );

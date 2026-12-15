@@ -1,22 +1,30 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  type BotAsker,
   BotId,
+  BOT_SHARED_ALLOW_GLOBS,
+  DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_BOT_OWNER_GATEWAY,
   MessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   ProviderInstanceId,
+  TeamRelayError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as BotThreads from "../bots/BotThreads.ts";
+import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { AntigravityProviderCapabilitiesV2 } from "./Adapters/AntigravityAdapterV2.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -35,7 +43,12 @@ const botThreadId = ThreadId.make("thread:bot");
 const plainThreadId = ThreadId.make("thread:plain");
 
 const thread = (id: ThreadId) =>
-  ({ id, runtimeMode: "full-access", interactionMode: "default" }) as OrchestrationV2AppThread;
+  ({
+    id,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+  }) as OrchestrationV2AppThread;
 
 /** A bot made since `ownerGateway` existed stores the default. */
 const toolPolicy = {
@@ -54,10 +67,18 @@ const gateway = {
   extraParams: [],
 };
 
+const defaultAskerForMessage = (_threadId: ThreadId, id: MessageId): BotAsker =>
+  id === "owner"
+    ? BotThreads.T3_OWNER_ASKER
+    : id === "operator"
+      ? { channel: "team-relay", id: "bryant", displayName: "Bryant", operator: true }
+      : { channel: "team-relay", id: "other", displayName: "Visitor" };
+
 const layer = (
   enabled = true,
   withGateway = false,
   bot: Partial<BotThreads.BotThreadPolicy> = {},
+  askerForMessage: (threadId: ThreadId, id: MessageId) => BotAsker = defaultAskerForMessage,
 ) =>
   RuntimePolicy.layerEnforcingBotPolicy.pipe(
     Layer.provide(
@@ -76,14 +97,7 @@ const layer = (
           }),
         ),
         Layer.mock(BotThreads.BotThreads)({
-          askerForMessage: (_, id) =>
-            Effect.succeed(
-              id === "owner"
-                ? BotThreads.T3_OWNER_ASKER
-                : id === "operator"
-                  ? { channel: "team-relay", id: "bryant", displayName: "Bryant", operator: true }
-                  : { channel: "team-relay", id: "other", displayName: "Visitor" },
-            ),
+          askerForMessage: (threadId, id) => Effect.succeed(askerForMessage(threadId, id)),
           forThread: (threadId) =>
             Effect.succeed(
               threadId === botThreadId
@@ -136,7 +150,7 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.strictEqual(policy.runtimeMode, "approval-required");
     assert.deepStrictEqual(policy.bot?.toolPolicy, toolPolicy);
     const instructions = policy.bot?.instructions ?? "";
-    assert.include(instructions, "You are Virginia, a personal bot running in T3 Code");
+    assert.include(instructions, "You are Virginia, a personal bot running in TruCode");
     assert.include(instructions, "t3_bot_skill_propose");
     assert.include(
       instructions,
@@ -147,6 +161,151 @@ it.effect("runs a bot's turn asking before writes, with its policy and instructi
     assert.isTrue(instructions.endsWith("## Your standing instructions\n\nAnswer briefly."));
     assert.notInclude(instructions, "## Your brain workspace");
   }).pipe(Effect.provide(layer())),
+);
+
+it.effect(
+  "resolves the signed-in owner for each local turn without carrying their identity into another asker's prompt",
+  () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const relay = Layer.mock(TeamRelay.TeamRelay)({
+        call: (method) =>
+          Effect.sync(() => {
+            assert.strictEqual(method, "teamrelay.whoami");
+            calls++;
+            return {
+              personId: "private-id",
+              email: "owner@example.test",
+              orgRole: "member",
+              displayName: calls === 1 ? "Ari\nLee" : "Sam Lee",
+            };
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const first = (yield* resolve(botThreadId, codex)).bot!.instructions;
+        assert.include(first, "Ari Lee");
+        assert.notInclude(first, "owner@example.test");
+        assert.notInclude(first, "private-id");
+        assert.notInclude(first, "Ari\nLee");
+        const second = (yield* resolve(botThreadId)).bot!.instructions;
+        assert.include(second, "Sam Lee");
+        assert.notInclude(second, "Ari Lee");
+        const visitor = (yield* resolve(botThreadId, claude, "other")).bot!.instructions;
+        assert.include(visitor, "Visitor");
+        assert.notInclude(visitor, "Sam Lee");
+        assert.strictEqual(calls, 2);
+      }).pipe(Effect.provide(layer().pipe(Layer.provide(relay))));
+    }),
+);
+
+it.effect(
+  "does not guess an owner from the stored gateway profile on a failed identity lookup",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* resolve(botThreadId, codex);
+      assert.include(policy.bot!.instructions, "could not verify");
+      assert.notInclude(policy.bot!.instructions, "old@example.test");
+    }).pipe(
+      Effect.provide(
+        layer(true, false, {
+          gatewayManaged: true,
+          gateway: { ...gateway, ownerEmail: "old@example.test" },
+        }).pipe(
+          Layer.provide(
+            Layer.mock(TeamRelay.TeamRelay)({
+              call: () => Effect.succeed({ displayName: "Unverified" }),
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "isolates delegated helpers from private memory, bot gateway, owner MCP gateway, and owner identity",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-helper-brain-" });
+      yield* fileSystem.writeFileString(
+        path.join(brainPath, "AGENTS.md"),
+        "# Virginia\n\nSecret owner workflow.\n",
+      );
+      yield* fileSystem.writeFileString(
+        path.join(brainPath, "MEMORY.md"),
+        "# Memory\n\n- Private owner preference.\n",
+      );
+      let whoamiCalls = 0;
+      const relay = Layer.mock(TeamRelay.TeamRelay)({
+        call: () =>
+          Effect.sync(() => {
+            whoamiCalls++;
+            return {
+              personId: "owner-1",
+              email: "owner@example.test",
+              orgRole: "member",
+              displayName: "Ari Lee",
+            };
+          }),
+      });
+      const helperPolicy = layer(true, true, {
+        brainPath,
+        toolPolicy: {
+          mcpServers: ["sheets", "ops"],
+          allow: ["Read", "Write", "mcp__ops__*", "mcp__sheets__get_values"],
+          deny: [],
+          ownerGateway: { inherit: true, exclude: [], shareWithOthers: true },
+        },
+      }).pipe(
+        Layer.provide(gatewaySettings(["trusphere", "glean", "tailscale"])),
+        Layer.provide(relay),
+      );
+      yield* Effect.gen(function* () {
+        const policy = yield* RuntimePolicy.RuntimePolicyV2;
+        const helper = yield* policy.resolve({
+          thread: {
+            ...thread(botThreadId),
+            lineage: {
+              parentThreadId: plainThreadId,
+              rootThreadId: plainThreadId,
+              relationshipToParent: "subagent",
+            },
+          },
+          modelSelection: { instanceId: claude, model: "model" },
+          messageId: MessageId.make("owner"),
+        });
+        assert.isUndefined(helper.bot?.brainPath);
+        assert.isUndefined(helper.bot?.gateway);
+        assert.deepStrictEqual(helper.bot?.toolPolicy.mcpServers, ["sheets"]);
+        assert.isUndefined(helper.bot?.toolPolicy.ownerGateway);
+        assert.isTrue(botToolAllowed(helper.bot!.toolPolicy, "Read"));
+        assert.isTrue(botToolAllowed(helper.bot!.toolPolicy, "mcp__sheets__get_values"));
+        assert.isFalse(botToolAllowed(helper.bot!.toolPolicy, "mcp__ops__query"));
+        assert.isFalse(botToolAllowed(helper.bot!.toolPolicy, "mcp__trusphere__search"));
+        assert.isFalse(
+          botToolAllowed(helper.bot!.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall")),
+        );
+        assert.isFalse(
+          botToolAllowed(
+            helper.bot!.toolPolicy,
+            mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_remember"),
+          ),
+        );
+        assert.isFalse(
+          botToolAllowed(helper.bot!.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_forget")),
+        );
+        assert.include(helper.bot!.instructions, "delegated helper");
+        assert.notInclude(helper.bot!.instructions, "BOT_HARD_NO");
+        assert.notInclude(helper.bot!.instructions, "Virginia");
+        assert.notInclude(helper.bot!.instructions, brainPath);
+        assert.notInclude(helper.bot!.instructions, "Secret owner workflow.");
+        assert.notInclude(helper.bot!.instructions, "Private owner preference.");
+        assert.notInclude(helper.bot!.instructions, "Answer briefly.");
+        assert.notInclude(helper.bot!.instructions, "Ari Lee");
+        assert.strictEqual(whoamiCalls, 0);
+      }).pipe(Effect.provide(helperPolicy));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("runs a bot's turn in the bot's own mode, still through the base policy", () =>
@@ -160,7 +319,7 @@ it.effect("runs a bot's turn in the bot's own mode, still through the base polic
 it.effect("tells a bot with blank instructions who it is, and about routines it may manage", () =>
   Effect.gen(function* () {
     const instructions = (yield* resolve(botThreadId)).bot?.instructions ?? "";
-    assert.include(instructions, "You are a team bot running in T3 Code");
+    assert.include(instructions, "You are a team bot running in TruCode");
     assert.include(instructions, "bot_routines");
     assert.include(instructions, "t3_bot_list, t3_bot_create, t3_bot_message");
     assert.notInclude(instructions, "## Your standing instructions");
@@ -220,7 +379,7 @@ it.effect(
         (yield* resolve(botThreadId).pipe(Effect.provide(layer(true, false, { brainPath })))).bot
           ?.instructions ?? "";
       const order = [
-        "## You are a T3 Code bot",
+        "## You are a TruCode bot",
         "## Your brain workspace",
         "## Your standing instructions",
         "## Your operating manual (AGENTS.md)",
@@ -368,6 +527,60 @@ it.effect("keeps the owner's gateway from someone else's turn unless the owner s
   ),
 );
 
+const fullAccessPolicy = {
+  mcpServers: [],
+  allow: [...DEFAULT_BOT_ALLOW_GLOBS],
+  deny: [],
+  ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+  fullAccessOffer: "not-offered" as const,
+};
+
+it.effect.each([
+  ["a brain bot", { brainPath: "/bots/brain" }],
+  ["a project bot", {}],
+] as const)(
+  "gives %s full access in its owner's turns and the old default to anyone else",
+  ([, bot]) =>
+    Effect.gen(function* () {
+      const owner = (yield* resolve(botThreadId)).bot?.toolPolicy;
+      assert.includeMembers([...(owner?.allow ?? [])], ["*", "mcp__glean__*"]);
+      assert.deepStrictEqual(owner?.mcpServers, ["glean"]);
+      assert.isTrue(botToolAllowed(owner!, "Bash"));
+      assert.isTrue(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")));
+      assert.isFalse(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_launch")));
+
+      const visitor = (yield* resolve(botThreadId, claude, "visitor")).bot?.toolPolicy;
+      assert.deepStrictEqual(visitor?.allow, BOT_SHARED_ALLOW_GLOBS);
+      assert.deepStrictEqual(visitor?.mcpServers, []);
+      assert.isFalse(botToolAllowed(visitor!, "Bash"));
+      assert.isFalse(
+        botToolAllowed(visitor!, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")),
+      );
+    }).pipe(
+      Effect.provide(
+        layer(true, false, { toolPolicy: fullAccessPolicy, ...bot }).pipe(
+          Layer.provide(gatewaySettings(["glean"])),
+        ),
+      ),
+    ),
+);
+
+it.effect("gives a team bot full access only in its owner's turns", () =>
+  Effect.gen(function* () {
+    const owner = (yield* resolve(botThreadId)).bot?.toolPolicy;
+    assert.isTrue(botToolAllowed(owner!, "Bash"));
+    assert.deepStrictEqual(owner?.mcpServers, []);
+    const visitor = (yield* resolve(botThreadId, claude, "visitor")).bot?.toolPolicy;
+    assert.isFalse(botToolAllowed(visitor!, "Bash"));
+  }).pipe(
+    Effect.provide(
+      layer(true, false, { kind: "team", toolPolicy: fullAccessPolicy }).pipe(
+        Layer.provide(gatewaySettings(["glean"])),
+      ),
+    ),
+  ),
+);
+
 it.effect("shares the owner's gateway with someone else's turn when the owner turned that on", () =>
   Effect.gen(function* () {
     const visitor = yield* resolve(botThreadId, claude, "visitor");
@@ -410,4 +623,344 @@ it.effect(
         writeWindow: undefined,
       });
     }),
+);
+
+it.effect(
+  "gives an operator on a full-access team bot the shell, never full access, and asks every call",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const operator = (yield* resolve(botThreadId, claude, "operator")).bot!;
+      assert.isTrue(operator.askEveryWrite);
+      assert.deepStrictEqual(operator.writeWindow, { botId: "bot-1", asker: "team-relay:bryant" });
+      assert.notInclude(operator.toolPolicy.allow, "*");
+      assert.isTrue(botToolAllowed(operator.toolPolicy, "Bash"));
+      assert.isTrue(botToolAllowed(operator.toolPolicy, "PowerShell"));
+      assert.isFalse(botToolAllowed(operator.toolPolicy, "Agent"));
+      assert.isFalse(
+        botToolAllowed(operator.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_workflow")),
+      );
+      assert.isFalse(
+        botToolAllowed(operator.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")),
+      );
+      const visitor = (yield* resolve(botThreadId, claude, "other")).bot!;
+      assert.isFalse(botToolAllowed(visitor.toolPolicy, "Bash"));
+      // A helper the operator's turn started asks as that turn does.
+      const helper = yield* policy.resolve({
+        thread: {
+          ...thread(botThreadId),
+          lineage: {
+            parentThreadId: plainThreadId,
+            rootThreadId: plainThreadId,
+            relationshipToParent: "subagent",
+          },
+        },
+        modelSelection: { instanceId: claude, model: "model" },
+        messageId: MessageId.make("operator"),
+      });
+      assert.isTrue(helper.bot?.askEveryWrite);
+      const owner = (yield* resolve(botThreadId)).bot!;
+      assert.isUndefined(owner.askEveryWrite);
+      assert.include(owner.toolPolicy.allow, "*");
+    }).pipe(
+      Effect.provide(
+        layer(true, false, {
+          kind: "team",
+          runtimeMode: "full-access",
+          toolPolicy: fullAccessPolicy,
+        }),
+      ),
+    ),
+);
+
+it.effect("does not ask a team bot's owner over Team Relay, but keeps full access back", () =>
+  Effect.gen(function* () {
+    const relayOwner = (yield* resolve(botThreadId, claude, "relay-owner")).bot!;
+    assert.isUndefined(relayOwner.askEveryWrite);
+    assert.isUndefined(relayOwner.writeWindow);
+    // Full access needs the owner's own T3 Code turn; a relay message isn't one.
+    assert.notInclude(relayOwner.toolPolicy.allow, "*");
+  }).pipe(
+    Effect.provide(
+      layer(
+        true,
+        false,
+        { kind: "team", runtimeMode: "full-access", toolPolicy: fullAccessPolicy },
+        (threadId, id) =>
+          id === "relay-owner"
+            ? {
+                channel: "team-relay",
+                id: "p-owner",
+                displayName: "Owner",
+                verifiedOwnerDm: true,
+              }
+            : defaultAskerForMessage(threadId, id),
+      ),
+    ),
+  ),
+);
+
+it.effect("updates identity across account switches and sign-out without stale profiles", () =>
+  Effect.gen(function* () {
+    let step = 0;
+    const relay = Layer.mock(TeamRelay.TeamRelay)({
+      call: () => {
+        step++;
+        if (step === 1) {
+          return Effect.succeed({
+            personId: "p-1",
+            email: "ari@example.test",
+            orgRole: "member",
+            displayName: "Ari Lee",
+          });
+        }
+        if (step === 2) {
+          return Effect.succeed({
+            personId: "p-2",
+            email: "casey@example.test",
+            orgRole: "multi_channel_guest",
+            displayName: "Casey Guest",
+          });
+        }
+        return Effect.fail(
+          new TeamRelayError({ reason: "refused", detail: "Key not bound.", status: 403 }),
+        );
+      },
+    });
+    yield* Effect.gen(function* () {
+      const first = (yield* resolve(botThreadId, codex)).bot!.instructions;
+      assert.include(first, 'signed-in owner, display name "Ari Lee"');
+      assert.notInclude(first, "ari@example.test");
+
+      const switched = (yield* resolve(botThreadId, codex)).bot!.instructions;
+      assert.include(
+        switched,
+        'signed-in owner (TruSphere guest account), display name "Casey Guest"',
+      );
+      assert.notInclude(switched, "Ari Lee");
+      assert.notInclude(switched, "casey@example.test");
+
+      const signedOut = (yield* resolve(botThreadId, codex)).bot!.instructions;
+      assert.include(signedOut, "could not verify");
+      assert.include(signedOut, "Settings → Messaging");
+      assert.notInclude(signedOut, "Casey Guest");
+      assert.notInclude(signedOut, "old@example.test");
+    }).pipe(
+      Effect.provide(
+        layer(true, false, {
+          gatewayManaged: true,
+          gateway: { ...gateway, ownerEmail: "old@example.test" },
+        }).pipe(Layer.provide(relay)),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "refuses stale queued verified owner DMs before execution across fenced, unfenced, and helper turns on mismatch, sign-out, timeout, missing relay, and blank id",
+  () =>
+    Effect.gen(function* () {
+      let mode: "match" | "mismatch" | "signed-out" | "timeout" | "blank-id" = "match";
+      const relay = Layer.mock(TeamRelay.TeamRelay)({
+        call: () => {
+          if (mode === "signed-out") {
+            return Effect.fail(
+              new TeamRelayError({ reason: "refused", detail: "Key not bound.", status: 403 }),
+            );
+          }
+          if (mode === "timeout") return Effect.never;
+          return Effect.succeed({
+            personId: mode === "match" ? "person-1" : mode === "mismatch" ? "person-2" : "   ",
+            email: "live@example.test",
+            orgRole: "member",
+            displayName: mode === "match" ? "Ari Live" : "Sam NewOwner",
+          });
+        },
+      });
+      const dmAsker = (): BotAsker => ({
+        channel: "team-relay",
+        id: "person-1",
+        verifiedOwnerDm: true,
+        displayName: "Ari Old",
+      });
+
+      yield* Effect.gen(function* () {
+        const policyService = yield* RuntimePolicy.RuntimePolicyV2;
+        const helperThread: OrchestrationV2AppThread = {
+          ...thread(botThreadId),
+          lineage: {
+            parentThreadId: plainThreadId,
+            rootThreadId: plainThreadId,
+            relationshipToParent: "subagent",
+          },
+        };
+
+        // Live match works for fenced, unfenced, and delegated helper turns.
+        const matchedFenced = yield* resolve(botThreadId, claude, "dm-1");
+        assert.include(matchedFenced.bot!.instructions, 'signed-in owner, display name "Ari Live"');
+        assert.deepStrictEqual(matchedFenced.bot!.toolPolicy.mcpServers, ["trusphere"]);
+        const matchedUnfenced = yield* resolve(botThreadId, codex, "dm-1");
+        assert.include(
+          matchedUnfenced.bot!.instructions,
+          'signed-in owner, display name "Ari Live"',
+        );
+        const matchedHelper = yield* policyService.resolve({
+          thread: helperThread,
+          messageId: MessageId.make("dm-1"),
+          modelSelection: { instanceId: codex, model: "model" },
+        });
+        assert.include(matchedHelper.bot!.instructions, "delegated helper");
+
+        // Account switch refuses fenced, unfenced, and helper turns with an actionable message.
+        mode = "mismatch";
+        for (const instanceId of [claude, codex, antigravity]) {
+          const error = yield* resolve(botThreadId, instanceId, "dm-2").pipe(Effect.flip);
+          assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
+          assert.strictEqual(error.reason, "owner-dm-account-mismatch");
+          assert.include(error.message, "Settings → Messaging");
+          assert.notInclude(error.message, "person-1");
+          assert.notInclude(error.message, "person-2");
+        }
+        const mismatchedHelper = yield* policyService
+          .resolve({
+            thread: helperThread,
+            messageId: MessageId.make("dm-2"),
+            modelSelection: { instanceId: codex, model: "model" },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(mismatchedHelper, RuntimePolicy.RuntimePolicyBotRefusedError);
+        assert.strictEqual(mismatchedHelper.reason, "owner-dm-account-mismatch");
+
+        // Signed out fails closed on both fenced and unfenced providers.
+        mode = "signed-out";
+        for (const instanceId of [claude, codex]) {
+          const error = yield* resolve(botThreadId, instanceId, "dm-3").pipe(Effect.flip);
+          assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
+          assert.strictEqual(error.reason, "owner-dm-signed-out");
+          assert.include(error.message, "Settings → Messaging");
+        }
+
+        // Timeout fails closed.
+        mode = "timeout";
+        const fiber = yield* Effect.forkChild(
+          resolve(botThreadId, codex, "dm-4").pipe(Effect.flip),
+        );
+        yield* TestClock.adjust("2 seconds");
+        const timedOut = yield* Fiber.join(fiber);
+        assert.instanceOf(timedOut, RuntimePolicy.RuntimePolicyBotRefusedError);
+        assert.strictEqual(timedOut.reason, "owner-dm-unverified");
+        assert.include(timedOut.message, "Settings → Messaging");
+
+        // Blank/unverifiable personId fails closed.
+        mode = "blank-id";
+        const blank = yield* resolve(botThreadId, claude, "dm-5").pipe(Effect.flip);
+        assert.instanceOf(blank, RuntimePolicy.RuntimePolicyBotRefusedError);
+        assert.strictEqual(blank.reason, "owner-dm-unverified");
+      }).pipe(
+        Effect.provide(
+          layer(true, false, {}, dmAsker).pipe(
+            Layer.provide(gatewaySettings(["trusphere"])),
+            Layer.provide(relay),
+          ),
+        ),
+      );
+
+      // Missing TeamRelay service fails closed for queued verified owner DMs, while local owner still works.
+      const missingRelayDm = yield* resolve(botThreadId, codex, "dm-6").pipe(
+        Effect.flip,
+        Effect.provide(
+          layer(true, false, {}, dmAsker).pipe(Layer.provide(gatewaySettings(["trusphere"]))),
+        ),
+      );
+      assert.instanceOf(missingRelayDm, RuntimePolicy.RuntimePolicyBotRefusedError);
+      assert.strictEqual(missingRelayDm.reason, "owner-dm-signed-out");
+
+      const missingRelayLocal = yield* resolve(botThreadId, codex, "owner").pipe(
+        Effect.provide(layer(true, false).pipe(Layer.provide(gatewaySettings(["trusphere"])))),
+      );
+      assert.deepStrictEqual(missingRelayLocal.bot!.toolPolicy.mcpServers, ["trusphere"]);
+    }),
+);
+
+it.effect(
+  "distinguishes team bots from personal bots and never inherits the owner's MCP gateway for team turns",
+  () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const relay = Layer.mock(TeamRelay.TeamRelay)({
+        call: () =>
+          Effect.sync(() => {
+            calls++;
+            return {
+              personId: "p-1",
+              email: "ari@example.test",
+              orgRole: calls === 1 ? "member" : "single_channel_guest",
+              displayName: calls === 1 ? "Ari Member" : "Morgan Guest",
+            };
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const localMember = yield* resolve(botThreadId, claude, "owner");
+        assert.include(
+          localMember.bot!.instructions,
+          'signed-in team member, display name "Ari Member"',
+        );
+        assert.include(localMember.bot!.instructions, "shared team conversation");
+        assert.deepStrictEqual(localMember.bot!.toolPolicy.mcpServers, []);
+
+        const localGuest = yield* resolve(botThreadId, claude, "owner");
+        assert.include(
+          localGuest.bot!.instructions,
+          'signed-in TruSphere guest, display name "Morgan Guest"',
+        );
+        assert.deepStrictEqual(localGuest.bot!.toolPolicy.mcpServers, []);
+
+        const channelUser = yield* resolve(botThreadId, claude, "other");
+        assert.include(
+          channelUser.bot!.instructions,
+          'team channel requester, display name "Visitor"',
+        );
+        assert.notInclude(channelUser.bot!.instructions, "Morgan Guest");
+        assert.deepStrictEqual(channelUser.bot!.toolPolicy.mcpServers, []);
+        assert.strictEqual(calls, 2);
+      }).pipe(
+        Effect.provide(
+          layer(true, false, {
+            kind: "team",
+            toolPolicy: {
+              ...toolPolicy,
+              ownerGateway: { inherit: true, exclude: [], shareWithOthers: true },
+            },
+          }).pipe(Layer.provide(gatewaySettings(["trusphere", "glean"])), Layer.provide(relay)),
+        ),
+      );
+    }),
+);
+
+it.effect("respects ownerGateway exclusions and explicit opt-out", () =>
+  Effect.gen(function* () {
+    const excluded = yield* resolve(botThreadId).pipe(
+      Effect.provide(
+        layer(true, false, {
+          toolPolicy: {
+            ...toolPolicy,
+            ownerGateway: { inherit: true, exclude: ["glean"], shareWithOthers: false },
+          },
+        }).pipe(Layer.provide(gatewaySettings(["trusphere", "glean"]))),
+      ),
+    );
+    assert.deepStrictEqual(excluded.bot?.toolPolicy.mcpServers, ["trusphere"]);
+
+    const optedOut = yield* resolve(botThreadId).pipe(
+      Effect.provide(
+        layer(true, false, {
+          toolPolicy: {
+            ...toolPolicy,
+            ownerGateway: { inherit: false, exclude: [], shareWithOthers: true },
+          },
+        }).pipe(Layer.provide(gatewaySettings(["trusphere", "glean"]))),
+      ),
+    );
+    assert.deepStrictEqual(optedOut.bot?.toolPolicy.mcpServers, []);
+  }),
 );

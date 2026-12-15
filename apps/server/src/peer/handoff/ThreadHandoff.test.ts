@@ -15,6 +15,7 @@ import {
   type TaskFolder,
   ProjectId,
   ProviderInstanceId,
+  TeamRelayError,
   ThreadId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
@@ -57,6 +58,8 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
+import * as TeamRelay from "../../teamRelay/TeamRelay.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
@@ -1712,4 +1715,188 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       ).toContain(lastError);
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "private VM handoff checks owner identity for discovery, pending departure, and confirmingImport reconnect",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const relayState = yield* Ref.make<
+          | { readonly kind: "signed_in"; readonly personId: string }
+          | { readonly kind: "signed_out" }
+        >({ kind: "signed_in", personId: "owner-2" });
+        const ownershipLayer = Layer.merge(
+          ManagedPolicy.layerTest({
+            schemaVersion: 1,
+            organization: "Acme",
+            privateBotEnvironment: {
+              environmentId: box.environmentId,
+              ownerPersonId: "owner-1",
+            },
+          }),
+          Layer.mock(TeamRelay.TeamRelay)({
+            call: () =>
+              Ref.get(relayState).pipe(
+                Effect.flatMap((state) =>
+                  state.kind === "signed_out"
+                    ? Effect.fail(
+                        new TeamRelayError({
+                          reason: "refused",
+                          status: 403,
+                          detail: "signed out",
+                        }),
+                      )
+                    : Effect.succeed({
+                        personId: state.personId,
+                        email: "owner@example.com",
+                        displayName: "Owner",
+                        orgRole: "member",
+                      }),
+                ),
+              ),
+          }),
+        );
+
+        // 1) Discovery (options), propose, and start all reject under wrong owner or sign-out without touching the VM.
+        const a1 = yield* makeLaptop(laptopRepo, turns).pipe(Effect.provide(ownershipLayer));
+        yield* linkTo(a1.links, b, "full-access");
+        yield* createThread(a1, laptopRepo);
+        for (const state of [
+          { kind: "signed_in", personId: "owner-2" } as const,
+          { kind: "signed_out" } as const,
+        ]) {
+          yield* Ref.set(relayState, state);
+          yield* Ref.set(b.bearers, []);
+          const opts = yield* a1.handoff.options(threadId);
+          expect(opts).toMatchObject([{ environmentId: box.environmentId, projectId: null }]);
+          expect(opts[0]?.reason).toContain("Unable to verify the owner of this private machine");
+          expect(opts[0]?.reason).not.toContain("owner-1");
+          const startErr = yield* a1.handoff
+            .start({ threadId, environmentId: box.environmentId })
+            .pipe(Effect.flip);
+          expect(startErr.message).toContain("Unable to verify the owner of this private machine");
+          expect(yield* Ref.get(b.bearers)).toEqual([]);
+        }
+
+        // Under verified owner, options succeeds and discovers the remote project.
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-1" });
+        const verifiedOpts = yield* a1.handoff.options(threadId);
+        expect(verifiedOpts).toMatchObject([
+          {
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+            reason: null,
+          },
+        ]);
+
+        // 2) Lost ownership while a handoff is pending fails cleanly on settle before any upload or import.
+        const turnEnds = yield* Deferred.make<void>();
+        const a2 = yield* makeLaptop(laptopRepo, turns, Deferred.await(turnEnds)).pipe(
+          Effect.provide(ownershipLayer),
+        );
+        yield* linkTo(a2.links, b, "full-access");
+        yield* a2.handoff.start_();
+        yield* createThread(a2, laptopRepo);
+        yield* a2.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:private-pending"),
+          threadId,
+          messageId: MessageId.make("message:private-pending"),
+          text: "Move to my private VM.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a2.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        yield* a2.handoff.propose(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { environmentId: box.environmentId },
+        );
+        const pendingCard = (yield* a2.orchestrator.getThreadProjection(threadId)).turnItems.find(
+          (item) => item.type === "handoff_request",
+        );
+        if (pendingCard === undefined) return yield* Effect.die("no card");
+        const accepted = yield* a2.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+          turnItemId: pendingCard.id,
+        });
+        expect(accepted.state).toBe("pending");
+        // Owner switches before the turn finishes.
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-2" });
+        yield* Ref.set(b.bearers, []);
+        yield* Deferred.succeed(turnEnds, undefined);
+        const failedPending = yield* until(
+          a2.orchestrator,
+          threadId,
+          (projection) => projection.thread.handoff?.state === "failed",
+        );
+        expect(
+          failedPending.thread.handoff?.state === "failed"
+            ? failedPending.thread.handoff.lastError
+            : "",
+        ).toContain("Unable to verify the owner of this private machine");
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+        // 3) Reconnect + lost ownership during confirmingImport:
+        // The first import and immediate retry lose their reply after the box imported the thread.
+        // Switching to owner-2 before recovery must neither contact the VM nor unlock split-brain;
+        // restoring owner-1 confirms the idempotent import and finishes as departed.
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-1" });
+        const lostReplies = yield* Ref.make(2);
+        const a3 = yield* makeLaptop(laptopRepo, turns, undefined, lostReplies).pipe(
+          Effect.provide(ownershipLayer),
+        );
+        yield* linkTo(a3.links, b, "full-access");
+        yield* createThread(a3, laptopRepo);
+        const dropped = yield* a3.handoff
+          .start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          })
+          .pipe(Effect.result);
+        expect(dropped._tag).toBe("Failure");
+        const fenced = (yield* a3.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(fenced).toMatchObject({ state: "departing", confirmingImport: true });
+
+        // Ownership lost while recovering: zero requests sent to box, and thread stays fenced.
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-2" });
+        yield* Ref.set(b.bearers, []);
+        yield* a3.handoff.settle(threadId);
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+        expect((yield* a3.orchestrator.getThreadProjection(threadId)).thread.handoff).toMatchObject(
+          {
+            state: "departing",
+            confirmingImport: true,
+          },
+        );
+
+        // Assigned owner signs back in: recovery confirms the idempotent import and finishes cleanly.
+        yield* Ref.set(relayState, { kind: "signed_in", personId: "owner-1" });
+        yield* a3.handoff.settle(threadId);
+        const departed = (yield* a3.orchestrator.getThreadProjection(threadId)).thread.handoff;
+        expect(departed).toMatchObject({ state: "departed", environmentId: box.environmentId });
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );

@@ -118,16 +118,34 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 // Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
 // at build time; nothing secret lives here.
 const TRUCODE_APPLE_TEAM_ID = "KB5THR54XV";
+// TruHub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
+const truHubAssets = (
+  upstream: (typeof VARIANT_CONFIG)[AppVariant]["assets"],
+  tile: "production" | "preview",
+) => ({
+  ...upstream,
+  appIcon: `./assets/truhub/${tile}-ios-1024.png`,
+  iosIcon: `./assets/truhub/${tile}-ios-1024.png`,
+  androidAdaptiveForeground: "./assets/truhub/android-foreground.png",
+  androidAdaptiveBackgroundColor: tile === "production" ? "#0B5FC8" : "#2A2370",
+  androidAdaptiveBackgroundImage: `./assets/truhub/${tile}-android-background.png`,
+  androidMonochromeIcon: "./assets/truhub/android-monochrome.png",
+  androidNotificationIcon: "./assets/truhub/android-notification.png",
+  androidNotificationColor: tile === "production" ? "#0B5FC8" : "#4B3FB0",
+});
 const TRUCODE_VARIANTS = {
   development: {
-    appName: `${INSTALL_IDENTITY.productName} Dev`,
-    applicationId: `${INSTALL_IDENTITY.appId}.dev`,
+    appName: `${INSTALL_IDENTITY.mobileProductName} Dev`,
+    applicationId: `${INSTALL_IDENTITY.mobileAppId}.dev`,
   },
   preview: {
-    appName: `${INSTALL_IDENTITY.productName} Preview`,
-    applicationId: `${INSTALL_IDENTITY.appId}.preview`,
+    appName: `${INSTALL_IDENTITY.mobileProductName} Preview`,
+    applicationId: `${INSTALL_IDENTITY.mobileAppId}.preview`,
   },
-  production: { appName: INSTALL_IDENTITY.productName, applicationId: INSTALL_IDENTITY.appId },
+  production: {
+    appName: INSTALL_IDENTITY.mobileProductName,
+    applicationId: INSTALL_IDENTITY.mobileAppId,
+  },
 } as const satisfies Record<AppVariant, { appName: string; applicationId: string }>;
 
 // Set by TruSphere's release workflow: the `x.y.z` input and the run number.
@@ -142,15 +160,15 @@ function readTruCodeEnv(name: string, pattern: RegExp, shape: string): string | 
   return value;
 }
 
-function withTruCodeVariant<T extends object>(
-  upstream: T,
-): T & { appName: string; iosBundleIdentifier: string; androidPackage: string } {
+function withTruCodeVariant(upstream: (typeof VARIANT_CONFIG)[AppVariant]) {
   const truCode = TRUCODE_VARIANTS[APP_VARIANT];
   return {
     ...upstream,
     appName: truCode.appName,
     iosBundleIdentifier: truCode.applicationId,
     androidPackage: truCode.applicationId,
+    assets:
+      APP_VARIANT === "development" ? upstream.assets : truHubAssets(upstream.assets, APP_VARIANT),
   };
 }
 

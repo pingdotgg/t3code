@@ -121,6 +121,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
        * comes, lets that call run as the bot's mode would. Checked per call, never per turn.
        */
       writeWindow: Schema.optional(Schema.Struct({ botId: Schema.String, asker: Schema.String })),
+      /**
+       * Set when the owner's turn may use the secrets they saved for the bot; changes with them.
+       * Adapters that can give a process environment take the values from the thread's MCP
+       * session (`botSecrets`) and open a new process when this changes. Never the values.
+       */
+      secretsRevision: Schema.optional(Schema.String),
     }),
   ),
 });

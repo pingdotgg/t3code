@@ -1,4 +1,6 @@
 import {
+  BOT_FULL_ACCESS_GLOB,
+  BOT_SHARED_ALLOW_GLOBS,
   type BotKind,
   type BotToolPolicy,
   LEGACY_BOT_OWNER_GATEWAY,
@@ -12,11 +14,12 @@ export const supportsBotToolPolicy = (capabilities: OrchestrationV2ProviderCapab
 export const T3_MCP_SERVER_NAME = "t3-code";
 
 /**
- * Tools that start work outside the bot's thread, or answer its approvals, never run for a bot:
- * that work would escape both the tool policy and the asker's Yes/No. `delegate_task` is not
- * here: its helper inherits the bot's fence (see OrchestratorMcpService.delegateTask).
+ * Tools that start work outside the bot's thread, or answer its approvals, never run for a bot,
+ * full access included: that work would escape both the tool policy and the asker's Yes/No.
+ * `delegate_task` is not here: its helper inherits the bot's fence (see
+ * OrchestratorMcpService.delegateTask).
  */
-const NEVER_FOR_BOTS = new Set([
+export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   "Agent",
   "Task",
   "TaskCreate",
@@ -35,7 +38,11 @@ const NEVER_FOR_BOTS = new Set([
     "t3_worktree_handoff",
     "t3_mcp_server_update",
     "t3_environment_link",
+    "t3_environment_unlink",
     "t3_pending_request",
+    // Workflow runs start agents elsewhere and answer their questions; an import starts a run.
+    "t3_workflow",
+    "t3_thread_import",
     "create_threads",
     "schedule_task",
     "run_scheduled_task_now",
@@ -61,6 +68,9 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 
 /** Every bot may ask its owner for a credential through the secret card, unless denied. */
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
+
+/** Every bot may list the names of the secrets its owner saved for it, unless denied. */
+export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
 
 const memoryPermission = new Map([
   [mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_recall"), "Read"],
@@ -164,17 +174,57 @@ export function botToolHardNo(toolName: string): boolean {
   );
 }
 
-/** A tool runs only when no hard no forbids it, an allow glob matches it and no deny glob does. */
+/**
+ * A tool runs only when no hard no forbids it, its MCP server is attached, an allow glob matches it
+ * and no deny glob does.
+ */
 export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean {
   if (botToolHardNo(toolName)) return false;
   if (NEVER_FOR_BOTS.has(toolName)) return false;
+  const server = /^mcp__(.+?)__/su.exec(toolName)?.[1];
+  if (server !== undefined && !botMcpServerAllowed(policy, server)) return false;
   if (toolName === BOT_SKILL_PROPOSE_TOOL) return true;
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
-  if (toolName === BOT_MESSAGE_OWNER_TOOL || toolName === BOT_REQUEST_SECRET_TOOL) return true;
+  if (
+    toolName === BOT_MESSAGE_OWNER_TOOL ||
+    toolName === BOT_REQUEST_SECRET_TOOL ||
+    toolName === BOT_SECRETS_TOOL
+  ) {
+    return true;
+  }
+  // Discover a destination only when delegation is enabled. The MCP fence also checks
+  // that this is the personal bot owner's turn, including on older bots.
+  if (
+    toolName === mcpToolName(T3_MCP_SERVER_NAME, "t3_environment_links") ||
+    toolName === mcpToolName(T3_MCP_SERVER_NAME, "t3_project_list")
+  ) {
+    return botToolAllowed(policy, mcpToolName(T3_MCP_SERVER_NAME, "delegate_task"));
+  }
   // Memory follows the brain file controls, including on bots created before the tools existed.
   const permission = memoryPermission.get(toolName);
   if (permission !== undefined && botToolAllowed(policy, permission)) return true;
   return policy.allow.some((glob) => globMatches(glob, toolName));
+}
+
+/** The tools that run commands: Monitor runs one too, and PowerShell is the shell on Windows. */
+export const BOT_SHELL_TOOLS: ReadonlyArray<string> = ["Bash", "PowerShell", "Monitor"];
+
+/**
+ * Full access is for the owner's turns and routines. Anyone else gets the policy's other allow
+ * globs, else the pre-full-access default; a team bot's operator also gets the shell, still asked
+ * before each call. A policy the owner narrowed applies as written to every turn.
+ */
+export function botTurnToolPolicy(
+  policy: BotToolPolicy,
+  input: { readonly ownerTurn: boolean; readonly operator?: boolean },
+): BotToolPolicy {
+  if (input.ownerTurn || !policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return policy;
+  const kept = policy.allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB);
+  const allow = kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS];
+  return {
+    ...policy,
+    allow: input.operator === true ? [...new Set([...allow, ...BOT_SHELL_TOOLS])] : allow,
+  };
 }
 
 export function botMcpServerAllowed(policy: BotToolPolicy, server: string): boolean {

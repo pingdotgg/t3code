@@ -7997,6 +7997,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' excede o limite de anexo de ", ["size"], "."],
+  "8419c31b2a41633a": "Essa solicitação de segredo não existe.",
+  "3c16d6e54c777caf": "Esta solicitação de segredo é para outra pessoa.",
+  "8734936c5103fe3d": "Esta solicitação de segredo já foi respondida.",
+  "90e678309899f113": "Esta solicitação de segredo foi cancelada.",
+  "bdf742d23d47f761": "Esta solicitação de segredo expirou. Peça ao bot para solicitá-la de novo.",
+  "b7b2d51080f983ad": "Esta solicitação de segredo foi revogada: o bot está desligado ou não existe mais.",
+  "045c9363e47784ef": "Não foi possível salvar o segredo. Tente de novo.",
   "7a852a806bf97a90": "Não foi possível acessar esse ambiente pelo T3 Connect com esta conta.",
   "2cab5cc58b8bf952": "As versões das ferramentas de dispositivo não foram verificadas.",
   "faf9a54c3da0cfa0": "Hub de dispositivos",

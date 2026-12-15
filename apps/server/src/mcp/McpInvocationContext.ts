@@ -241,11 +241,13 @@ export const hiddenWithoutBackgroundWait = (): boolean => {
   );
 };
 
-/** `McpSchema.EnabledWhen` for tools only a bot's own thread is offered. */
+/** `McpSchema.EnabledWhen` for tools only a bot's own non-subagent thread is offered. */
 export const botThreadsOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread !== undefined && scope.capabilities.has("bot");
+  return (
+    scope?.thread !== undefined && scope.thread.subagent !== true && scope.capabilities.has("bot")
+  );
 };
 
 /**

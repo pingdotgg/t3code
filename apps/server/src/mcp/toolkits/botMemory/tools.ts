@@ -7,6 +7,10 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const key = TrimmedNonEmptyString.check(Schema.isMaxLength(96));
+// Preserve legacy keys on both sides of the recall → forget round trip.
+const storedKey = Schema.String.pipe(
+  Schema.decodeTo(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(96))),
+);
 const entry = Schema.Struct({ key, fact: TrimmedNonEmptyString.check(Schema.isMaxLength(1000)) });
 const common = {
   failure: OrchestratorMcpFailure,
@@ -33,14 +37,16 @@ export const BotMemoryToolkit = Toolkit.make(
     description:
       "Find up to eight recent memories for this asker by a literal keyword in the key or fact.",
     parameters: Schema.Struct({ query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)) }),
-    success: Schema.Struct({ memories: Schema.Array(entry) }),
+    success: Schema.Struct({
+      memories: Schema.Array(Schema.Struct({ key: storedKey, fact: Schema.String })),
+    }),
   })
     .annotate(Tool.Readonly, true)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
   Tool.make("t3_bot_forget", {
     ...common,
     description: "Delete this asker's memory by exact key.",
-    parameters: Schema.Struct({ key }),
+    parameters: Schema.Struct({ key: storedKey }),
     success: Schema.Struct({ deleted: Schema.Boolean }),
   })
     .annotate(Tool.Destructive, true)

@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { ServerProviderAuthStatus } from "./server.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -143,7 +144,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   projectId: Schema.optional(
     ProjectId.annotate({
       description:
-        "With `environmentId`: its project to run in. Default: the one with this project's repository.",
+        "With `environmentId`: its project to run in, defaulting to the matching repository. In a personal bot's owner chat, select a local project here to run a helper there and receive its result in this chat.",
     }),
   ),
 });
@@ -719,6 +720,12 @@ export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadFo
 
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  projectId: Schema.optional(
+    ProjectId.annotate({
+      description:
+        "Inspect providers for this project instead of the current thread's project. Locally, only a personal bot working for its owner may name another project.",
+    }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -751,6 +758,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
   omittedModels: Schema.optional(NonNegativeInt),
   runtimeModes: Schema.optional(Schema.Array(RuntimeMode)),
+  /** Absent on older peers. No account identity or credentials leave the provider. */
+  authStatus: Schema.optionalKey(ServerProviderAuthStatus),
   canRunChildTask: Schema.Boolean,
   canRunCrossProviderChildTask: Schema.Boolean,
   constraints: Schema.Array(Schema.String),
@@ -865,6 +874,12 @@ export type OrchestratorMcpThreadHandoffResult = typeof OrchestratorMcpThreadHan
 export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** Only true for an operator-assigned private machine matching the signed-in owner. */
+  privateForOwner: Schema.optionalKey(Schema.Boolean),
+  /** Whether a bot can delegate to this link right now (reachable, writable, and owner-verified when private). */
+  canDelegate: Schema.optionalKey(Schema.Boolean),
+  /** Reasons this link cannot accept delegated work right now, when `canDelegate` is false. */
+  delegationBlockers: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Whether it answered just now. An expired link must be linked again there. */
   status: Schema.Literals(["reachable", "unreachable", "expired"]),
   /** The most the linked environment lets this one's agents do there. */

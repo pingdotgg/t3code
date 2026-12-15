@@ -3207,6 +3207,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["”", ["name"], "” överskrider gränsen på ", ["size"], " för bilagor."],
+  "8419c31b2a41633a": "Det finns ingen sådan begäran om hemlighet.",
+  "3c16d6e54c777caf": "Den här begäran om hemlighet är till någon annan.",
+  "8734936c5103fe3d": "Den här begäran om hemlighet har redan besvarats.",
+  "90e678309899f113": "Den här begäran om hemlighet avbröts.",
+  "bdf742d23d47f761": "Den här begäran om hemlighet har gått ut. Be boten att begära den igen.",
+  "b7b2d51080f983ad": "Den här begäran om hemlighet har återkallats: dess bot är avstängd eller borttagen.",
+  "045c9363e47784ef": "Det gick inte att spara hemligheten. Försök igen.",
   "7a852a806bf97a90": "Kunde inte nå den miljön via T3 Connect med det här kontot.",
   "2cab5cc58b8bf952": "Versionerna av enhetsverktygen har inte kontrollerats.",
   "faf9a54c3da0cfa0": "Enhetshubb",
@@ -9616,6 +9623,12 @@
   "f4774945a4cd7b96": "Användare har samma begränsningar som alla utom du: inget skal, och bara egna anteckningar. Operatörer får det du får under sina tur: skalet och bottens delade anteckningar. De kan föreslå ändringar i rutiner, som du godkänner. De kan köra alla kommandon som den här datorns konto kan, så lista bara personer du skulle ge det.",
   "de61f1845db8b79a": "Längsta skrivfönster",
   "764a509eb995a0f6": "Boten frågar alla utom dig före varje skrivning och kommando. När den frågar en operatör kan operatören också tillåta sina skrivningar ett tag, högst så här länge. Tills fönstret tar slut får ett misstag, eller instruktioner gömda i det boten läser, effekt innan någon ser dem.",
+  "0010f5e691c73936": "Åtkomst",
+  "5574c20e473ddb5b": "Full åtkomst",
+  "2ddb1b9a28ca9efb": "Bara filer",
+  "338c096630dd821b": "Filer + skal",
+  "d292627e33bc2cc2": "Anpassat",
+  "9313fdf4d2352d2e": "Den här botten kan använda alla verktyg som en vanlig tråd har, även skalet, i samtal du startar och i dina rutiner. Alla andra får bara ett begränsat urval. Ge den bara det den behöver: välj Bara filer eller Filer + skal, eller Anpassat för att välja varje förmåga.",
   "4e4973b6396a3008": "Rosenröd",
   "55fc0823561f8fcc": "Persika",
   "aa25c5518a294238": "Honungsgul",
@@ -9975,6 +9988,8 @@
   "20364b6ab2067fc3": "För meddelanden du skickar från T3 Code",
   "483de105dcdad951": "Extra parametrar",
   "6b6fcfd8b45b11a9": "name=value, en per rad",
+  "f0578e109081ffe8": "Åtkomst",
+  "016c0df60757e4bb": "Nya bottar får full åtkomst. Begränsa den till det den här botten behöver; nekade rader under Avancerat gäller fortfarande.",
   "b886153a3cdc90e4": "Utgå från",
   "1587fce6e006dc8c": "Ställer in förmågorna nedan; du kan fortfarande ändra var och en.",
   "623416c4536e2f21": "Assistent",
@@ -10028,6 +10043,12 @@
   "b0c45efc3b87ba2e": "Ta bort de här servrarna för att spara, eller gör boten personlig.",
   "355a6fe114d7ab99": "Gateway",
   "50d909f34636e33f": "En MCP-server som boten når som sig själv och agerar å den frågandes vägnar. Varje tur byter den botens klientuppgifter mot en kortlivad token i den personens namn. Dess verktyg behöver fortfarande en post bland de tillåtna verktygen.",
+  "8a9c32a64299fc95": "Erbjudande om full åtkomst",
+  "daa57f9c34fdf671": "Ge den här botten full åtkomst?",
+  "53a8b70aff5e23e6": "Den här botten skapades innan bottar fick full åtkomst som standard, så den behåller sin egen verktygslista. Full åtkomst ger den alla verktyg som en vanlig tråd har, även skalet, T3 Codes verktyg och din MCP-gateway, i samtal du startar och i dina rutiner. Alla andra får fortfarande bara dess begränsade verktyg. Du kan begränsa den igen i dess inställningar.",
+  "e12a45b2ac4d47b4": "Den här botten skapades innan bottar fick full åtkomst som standard, så den behåller sin egen verktygslista. Full åtkomst ger den alla verktyg som en vanlig tråd har, även skalet och T3 Codes verktyg, i samtal du startar. Alla andra får fortfarande bara dess begränsade verktyg. Du kan begränsa den igen i dess inställningar.",
+  "76247dbc0b23a15d": "Ge full åtkomst",
+  "78cfc28ffa2c0acb": "Behåll dess verktyg",
   "18e27dda246f7fab": "Arbetsyta och filer",
   "dad007403d1f67f0": "Företagssystem",
   "5a7c1872066ac2f4": "Dina personliga appar och din enhet",
@@ -10406,6 +10427,39 @@
   "2d182ed5d79396fe": "AGENTS.md och MEMORY.md i hjärnmappen. Andra kan läsa dem men inte redigera dem.",
   "e7d35c9928d3ed3f": "Den här boten arbetar i en projektmapp, så det finns inget separat minne per person.",
   "6ebc59f64c761a49": "Inget än.",
+  "48fc82312af79518": "Den här boten",
+  "65d5ae66e04f6777": ["Begäran om hemlighet från ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " behöver en hemlighet"
+  ],
+  "618b05dc65f54a89": [
+    "Skickas bara till ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", för ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Går ut kl. ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Lagras säkert och visas aldrig i chatten.",
+  "7d31bb9e55843ab2": "Du behöver behörighet att ändra inställningar här för att ange den här hemligheten.",
   "7df78f54a045b44b": "Vilka meddelanden behöver jag svara på i dag?",
   "2ece074985643b4c": "Hjälp mig att förbereda mig inför nästa möte.",
   "7100bd1b7d388e31": "Vad har ändrats i projektet på sistone?",
@@ -11927,6 +11981,8 @@
   "baf64071cc2e04c5": "Om du skickar ett meddelande stannar den här i stället.",
   "a7035bda0397843c": "Det gick inte att avbryta flytten",
   "7741c39a6118bd1b": "Behåll den här",
+  "93bd7cf5a02734da": ["Väntar på att ", ["machine"], " ska bekräfta flytten"],
+  "7afdb5afe2112ad2": "Tråden är skrivskyddad tills flytten har bekräftats. Om flytten stannar av kontrollerar du anslutningen och loggar in med kontot som startade flytten.",
   "9fc74d4e879282e0": ["Flyttas till ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Den här tråden fortsätter på ", ["machine"]],
   "99203222db28dd1c": "Den här kopian är skrivskyddad.",
@@ -21807,7 +21863,6 @@
     ": Inget behövde rensas."
   ],
   "9e2be427e443b069": "Ärv",
-  "d292627e33bc2cc2": "Anpassat",
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",

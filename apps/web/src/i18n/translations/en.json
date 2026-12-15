@@ -3155,6 +3155,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
+  "8419c31b2a41633a": "There is no such secret request.",
+  "3c16d6e54c777caf": "This secret request is for someone else.",
+  "8734936c5103fe3d": "This secret request was already answered.",
+  "90e678309899f113": "This secret request was cancelled.",
+  "bdf742d23d47f761": "This secret request expired. Ask the bot to request it again.",
+  "b7b2d51080f983ad": "This secret request was revoked: its bot is off or gone.",
+  "045c9363e47784ef": "Could not save the secret. Try again.",
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -9511,6 +9518,12 @@
   "f4774945a4cd7b96": "Users get the same limits as anyone but you: no shell, and their own notes only. Operators get what you get in their turns: the shell and the bot's shared notes. They can propose routine changes, which you approve. They can run any command this computer's account can, so list only people you'd give that.",
   "de61f1845db8b79a": "Longest write window",
   "764a509eb995a0f6": "The bot asks anyone but you before each write and command. When it asks an operator, they can also allow their writes for a while, up to this long. Until the window ends, a mistake, or instructions hidden in what the bot reads, takes effect before anyone sees it.",
+  "0010f5e691c73936": "Access",
+  "5574c20e473ddb5b": "Full access",
+  "2ddb1b9a28ca9efb": "Files only",
+  "338c096630dd821b": "Files + shell",
+  "d292627e33bc2cc2": "Custom",
+  "9313fdf4d2352d2e": "This bot can use every tool a normal thread can, including the shell, in conversations you start and your routines. Anyone else gets only a limited set. Give it only what it needs: pick Files only or Files + shell, or Custom to choose each ability.",
   "4e4973b6396a3008": "Rose",
   "55fc0823561f8fcc": "Peach",
   "aa25c5518a294238": "Honey",
@@ -9867,6 +9880,8 @@
   "20364b6ab2067fc3": "For messages you send from T3 Code",
   "483de105dcdad951": "Extra parameters",
   "6b6fcfd8b45b11a9": "name=value, one per line",
+  "f0578e109081ffe8": "Access",
+  "016c0df60757e4bb": "New bots get full access. Narrow it to what this bot needs; deny lines in Advanced still apply.",
   "b886153a3cdc90e4": "Start from",
   "1587fce6e006dc8c": "Sets the abilities below; you can still change each one.",
   "623416c4536e2f21": "Assistant",
@@ -9921,6 +9936,12 @@
   "b0c45efc3b87ba2e": "Remove these servers to save, or make the bot Personal.",
   "355a6fe114d7ab99": "Gateway",
   "50d909f34636e33f": "An MCP server the bot reaches as itself, acting for whoever asked. Each turn trades the bot's client credentials for a short-lived token in that person's name. Its tools still need an allowed-tools entry.",
+  "8a9c32a64299fc95": "Full access offer",
+  "daa57f9c34fdf671": "Give this bot full access?",
+  "53a8b70aff5e23e6": "This bot was made before bots got full access by default, so it keeps its own list of tools. Full access gives it every tool a normal thread has, including the shell, T3 Code's tools and your MCP gateway, in conversations you start and your routines. Anyone else still gets its limited tools. You can narrow it again in its settings.",
+  "e12a45b2ac4d47b4": "This bot was made before bots got full access by default, so it keeps its own list of tools. Full access gives it every tool a normal thread has, including the shell and T3 Code's tools, in conversations you start. Anyone else still gets its limited tools. You can narrow it again in its settings.",
+  "76247dbc0b23a15d": "Give full access",
+  "78cfc28ffa2c0acb": "Keep its tools",
   "18e27dda246f7fab": "Workspace and files",
   "dad007403d1f67f0": "Company systems",
   "5a7c1872066ac2f4": "Your personal apps and device",
@@ -10301,6 +10322,41 @@
   "2d182ed5d79396fe": "AGENTS.md and MEMORY.md in the brain folder. Others can read them, not edit them.",
   "e7d35c9928d3ed3f": "This bot works in a project folder, so there's no separate memory per person.",
   "6ebc59f64c761a49": "Nothing yet.",
+  "48fc82312af79518": "This bot",
+  "65d5ae66e04f6777": ["Secret request from ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " needs a secret"
+  ],
+  "618b05dc65f54a89": [
+    "Sent only to",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", for ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Expires at",
+    " ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Stored securely and never shown in chat.",
+  "7d31bb9e55843ab2": "You need permission to change settings here to give this secret.",
   "7df78f54a045b44b": "Which messages need a reply today?",
   "2ece074985643b4c": "Help me prepare for my next meeting.",
   "7100bd1b7d388e31": "What changed in this project recently?",
@@ -11799,6 +11855,8 @@
   "baf64071cc2e04c5": "Sending a message keeps it here instead.",
   "a7035bda0397843c": "Could not cancel the move",
   "7741c39a6118bd1b": "Keep it here",
+  "93bd7cf5a02734da": ["Waiting for ", ["machine"], " to confirm the move"],
+  "7afdb5afe2112ad2": "This thread is read-only until the move is confirmed. If it stalls, check the connection and sign in with the account that started the move.",
   "9fc74d4e879282e0": ["Moving to ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["This thread continues on ", ["machine"]],
   "99203222db28dd1c": "This copy is read-only.",
@@ -21686,7 +21744,6 @@
     ": Nothing needed cleanup."
   ],
   "9e2be427e443b069": "Inherit",
-  "d292627e33bc2cc2": "Custom",
   "a899361f5deb3476": "Any local files",
   "8c92f29a2b29adb5": "Uncommitted changes",
   "deb572d6e83f3818": "Edited tracked files",

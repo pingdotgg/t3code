@@ -8,6 +8,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { askerMemoryFolder } from "./BotMemoryScope.ts";
 import * as BotThreads from "./BotThreads.ts";
 import { removePastedSecrets } from "./pastedSecrets.ts";
@@ -60,8 +61,19 @@ const make = Effect.gen(function* () {
         runStatuses: ["preparing", "starting", "running"],
       })
       .pipe(Effect.mapError(failed));
+    if (thread.lineage.relationshipToParent === "subagent") {
+      return yield* new BotError({
+        reason: "not-allowed",
+        message: "Bot memory is unavailable in this thread.",
+      });
+    }
     const [run] = runs;
-    if (thread.archivedAt !== null || run === undefined || runs.length !== 1) {
+    if (
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      run === undefined ||
+      runs.length !== 1
+    ) {
       return yield* new BotError({
         reason: "not-allowed",
         message: "Bot memory needs an active turn.",
@@ -70,6 +82,17 @@ const make = Effect.gen(function* () {
     const asker = yield* threads
       .askerForMessage(threadId, run.userMessageId)
       .pipe(Effect.mapError(failed));
+    if (
+      bot.kind === "personal" &&
+      asker.channel === TEAM_RELAY_BOT_CHANNEL &&
+      !BotThreads.isVerifiedOwnerDmAsker(asker)
+    ) {
+      return yield* new BotError({
+        reason: "not-allowed",
+        message:
+          "Bot memory is unavailable because the Messaging owner session is no longer verified.",
+      });
+    }
     return { botId: bot.botId, scope: askerMemoryFolder(asker) };
   });
 
@@ -78,7 +101,15 @@ const make = Effect.gen(function* () {
     { key, fact },
   ) {
     const { botId, scope } = yield* scopeFor(threadId, "remember");
-    if (removePastedSecrets(`${key}\n${fact}`).removed > 0) {
+    const trimmedKey = key.trim();
+    const trimmedFact = fact.trim();
+    if (trimmedKey === "" || trimmedFact === "") {
+      return yield* new BotError({
+        reason: "invalid",
+        message: "Provide both a memory key and a fact.",
+      });
+    }
+    if (removePastedSecrets(`${trimmedKey}\n${trimmedFact}`).removed > 0) {
       return yield* new BotError({
         reason: "invalid",
         message: "Keep credentials out of bot memory.",
@@ -87,7 +118,7 @@ const make = Effect.gen(function* () {
     const now = DateTime.formatIso(yield* DateTime.now);
     yield* sql`
       INSERT INTO bot_memory (bot_id, scope, key, fact, updated_at)
-      VALUES (${botId}, ${scope}, ${key}, ${fact}, ${now})
+      VALUES (${botId}, ${scope}, ${trimmedKey}, ${trimmedFact}, ${now})
       ON CONFLICT (bot_id, scope, key) DO UPDATE SET fact = excluded.fact, updated_at = excluded.updated_at
     `.pipe(Effect.mapError(failed));
   });
@@ -95,10 +126,11 @@ const make = Effect.gen(function* () {
   const recall: BotMemory["Service"]["recall"] = Effect.fn("BotMemory.recall")(
     function* (threadId, query) {
       const { botId, scope } = yield* scopeFor(threadId, "recall");
+      const trimmed = query.trim();
       return yield* sql<Memory>`
         SELECT key, fact FROM bot_memory
         WHERE bot_id = ${botId} AND scope = ${scope}
-          AND (instr(lower(key), lower(${query})) OR instr(lower(fact), lower(${query})))
+          AND (instr(lower(key), lower(${trimmed})) OR instr(lower(fact), lower(${trimmed})))
         ORDER BY updated_at DESC, key LIMIT 8
       `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed));
     },
@@ -107,6 +139,8 @@ const make = Effect.gen(function* () {
   const forget: BotMemory["Service"]["forget"] = Effect.fn("BotMemory.forget")(
     function* (threadId, key) {
       const { botId, scope } = yield* scopeFor(threadId, "forget");
+      if (key === "") return false;
+      // Retrying an exact deletion must never remove a different, similarly named fact.
       const rows = yield* sql`
         DELETE FROM bot_memory WHERE bot_id = ${botId} AND scope = ${scope} AND key = ${key}
         RETURNING key

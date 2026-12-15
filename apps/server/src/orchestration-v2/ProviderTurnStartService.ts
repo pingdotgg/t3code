@@ -82,10 +82,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotSecretUse from "../bots/BotSecretUse.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotMemoryScope from "../bots/BotMemoryScope.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { supportsBotToolPolicy } from "../bots/toolPolicy.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -470,8 +472,13 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
+    const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
     const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
     const botSkills = yield* Effect.serviceOption(BotSkills.BotSkills);
+    const teamRelay = yield* Effect.serviceOption(TeamRelay.TeamRelay);
+    if (Option.isSome(botThreads)) {
+      yield* BotThreads.configureTeamRelay(botThreads.value, teamRelay);
+    }
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1201,180 +1208,253 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      // A bot turn nobody typed acts for whoever asked the work it continues: its gateway token
-      // and its approvals both read the asker recorded here.
-      if (
-        Option.isSome(botThreads) &&
-        (message.createdBy !== "user" || BotThreads.isExternalMessage(message))
-      ) {
-        const continuedId = BotThreads.continuedRunId({
-          run,
-          message,
-          runs: projection.runs,
-          inheritedBackgroundRunIds: inheritedBackgroundTurnItems.map((item) => item.runId),
-        });
-        const continuesMessageId = projection.runs.find(
-          (candidate) => candidate.id === continuedId,
-        )?.userMessageId;
-        const recorded = yield* Effect.result(
-          botThreads.value.recordContinuation({
-            source: message,
-            threadId: projection.thread.id,
-            messageId: run.userMessageId,
-            ...(continuesMessageId === undefined ? {} : { continuesMessageId }),
-          }),
-        );
-        if (recorded._tag === "Failure") {
-          yield* settleStartFailure({
-            signal: "bot-gateway-failure",
-            title: "The bot couldn't act for the person who asked",
-            error: recorded.failure,
-            message: recorded.failure.message,
-          });
-          return;
-        }
-      }
-      const resolvedPolicy = yield* runtimePolicy
-        .resolve({
-          thread: projection.thread,
-          messageId: run.userMessageId,
-          modelSelection: run.modelSelection,
-        })
-        .pipe(Effect.result);
-      if (resolvedPolicy._tag === "Failure") {
-        const error = resolvedPolicy.failure;
-        if (error._tag === "RuntimePolicyBotRefusedError") {
-          yield* settleStartFailure({
-            signal: "bot-policy-refused",
-            title: "The bot couldn't run",
-            error,
-            message: error.message,
-          });
-          return;
-        }
-        if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
-        yield* settleStartFailure({
-          signal: "runtime-mode-above-ceiling",
-          title: "Thread mode is above the policy limit",
-          error,
-          message: error.message,
-        });
-        return;
-      }
-      // A bot turn loads its accepted skills; a routine's run loads only the ones it names.
-      const turnSkills =
-        resolvedPolicy.success.bot === undefined ||
-        Option.isNone(botThreads) ||
-        Option.isNone(botSkills)
-          ? undefined
-          : yield* botThreads.value.forThread(projection.thread.id).pipe(
-              Effect.flatMap((bot) =>
-                bot === undefined
-                  ? Effect.undefined
-                  : botSkills.value.forTurn({
-                      botId: bot.botId,
-                      scheduledTaskId: message.scheduledTaskId ?? undefined,
-                    }),
-              ),
-              Effect.result,
+      // Deduplicate live TruSphere identity lookups across turn-start policy, memory scoping, and
+      // gateway preparation without letting the memo escape into forked session/execution fibers.
+      const preparedTurn = yield* BotThreads.withTurnTruSphereLookupMemo(
+        Effect.gen(function* () {
+          // A bot turn nobody typed acts for whoever asked the work it continues: its gateway token
+          // and its approvals both read the asker recorded here.
+          if (
+            Option.isSome(botThreads) &&
+            (message.createdBy !== "user" || BotThreads.isExternalMessage(message))
+          ) {
+            const continuedId = BotThreads.continuedRunId({
+              run,
+              message,
+              runs: projection.runs,
+              inheritedBackgroundRunIds: inheritedBackgroundTurnItems.map((item) => item.runId),
+            });
+            const continuesMessageId = projection.runs.find(
+              (candidate) => candidate.id === continuedId,
+            )?.userMessageId;
+            const recorded = yield* Effect.result(
+              botThreads.value.recordContinuation({
+                source: message,
+                threadId: projection.thread.id,
+                messageId: run.userMessageId,
+                ...(continuesMessageId === undefined ? {} : { continuesMessageId }),
+              }),
             );
-      if (turnSkills?._tag === "Failure") {
-        yield* settleStartFailure({
-          signal: "bot-skills-failure",
-          title: "The bot's skills couldn't be loaded",
-          error: turnSkills.failure,
-          message: turnSkills.failure.message,
-        });
-        return;
-      }
-      let resolvedRuntimePolicy =
-        turnSkills?.success === undefined || resolvedPolicy.success.bot === undefined
-          ? resolvedPolicy.success
-          : {
-              ...resolvedPolicy.success,
-              bot: {
-                ...resolvedPolicy.success.bot,
-                skills: {
-                  pluginDir: turnSkills.success.pluginDir,
-                  names: turnSkills.success.skills.map((skill) => skill.name),
-                },
-              },
-            };
-      if (!(yield* isCurrentAttemptInStatus("starting"))) return;
-      // A bot's gateway token acts for this turn's asker, so it is minted per turn, never reused
-      // from another asker's turn; without one the turn does not start.
-      const turnGateway =
-        resolvedRuntimePolicy.bot === undefined ? undefined : Option.getOrUndefined(botGateway);
-      if (resolvedRuntimePolicy.bot?.gateway !== undefined && turnGateway === undefined) {
-        const error = new Error(
-          "This server cannot reach bot gateways, so this bot's turn cannot run.",
-        );
-        yield* settleStartFailure({
-          signal: "bot-gateway-failure",
-          title: "The bot couldn't act for the person who asked",
-          error,
-          message: error.message,
-        });
-        return;
-      }
-      // A turn for anyone but the owner writes only its asker's own memory, read from the same
-      // recorded asker its gateway token acts for.
-      if (resolvedRuntimePolicy.bot?.brainPath !== undefined && Option.isSome(botThreads)) {
-        const scoped = yield* Effect.result(
-          Effect.all({
-            asker: botThreads.value.askerForMessage(projection.thread.id, run.userMessageId),
-            policy: botThreads.value.forThread(projection.thread.id),
-          }).pipe(
-            Effect.flatMap(({ asker, policy }) =>
-              BotMemoryScope.scopeTurn(
-                { brainPath: resolvedRuntimePolicy.bot!.brainPath, kind: policy?.kind },
-                asker,
-              ).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
+            if (recorded._tag === "Failure") {
+              yield* settleStartFailure({
+                signal: "bot-gateway-failure",
+                title: "The bot couldn't act for the person who asked",
+                error: recorded.failure,
+                message: recorded.failure.message,
+              });
+              return undefined;
+            }
+          }
+          const resolvedPolicy = yield* runtimePolicy
+            .resolve({
+              thread: projection.thread,
+              messageId: run.userMessageId,
+              modelSelection: run.modelSelection,
+            })
+            .pipe(Effect.result);
+          if (resolvedPolicy._tag === "Failure") {
+            const error = resolvedPolicy.failure;
+            if (error._tag === "RuntimePolicyBotRefusedError") {
+              yield* settleStartFailure({
+                signal: "bot-policy-refused",
+                title: "The bot couldn't run",
+                error,
+                message: error.message,
+              });
+              return undefined;
+            }
+            if (error._tag !== "RuntimePolicyAboveCeilingError") return yield* error;
+            yield* settleStartFailure({
+              signal: "runtime-mode-above-ceiling",
+              title: "Thread mode is above the policy limit",
+              error,
+              message: error.message,
+            });
+            return undefined;
+          }
+          // A bot turn loads its accepted skills; a routine's run loads only the ones it names.
+          const turnSkills =
+            resolvedPolicy.success.bot === undefined ||
+            Option.isNone(botThreads) ||
+            Option.isNone(botSkills)
+              ? undefined
+              : yield* botThreads.value.forThread(projection.thread.id).pipe(
+                  Effect.flatMap((bot) =>
+                    bot === undefined
+                      ? Effect.undefined
+                      : botSkills.value.forTurn({
+                          botId: bot.botId,
+                          scheduledTaskId: message.scheduledTaskId ?? undefined,
+                        }),
+                  ),
+                  Effect.result,
+                );
+          if (turnSkills?._tag === "Failure") {
+            yield* settleStartFailure({
+              signal: "bot-skills-failure",
+              title: "The bot's skills couldn't be loaded",
+              error: turnSkills.failure,
+              message: turnSkills.failure.message,
+            });
+            return undefined;
+          }
+          let resolvedRuntimePolicy =
+            turnSkills?.success === undefined || resolvedPolicy.success.bot === undefined
+              ? resolvedPolicy.success
+              : {
+                  ...resolvedPolicy.success,
+                  bot: {
+                    ...resolvedPolicy.success.bot,
+                    skills: {
+                      pluginDir: turnSkills.success.pluginDir,
+                      names: turnSkills.success.skills.map((skill) => skill.name),
+                    },
+                  },
+                };
+          if (!(yield* isCurrentAttemptInStatus("starting"))) return undefined;
+          const isBotHelper = projection.thread.lineage.relationshipToParent === "subagent";
+          // A bot's gateway token acts for this turn's asker, so it is minted per turn, never reused
+          // from another asker's turn; without one the turn does not start. Delegated helpers never
+          // mint or attach a bot gateway token.
+          const turnGateway =
+            resolvedRuntimePolicy.bot === undefined || isBotHelper
+              ? undefined
+              : Option.getOrUndefined(botGateway);
+          if (
+            !isBotHelper &&
+            resolvedRuntimePolicy.bot?.gateway !== undefined &&
+            turnGateway === undefined
+          ) {
+            const error = new Error(
+              "This server cannot reach bot gateways, so this bot's turn cannot run.",
+            );
+            yield* settleStartFailure({
+              signal: "bot-gateway-failure",
+              title: "The bot couldn't act for the person who asked",
+              error,
+              message: error.message,
+            });
+            return undefined;
+          }
+          // A turn for anyone but the owner writes only its asker's own memory, read from the same
+          // recorded asker its gateway token acts for.
+          if (
+            !isBotHelper &&
+            resolvedRuntimePolicy.bot?.brainPath !== undefined &&
+            Option.isSome(botThreads)
+          ) {
+            const scoped = yield* Effect.result(
+              Effect.all({
+                asker: botThreads.value.askerForMessage(projection.thread.id, run.userMessageId),
+                policy: botThreads.value.forThread(projection.thread.id),
+              }).pipe(
+                Effect.flatMap(({ asker, policy }) =>
+                  BotMemoryScope.scopeTurn(
+                    { brainPath: resolvedRuntimePolicy.bot!.brainPath, kind: policy?.kind },
+                    asker,
+                  ).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
+                ),
               ),
-            ),
-          ),
-        );
-        if (scoped._tag === "Failure") {
-          yield* settleStartFailure({
-            signal: "bot-gateway-failure",
-            title: "The bot couldn't tell who asked",
-            error: scoped.failure,
-            message: scoped.failure.message,
-          });
-          return;
-        }
-        if (scoped.success !== undefined) {
-          resolvedRuntimePolicy = {
-            ...resolvedRuntimePolicy,
-            bot: {
-              ...resolvedRuntimePolicy.bot,
-              instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
-              askerFolder: scoped.success.folder,
-              ...(scoped.success.mayChangeRoutines ? { askerMayChangeRoutines: true } : {}),
-              ...(scoped.success.operator ? { askerOperator: true } : {}),
-            },
-          };
-        }
-      }
-      if (turnGateway !== undefined) {
-        const prepared = yield* Effect.result(
-          turnGateway.prepareTurn({
-            threadId: projection.thread.id,
-            messageId: run.userMessageId,
-          }),
-        );
-        if (prepared._tag === "Failure") {
-          yield* settleStartFailure({
-            signal: "bot-gateway-failure",
-            title: "The bot couldn't act for the person who asked",
-            error: prepared.failure,
-            message: prepared.failure.message,
-          });
-          return;
-        }
-      }
+            );
+            if (scoped._tag === "Failure") {
+              yield* settleStartFailure({
+                signal: "bot-gateway-failure",
+                title: "The bot couldn't tell who asked",
+                error: scoped.failure,
+                message: scoped.failure.message,
+              });
+              return undefined;
+            }
+            if (scoped.success !== undefined) {
+              resolvedRuntimePolicy = {
+                ...resolvedRuntimePolicy,
+                bot: {
+                  ...resolvedRuntimePolicy.bot,
+                  instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
+                  askerFolder: scoped.success.folder,
+                  ...(scoped.success.mayChangeRoutines ? { askerMayChangeRoutines: true } : {}),
+                  ...(scoped.success.operator ? { askerOperator: true } : {}),
+                },
+              };
+            }
+          }
+          // Only the owner's own turns, routines included, get the secrets they saved for the bot,
+          // and only on an adapter that puts them in the process environment; that adapter tells
+          // the bot their names. Any other turn drops what the thread held.
+          if (resolvedRuntimePolicy.bot !== undefined && Option.isSome(botSecretUse)) {
+            const secretUse = botSecretUse.value;
+            const releaseSecrets = secretUse
+              .release(projection.thread.id)
+              .pipe(Effect.as(undefined));
+            const secrets = yield* Effect.result(
+              isBotHelper ||
+                Option.isNone(botThreads) ||
+                !BotSecretUse.BOT_SECRET_DRIVERS.has(providerThread.driver)
+                ? releaseSecrets
+                : Effect.all({
+                    asker: botThreads.value.askerForMessage(
+                      projection.thread.id,
+                      run.userMessageId,
+                    ),
+                    policy: botThreads.value.forThread(projection.thread.id),
+                  }).pipe(
+                    Effect.flatMap(({ asker, policy }) =>
+                      policy === undefined
+                        ? releaseSecrets
+                        : secretUse.prepareTurn({
+                            threadId: projection.thread.id,
+                            messageId: run.userMessageId,
+                            botId: policy.botId,
+                            asker,
+                          }),
+                    ),
+                  ),
+            );
+            if (secrets._tag === "Failure") {
+              yield* releaseSecrets;
+              yield* settleStartFailure({
+                signal: "bot-secrets-failure",
+                title: "The bot's secrets couldn't be read",
+                error: secrets.failure,
+                message: secrets.failure.message,
+              });
+              return undefined;
+            }
+            if (secrets.success !== undefined) {
+              resolvedRuntimePolicy = {
+                ...resolvedRuntimePolicy,
+                bot: {
+                  ...resolvedRuntimePolicy.bot,
+                  secretsRevision: secrets.success.revision,
+                },
+              };
+            }
+          }
+          if (turnGateway !== undefined) {
+            const prepared = yield* Effect.result(
+              turnGateway.prepareTurn({
+                threadId: projection.thread.id,
+                messageId: run.userMessageId,
+              }),
+            );
+            if (prepared._tag === "Failure") {
+              yield* settleStartFailure({
+                signal: "bot-gateway-failure",
+                title: "The bot couldn't act for the person who asked",
+                error: prepared.failure,
+                message: prepared.failure.message,
+              });
+              return undefined;
+            }
+          }
+          return { resolvedRuntimePolicy, turnGateway };
+        }),
+      );
+      if (preparedTurn === undefined) return;
+      const { resolvedRuntimePolicy, turnGateway } = preparedTurn;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
       );

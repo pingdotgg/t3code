@@ -2347,6 +2347,248 @@ it.effect(
     }),
 );
 
+it.effect(
+  "ProviderSessionManagerV2 withholds botTurnServer and owner MCP gateway servers from delegated bot helpers while preserving owner turns and non-bot subagents",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const turnServerCalls: Array<ThreadId> = [];
+      const parentThreadId = ThreadId.make("thread-psm-bot-parent");
+      const helperThreadId = ThreadId.make("thread-psm-bot-helper");
+      const plainSubagentThreadId = ThreadId.make("thread-psm-plain-subagent");
+      const turnServer = {
+        name: "ops",
+        transport: {
+          type: "http" as const,
+          url: "https://gateway.example.test/mcp",
+          headers: [{ name: "Authorization", value: "Bearer owner-token", sensitive: true }],
+        },
+      };
+      const server = (name: string) => ({
+        enabled: true,
+        transport: { type: "http" as const, url: `https://${name}.example.test/mcp`, headers: [] },
+      });
+      const botPolicyRecord: BotThreads.BotThreadPolicy = {
+        botId: BotId.make("bot-helper-isolation"),
+        name: "Sevro",
+        kind: "personal",
+        enabled: true,
+        toolPolicy: {
+          mcpServers: ["sheets", "ops"],
+          allow: ["Read", "mcp__sheets__*", "mcp__ops__*"],
+          deny: [],
+        },
+        instructions: "",
+        rulesRev: 1,
+        runtimeMode: "approval-required",
+        gateway: {
+          name: "ops",
+          mcpUrl: "https://gateway.example.test/mcp",
+          tokenUrl: "https://gateway.example.test/oauth/token",
+          clientId: "bot-client",
+          subjectTokenType: "urn:example:asker-email",
+          extraParams: [],
+        },
+      };
+      const settingsLayer = ServerSettings.layerTest({
+        mcpServers: {
+          sheets: server("sheets"),
+          ops: server("settings-ops"),
+          trusphere: server("trusphere"),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const mcpRegistry = yield* McpSessionRegistry.McpSessionRegistry;
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: parentThreadId, now }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: helperThreadId,
+              now,
+              delegatedBy: parentThreadId,
+            }),
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId: plainSubagentThreadId,
+              now,
+              delegatedBy: parentThreadId,
+            }),
+          ],
+        });
+
+        const helperSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: helperThreadId,
+        });
+        yield* manager.open({
+          threadId: helperThreadId,
+          providerSessionId: helperSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const helperSession = yield* mcpSessions.read(helperThreadId);
+        assert.deepEqual(
+          (helperSession?.tools?.servers ?? []).map((entry) => entry.name),
+          ["sheets"],
+        );
+        assert.isUndefined(helperSession?.botGatewayTokenExpired);
+        assert.deepEqual(turnServerCalls, []);
+        const helperResolved = yield* mcpRegistry.resolve(
+          helperSession!.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        assert.isTrue(helperResolved?.capabilities.has("bot"));
+        assert.isTrue(helperResolved?.thread.subagent);
+
+        // Live session refresh on the helper still strips gateway and owner-gateway servers.
+        yield* manager.open({
+          threadId: helperThreadId,
+          providerSessionId: helperSessionId,
+          modelSelection,
+          runtimePolicy: {
+            ...runtimePolicy,
+            bot: {
+              toolPolicy: {
+                mcpServers: ["sheets", "ops", "trusphere"],
+                allow: ["Read"],
+                deny: [],
+              },
+              instructions: "",
+            },
+          },
+        });
+        assert.deepEqual(
+          ((yield* mcpSessions.read(helperThreadId))?.tools?.servers ?? []).map(
+            (entry) => entry.name,
+          ),
+          ["sheets"],
+        );
+        assert.deepEqual(turnServerCalls, []);
+
+        // Regular authenticated owner turn on the top-level bot thread keeps its gateway & owner servers.
+        const parentSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: parentThreadId,
+        });
+        yield* manager.open({
+          threadId: parentThreadId,
+          providerSessionId: parentSessionId,
+          modelSelection,
+          runtimePolicy: {
+            ...runtimePolicy,
+            bot: {
+              toolPolicy: {
+                mcpServers: ["sheets", "trusphere", "ops"],
+                allow: ["Read", "mcp__trusphere__*", "mcp__ops__*"],
+                deny: [],
+              },
+              instructions: "",
+              gateway: "ops",
+            },
+          },
+        });
+        const parentSession = yield* mcpSessions.read(parentThreadId);
+        const parentServers = parentSession?.tools?.servers ?? [];
+        assert.deepEqual(
+          parentServers.map((entry) => entry.name),
+          ["ops", "sheets", "trusphere"],
+        );
+        assert.deepEqual(
+          parentServers.find((entry) => entry.name === "ops"),
+          turnServer,
+        );
+        assert.isDefined(parentSession?.botGatewayTokenExpired);
+        assert.deepEqual(turnServerCalls, [parentThreadId]);
+
+        // Control: an ordinary non-bot subagent keeps normal project MCP servers without bot capability.
+        const plainSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: plainSubagentThreadId,
+        });
+        yield* manager.open({
+          threadId: plainSubagentThreadId,
+          providerSessionId: plainSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const plainSession = yield* mcpSessions.read(plainSubagentThreadId);
+        assert.deepEqual(
+          (plainSession?.tools?.servers ?? []).map((entry) => entry.name),
+          ["ops", "sheets", "trusphere"],
+        );
+        assert.notDeepEqual(
+          plainSession?.tools?.servers.find((entry) => entry.name === "ops"),
+          turnServer,
+        );
+        const plainResolved = yield* mcpRegistry.resolve(
+          plainSession!.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        assert.isFalse(plainResolved?.capabilities.has("bot"));
+        assert.isTrue(plainResolved?.thread.subagent);
+        assert.deepEqual(turnServerCalls, [parentThreadId]);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+            serverSettingsLayer: settingsLayer,
+          }).pipe(
+            Layer.provideMerge(settingsLayer),
+            Layer.provideMerge(
+              Layer.mergeAll(
+                Layer.succeed(
+                  BotThreads.BotThreads,
+                  BotThreads.BotThreads.of({
+                    forThread: (id) =>
+                      Effect.succeed(
+                        id === parentThreadId || id === helperThreadId
+                          ? botPolicyRecord
+                          : undefined,
+                      ),
+                    askerForRequest: () => Effect.die("unused"),
+                    askerForMessage: () => Effect.die("unused"),
+                    wakeProofForMessage: () => Effect.die("unused"),
+                    recordContinuation: () => Effect.void,
+                    grantAnswer: () => Effect.void,
+                    grantT3Answer: () => Effect.void,
+                    revokeAnswer: () => Effect.void,
+                    authorizeAnswer: () => Effect.succeed(false),
+                  }),
+                ),
+                Layer.succeed(
+                  BotGateway.BotGateway,
+                  BotGateway.BotGateway.of({
+                    prepareTurn: () => Effect.die("unused"),
+                    turnServer: (id) =>
+                      Effect.sync(() => {
+                        turnServerCalls.push(id);
+                        return turnServer;
+                      }),
+                    tokenExpired: (_id, name) => Effect.succeed(name === "ops"),
+                    attachToSession: () => Effect.void,
+                    saveClientSecret: () => Effect.void,
+                    removeClientSecret: () => Effect.void,
+                    hasClientSecret: () => Effect.succeed(false),
+                    forget: () => Effect.void,
+                  }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }),
+);
+
 it.effect("ProviderSessionManagerV2 withholds device tools while device support is off", () =>
   Effect.gen(function* () {
     const global = yield* runBrowserAccessScenario({

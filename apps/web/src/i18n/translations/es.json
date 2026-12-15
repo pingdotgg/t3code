@@ -3232,6 +3232,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' supera el límite de adjuntos de ", ["size"], "."],
+  "8419c31b2a41633a": "No existe esa solicitud de secreto.",
+  "3c16d6e54c777caf": "Esta solicitud de secreto es para otra persona.",
+  "8734936c5103fe3d": "Esta solicitud de secreto ya se respondió.",
+  "90e678309899f113": "Esta solicitud de secreto se canceló.",
+  "bdf742d23d47f761": "Esta solicitud de secreto caducó. Pide al bot que la vuelva a solicitar.",
+  "b7b2d51080f983ad": "Esta solicitud de secreto se revocó: su bot está apagado o ya no existe.",
+  "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -9680,6 +9687,12 @@
   "f4774945a4cd7b96": "Los usuarios tienen los mismos límites que cualquiera excepto tú: sin shell y solo sus propias notas. Los operadores obtienen lo mismo que tú en sus turnos: la shell y las notas compartidas del bot. Pueden proponer cambios en las rutinas, que tú apruebas. Pueden ejecutar cualquier comando que pueda la cuenta de este equipo, así que incluye solo a personas a las que darías eso.",
   "de61f1845db8b79a": "Ventana de escritura más larga",
   "764a509eb995a0f6": "El bot pregunta a cualquiera que no seas tú antes de cada escritura y comando. Cuando pregunta a un operador, este también puede permitir sus escrituras durante un tiempo, hasta este límite. Hasta que la ventana termine, un error, o instrucciones ocultas en lo que el bot lee, surten efecto antes de que nadie las vea.",
+  "0010f5e691c73936": "Acceso",
+  "5574c20e473ddb5b": "Acceso completo",
+  "2ddb1b9a28ca9efb": "Solo archivos",
+  "338c096630dd821b": "Archivos + shell",
+  "d292627e33bc2cc2": "Personalizado",
+  "9313fdf4d2352d2e": "Este bot puede usar todas las herramientas que tiene un hilo normal, incluida la shell, en las conversaciones que inicias y en tus rutinas. Cualquier otra persona solo obtiene un conjunto limitado. Dale solo lo que necesita: elige Solo archivos o Archivos + shell, o Personalizado para elegir cada habilidad.",
   "4e4973b6396a3008": "Rosa coral",
   "55fc0823561f8fcc": "Melocotón",
   "aa25c5518a294238": "Miel",
@@ -10043,6 +10056,8 @@
   "20364b6ab2067fc3": "Para los mensajes que envías desde T3 Code",
   "483de105dcdad951": "Parámetros adicionales",
   "6b6fcfd8b45b11a9": "name=value, uno por línea",
+  "f0578e109081ffe8": "Acceso",
+  "016c0df60757e4bb": "Los bots nuevos tienen acceso completo. Limítalo a lo que este bot necesita; las líneas de denegación en Avanzado siguen aplicándose.",
   "b886153a3cdc90e4": "Empezar desde",
   "1587fce6e006dc8c": "Define las capacidades de abajo; puedes seguir cambiando cada una.",
   "623416c4536e2f21": "Asistente",
@@ -10096,6 +10111,12 @@
   "b0c45efc3b87ba2e": "Quita estos servidores para guardar o haz que el bot sea personal.",
   "355a6fe114d7ab99": "Gateway",
   "50d909f34636e33f": "Un servidor MCP al que el bot accede como él mismo, actuando en nombre de quien lo pidió. En cada turno intercambia las credenciales de cliente del bot por un token de corta duración a nombre de esa persona. Sus herramientas siguen necesitando una entrada en las herramientas permitidas.",
+  "8a9c32a64299fc95": "Oferta de acceso completo",
+  "daa57f9c34fdf671": "¿Dar acceso completo a este bot?",
+  "53a8b70aff5e23e6": "Este bot se creó antes de que los bots tuvieran acceso completo por defecto, así que conserva su propia lista de herramientas. El acceso completo le da todas las herramientas que tiene un hilo normal, incluidas la shell, las herramientas de T3 Code y tu gateway MCP, en las conversaciones que inicias y en tus rutinas. Cualquier otra persona sigue obteniendo solo sus herramientas limitadas. Puedes volver a limitarlo en su configuración.",
+  "e12a45b2ac4d47b4": "Este bot se creó antes de que los bots tuvieran acceso completo por defecto, así que conserva su propia lista de herramientas. El acceso completo le da todas las herramientas que tiene un hilo normal, incluidas la shell y las herramientas de T3 Code, en las conversaciones que inicias. Cualquier otra persona sigue obteniendo solo sus herramientas limitadas. Puedes volver a limitarlo en su configuración.",
+  "76247dbc0b23a15d": "Dar acceso completo",
+  "78cfc28ffa2c0acb": "Conservar sus herramientas",
   "18e27dda246f7fab": "Espacio de trabajo y archivos",
   "dad007403d1f67f0": "Sistemas de la empresa",
   "5a7c1872066ac2f4": "Tus apps personales y tu dispositivo",
@@ -10474,6 +10495,39 @@
   "2d182ed5d79396fe": "AGENTS.md y MEMORY.md en la carpeta del cerebro. Otros pueden leerlos, pero no editarlos.",
   "e7d35c9928d3ed3f": "Este bot trabaja en una carpeta de proyecto, así que no hay una memoria separada por persona.",
   "6ebc59f64c761a49": "Nada todavía.",
+  "48fc82312af79518": "Este bot",
+  "65d5ae66e04f6777": ["Solicitud de secreto de ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " necesita un secreto"
+  ],
+  "618b05dc65f54a89": [
+    "Solo se envía a ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", para ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Caduca a las ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Guardado de forma segura y nunca se muestra en el chat.",
+  "7d31bb9e55843ab2": "Necesitas permiso para cambiar la configuración aquí para dar este secreto.",
   "7df78f54a045b44b": "¿Qué mensajes debo responder hoy?",
   "2ece074985643b4c": "Ayúdame a preparar mi próxima reunión.",
   "7100bd1b7d388e31": "¿Qué ha cambiado últimamente en este proyecto?",
@@ -11986,6 +12040,8 @@
   "baf64071cc2e04c5": "Si envías un mensaje, se queda aquí.",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
   "7741c39a6118bd1b": "Dejarlo aquí",
+  "93bd7cf5a02734da": ["Esperando a que ", ["machine"], " confirme el traslado"],
+  "7afdb5afe2112ad2": "Este hilo es de solo lectura hasta que se confirme el traslado. Si se detiene, comprueba la conexión e inicia sesión con la cuenta que inició el traslado.",
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Este hilo continúa en ", ["machine"]],
   "99203222db28dd1c": "Esta copia es de solo lectura.",
@@ -21937,7 +21993,6 @@
     ": no había nada que limpiar."
   ],
   "9e2be427e443b069": "Heredar",
-  "d292627e33bc2cc2": "Personalizado",
   "a899361f5deb3476": "Cualquier archivo local",
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",

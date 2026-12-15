@@ -3257,6 +3257,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["« ", ["name"], " » dépasse la limite de ", ["size"], " par pièce jointe."],
+  "8419c31b2a41633a": "Cette demande de secret n’existe pas.",
+  "3c16d6e54c777caf": "Cette demande de secret est destinée à quelqu’un d’autre.",
+  "8734936c5103fe3d": "Cette demande de secret a déjà reçu une réponse.",
+  "90e678309899f113": "Cette demande de secret a été annulée.",
+  "bdf742d23d47f761": "Cette demande de secret a expiré. Demandez au bot de la refaire.",
+  "b7b2d51080f983ad": "Cette demande de secret a été révoquée : son bot est désactivé ou supprimé.",
+  "045c9363e47784ef": "Impossible d’enregistrer le secret. Réessayez.",
   "7a852a806bf97a90": "Impossible de joindre cet environnement via T3 Connect avec ce compte.",
   "2cab5cc58b8bf952": "Les versions des outils d’appareil n’ont pas été vérifiées.",
   "faf9a54c3da0cfa0": "Hub d’appareils",
@@ -9731,6 +9738,12 @@
   "f4774945a4cd7b96": "Les utilisateurs ont les mêmes limites que tout le monde sauf vous : pas de shell, et seulement leurs propres notes. Les opérateurs obtiennent ce que vous obtenez pendant leurs tours : le shell et les notes partagées du bot. Ils peuvent proposer des modifications de routines, que vous approuvez. Ils peuvent exécuter toute commande autorisée au compte de cet ordinateur ; ne listez que des personnes à qui vous donneriez cela.",
   "de61f1845db8b79a": "Fenêtre d'écriture la plus longue",
   "764a509eb995a0f6": "Le bot demande à toute personne autre que vous avant chaque écriture et commande. Quand il demande à un opérateur, celui-ci peut aussi autoriser ses écritures pendant un moment, jusqu'à cette durée. Tant que la fenêtre est ouverte, une erreur, ou des instructions cachées dans ce que le bot lit, prennent effet avant que quiconque les voie.",
+  "0010f5e691c73936": "Accès",
+  "5574c20e473ddb5b": "Accès complet",
+  "2ddb1b9a28ca9efb": "Fichiers uniquement",
+  "338c096630dd821b": "Fichiers + shell",
+  "d292627e33bc2cc2": "Personnalisé",
+  "9313fdf4d2352d2e": "Ce bot peut utiliser tous les outils d'un fil normal, y compris le shell, dans les conversations que tu lances et dans tes routines. Toute autre personne n'obtient qu'un ensemble limité. Donne-lui seulement ce dont il a besoin : choisis Fichiers uniquement ou Fichiers + shell, ou Personnalisé pour régler chaque capacité.",
   "4e4973b6396a3008": "Rose corail",
   "55fc0823561f8fcc": "Pêche",
   "aa25c5518a294238": "Miel",
@@ -10093,6 +10106,8 @@
   "20364b6ab2067fc3": "Pour les messages que vous envoyez depuis T3 Code",
   "483de105dcdad951": "Paramètres supplémentaires",
   "6b6fcfd8b45b11a9": "name=value, un par ligne",
+  "f0578e109081ffe8": "Accès",
+  "016c0df60757e4bb": "Les nouveaux bots ont un accès complet. Limite-le à ce dont ce bot a besoin ; les lignes d'interdiction dans Avancé s'appliquent toujours.",
   "b886153a3cdc90e4": "Partir de",
   "1587fce6e006dc8c": "Définit les capacités ci-dessous ; vous pouvez toujours modifier chacune d’elles.",
   "623416c4536e2f21": "Assistant",
@@ -10146,6 +10161,12 @@
   "b0c45efc3b87ba2e": "Retirez ces serveurs pour enregistrer, ou rendez le bot personnel.",
   "355a6fe114d7ab99": "Passerelle",
   "50d909f34636e33f": "Un serveur MCP que le bot atteint en son propre nom, en agissant pour la personne qui a fait la demande. À chaque tour, il échange les identifiants client du bot contre un jeton de courte durée au nom de cette personne. Ses outils nécessitent toujours une entrée dans les outils autorisés.",
+  "8a9c32a64299fc95": "Offre d'accès complet",
+  "daa57f9c34fdf671": "Donner un accès complet à ce bot ?",
+  "53a8b70aff5e23e6": "Ce bot a été créé avant que les bots aient un accès complet par défaut, il garde donc sa propre liste d'outils. L'accès complet lui donne tous les outils d'un fil normal, y compris le shell, les outils de T3 Code et ta passerelle MCP, dans les conversations que tu lances et dans tes routines. Toute autre personne n'obtient toujours que ses outils limités. Tu peux le limiter à nouveau dans ses paramètres.",
+  "e12a45b2ac4d47b4": "Ce bot a été créé avant que les bots aient un accès complet par défaut, il garde donc sa propre liste d'outils. L'accès complet lui donne tous les outils d'un fil normal, y compris le shell et les outils de T3 Code, dans les conversations que tu lances. Toute autre personne n'obtient toujours que ses outils limités. Tu peux le limiter à nouveau dans ses paramètres.",
+  "76247dbc0b23a15d": "Donner un accès complet",
+  "78cfc28ffa2c0acb": "Garder ses outils",
   "18e27dda246f7fab": "Espace de travail et fichiers",
   "dad007403d1f67f0": "Systèmes de l’entreprise",
   "5a7c1872066ac2f4": "Vos applications personnelles et votre appareil",
@@ -10524,6 +10545,39 @@
   "2d182ed5d79396fe": "AGENTS.md et MEMORY.md dans le dossier du cerveau. Les autres peuvent les lire, mais pas les modifier.",
   "e7d35c9928d3ed3f": "Ce bot travaille dans un dossier de projet, il n’y a donc pas de mémoire distincte par personne.",
   "6ebc59f64c761a49": "Rien pour l’instant.",
+  "48fc82312af79518": "Ce bot",
+  "65d5ae66e04f6777": ["Demande de secret de ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a besoin d’un secret"
+  ],
+  "618b05dc65f54a89": [
+    "Envoyé uniquement à ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ", pour ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Expire à ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    "."
+  ],
+  "f7cb5bb6fc8a5009": "Stocké de façon sécurisée et jamais affiché dans le chat.",
+  "7d31bb9e55843ab2": "Vous devez avoir l’autorisation de modifier les paramètres ici pour fournir ce secret.",
   "7df78f54a045b44b": "À quels messages dois-je répondre aujourd’hui ?",
   "2ece074985643b4c": "Aide-moi à préparer ma prochaine réunion.",
   "7100bd1b7d388e31": "Qu’est-ce qui a changé récemment dans ce projet ?",
@@ -12051,6 +12105,8 @@
   "baf64071cc2e04c5": "Envoyer un message le garde ici.",
   "a7035bda0397843c": "Impossible d’annuler le déplacement",
   "7741c39a6118bd1b": "Le garder ici",
+  "93bd7cf5a02734da": ["En attente de la confirmation du transfert par ", ["machine"]],
+  "7afdb5afe2112ad2": "Ce fil est en lecture seule jusqu’à la confirmation du transfert. Si le transfert se bloque, vérifiez la connexion et connectez-vous avec le compte qui l’a lancé.",
   "9fc74d4e879282e0": ["Déplacement vers ", ["machine"], "…"],
   "fa8c2a354a92a66a": ["Ce fil se poursuit sur ", ["machine"]],
   "99203222db28dd1c": "Cette copie est en lecture seule.",
@@ -22028,7 +22084,6 @@
     " : rien à nettoyer."
   ],
   "9e2be427e443b069": "Hériter",
-  "d292627e33bc2cc2": "Personnalisé",
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",

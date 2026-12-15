@@ -8763,6 +8763,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "8419c31b2a41633a": "Nie ma takiej prośby o sekret.",
+  "3c16d6e54c777caf": "Ta prośba o sekret jest dla kogoś innego.",
+  "8734936c5103fe3d": "Na tę prośbę o sekret już odpowiedziano.",
+  "90e678309899f113": "Ta prośba o sekret została anulowana.",
+  "bdf742d23d47f761": "Ta prośba o sekret wygasła. Poproś bota, aby poprosił ponownie.",
+  "b7b2d51080f983ad": "Ta prośba o sekret została cofnięta: jej bot jest wyłączony lub usunięty.",
+  "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Centrum urządzeń",

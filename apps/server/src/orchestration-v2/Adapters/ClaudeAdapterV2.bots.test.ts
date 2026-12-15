@@ -75,6 +75,7 @@ describe("Claude turns for a bot", () => {
           "mcp__t3-code__t3_thread_read",
           "mcp__t3-code__t3_bot_skill_propose",
           "mcp__t3-code__t3_bot_message_owner",
+          "mcp__t3-code__bot_secrets",
         ],
         tool,
       );
@@ -313,6 +314,7 @@ describe("a team bot operator's turn", () => {
       assert.isFalse(yield* unasked("AskUserQuestion", {}, { window: true }));
       // NEVER_FOR_BOTS and the hard nos stay refused inside a window.
       assert.isFalse(yield* unasked("Agent", {}, { window: true }));
+      assert.isFalse(yield* unasked("mcp__t3-code__t3_workflow", {}, { window: true }));
       assert.isFalse(yield* unasked("mcp__payroll__run_payroll", {}, { window: true }));
       // The owner's turn runs in the bot's own mode.
       assert.isTrue(yield* unasked("Bash", merge, { askEveryWrite: false }));

@@ -18,6 +18,7 @@ import {
   type ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -504,6 +505,7 @@ export const ProviderEvents = {
       readonly message: string;
       readonly class?: OrchestrationV2ProviderFailure["class"];
       readonly code?: string;
+      readonly promptDropped?: true;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
       /** The provider's last retry before giving up, which started this long ago. */
@@ -525,6 +527,7 @@ export const ProviderEvents = {
               runOrdinal: turn.runOrdinal,
               failureItemOrdinal: turn.runOrdinal * 100 + 99,
               status: "failed",
+              ...(input.promptDropped === true ? { promptDropped: true as const } : {}),
               failure: {
                 class: input.class ?? "provider_error",
                 message: input.message,
@@ -938,11 +941,23 @@ export const ProviderEvents = {
       threadId,
       `steer ${input.status}${input.atPromptStart === true ? " at prompt start" : ""}`,
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const { turnItems, messages } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            (item.type === "user_message" && item.inputIntent === "steer") ||
+            (item.type === "notification" && item.runId === turn.runId),
         );
-        if (steer?.type !== "user_message" || steer.runId === null) {
+        const messageId =
+          steer?.type === "user_message"
+            ? steer.messageId
+            : steer?.type === "notification"
+              ? messages.find(
+                  (message) =>
+                    message.runId === steer.runId &&
+                    IdAllocator.derive.userTurnItem({ messageId: message.id }) === steer.id,
+                )?.id
+              : undefined;
+        if (steer === undefined || steer.runId === null || messageId === undefined) {
           return yield* new StepFailed({
             message: `Provider.steerUpdated: ${turn.threadId} has no steer`,
           });
@@ -954,7 +969,7 @@ export const ProviderEvents = {
               driver: turn.driver,
               threadId: turn.threadId,
               runId: steer.runId,
-              messageId: steer.messageId,
+              messageId,
               status: input.status,
               ...(input.atPromptStart === undefined ? {} : { atPromptStart: input.atPromptStart }),
             },

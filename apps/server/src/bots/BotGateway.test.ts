@@ -4,6 +4,8 @@ import {
   type EnvironmentId,
   MessageId,
   type ProviderInstanceId,
+  TeamRelayError,
+  type TeamRelayIdentity,
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -20,6 +22,7 @@ import { randomBytes } from "@noble/hashes/utils";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { KIND, signEvent } from "../teamRelay/nostr.ts";
 import { encodeWakeProof } from "../teamRelay/wakeProof.ts";
 import * as BotGateway from "./BotGateway.ts";
@@ -149,6 +152,8 @@ const seed = (gateway: BotGatewayConfig | null) =>
     yield* sql`DELETE FROM bot_conversation`;
     yield* sql`DELETE FROM bot_turn`;
     yield* sql`DELETE FROM bot_audit`;
+    yield* sql`DELETE FROM team_relay_bot_share`;
+    yield* sql`DELETE FROM orchestration_v2_projection_threads`;
     const { clientSecretSet: _set, ...stored } = gateway ?? gatewayConfig();
     yield* sql`
       INSERT INTO bot (bot_id, name, kind, owner, instructions, rules_rev, model_selection_json,
@@ -219,10 +224,32 @@ const auditRows = Effect.gen(function* () {
   }>`SELECT kind, subject, outcome, asker FROM bot_audit WHERE bot_id = ${botId} ORDER BY audit_id`;
 });
 
-const makeHarness = (options: { readonly secret?: boolean } = {}) => {
+const makeIdentity = (overrides: Partial<TeamRelayIdentity> = {}): TeamRelayIdentity => ({
+  personId: "person-owner",
+  email: "owner@example.test",
+  displayName: "Owner",
+  orgRole: "member",
+  ...overrides,
+});
+
+const makeHarness = (
+  options: {
+    readonly secret?: boolean;
+    readonly whoami?: () => Effect.Effect<unknown, TeamRelayError>;
+  } = {},
+) => {
   const endpoint = tokenEndpoint();
   const secrets = new Map<string, Uint8Array>();
   const logs: Array<string> = [];
+  const relayLayer =
+    options.whoami === undefined
+      ? Layer.empty
+      : Layer.succeed(TeamRelay.TeamRelay, {
+          call: (method: string) =>
+            method === "teamrelay.whoami"
+              ? options.whoami!()
+              : Effect.die(`unexpected TeamRelay.call(${method})`),
+        } as unknown as TeamRelay.TeamRelay["Service"]);
   const layer = BotGateway.layer.pipe(
     Layer.provideMerge(BotThreads.layer),
     Layer.provideMerge(McpProviderSessions.layer),
@@ -230,6 +257,7 @@ const makeHarness = (options: { readonly secret?: boolean } = {}) => {
       Layer.mergeAll(
         httpLayer(endpoint),
         secretStoreLayer(secrets),
+        relayLayer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
         Logger.layer([Logger.make((entry) => void logs.push(JSON.stringify(entry)))], {
           mergeWithExisting: false,
@@ -589,6 +617,107 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
     }),
   );
 
+  it.effect(
+    "never exchanges or attaches a gateway token for delegated helpers or subagent threads",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(gatewayConfig());
+        const sql = yield* SqlClient.SqlClient;
+        const delegateHelper = ThreadId.make("thread:bot:gw-1:delegate");
+        const delegateMsg = MessageId.make("bot-delegate:owner");
+        const lineageHelper = ThreadId.make("thread:bot:gw-1:subagent");
+        const lineageMsg = MessageId.make("bot-subagent:owner");
+
+        yield* sql`
+          INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+            created_at)
+          VALUES
+            (${botId}, 'delegate', ${delegateHelper}, ${delegateHelper},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 't3', 'subagent-conv', ${lineageHelper},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, created_at)
+          VALUES
+            (${delegateMsg}, ${botId}, ${delegateHelper},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${lineageMsg}, ${botId}, ${lineageHelper},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+             created_at, updated_at, payload_json)
+          VALUES
+            (${threadId}, 'project-1', 'Parent', 'claudeAgent', 'approval-required', 'default',
+              '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+              '{"lineage":{"parentThreadId":null,"relationshipToParent":null}}'),
+            (${lineageHelper}, 'project-1', 'Helper', 'claudeAgent', 'approval-required', 'default',
+              '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+              ${JSON.stringify({
+                lineage: { parentThreadId: threadId, relationshipToParent: "subagent" },
+              })})
+        `;
+
+        const { endpoint, run } = makeHarness();
+        const result = yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            yield* mcpSessions.set(mcpSessionConfig(delegateHelper));
+            yield* mcpSessions.set(mcpSessionConfig(lineageHelper));
+            yield* mcpSessions.set(mcpSessionConfig(threadId));
+
+            const fromDelegate = yield* gateway.prepareTurn({
+              threadId: delegateHelper,
+              messageId: delegateMsg,
+            });
+            const fromLineage = yield* gateway.prepareTurn({
+              threadId: lineageHelper,
+              messageId: lineageMsg,
+            });
+            yield* gateway.attachToSession(delegateHelper);
+            yield* gateway.attachToSession(lineageHelper);
+
+            const fromParent = yield* gateway.prepareTurn({
+              threadId,
+              messageId: patMessage,
+            });
+            yield* gateway.attachToSession(threadId);
+
+            return {
+              fromDelegate,
+              fromLineage,
+              fromParent,
+              heldDelegate: yield* gateway.turnServer(delegateHelper),
+              heldLineage: yield* gateway.turnServer(lineageHelper),
+              delegateSession: yield* mcpSessions.read(delegateHelper),
+              lineageSession: yield* mcpSessions.read(lineageHelper),
+              parentSession: yield* mcpSessions.read(threadId),
+            };
+          }),
+        );
+
+        assert.isUndefined(result.fromDelegate);
+        assert.isUndefined(result.fromLineage);
+        assert.isUndefined(result.heldDelegate);
+        assert.isUndefined(result.heldLineage);
+        assert.deepStrictEqual(result.delegateSession, mcpSessionConfig(delegateHelper));
+        assert.deepStrictEqual(result.lineageSession, mcpSessionConfig(lineageHelper));
+
+        // Only the real parent thread exchanged a token and attached it to its session.
+        assert.lengthOf(endpoint.sent, 1);
+        assert.strictEqual(endpoint.sent[0]?.form.get("subject_token"), "pat@example.test");
+        assert.strictEqual(bearerOf(result.fromParent), "Bearer token-1");
+        assert.strictEqual(bearerOf(result.parentSession?.tools?.servers[0]), "Bearer token-1");
+        assert.deepStrictEqual(
+          (yield* auditRows).map((row) => [row.outcome, row.asker]),
+          [["exchanged", "team-relay:pat"]],
+        );
+      }),
+  );
+
   it.effect("attaches this server's TruSphere gateway client to bots, and its tools only", () =>
     Effect.gen(function* () {
       yield* seed(null);
@@ -601,28 +730,61 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         })}
       `;
       yield* insertTruSphereClient("owner@example.test");
-      const { endpoint, secrets, run } = makeHarness();
+      const ownerThreadId = ThreadId.make("thread:bot:gw-1:owner");
+      yield* sql`
+        INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+          created_at)
+        VALUES (${botId}, 't3', 'main', ${ownerThreadId},
+          '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z')
+      `;
+      const { endpoint, secrets, run } = makeHarness({
+        whoami: () => Effect.succeed(makeIdentity()),
+      });
       secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg-secret"));
-      const { policy, server } = yield* run(
+      const teamResult = yield* run(
         Effect.gen(function* () {
           const policy = yield* (yield* BotThreads.BotThreads).forThread(threadId);
-          const server = yield* (yield* BotGateway.BotGateway).prepareTurn({
+          // A Team bot never gets managed owner credentials for local turns, while signed
+          // requester-scoped Team Relay turns continue to exchange for that requester.
+          const ownerBlocked = yield* (yield* BotGateway.BotGateway).prepareTurn({
             threadId,
+            messageId: ownerMessage,
+          });
+          const patServer = yield* (yield* BotGateway.BotGateway).prepareTurn({
+            threadId,
+            messageId: patMessage,
+          });
+          return { policy, ownerBlocked, patServer };
+        }),
+      );
+      assert.isTrue(teamResult.policy?.gatewayManaged);
+      // A Team bot reaches org systems through its gateway alone, never a local MCP server.
+      assert.deepStrictEqual(teamResult.policy?.toolPolicy, {
+        mcpServers: [],
+        allow: ["mcp__trusphere-gateway__*"],
+        deny: ["mcp__trusphere-gateway__hiring_*"],
+      });
+      assert.isUndefined(teamResult.ownerBlocked);
+      assert.strictEqual(teamResult.patServer?.name, "trusphere-gateway");
+      assert.strictEqual(endpoint.sent[0]?.form.get("subject_token"), "pat@example.test");
+      assert.isTrue(endpoint.sent[0]?.form.has("wake_proof"));
+
+      // A Personal bot keeps its local servers and gets managed owner credentials for its live owner.
+      yield* sql`UPDATE bot SET kind = 'personal'`;
+      const personalResult = yield* run(
+        Effect.gen(function* () {
+          const policy = yield* (yield* BotThreads.BotThreads).forThread(ownerThreadId);
+          const server = yield* (yield* BotGateway.BotGateway).prepareTurn({
+            threadId: ownerThreadId,
             messageId: ownerMessage,
           });
           return { policy, server };
         }),
       );
-      assert.isTrue(policy?.gatewayManaged);
-      // A Team bot reaches org systems through its gateway alone, never a local MCP server.
-      assert.deepStrictEqual(policy?.toolPolicy, {
-        mcpServers: [],
-        allow: ["mcp__trusphere-gateway__*"],
-        deny: ["mcp__trusphere-gateway__hiring_*"],
-      });
-      assert.strictEqual(server?.name, "trusphere-gateway");
-      assert.deepInclude(server?.transport as object, { url: TSG_ENDPOINT });
-      const sent = endpoint.sent[0]!;
+      assert.lengthOf(personalResult.policy?.toolPolicy.mcpServers ?? [], 1);
+      assert.strictEqual(personalResult.server?.name, "trusphere-gateway");
+      assert.deepInclude(personalResult.server?.transport as object, { url: TSG_ENDPOINT });
+      const sent = endpoint.sent[1]!;
       assert.strictEqual(sent.url, "https://api.trusphere.example.test/oauth/token");
       assert.strictEqual(
         sent.authorization,
@@ -637,13 +799,6 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         channel: "t3",
         turn_id: ownerMessage,
       });
-
-      // A Personal bot keeps its local servers.
-      yield* sql`UPDATE bot SET kind = 'personal'`;
-      const personal = yield* run(
-        Effect.flatMap(BotThreads.BotThreads, (threads) => threads.forThread(threadId)),
-      );
-      assert.lengthOf(personal?.toolPolicy.mcpServers ?? [], 1);
 
       // A custom gateway holds the one gateway slot; TruSphere's steps aside.
       yield* sql`UPDATE bot SET gateway_json = ${JSON.stringify(gatewayConfig())}`;
@@ -714,8 +869,413 @@ it.layer(SqlitePersistence.layerMemory)("BotGateway", (it) => {
         assert.isFalse(secrets.has(BotGateway.TRUSPHERE_GATEWAY_SECRET));
         assert.deepStrictEqual(
           (yield* auditRows).map((row) => row.outcome.split(":").slice(0, 2).join(":")),
-          ["failed:refused", "failed:no-asker-email", "failed:refused"],
+          ["failed:refused", "failed:not-owner", "failed:refused"],
         );
+        yield* sql`DELETE FROM trusphere_gateway_client`;
+      }),
+  );
+
+  it.effect(
+    "requires a live matching TruSphere identity for managed owner exchanges and repairs after account switch",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(null);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`UPDATE bot SET kind = 'personal'`;
+        const ownerThread = ThreadId.make("thread:bot:gw-1:owner-main");
+        const secondOwnerThread = ThreadId.make("thread:bot:gw-1:owner-proactive");
+        const ownerDmThread = ThreadId.make("thread:bot:gw-1:owner-dm");
+        const ownerDmMsg = MessageId.make("bot-wake:owner-dm");
+        yield* sql`
+          INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+            created_at)
+          VALUES
+            (${botId}, 't3', 'main', ${ownerThread},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 'proactive', 'proactive-1', ${secondOwnerThread},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 'team-relay', 'dm-owner', ${ownerDmThread},
+              '{"channel":"team-relay","id":"person-owner","verifiedOwnerDm":true,"email":"owner@example.test","displayName":"Owner"}',
+              '2026-12-09T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+          VALUES (${ownerDmMsg}, ${botId}, ${ownerDmThread},
+            '{"channel":"team-relay","id":"person-owner","verifiedOwnerDm":true,"email":"owner@example.test","displayName":"Owner"}',
+            ${proofOf("owner-dm")}, '2026-12-09T00:00:00.000Z')
+        `;
+        yield* insertTruSphereClient("owner@example.test");
+
+        // Without TeamRelay in context, managed owner exchanges fail closed.
+        const noRelay = makeHarness();
+        noRelay.secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg"));
+        const withoutRelay = yield* noRelay.run(
+          Effect.flatMap(BotGateway.BotGateway, (gateway) =>
+            gateway.prepareTurn({ threadId: ownerThread, messageId: ownerMessage }),
+          ),
+        );
+        assert.isUndefined(withoutRelay);
+        assert.lengthOf(noRelay.endpoint.sent, 0);
+
+        let currentWhoami: Effect.Effect<unknown, TeamRelayError> = Effect.succeed(
+          makeIdentity({ email: "OWNER@Example.Test" }),
+        );
+        const { endpoint, secrets, run } = makeHarness({
+          whoami: () => currentWhoami,
+        });
+        secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg"));
+
+        const outcome = yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            yield* mcpSessions.set({
+              ...mcpSessionConfig(ownerThread),
+              tools: { servers: [], disabledSkills: [], fingerprint: "init" },
+            });
+
+            // 1. Valid owner (case-insensitive email match) + proactive + verified owner DM.
+            const validLocal = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            yield* gateway.attachToSession(ownerThread);
+            const validProactive = yield* gateway.prepareTurn({
+              threadId: secondOwnerThread,
+              messageId: ownerMessage,
+            });
+            const validDm = yield* gateway.prepareTurn({
+              threadId: ownerDmThread,
+              messageId: ownerDmMsg,
+            });
+
+            // 2. Temporary relay outage -> fails closed, does not reuse previous turn's token.
+            currentWhoami = Effect.fail(
+              new TeamRelayError({ reason: "unreachable", detail: "relay down" }),
+            );
+            const unreachable = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            yield* gateway.attachToSession(ownerThread);
+            const sessionAfterOutage = yield* mcpSessions.read(ownerThread);
+
+            // 3. Real account mismatch -> fails closed and invalidates held managed owner tokens across threads.
+            currentWhoami = Effect.succeed(
+              makeIdentity({ personId: "person-bob", email: "bob@example.test" }),
+            );
+            // No subsequent turn has started yet. Revoke the already attached token.
+            assert.isTrue(yield* gateway.tokenExpired(secondOwnerThread, "trusphere-gateway"));
+            assert.isUndefined(yield* gateway.turnServer(ownerDmThread));
+            const mismatchLocal = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            const heldProactiveAfterMismatch = yield* gateway.turnServer(secondOwnerThread);
+
+            // 4. Provisioned row repaired to Bob: Bob's local turn succeeds, while Alice's old DM stays blocked.
+            yield* insertTruSphereClient("bob@example.test");
+            const repairedLocal = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            const staleAliceDm = yield* gateway.prepareTurn({
+              threadId: ownerDmThread,
+              messageId: ownerDmMsg,
+            });
+
+            // 5. Missing owner_email (null) -> fails closed even with live identity.
+            yield* insertTruSphereClient(null);
+            const missingOwnerEmail = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+
+            // 6. Definitive sign-out (403) -> fails closed and clears held managed owner tokens.
+            yield* insertTruSphereClient("bob@example.test");
+            yield* gateway.prepareTurn({ threadId: secondOwnerThread, messageId: ownerMessage });
+            currentWhoami = Effect.fail(
+              new TeamRelayError({ reason: "refused", status: 403, detail: "unbound" }),
+            );
+            assert.isUndefined(yield* gateway.turnServer(secondOwnerThread));
+            const signedOut = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            const heldAfterSignOut = yield* gateway.turnServer(secondOwnerThread);
+
+            return {
+              validLocal,
+              validProactive,
+              validDm,
+              unreachable,
+              sessionAfterOutage,
+              mismatchLocal,
+              heldProactiveAfterMismatch,
+              repairedLocal,
+              staleAliceDm,
+              missingOwnerEmail,
+              signedOut,
+              heldAfterSignOut,
+            };
+          }),
+        );
+
+        assert.strictEqual(bearerOf(outcome.validLocal), "Bearer token-1");
+        assert.strictEqual(bearerOf(outcome.validProactive), "Bearer token-2");
+        assert.strictEqual(bearerOf(outcome.validDm), "Bearer token-3");
+        assert.isUndefined(outcome.unreachable);
+        assert.deepStrictEqual(outcome.sessionAfterOutage?.tools?.servers, []);
+        assert.isUndefined(outcome.mismatchLocal);
+        assert.isUndefined(outcome.heldProactiveAfterMismatch);
+        assert.strictEqual(bearerOf(outcome.repairedLocal), "Bearer token-4");
+        assert.isUndefined(outcome.staleAliceDm);
+        assert.isUndefined(outcome.missingOwnerEmail);
+        assert.isUndefined(outcome.signedOut);
+        assert.isUndefined(outcome.heldAfterSignOut);
+
+        assert.deepStrictEqual(
+          endpoint.sent.map((sent) => sent.form.get("subject_token")),
+          [
+            "OWNER@Example.Test",
+            "OWNER@Example.Test",
+            "OWNER@Example.Test",
+            "bob@example.test",
+            "bob@example.test",
+          ],
+        );
+        assert.deepStrictEqual(
+          (yield* auditRows).map((row) => row.outcome),
+          [
+            "failed:identity-unavailable",
+            "exchanged",
+            "exchanged",
+            "exchanged",
+            "failed:identity-unavailable",
+            "failed:owner-mismatch",
+            "exchanged",
+            "failed:not-owner",
+            "failed:no-asker-email",
+            "exchanged",
+            "failed:identity-unavailable",
+          ],
+        );
+        yield* sql`DELETE FROM trusphere_gateway_client`;
+      }),
+  );
+
+  it.effect(
+    "never grants managed owner credentials to shared team, guest, or sibling contexts or reuses stale tokens",
+    () =>
+      Effect.gen(function* () {
+        yield* seed(null);
+        const sql = yield* SqlClient.SqlClient;
+        yield* insertTruSphereClient("owner@example.test");
+        yield* sql`UPDATE bot SET kind = 'personal'`;
+
+        const ownerThread = ThreadId.make("thread:bot:gw-1:owner");
+        const guestSharedThread = ThreadId.make("thread:bot:gw-1:guest-shared");
+        const teamSharedThread = ThreadId.make("thread:bot:gw-1:team-shared");
+        const siblingChannelThread = ThreadId.make("thread:bot:gw-1:sibling-conv");
+        const guestChannelThread = ThreadId.make("thread:bot:gw-1:guest-conv");
+
+        const siblingMsg = MessageId.make("bot-reply:sibling");
+        const agentMsg = MessageId.make("agent-msg:1");
+        const guestMsg = MessageId.make("guest-msg:1");
+        const slackMsg = MessageId.make("slack-msg:1");
+
+        yield* sql`
+          INSERT INTO bot_conversation (bot_id, channel, conversation_key, thread_id, asker_json,
+            created_at)
+          VALUES
+            (${botId}, 't3', 'main', ${ownerThread},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 't3', 'guest-link', ${guestSharedThread},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 't3', 'team-shared', ${teamSharedThread},
+              '{"channel":"t3","id":"owner","displayName":"T3 Code user"}', '2026-12-09T00:00:00.000Z'),
+            (${botId}, 'bot', 'bot:sibling', ${siblingChannelThread},
+              '{"channel":"bot","id":"bot:sibling#hop=1","ownerRooted":true,"displayName":"Sibling"}',
+              '2026-12-09T00:00:00.000Z'),
+            (${botId}, 'guest', 'guest-1', ${guestChannelThread},
+              '{"channel":"guest","id":"guest-1","displayName":"Guest"}', '2026-12-09T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads
+            (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+             created_at, updated_at, payload_json)
+          VALUES
+            (${guestSharedThread}, 'project-1', 'Shared with guest', 'claudeAgent',
+              'approval-required', 'default', '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z',
+              ${JSON.stringify({
+                guestShare: {
+                  id: "share-1",
+                  host: "env.t3.test",
+                  createdAt: "2026-12-09T00:00:00.000Z",
+                  expiresAt: "2026-12-10T00:00:00.000Z",
+                  guestName: "Visitor",
+                  messages: [],
+                },
+              })})
+        `;
+        yield* sql`
+          INSERT INTO team_relay_bot_share (thread_id, person_id)
+          VALUES (${teamSharedThread}, 'person-pat')
+        `;
+        yield* sql`
+          INSERT INTO bot_turn (message_id, bot_id, thread_id, asker_json, wake_proof, created_at)
+          VALUES
+            (${siblingMsg}, ${botId}, ${ownerThread},
+              '{"channel":"bot","id":"bot:sibling#hop=1","ownerRooted":true,"email":"owner@example.test","displayName":"Sibling"}',
+              NULL, '2026-12-09T00:00:00.000Z'),
+            (${agentMsg}, ${botId}, ${ownerThread},
+              '{"channel":"agent","id":"thread:other","email":"owner@example.test","displayName":"Another agent"}',
+              NULL, '2026-12-09T00:00:00.000Z'),
+            (${guestMsg}, ${botId}, ${ownerThread},
+              '{"channel":"guest","id":"guest-1","email":"owner@example.test","displayName":"Guest"}',
+              NULL, '2026-12-09T00:00:00.000Z'),
+            (${slackMsg}, ${botId}, ${ownerThread},
+              '{"channel":"slack","id":"U1","email":"owner@example.test","displayName":"Slack user"}',
+              NULL, '2026-12-09T00:00:00.000Z')
+        `;
+
+        const { endpoint, secrets, run } = makeHarness({
+          whoami: () => Effect.succeed(makeIdentity()),
+        });
+        secrets.set(BotGateway.TRUSPHERE_GATEWAY_SECRET, new TextEncoder().encode("tsg"));
+
+        const denied = yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            return {
+              guestShared: yield* gateway.prepareTurn({
+                threadId: guestSharedThread,
+                messageId: ownerMessage,
+              }),
+              teamShared: yield* gateway.prepareTurn({
+                threadId: teamSharedThread,
+                messageId: ownerMessage,
+              }),
+              siblingChannel: yield* gateway.prepareTurn({
+                threadId: siblingChannelThread,
+                messageId: ownerMessage,
+              }),
+              guestChannel: yield* gateway.prepareTurn({
+                threadId: guestChannelThread,
+                messageId: ownerMessage,
+              }),
+              // Team-relay conversation on a personal bot without verifiedOwnerDm.
+              personalNonOwnerRelay: yield* gateway.prepareTurn({
+                threadId,
+                messageId: patMessage,
+              }),
+              personalRelayLocalFallback: yield* gateway.prepareTurn({
+                threadId,
+                messageId: ownerMessage,
+              }),
+              siblingReply: yield* gateway.prepareTurn({
+                threadId: ownerThread,
+                messageId: siblingMsg,
+              }),
+              agentSender: yield* gateway.prepareTurn({
+                threadId: ownerThread,
+                messageId: agentMsg,
+              }),
+              guestAsker: yield* gateway.prepareTurn({
+                threadId: ownerThread,
+                messageId: guestMsg,
+              }),
+              slackAsker: yield* gateway.prepareTurn({
+                threadId: ownerThread,
+                messageId: slackMsg,
+              }),
+            };
+          }),
+        );
+        for (const value of Object.values(denied)) {
+          assert.isUndefined(value);
+        }
+        assert.lengthOf(endpoint.sent, 0);
+
+        // Team bot on a T3 conversation still cannot receive managed owner credentials.
+        yield* sql`UPDATE bot SET kind = 'team'`;
+        const teamT3 = yield* run(
+          Effect.flatMap(BotGateway.BotGateway, (gateway) =>
+            gateway.prepareTurn({ threadId: ownerThread, messageId: ownerMessage }),
+          ),
+        );
+        assert.isUndefined(teamT3);
+        assert.lengthOf(endpoint.sent, 0);
+
+        // Switch back to personal bot and verify no stale held tokens survive forget, expiry, or denied turns.
+        yield* sql`UPDATE bot SET kind = 'personal'`;
+        const lifecycle = yield* run(
+          Effect.gen(function* () {
+            const gateway = yield* BotGateway.BotGateway;
+            const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+            yield* mcpSessions.set({
+              ...mcpSessionConfig(ownerThread),
+              tools: { servers: [], disabledSkills: [], fingerprint: "init" },
+            });
+
+            const first = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            yield* gateway.attachToSession(ownerThread);
+            yield* gateway.forget(botId as never);
+            const afterForgetServer = yield* gateway.turnServer(ownerThread);
+            const afterForgetExpired = yield* gateway.tokenExpired(
+              ownerThread,
+              "trusphere-gateway",
+            );
+            yield* gateway.attachToSession(ownerThread);
+            const sessionAfterForget = yield* mcpSessions.read(ownerThread);
+
+            // Second turn expires before attachToSession: never attached or returned.
+            yield* gateway.prepareTurn({ threadId: ownerThread, messageId: ownerMessage });
+            yield* TestClock.adjust("870 seconds");
+            const afterExpiryServer = yield* gateway.turnServer(ownerThread);
+            yield* gateway.attachToSession(ownerThread);
+            const sessionAfterExpiry = yield* mcpSessions.read(ownerThread);
+
+            // Third turn seeds a live session server without calling attachToSession, then a sibling
+            // turn is denied: attachToSession still strips the stale gateway server.
+            const third = yield* gateway.prepareTurn({
+              threadId: ownerThread,
+              messageId: ownerMessage,
+            });
+            yield* mcpSessions.set({
+              ...mcpSessionConfig(ownerThread),
+              tools: {
+                servers: third === undefined ? [] : [third],
+                disabledSkills: [],
+                fingerprint: "seeded",
+              },
+            });
+            yield* gateway.prepareTurn({ threadId: ownerThread, messageId: siblingMsg });
+            yield* gateway.attachToSession(ownerThread);
+            const sessionAfterSiblingDenied = yield* mcpSessions.read(ownerThread);
+
+            return {
+              first,
+              afterForgetServer,
+              afterForgetExpired,
+              sessionAfterForget,
+              afterExpiryServer,
+              sessionAfterExpiry,
+              sessionAfterSiblingDenied,
+            };
+          }),
+        );
+
+        assert.strictEqual(bearerOf(lifecycle.first), "Bearer token-1");
+        assert.isUndefined(lifecycle.afterForgetServer);
+        assert.isTrue(lifecycle.afterForgetExpired);
+        assert.deepStrictEqual(lifecycle.sessionAfterForget?.tools?.servers, []);
+        assert.isUndefined(lifecycle.afterExpiryServer);
+        assert.deepStrictEqual(lifecycle.sessionAfterExpiry?.tools?.servers, []);
+        assert.deepStrictEqual(lifecycle.sessionAfterSiblingDenied?.tools?.servers, []);
         yield* sql`DELETE FROM trusphere_gateway_client`;
       }),
   );

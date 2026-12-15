@@ -3262,6 +3262,13 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "8419c31b2a41633a": "Diese Geheimnis-Anfrage gibt es nicht.",
+  "3c16d6e54c777caf": "Diese Geheimnis-Anfrage ist für jemand anderen.",
+  "8734936c5103fe3d": "Diese Geheimnis-Anfrage wurde bereits beantwortet.",
+  "90e678309899f113": "Diese Geheimnis-Anfrage wurde abgebrochen.",
+  "bdf742d23d47f761": "Diese Geheimnis-Anfrage ist abgelaufen. Bitte den Bot, sie erneut zu stellen.",
+  "b7b2d51080f983ad": "Diese Geheimnis-Anfrage wurde widerrufen: Ihr Bot ist aus oder gelöscht.",
+  "045c9363e47784ef": "Das Geheimnis konnte nicht gespeichert werden. Versuche es erneut.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
   "faf9a54c3da0cfa0": "Geräte-Hub",
@@ -9766,6 +9773,12 @@
   "f4774945a4cd7b96": "Nutzer haben dieselben Grenzen wie alle außer dir: keine Shell und nur eigene Notizen. Operatoren bekommen in ihren Turns, was du bekommst: die Shell und die gemeinsamen Notizen des Bots. Sie können Änderungen an Routinen vorschlagen, die du genehmigst. Sie können jeden Befehl ausführen, den das Konto dieses Computers ausführen darf, also führe nur Personen auf, denen du das geben würdest.",
   "de61f1845db8b79a": "Längstes Schreibfenster",
   "764a509eb995a0f6": "Der Bot fragt alle außer dir vor jedem Schreibvorgang und Befehl. Fragt er einen Operator, kann dieser seine Schreibvorgänge auch für eine Weile erlauben, höchstens so lange. Bis das Fenster endet, wirkt ein Fehler oder eine in den gelesenen Inhalten versteckte Anweisung, bevor jemand sie sieht.",
+  "0010f5e691c73936": "Zugriff",
+  "5574c20e473ddb5b": "Vollzugriff",
+  "2ddb1b9a28ca9efb": "Nur Dateien",
+  "338c096630dd821b": "Dateien + Shell",
+  "d292627e33bc2cc2": "Benutzerdefiniert",
+  "9313fdf4d2352d2e": "Dieser Bot kann jedes Werkzeug nutzen, das ein normaler Thread nutzen kann, auch die Shell, in Unterhaltungen, die du beginnst, und in deinen Routinen. Alle anderen bekommen nur eine eingeschränkte Auswahl. Gib ihm nur, was er braucht: Wähle „Nur Dateien“ oder „Dateien + Shell“, oder „Benutzerdefiniert“, um jede Fähigkeit selbst festzulegen.",
   "4e4973b6396a3008": "Rosenrot",
   "55fc0823561f8fcc": "Pfirsich",
   "aa25c5518a294238": "Honiggelb",
@@ -10129,6 +10142,8 @@
   "20364b6ab2067fc3": "Für Nachrichten, die du aus T3 Code sendest",
   "483de105dcdad951": "Zusätzliche Parameter",
   "6b6fcfd8b45b11a9": "name=value, eine pro Zeile",
+  "f0578e109081ffe8": "Zugriff",
+  "016c0df60757e4bb": "Neue Bots bekommen Vollzugriff. Beschränke ihn auf das, was dieser Bot braucht; Verbotszeilen unter Erweitert gelten weiterhin.",
   "b886153a3cdc90e4": "Ausgehend von",
   "1587fce6e006dc8c": "Legt die Fähigkeiten unten fest; du kannst jede weiterhin ändern.",
   "623416c4536e2f21": "Assistent",
@@ -10182,6 +10197,12 @@
   "b0c45efc3b87ba2e": "Entferne diese Server zum Speichern oder mache den Bot persönlich.",
   "355a6fe114d7ab99": "Gateway",
   "50d909f34636e33f": "Ein MCP-Server, den der Bot als er selbst erreicht und dabei im Namen der anfragenden Person handelt. Bei jedem Durchlauf tauscht er die Client-Zugangsdaten des Bots gegen ein kurzlebiges Token im Namen dieser Person. Seine Tools benötigen weiterhin einen Eintrag bei den erlaubten Tools.",
+  "8a9c32a64299fc95": "Angebot für Vollzugriff",
+  "daa57f9c34fdf671": "Diesem Bot Vollzugriff geben?",
+  "53a8b70aff5e23e6": "Dieser Bot wurde erstellt, bevor Bots standardmäßig Vollzugriff bekamen, daher behält er seine eigene Werkzeugliste. Vollzugriff gibt ihm jedes Werkzeug, das ein normaler Thread hat, auch die Shell, die Werkzeuge von T3 Code und dein MCP-Gateway, in Unterhaltungen, die du beginnst, und in deinen Routinen. Alle anderen bekommen weiterhin nur seine eingeschränkten Werkzeuge. Du kannst ihn in seinen Einstellungen jederzeit wieder einschränken.",
+  "e12a45b2ac4d47b4": "Dieser Bot wurde erstellt, bevor Bots standardmäßig Vollzugriff bekamen, daher behält er seine eigene Werkzeugliste. Vollzugriff gibt ihm jedes Werkzeug, das ein normaler Thread hat, auch die Shell und die Werkzeuge von T3 Code, in Unterhaltungen, die du beginnst. Alle anderen bekommen weiterhin nur seine eingeschränkten Werkzeuge. Du kannst ihn in seinen Einstellungen jederzeit wieder einschränken.",
+  "76247dbc0b23a15d": "Vollzugriff geben",
+  "78cfc28ffa2c0acb": "Werkzeuge behalten",
   "18e27dda246f7fab": "Arbeitsbereich und Dateien",
   "dad007403d1f67f0": "Unternehmenssysteme",
   "5a7c1872066ac2f4": "Deine persönlichen Apps und dein Gerät",
@@ -10560,6 +10581,39 @@
   "2d182ed5d79396fe": "AGENTS.md und MEMORY.md im Gehirnordner. Andere können sie lesen, aber nicht bearbeiten.",
   "e7d35c9928d3ed3f": "Dieser Bot arbeitet in einem Projektordner, daher gibt es kein eigenes Gedächtnis pro Person.",
   "6ebc59f64c761a49": "Noch nichts.",
+  "48fc82312af79518": "Dieser Bot",
+  "65d5ae66e04f6777": ["Geheimnis-Anfrage von ", ["name"]],
+  "9eb854b69da3c7df": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " braucht ein Geheimnis"
+  ],
+  "618b05dc65f54a89": [
+    "Nur an ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " gesendet, für ",
+    {
+      "i": 3,
+      "v": "v"
+    },
+    ". Läuft um ",
+    {
+      "i": 4,
+      "v": "v"
+    },
+    " ab."
+  ],
+  "f7cb5bb6fc8a5009": "Sicher gespeichert und nie im Chat angezeigt.",
+  "7d31bb9e55843ab2": "Du brauchst die Berechtigung, hier Einstellungen zu ändern, um dieses Geheimnis anzugeben.",
   "7df78f54a045b44b": "Welche Nachrichten sollte ich heute beantworten?",
   "2ece074985643b4c": "Hilf mir, mich auf mein nächstes Meeting vorzubereiten.",
   "7100bd1b7d388e31": "Was hat sich in diesem Projekt zuletzt geändert?",
@@ -12117,6 +12171,8 @@
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
+  "93bd7cf5a02734da": ["Warten auf die Bestätigung des Umzugs durch ", ["machine"]],
+  "7afdb5afe2112ad2": "Bis der Umzug bestätigt ist, ist dieser Chat schreibgeschützt. Falls es nicht weitergeht, prüfe die Verbindung und melde dich mit dem Konto an, das den Umzug gestartet hat.",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
@@ -22012,7 +22068,6 @@
     ": Nichts musste bereinigt werden."
   ],
   "9e2be427e443b069": "Übernehmen",
-  "d292627e33bc2cc2": "Benutzerdefiniert",
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",

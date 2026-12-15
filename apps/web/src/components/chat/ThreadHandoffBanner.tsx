@@ -177,6 +177,15 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
+      if (handoff.confirmingImport) {
+        return {
+          id,
+          variant: "info",
+          icon,
+          title: gt`Waiting for ${{ machine }} to confirm the move`,
+          description: gt`This thread is read-only until the move is confirmed. If it stalls, check the connection and sign in with the account that started the move.`,
+        };
+      }
       return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);

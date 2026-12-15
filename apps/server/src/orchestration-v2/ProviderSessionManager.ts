@@ -69,6 +69,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as BotGateway from "../bots/BotGateway.ts";
+import * as BotSecretUse from "../bots/BotSecretUse.ts";
+import {
+  botSecretRedactor,
+  endBotSecretChunks,
+  redactBotSecretChunk,
+} from "../bots/botSecretRedaction.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { agentTools, resolveAgentTools, resolveBotAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -508,6 +514,7 @@ export const layerWithOptions = (
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const botThreads = yield* Effect.serviceOption(BotThreads.BotThreads);
       const botGateway = yield* Effect.serviceOption(BotGateway.BotGateway);
+      const botSecretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
         "ProviderSessionManagerV2.withEnvironmentReferences",
@@ -591,6 +598,17 @@ export const layerWithOptions = (
               ? yield* botThreads.value.forThread(threadId)
               : undefined;
             if (bot !== undefined) {
+              const isHelper = thread.lineage.relationshipToParent === "subagent";
+              const turnPolicy = botTurnToolPolicies.get(threadId) ?? bot.toolPolicy;
+              const effectivePolicy = isHelper
+                ? {
+                    ...turnPolicy,
+                    mcpServers: turnPolicy.mcpServers.filter(
+                      (name) =>
+                        bot.toolPolicy.mcpServers.includes(name) && name !== bot.gateway?.name,
+                    ),
+                  }
+                : turnPolicy;
               return {
                 browser: false,
                 device: false,
@@ -600,12 +618,12 @@ export const layerWithOptions = (
                   resolveBotAgentTools(
                     settings,
                     thread.projectId,
-                    botTurnToolPolicies.get(threadId) ?? bot.toolPolicy,
+                    effectivePolicy,
                     bot.gateway === undefined ? undefined : { name: bot.gateway.name },
                   ),
                 ),
                 botTurnServer:
-                  bot.gateway !== undefined && Option.isSome(botGateway)
+                  !isHelper && bot.gateway !== undefined && Option.isSome(botGateway)
                     ? yield* botGateway.value.turnServer(threadId)
                     : undefined,
               };
@@ -800,6 +818,8 @@ export const layerWithOptions = (
               botGatewayTokenExpired: (server: string) =>
                 botGateway.value.tokenExpired(threadId, server),
             };
+      const botSecretsFor = (threadId: ThreadId) =>
+        Option.isNone(botSecretUse) ? {} : { botSecrets: botSecretUse.value.turnSecrets(threadId) };
       const mcpPrepareLock = yield* KeyedLock.make<ThreadId>();
       /**
        * A live bot session re-reads its tools every turn: a server added to the owner's gateway
@@ -895,7 +915,8 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     ...gatewaySignInRequiredFor(threadId),
-                    ...botGatewayExpiryFor(threadId),
+                    ...(subagent ? {} : botGatewayExpiryFor(threadId)),
+                    ...(subagent ? {} : botSecretsFor(threadId)),
                     tools: yield* routeThroughGateway(
                       threadId,
                       providerInstanceId,
@@ -935,7 +956,8 @@ export const layerWithOptions = (
             yield* mcpSessions.set({
               ...credential.config,
               ...gatewaySignInRequiredFor(threadId),
-              ...botGatewayExpiryFor(threadId),
+              ...(subagent ? {} : botGatewayExpiryFor(threadId)),
+              ...(subagent ? {} : botSecretsFor(threadId)),
               tools: yield* routeThroughGateway(
                 threadId,
                 providerInstanceId,
@@ -3287,11 +3309,22 @@ export const layerWithOptions = (
         return entry.runtime.events.pipe(
           // Several adapters never end their event stream, and a parked pump retains the whole session.
           Stream.interruptWhen(Deferred.await(sessionClosed)),
-          Stream.runForEach((nativeEvent) => {
+          Stream.runForEach((providerEvent) => {
             if (shutdownSignal.received) return Effect.void;
+            // Every way a bot's saved secret could reach a client, a row or a relay passes here.
+            const nativeEvent =
+              providerEvent.type === "command_output.delta"
+                ? providerEvent
+                : botSecretRedactor().redact(providerEvent);
             // Live output bypasses persistence and subscribers so floods cannot delay domain events.
             if (nativeEvent.type === "command_output.delta") {
-              return commandOutput.append(nativeEvent);
+              return commandOutput.append({
+                ...nativeEvent,
+                chunk: redactBotSecretChunk(
+                  `${nativeEvent.threadId}\u0000${nativeEvent.itemId}`,
+                  nativeEvent.chunk,
+                ),
+              });
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
@@ -3335,10 +3368,20 @@ export const layerWithOptions = (
               event.type === "turn_item.updated" &&
               event.turnItem.type === "command_execution" &&
               !isOrchestrationV2WorkActive(event.turnItem.status)
-                ? commandOutput.finish({
-                    threadId: event.turnItem.threadId,
-                    itemId: event.turnItem.id,
-                  })
+                ? commandOutput
+                    .finish({
+                      threadId: event.turnItem.threadId,
+                      itemId: event.turnItem.id,
+                    })
+                    .pipe(
+                      Effect.tap(() =>
+                        Effect.sync(() =>
+                          endBotSecretChunks(
+                            `${event.turnItem.threadId}\u0000${event.turnItem.id}`,
+                          ),
+                        ),
+                      ),
+                    )
                 : Effect.void;
             // Metadata can change while idle without extending the runtime's lifetime.
             const metadataOnly =

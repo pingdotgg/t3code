@@ -29,12 +29,19 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import {
+  capturePrivateBotOwnershipDeps,
+  checkPrivateEnvironmentAccess,
+  privateBotBindingWith,
+} from "./privateBotEnvironment.ts";
 
 /**
  * The linked environment sends a heartbeat every 20 seconds, so a stream this quiet has lost its
  * connection without closing it.
  */
 const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
+/** How soon an active private-machine subscription notices sign-out or an account switch. */
+const PRIVATE_OWNER_RECHECK_INTERVAL = Duration.seconds(30);
 
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
@@ -123,6 +130,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const ownershipDeps = yield* capturePrivateBotOwnershipDeps;
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -138,6 +146,7 @@ const make = Effect.gen(function* () {
       readonly response: HttpClientResponse.HttpClientResponse;
       /** How long the peer may take over the rest of an answer that is not a stream. */
       readonly timeout: Duration.Duration;
+      readonly isPrivateEnvironment: boolean;
     },
     PeerLinkThreadReadError,
     Scope.Scope
@@ -168,6 +177,18 @@ const make = Effect.gen(function* () {
       });
     }
     const { label } = link.value;
+    const isPrivateEnvironment =
+      (yield* privateBotBindingWith(ownershipDeps))?.environmentId === input.environmentId;
+    if (isPrivateEnvironment) {
+      const denial = yield* checkPrivateEnvironmentAccess(input.environmentId, ownershipDeps);
+      if (denial !== undefined) {
+        return yield* new PeerLinkThreadReadError({
+          reason: denial.definitive ? "rejected" : "unreachable",
+          label,
+          message: denial.message,
+        });
+      }
+    }
     const resolved = yield* links
       .resolve(input.environmentId)
       .pipe(Effect.mapError((error) => fromLinkError(error, label)));
@@ -209,8 +230,32 @@ const make = Effect.gen(function* () {
       DateTime.make,
     );
     if (Option.isSome(renewed)) yield* links.recordExpiry(input.environmentId, renewed.value);
-    return { label, response, timeout };
+    return { label, response, timeout, isPrivateEnvironment };
   });
+
+  /**
+   * Re-verifies ownership of a private machine on a bounded interval while a stream stays open,
+   * including idle streams, without per-event checks or checks on ordinary shared links.
+   */
+  const watchPrivateOwner = (
+    environmentId: PeerLinkSubscribeThreadInput["environmentId"],
+    label: string,
+  ): Effect.Effect<never, PeerLinkThreadReadError> =>
+    Effect.sleep(PRIVATE_OWNER_RECHECK_INTERVAL).pipe(
+      Effect.andThen(checkPrivateEnvironmentAccess(environmentId, ownershipDeps)),
+      Effect.flatMap((denial) =>
+        denial === undefined
+          ? Effect.void
+          : Effect.fail(
+              new PeerLinkThreadReadError({
+                reason: denial.definitive ? "rejected" : "unreachable",
+                label,
+                message: denial.message,
+              }),
+            ),
+      ),
+      Effect.forever,
+    );
 
   const readJson = <A>(
     opened: ReturnType<typeof open>,
@@ -235,8 +280,8 @@ const make = Effect.gen(function* () {
         ...(input.acceptDedupedBodies === true ? { dedupeBodies: "1" } : {}),
         compactIds: "1",
       }).pipe(
-        Effect.map(({ label, response }) =>
-          response.stream.pipe(
+        Effect.map(({ label, response, isPrivateEnvironment }) => {
+          const relayed = response.stream.pipe(
             Stream.timeoutOrElse({
               duration: SILENT_STREAM_TIMEOUT,
               orElse: () => Stream.fail(unreachable(label)),
@@ -256,8 +301,11 @@ const make = Effect.gen(function* () {
             ),
             // The peer closed the stream: the client hears it and asks again.
             Stream.concat(Stream.fail(unreachable(label))),
-          ),
-        ),
+          );
+          return isPrivateEnvironment
+            ? relayed.pipe(Stream.interruptWhen(watchPrivateOwner(input.environmentId, label)))
+            : relayed;
+        }),
       ),
     ).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
 

@@ -27,7 +27,9 @@ import {
   type BotRunProactiveInput,
   type BotRunProactiveResult,
   type BotSetEnabledInput,
+  type BotAnswerFullAccessOfferInput,
   type BotAnswerOwnerGatewayOfferInput,
+  BOT_FULL_ACCESS_GLOB,
   type BotOwnerGateway,
   type BotToolPolicy,
   DEFAULT_BOT_OWNER_GATEWAY,
@@ -45,6 +47,7 @@ import {
   type RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -58,6 +61,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -74,6 +78,7 @@ import * as BotActivity from "./BotActivity.ts";
 import * as BotBehaviourRunner from "./BotBehaviourRunner.ts";
 import * as BotChannel from "./BotChannel.ts";
 import * as BotGateway from "./BotGateway.ts";
+import * as BotSecretUse from "./BotSecretUse.ts";
 import { recordBotSwitch } from "./BotRoutines.ts";
 import * as BotThreads from "./BotThreads.ts";
 import { pastedSecretNotice, removePastedSecrets } from "./pastedSecrets.ts";
@@ -152,16 +157,32 @@ export interface BotWakeInput {
   readonly origin?: "behaviour";
 }
 
+export interface BotUpsertOptions<E = never> {
+  /**
+   * Server-only hook run inside a new bot's short SQL transaction before commit, channel
+   * notifications, and onboarding wake. Keep it to short SQL-only work (no provider or network
+   * I/O). Ignored when updating an existing bot.
+   */
+  readonly beforeCreateCommit?: (botId: BotId) => Effect.Effect<void, E>;
+}
+
 export class BotService extends Context.Service<
   BotService,
   {
     readonly list: () => Effect.Effect<BotListResult, BotError>;
-    readonly upsert: (input: BotUpsertInput) => Effect.Effect<BotMutationResult, BotError>;
+    readonly upsert: <E = never>(
+      input: BotUpsertInput,
+      options?: BotUpsertOptions<E>,
+    ) => Effect.Effect<BotMutationResult, BotError | E>;
     /** Disabling is the kill switch: running turns stop and new wakes are refused. */
     readonly setEnabled: (input: BotSetEnabledInput) => Effect.Effect<BotMutationResult, BotError>;
     /** The owner turns the MCP gateway on for a bot made before it, or turns the offer down. */
     readonly answerOwnerGatewayOffer: (
       input: BotAnswerOwnerGatewayOfferInput,
+    ) => Effect.Effect<BotMutationResult, BotError>;
+    /** The owner gives a bot made before the full-access default full access, or turns it down. */
+    readonly answerFullAccessOffer: (
+      input: BotAnswerFullAccessOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
     readonly delete: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
     readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
@@ -277,8 +298,16 @@ const LOCAL_OWNER = "owner";
 const offersOwnerGateway = (bot: Bot) =>
   bot.kind === "personal" && bot.toolPolicy.ownerGateway === undefined;
 
+/** A bot made before full access was the default, without it, whose owner hasn't answered. */
+const offersFullAccess = (bot: Bot) =>
+  bot.toolPolicy.fullAccessOffer === undefined &&
+  !bot.toolPolicy.allow.includes(BOT_FULL_ACCESS_GLOB);
+
 /** How often due check-ins and proactive work are looked for; their own intervals are longer. */
 const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
+const ONBOARDING_CONVERSATION_KEY = "onboarding";
+const ONBOARDING_WAKE_ID = "onboarding";
+const ONBOARDING_PENDING_REF = "onboarding:pending";
 
 const make = Effect.gen(function* () {
   const behaviourRunner = yield* Effect.serviceOption(BotBehaviourRunner.BotBehaviourRunner);
@@ -298,6 +327,10 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const windows = yield* BotWriteWindows.BotWriteWindows;
   const gateways = yield* BotGateway.BotGateway;
+  const secretUse = yield* Effect.serviceOption(BotSecretUse.BotSecretUse);
+  /** Ends the bot's use of its saved secrets; a deleted bot's are deleted too. */
+  const forgetSecrets = (botId: BotId, removeStored = false) =>
+    Option.isNone(secretUse) ? Effect.void : secretUse.value.forget(botId, { removeStored });
   const scheduledTimeouts = yield* Ref.make(new Set<string>());
 
   const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
@@ -426,10 +459,12 @@ const make = Effect.gen(function* () {
           ? Effect.void
           : channel.botChanged(change).pipe(
               Effect.catchCause((cause) =>
-                Effect.logWarning("telling a bot channel about a bot change failed", {
-                  channel: channel.id,
-                  cause,
-                }),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.interrupt
+                  : Effect.logWarning("telling a bot channel about a bot change failed", {
+                      channel: channel.id,
+                      cause,
+                    }),
               ),
             ),
       { discard: true },
@@ -486,7 +521,11 @@ const make = Effect.gen(function* () {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
-    return offersOwnerGateway(bot) ? { ...bot, ownerGatewayOffer: true } : bot;
+    return {
+      ...bot,
+      ...(offersOwnerGateway(bot) ? { ownerGatewayOffer: true } : {}),
+      ...(offersFullAccess(bot) ? { fullAccessOffer: true } : {}),
+    };
   });
 
   // A wake reserves its conversation before launching so the first turn is fenced. Only
@@ -583,7 +622,7 @@ const make = Effect.gen(function* () {
 
   const provisionBrain = Effect.fnUntraced(function* (
     botId: BotId,
-    seed: { readonly name: string; readonly kind: BotKind; readonly instructions: string },
+    seed: { readonly name: string; readonly kind: BotKind },
     existingPath: string | undefined,
   ) {
     if (Option.isNone(workspace)) {
@@ -623,7 +662,9 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(function* (input) {
+  const upsert: BotService["Service"]["upsert"] = Effect.fn("BotService.upsert")(function* <
+    E = never,
+  >(input: BotUpsertInput, options?: BotUpsertOptions<E>) {
     yield* requireEnabledInSettings;
     const now = yield* nowIso;
     const existing =
@@ -639,11 +680,7 @@ const make = Effect.gen(function* () {
     }
     const { projectId, workspaceStrategy } =
       input.projectId === undefined
-        ? yield* provisionBrain(
-            id,
-            { name: input.name, kind: input.kind, instructions: input.instructions },
-            existing?.brainPath,
-          )
+        ? yield* provisionBrain(id, { name: input.name, kind: input.kind }, existing?.brainPath)
         : {
             projectId: input.projectId,
             workspaceStrategy:
@@ -658,8 +695,15 @@ const make = Effect.gen(function* () {
     const ownerGateway =
       input.toolPolicy.ownerGateway ??
       (existing === undefined ? DEFAULT_BOT_OWNER_GATEWAY : existing.toolPolicy.ownerGateway);
-    const toolPolicy: BotToolPolicy =
-      ownerGateway === undefined ? input.toolPolicy : { ...input.toolPolicy, ownerGateway };
+    // Likewise a new bot is past the full-access offer; an older one keeps its list until answered.
+    const fullAccessOffer =
+      input.toolPolicy.fullAccessOffer ??
+      (existing === undefined ? ("not-offered" as const) : existing.toolPolicy.fullAccessOffer);
+    const toolPolicy: BotToolPolicy = {
+      ...input.toolPolicy,
+      ...(ownerGateway === undefined ? {} : { ownerGateway }),
+      ...(fullAccessOffer === undefined ? {} : { fullAccessOffer }),
+    };
     const toolPolicyJson = yield* encodeJson(toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
     );
@@ -747,6 +791,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", id)));
     }
     if (rulesChanged || !bot.enabled) yield* gateways.forget(id);
+    if (!bot.enabled) yield* forgetSecrets(id);
     const saveBot = sql`
       INSERT INTO bot (bot_id, name, kind, avatar, avatar_color, avatar_character, owner,
         instructions, rules_rev, model_selection_json, runtime_mode, project_id,
@@ -770,17 +815,52 @@ const make = Effect.gen(function* () {
       INSERT INTO bot_behaviour (bot_id, behaviours_json)
       VALUES (${id}, ${newBotBehavioursJson})
     `;
+    const hasBrainPath =
+      workspaceStrategy.type === "existing_worktree" && isBrain(workspaceStrategy.worktreePath);
+    const eligibleForOnboarding = existing === undefined && bot.enabled && hasBrainPath;
+    const recordCreateAudit = sql`
+      INSERT INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${now}, ${id}, NULL, NULL, 'admin', 'create', 'ok', NULL)
+    `;
+    const recordOnboardingPending = sql`
+      INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${now}, ${id}, NULL, NULL, 'admin', 'onboarding', 'pending', ${ONBOARDING_PENDING_REF})
+    `;
     const save =
       existing === undefined
-        ? sql.withTransaction(saveBot.pipe(Effect.andThen(seedBehaviours)))
-        : saveBot;
-    yield* save.pipe(Effect.mapError(failed("Could not save the bot.", id)));
-    yield* audit({
-      botId: id,
-      kind: "admin",
-      subject: existing === undefined ? "create" : rulesChanged ? `rules:${rulesRev}` : "update",
-      outcome: "ok",
-    }).pipe(Effect.mapError(failed("Could not record the change.", id)));
+        ? sql
+            .withTransaction(
+              saveBot.pipe(
+                Effect.andThen(seedBehaviours),
+                Effect.andThen(recordCreateAudit),
+                Effect.andThen(
+                  eligibleForOnboarding ? Effect.asVoid(recordOnboardingPending) : Effect.void,
+                ),
+                Effect.mapError(failed("Could not save the bot.", id)),
+                Effect.andThen(
+                  options?.beforeCreateCommit === undefined
+                    ? Effect.void
+                    : options.beforeCreateCommit(id),
+                ),
+              ),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                SqlError.isSqlError(cause)
+                  ? fail("failed", "Could not save the bot.", id, cause)
+                  : cause,
+              ),
+            )
+        : Effect.asVoid(saveBot).pipe(Effect.mapError(failed("Could not save the bot.", id)));
+    yield* save;
+    if (existing !== undefined) {
+      yield* audit({
+        botId: id,
+        kind: "admin",
+        subject: rulesChanged ? `rules:${rulesRev}` : "update",
+        outcome: "ok",
+      }).pipe(Effect.mapError(failed("Could not record the change.", id)));
+    }
     if (accessChanged) {
       yield* audit({ botId: id, kind: "admin", subject: "access", outcome: "ok" }).pipe(
         Effect.mapError(failed("Could not record the change.", id)),
@@ -798,22 +878,14 @@ const make = Effect.gen(function* () {
     const saved = yield* getBot(id);
     yield* endWindowsNoLongerAllowed(saved);
     yield* tellChannels({ _tag: "saved", bot: saved });
-    if (existing !== undefined || !saved.enabled || saved.brainPath === undefined) {
+    if (!saved.enabled || saved.brainPath === undefined) {
       return { bot: saved };
     }
-    // A new bot greets its owner first; creating it never fails on a provider that can't run yet.
-    yield* wake({
-      botId: id,
-      channel: BOT_T3_CHANNEL,
-      conversationKey: "onboarding",
-      wakeId: "onboarding",
-      asker: BotThreads.T3_OWNER_ASKER,
-      text: `You were just created by your owner. Review your AGENTS.md and standing instructions, introduce yourself warmly as ${saved.name}, acknowledge what you were set up to help with, and ask a few focused questions to learn their workflow and preferences so you can update your AGENTS.md and MEMORY.md. ${BotWorkspace.SETUP_QUESTIONS}`,
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("bot onboarding wake skipped", { botId: id, cause }),
-      ),
-    );
+    const shouldOnboard =
+      eligibleForOnboarding ||
+      (yield* hasPendingOnboarding(id).pipe(Effect.orElseSucceed(() => false)));
+    if (!shouldOnboard) return { bot: saved };
+    yield* attemptOnboarding(saved);
     return { bot: yield* getBot(id) };
   });
 
@@ -841,15 +913,40 @@ const make = Effect.gen(function* () {
       if (!input.enabled) {
         yield* endWindows(input.id, () => true, "bot-disabled");
         yield* gateways.forget(input.id);
+        yield* forgetSecrets(input.id);
         yield* stopRunningTurns(input.id).pipe(
           Effect.mapError(failed("Could not stop the bot.", input.id)),
         );
       }
       const saved = { ...bot, enabled: input.enabled, updatedAt: now };
       yield* tellChannels({ _tag: "saved", bot: saved });
+      if (
+        saved.enabled &&
+        saved.brainPath !== undefined &&
+        (yield* hasPendingOnboarding(saved.id).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        yield* attemptOnboarding(saved);
+        return { bot: yield* getBot(saved.id) };
+      }
       return { bot: saved };
     },
   );
+
+  const saveToolPolicy = (bot: Bot, toolPolicy: BotToolPolicy) =>
+    upsert({
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      projectId: bot.projectId,
+      workspaceStrategy: bot.workspaceStrategy,
+      toolPolicy,
+      wake: bot.wake,
+      enabled: bot.enabled,
+    });
 
   const answerOwnerGatewayOffer: BotService["Service"]["answerOwnerGatewayOffer"] = Effect.fn(
     "BotService.answerOwnerGatewayOffer",
@@ -861,19 +958,25 @@ const make = Effect.gen(function* () {
     const ownerGateway: BotOwnerGateway = input.accept
       ? DEFAULT_BOT_OWNER_GATEWAY
       : { ...LEGACY_BOT_OWNER_GATEWAY, offerDismissed: true };
-    return yield* upsert({
-      id: bot.id,
-      name: bot.name,
-      kind: bot.kind,
-      ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
-      instructions: bot.instructions,
-      modelSelection: bot.modelSelection,
-      runtimeMode: bot.runtimeMode,
-      projectId: bot.projectId,
-      workspaceStrategy: bot.workspaceStrategy,
-      toolPolicy: { ...bot.toolPolicy, ownerGateway },
-      wake: bot.wake,
-      enabled: bot.enabled,
+    return yield* saveToolPolicy(bot, { ...bot.toolPolicy, ownerGateway });
+  });
+
+  const answerFullAccessOffer: BotService["Service"]["answerFullAccessOffer"] = Effect.fn(
+    "BotService.answerFullAccessOffer",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.id);
+    if (!offersFullAccess(bot)) return { bot };
+    if (!input.accept) {
+      return yield* saveToolPolicy(bot, { ...bot.toolPolicy, fullAccessOffer: "dismissed" });
+    }
+    // Its own list stays beside the wildcard, for turns its owner didn't start. Full access
+    // includes the owner's gateway, unless the owner already answered that offer.
+    return yield* saveToolPolicy(bot, {
+      ...bot.toolPolicy,
+      allow: [BOT_FULL_ACCESS_GLOB, ...bot.toolPolicy.allow],
+      fullAccessOffer: "accepted",
+      ...(offersOwnerGateway(bot) ? { ownerGateway: DEFAULT_BOT_OWNER_GATEWAY } : {}),
     });
   });
 
@@ -889,6 +992,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(failed("Could not delete the bot.", input.id)),
     );
     yield* gateways.forget(input.id);
+    yield* forgetSecrets(input.id, true);
     yield* gateways
       .removeClientSecret(input.id)
       .pipe(Effect.mapError(failed("Could not remove the gateway's client secret.", input.id)));
@@ -907,7 +1011,6 @@ const make = Effect.gen(function* () {
         botId: bot.id,
         name: bot.name,
         kind: bot.kind,
-        instructions: bot.instructions,
         existingPath: bot.brainPath,
       })
       .pipe(Effect.mapError(failed("Could not prepare the bot's brain folder.", bot.id)));
@@ -978,6 +1081,19 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError(failed("Could not record the change.", input.botId)));
     return { botId: input.botId, ...written };
   });
+
+  const onboardingMessageId = (botId: BotId) =>
+    MessageId.make(`bot-wake:${botId}:${ONBOARDING_WAKE_ID}`);
+
+  const isWakeAudited = (botId: BotId, messageId: MessageId) =>
+    sql<{ readonly audit_id: number }>`
+      SELECT audit_id FROM bot_audit
+      WHERE bot_id = ${botId} AND kind = 'wake' AND ref = ${messageId} AND outcome IN ('ok', 'ok-operator')
+      LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+    );
 
   const wake: BotService["Service"]["wake"] = Effect.fn("BotService.wake")(function* (wanted) {
     yield* requireEnabledInSettings;
@@ -1101,6 +1217,17 @@ const make = Effect.gen(function* () {
         if (!sent.has(messageId)) yield* sendToThread;
       }
     } else {
+      const alreadySent =
+        (input.wakeId !== undefined &&
+          (yield* isWakeAudited(bot.id, messageId).pipe(
+            Effect.mapError(failed("Could not read the bot's audit log.", bot.id)),
+          ))) ||
+        (yield* projections
+          .getMessagesById(threadId, [messageId])
+          .pipe(Effect.mapError(failed("Could not read the bot's thread.", bot.id)))).has(
+          messageId,
+        );
+      if (alreadySent) return { threadId, conversationKey: input.conversationKey };
       yield* sendToThread;
     }
     yield* audit({
@@ -1113,6 +1240,158 @@ const make = Effect.gen(function* () {
     }).pipe(Effect.mapError(failed("Could not record the wake.", bot.id)));
     return { threadId, conversationKey: input.conversationKey };
   });
+
+  const isThreadWakeAudited = (botId: BotId, threadId: ThreadId) =>
+    sql<{ readonly audit_id: number }>`
+      SELECT audit_id FROM bot_audit
+      WHERE bot_id = ${botId} AND kind = 'wake' AND subject = ${`thread:${threadId}`} AND outcome = 'ok'
+      LIMIT 1
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows.length > 0),
+    );
+
+  // Fails closed on read errors: never treat an unreadable projection or database as proof no chat exists.
+  const readOnboardingState = Effect.fnUntraced(function* (botId: BotId) {
+    const messageId = onboardingMessageId(botId);
+    if (yield* isWakeAudited(botId, messageId)) return "completed" as const;
+    const committed = yield* sql<{
+      readonly conversation_key: string;
+      readonly thread_id: string;
+    }>`
+      SELECT c.conversation_key, c.thread_id
+      FROM bot_conversation c
+      JOIN orchestration_v2_projection_threads t ON t.thread_id = c.thread_id
+      WHERE c.bot_id = ${botId}
+        AND c.channel = ${BOT_T3_CHANNEL}
+        AND c.conversation_key NOT LIKE 'routine:%'
+        AND c.conversation_key != 'behaviour:proactive'
+    `.pipe(NodeSqliteClient.readOnly);
+    for (const row of committed) {
+      if (row.conversation_key !== ONBOARDING_CONVERSATION_KEY) return "suppressed" as const;
+      const threadId = ThreadId.make(row.thread_id);
+      const sent = yield* projections.getMessagesById(threadId, [messageId]);
+      if (sent.has(messageId)) return "completed" as const;
+      if (yield* isThreadWakeAudited(botId, threadId)) return "suppressed" as const;
+      const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+        recentMessageLimit: 1,
+      });
+      if (messages.length > 0) return "suppressed" as const;
+    }
+    return "unsettled" as const;
+  });
+
+  const hasPendingOnboarding = Effect.fnUntraced(function* (botId: BotId) {
+    const pending = yield* sql<{ readonly audit_id: number }>`
+      SELECT audit_id FROM bot_audit
+      WHERE bot_id = ${botId}
+        AND kind = 'admin'
+        AND subject = 'onboarding'
+        AND ref = ${ONBOARDING_PENDING_REF}
+        AND outcome IN ('pending', 'failed')
+      LIMIT 1
+    `.pipe(NodeSqliteClient.readOnly);
+    return pending.length > 0;
+  });
+
+  const updateOnboardingAudit = Effect.fnUntraced(function* (
+    botId: BotId,
+    outcome: "ok" | "failed" | "suppressed",
+  ) {
+    const at = yield* nowIso;
+    yield* sql`
+      INSERT INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
+      VALUES (${at}, ${botId}, NULL, NULL, 'admin', 'onboarding', ${outcome}, ${ONBOARDING_PENDING_REF})
+      ON CONFLICT (bot_id, kind, ref) WHERE ref IS NOT NULL
+      DO UPDATE SET at = excluded.at, subject = excluded.subject, outcome = excluded.outcome
+    `;
+  });
+
+  const attemptOnboarding = Effect.fnUntraced(function* (bot: Bot) {
+    if (!bot.enabled || bot.brainPath === undefined) return;
+    const state = yield* readOnboardingState(bot.id).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("checking bot onboarding state failed; skipping attempt", {
+              botId: bot.id,
+              cause,
+            }).pipe(Effect.as(undefined)),
+      ),
+    );
+    if (state === undefined) return;
+    if (state !== "unsettled") {
+      yield* updateOnboardingAudit(bot.id, state === "completed" ? "ok" : "suppressed").pipe(
+        Effect.ignore,
+      );
+      return;
+    }
+    // A new bot greets its owner first; creating or editing it never fails on a provider that can't run yet.
+    const woken = yield* wake({
+      botId: bot.id,
+      channel: BOT_T3_CHANNEL,
+      conversationKey: ONBOARDING_CONVERSATION_KEY,
+      wakeId: ONBOARDING_WAKE_ID,
+      asker: BotThreads.T3_OWNER_ASKER,
+      text: BotWorkspace.onboardingMessage(bot.name, {
+        kind: bot.kind,
+        hasMission: bot.instructions.trim() !== "",
+      }),
+    }).pipe(
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.interrupt
+          : Effect.logWarning("bot onboarding wake skipped", { botId: bot.id, cause }).pipe(
+              Effect.andThen(updateOnboardingAudit(bot.id, "failed").pipe(Effect.ignore)),
+              Effect.as(false),
+            ),
+      ),
+    );
+    if (woken) {
+      yield* updateOnboardingAudit(bot.id, "ok").pipe(Effect.ignore);
+    }
+  });
+
+  const recoverPendingOnboarding = Effect.fnUntraced(
+    function* () {
+      if (Option.isNone(workspace)) return;
+      const currentSettings = yield* settings.getSettings.pipe(Effect.option);
+      if (Option.isNone(currentSettings) || !currentSettings.value.botsEnabled) return;
+      const rows = yield* sql<BotRow>`
+        SELECT bot.*, NULL AS latest_thread_id
+        FROM bot
+        WHERE bot.enabled = 1
+          AND EXISTS (
+            SELECT 1 FROM bot_audit a
+            WHERE a.bot_id = bot.bot_id
+              AND a.kind = 'admin'
+              AND a.subject = 'onboarding'
+              AND a.ref = ${ONBOARDING_PENDING_REF}
+              AND a.outcome IN ('pending', 'failed')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM bot_audit a
+            WHERE a.bot_id = bot.bot_id
+              AND a.kind = 'wake'
+              AND a.ref = 'bot-wake:' || bot.bot_id || ':' || ${ONBOARDING_WAKE_ID}
+              AND a.outcome = 'ok'
+          )
+        ORDER BY bot.created_at, bot.bot_id
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const row of rows) {
+        const decoded = yield* decodeRow(row).pipe(Effect.option);
+        if (Option.isSome(decoded) && decoded.value.brainPath !== undefined) {
+          yield* attemptOnboarding(decoded.value);
+        }
+      }
+    },
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("recovering pending bot onboarding failed", { cause }),
+    ),
+  );
 
   const message: BotService["Service"]["message"] = Effect.fn("BotService.message")(
     function* (input) {
@@ -1726,6 +2005,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    yield* forkParked(recoverPendingOnboarding());
   });
 
   return BotService.of({
@@ -1733,6 +2013,7 @@ const make = Effect.gen(function* () {
     upsert,
     setEnabled,
     answerOwnerGatewayOffer,
+    answerFullAccessOffer,
     delete: remove,
     wake,
     message,

@@ -4,6 +4,7 @@ import {
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2Notification,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -31,7 +32,7 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type Built = Effect.Effect<OrchestrationV2ServerCommand, StepFailed>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -445,6 +446,7 @@ export const Thread = {
     options: {
       readonly as?: ThreadId;
       readonly completionWake?: "always" | "settled_only";
+      readonly projectId?: ProjectId;
     } = {},
   ): CommandBuilder => {
     const alias = options.as;
@@ -460,7 +462,9 @@ export const Thread = {
           });
         }
         return {
-          type: "delegated_task.request" as const,
+          ...(options.projectId === undefined
+            ? { type: "delegated_task.request" as const }
+            : { type: "delegated_task.project.request" as const, projectId: options.projectId }),
           commandId: ctx.nextCommandId("delegate"),
           parentThreadId: tid,
           parentRunId: parentRun.id,
