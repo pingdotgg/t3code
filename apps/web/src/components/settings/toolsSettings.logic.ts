@@ -49,6 +49,7 @@ export interface ProjectMcpServer {
   readonly enabled: boolean | "mixed";
   readonly source: "project" | "environment" | "mixed";
   readonly projectTransport: boolean;
+  readonly usesEnvironmentTransport: boolean;
   readonly summary: string | null;
   readonly command: boolean;
 }
@@ -81,6 +82,9 @@ export function projectMcpServers(
           ? "mixed"
           : "environment",
       projectTransport: overrides.some((entry) => entry?.transport !== undefined),
+      usesEnvironmentTransport: configs.some(
+        (config, index) => config?.enabled && overrides[index]?.transport === undefined,
+      ),
       summary: first && summaries.size === 1 ? mcpServerTransportSummary(first.transport) : null,
       command: first?.transport.type === "stdio",
     });

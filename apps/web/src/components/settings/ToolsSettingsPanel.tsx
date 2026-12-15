@@ -397,7 +397,13 @@ function McpServerRows({
     );
   }
 
-  const offImpact = gatewayOffImpact(query.data.enabled, gatewayServers);
+  // One checkout can still use the environment address when another replaces it.
+  const offImpact = gatewayOffImpact(
+    query.data.enabled,
+    query.data.servers.filter(
+      ({ name }) => projectServers.get(name)?.usesEnvironmentTransport !== false,
+    ),
+  );
   const { groups, showGroupHeaders } = groupMcpServers(gatewayServers);
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
   const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
@@ -769,7 +775,7 @@ function McpGatewayServerRow({
   const showNote =
     note &&
     (!project ||
-      (project.enabled === true &&
+      (project.usesEnvironmentTransport &&
         (note.tone === "error" || note.tone === "warning") &&
         server.unavailable !== "turned-off"));
   const status = (
