@@ -546,6 +546,23 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readLink(profileSkillsJson)).toBe(userSkillsJson);
         expect(yield* fs.readFileString(userSkillsJson)).toBe(userConfig);
+
+        // A skills.json the profile owns is kept, inherited while shared, and put back after.
+        const profileConfig = JSON.stringify({ entries: [{ path: "/tmp/profile-skills" }] });
+        yield* fs.remove(profileSkillsJson);
+        yield* fs.writeFileString(profileSkillsJson, profileConfig);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, sharedSkillsDirectory });
+        const original = path.join(profileDirectory, ".t3-shared-skills.original.json");
+        expect(JSON.parse(yield* fs.readFileString(profileSkillsJson))).toEqual({
+          inherits: [{ path: userSkillsJson }, { path: original }],
+          entries: [{ path: sharedSkillsDirectory }],
+        });
+        expect(yield* fs.readFileString(original)).toBe(profileConfig);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(profileConfig);
+        expect(yield* fs.exists(original)).toBe(false);
+        expect(yield* fs.readFileString(userSkillsJson)).toBe(userConfig);
       }),
   );
 
