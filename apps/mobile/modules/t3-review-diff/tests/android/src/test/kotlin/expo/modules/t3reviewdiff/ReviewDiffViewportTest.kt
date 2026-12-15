@@ -159,6 +159,10 @@ class ReviewDiffViewportTest {
       decoder.completeNext()
       assertEquals(0, ranges(appContext).last()["firstRowIndex"])
       assertTrue((ranges(appContext).last()["lastRowIndex"] as Int) < 100001)
+      // Collapse from the pinned header after scrolling inside the file.
+      canvas.javaClass.getDeclaredMethod("setVerticalOffset", Int::class.javaPrimitiveType)
+        .apply { isAccessible = true }
+        .invoke(canvas, rowTop(canvas, 50))
       appContext.events.clear()
 
       view.setCollapsedFileIdsJson("[\"first-file\"]")

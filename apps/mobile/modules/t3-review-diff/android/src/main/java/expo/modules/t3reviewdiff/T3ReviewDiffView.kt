@@ -120,7 +120,20 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
   }
 
   fun setCollapsedFileIdsJson(value: String) {
-    collapsedFileIds = parseStringSet(value)
+    val next = parseStringSet(value)
+    val toggledFileId = ((collapsedFileIds - next) + (next - collapsedFileIds)).singleOrNull()
+    val pinned =
+      visibleRows.getOrNull(canvasView.firstVisibleRow())?.resolvedFileId == toggledFileId
+    val headerIndex =
+      visibleRows.indexOfFirst { it.kind == "file" && it.resolvedFileId == toggledFileId }
+    // A pinned header sits above the offset, which would point into a later file after the rebuild.
+    if (pinned && headerIndex >= 0 &&
+      canvasView.rowTop(headerIndex) < canvasView.verticalOffset()
+    ) {
+      canvasView.setViewportEventsPaused(true)
+      canvasView.setVerticalOffset(canvasView.rowTop(headerIndex))
+    }
+    collapsedFileIds = next
     canvasView.collapsedFileIds = collapsedFileIds
     rebuildVisibleRows()
   }
@@ -1051,7 +1064,7 @@ private class DiffCanvasView(context: Context) : View(context) {
     }
   }
 
-  private fun firstVisibleRow(): Int = rowIndexAt(verticalOffset)
+  fun firstVisibleRow(): Int = rowIndexAt(verticalOffset)
 
   fun setViewportEventsPaused(paused: Boolean) {
     viewportEventsPaused = paused

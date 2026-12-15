@@ -23,6 +23,8 @@ report is `build/reports/tests/test/index.html`.
 
 The three files under `stubs/expo/modules/kotlin/` replace only Expo's context, view base class, and event
 dispatcher. Events go to a per-test context instead of a React Native bridge.
+`stubs/com/facebook/react/` replaces React Native's font manager with platform
+typefaces.
 This checks reset/decode ordering, stale-row removal, and viewport publication
 in the real view, but does not validate Expo registration, JS event delivery,
 native libraries, or device rendering. These stubs are exclusive to this
