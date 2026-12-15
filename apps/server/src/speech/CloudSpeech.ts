@@ -824,7 +824,8 @@ export const layer = Layer.effect(
               ? elevenLabsAudioBody(audio, language, options)
               : audioBody(provider, audio, language, options),
         );
-        const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
+        const unavailable = (cause: unknown) =>
+          new CloudSpeechError({ provider, reason: "unavailable", cause });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
         const current = (yield* credentials)[provider];
         if (!source || !current || !sameCredential(source, current))
@@ -833,9 +834,11 @@ export const layer = Layer.effect(
             reason: current ? "key-changed" : "missing-key",
           });
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
-        if (response.status < 200 || response.status >= 300)
+        if (response.status < 200 || response.status >= 300) {
+          const body = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
           return yield* new CloudSpeechError({
             provider,
+            cause: new Error(`HTTP ${response.status}: ${body.slice(0, 2000)}`),
             reason:
               response.status === 429
                 ? "rate-limit"
@@ -845,6 +848,7 @@ export const layer = Layer.effect(
                     ? "model-unavailable"
                     : "unavailable",
           });
+        }
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
