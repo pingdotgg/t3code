@@ -223,6 +223,16 @@ trap cleanup_mac EXIT
 MAC_ENGINE_NODE="$(node -p 'require("./package.json").engines.node')"
 export VP_NODE_VERSION="$MAC_ENGINE_NODE"
 MAC_ENGINE_PNPM="$(node -p 'const pm = require("./package.json").packageManager || ""; pm.startsWith("pnpm@") ? pm.slice(5).split("+")[0] : ""')"
+if [[ -n "$MAC_ENGINE_PNPM" && ! -x "$HOME/.vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM/pnpm/bin/pnpm" && ! -x "$HOME/.local/share/vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM/pnpm/bin/pnpm" && -x "$MAC_PNPM_CACHE/pnpm-engine/$MAC_ENGINE_PNPM/pnpm/bin/pnpm.native" ]]; then
+  echo "[deploy-all] Installing prewarmed darwin-arm64 pnpm@$MAC_ENGINE_PNPM into ~/.vite-plus/package_manager/pnpm/..."
+  mkdir -p "$HOME/.vite-plus/package_manager/pnpm"
+  rm -rf "$HOME/.vite-plus/package_manager/pnpm/.stage-$MAC_ENGINE_PNPM"
+  cp -a "$MAC_PNPM_CACHE/pnpm-engine/$MAC_ENGINE_PNPM" "$HOME/.vite-plus/package_manager/pnpm/.stage-$MAC_ENGINE_PNPM"
+  xattr -cr "$HOME/.vite-plus/package_manager/pnpm/.stage-$MAC_ENGINE_PNPM" 2>/dev/null || true
+  rm -rf "$HOME/.vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM"
+  mv "$HOME/.vite-plus/package_manager/pnpm/.stage-$MAC_ENGINE_PNPM" "$HOME/.vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM"
+  : > "$HOME/.vite-plus/package_manager/pnpm/${MAC_ENGINE_PNPM}.lock"
+fi
 if [[ -n "$MAC_ENGINE_PNPM" ]]; then
   for pnpm_dir in \
     "$HOME/.local/share/vite-plus/package_manager/pnpm/$MAC_ENGINE_PNPM/pnpm/bin" \

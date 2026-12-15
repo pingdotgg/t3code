@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -66,6 +67,100 @@ function runCmd(
   });
 }
 
+async function prewarmMacPnpmEngine(cacheRootDir: string, tmpParentDir: string): Promise<void> {
+  const pm = rootPackageJson.packageManager ?? "";
+  if (!pm.startsWith("pnpm@")) return;
+  const pnpmVersion = pm.slice("pnpm@".length).split("+")[0]?.trim();
+  if (!pnpmVersion) return;
+
+  const targetDir = NodePath.join(cacheRootDir, "pnpm-engine", pnpmVersion);
+  const nativeDest = NodePath.join(targetDir, "pnpm", "bin", "pnpm.native");
+  if (
+    await NodeFSP.access(nativeDest).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    return;
+  }
+
+  const lockfileRaw = await NodeFSP.readFile(NodePath.join(repoRoot, "pnpm-lock.yaml"), "utf8");
+  const escapedVer = pnpmVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pkgCandidates: ReadonlyArray<{ scopePkg: string; tarballName: string }> = [
+    { scopePkg: "@pnpm/exe.darwin-arm64", tarballName: "exe.darwin-arm64" },
+    { scopePkg: "@pnpm/macos-arm64", tarballName: "macos-arm64" },
+  ];
+  let matchedPkg: { scopePkg: string; tarballName: string; integrity: string } | undefined;
+  for (const candidate of pkgCandidates) {
+    const escapedPkg = candidate.scopePkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(
+      `'${escapedPkg}@${escapedVer}':\\s*\\n\\s*resolution:\\s*\\{integrity:\\s*(sha512-[A-Za-z0-9+/=]+)\\}`,
+    );
+    const m = re.exec(lockfileRaw);
+    if (m?.[1]) {
+      matchedPkg = { ...candidate, integrity: m[1] };
+      break;
+    }
+  }
+  if (!matchedPkg) {
+    throw new Error(
+      `[prewarm-mac-stage] Could not find pinned darwin-arm64 integrity for pnpm@${pnpmVersion} in pnpm-lock.yaml`,
+    );
+  }
+
+  const tarballUrl = `https://registry.npmjs.org/${matchedPkg.scopePkg}/-/${matchedPkg.tarballName}-${pnpmVersion}.tgz`;
+  console.log(
+    `[prewarm-mac-stage] 0/2 Prewarming darwin-arm64 ${matchedPkg.scopePkg}@${pnpmVersion} (lockfile sha512 verified)...`,
+  );
+  const response = await fetch(tarballUrl);
+  if (!response.ok) {
+    throw new Error(
+      `[prewarm-mac-stage] Failed to download ${tarballUrl}: HTTP ${response.status}`,
+    );
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const actualIntegrity = `sha512-${NodeCrypto.createHash("sha512").update(bytes).digest("base64")}`;
+  if (actualIntegrity !== matchedPkg.integrity) {
+    throw new Error(
+      `[prewarm-mac-stage] Integrity mismatch for ${tarballUrl}: expected ${matchedPkg.integrity}, got ${actualIntegrity}`,
+    );
+  }
+
+  const extractTmp = await NodeFSP.mkdtemp(NodePath.join(tmpParentDir, "pnpm-engine-"));
+  try {
+    const tgzPath = NodePath.join(extractTmp, "engine.tgz");
+    await NodeFSP.writeFile(tgzPath, bytes);
+    await runCmd("tar", ["-xzf", tgzPath, "-C", extractTmp], extractTmp, {});
+    const extractedBinary = NodePath.join(extractTmp, "package", "pnpm");
+    const stageEngineDir = NodePath.join(extractTmp, "stage-engine");
+    const binDir = NodePath.join(stageEngineDir, "pnpm", "bin");
+    await NodeFSP.mkdir(binDir, { recursive: true });
+    await NodeFSP.copyFile(extractedBinary, NodePath.join(binDir, "pnpm.native"));
+    await NodeFSP.chmod(NodePath.join(binDir, "pnpm.native"), 0o755);
+    const pnpmShim = [
+      "#!/bin/sh",
+      'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+      'exec "$basedir/pnpm.native" "$@"',
+      "",
+    ].join("\n");
+    const pnpxShim = [
+      "#!/bin/sh",
+      'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+      'exec "$basedir/pnpm.native" dlx "$@"',
+      "",
+    ].join("\n");
+    await NodeFSP.writeFile(NodePath.join(binDir, "pnpm"), pnpmShim, { mode: 0o755 });
+    await NodeFSP.writeFile(NodePath.join(binDir, "pnpx"), pnpxShim, { mode: 0o755 });
+    await NodeFSP.chmod(NodePath.join(binDir, "pnpm"), 0o755);
+    await NodeFSP.chmod(NodePath.join(binDir, "pnpx"), 0o755);
+    await NodeFSP.mkdir(NodePath.dirname(targetDir), { recursive: true });
+    await NodeFSP.rm(targetDir, { recursive: true, force: true });
+    await NodeFSP.rename(stageEngineDir, targetDir);
+  } finally {
+    await NodeFSP.rm(extractTmp, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function main(): Promise<void> {
   const tmpParent = NodePath.join(cacheRoot, "_tmp");
   await NodeFSP.mkdir(cacheDir, { recursive: true });
@@ -86,6 +181,7 @@ async function main(): Promise<void> {
   const stageTmp = await NodeFSP.mkdtemp(NodePath.join(tmpParent, "stage-"));
 
   try {
+    await prewarmMacPnpmEngine(cacheRoot, tmpParent);
     console.log(
       `[prewarm-mac-stage] 1/2 Prewarming darwin-arm64 workspace lockfile into ${cacheRoot}...`,
     );
