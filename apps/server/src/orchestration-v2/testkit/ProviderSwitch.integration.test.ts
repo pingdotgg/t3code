@@ -2119,6 +2119,7 @@ describe("orchestration v2 provider switching", () => {
     "live",
     "legacy",
     "raw-error",
+    "rejected-audio",
     "other-error",
     "repaired-native",
     "background",
@@ -2134,9 +2135,11 @@ describe("orchestration v2 provider switching", () => {
         const code =
           scenario === "raw-error"
             ? "other"
-            : scenario === "other-error"
-              ? "serverOverloaded"
-              : "invalid_encrypted_content";
+            : scenario === "rejected-audio"
+              ? "badRequest"
+              : scenario === "other-error"
+                ? "serverOverloaded"
+                : "invalid_encrypted_content";
         const registry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -2160,7 +2163,9 @@ describe("orchestration v2 provider switching", () => {
                         message: "Encrypted content could not be verified",
                       },
                     })
-                  : "Encrypted content could not be verified",
+                  : scenario === "rejected-audio"
+                    ? "The audio input is too long. Please remove or replace the affected audio attachment and try again."
+                    : "Encrypted content could not be verified",
               class: "provider_error",
             }),
             responseByRunOrdinal: { 1: "BASELINE_OK", 3: "RECOVERY_OK", 4: "FOLLOWUP_OK" },

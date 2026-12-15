@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { classifyCodexManagedError } from "./CodexManagedErrors.ts";
+import { classifyCodexManagedError, isCodexRejectedAudioInput } from "./CodexManagedErrors.ts";
 it("maps streamed failures to safe actionable messages and reconnect decisions", () => {
   assert.deepEqual(
     classifyCodexManagedError({
@@ -107,4 +107,26 @@ it("reads sharing codes from structured errors and exact turn details", () => {
   ]) {
     assert.deepInclude(classifyCodexManagedError(value), { code, usageLimit: true });
   }
+});
+
+it("detects rejected Codex audio input failures", () => {
+  assert.isTrue(
+    isCodexRejectedAudioInput({
+      code: "badRequest",
+      message:
+        "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
+    }),
+  );
+  assert.isFalse(
+    isCodexRejectedAudioInput({
+      code: "badRequest",
+      message: "Invalid tool schema",
+    }),
+  );
+  assert.isFalse(
+    isCodexRejectedAudioInput({
+      code: null,
+      message: "The audio input is too long.",
+    }),
+  );
 });
