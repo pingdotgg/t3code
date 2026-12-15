@@ -73,6 +73,7 @@ import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayo
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { readCodexSetupMode } from "./CodexSetupSection.logic";
+import { CodexVoicePicker } from "./CodexVoicePicker";
 import {
   type CustomModelSave,
   customModelsKey,
@@ -1470,6 +1471,36 @@ export function ProviderInstanceCard({
             </div>
           }
         />
+        {instance.driver === "codex" &&
+        environmentId &&
+        isAuthenticated &&
+        !readOnly &&
+        liveProvider?.supportsVoice &&
+        !instanceLocks?.configKeys.has("voice") ? (
+          <CodexVoicePicker
+            key={JSON.stringify([
+              environmentId,
+              instanceId,
+              authEmail,
+              liveProvider.auth.workspaceId,
+            ])}
+            environmentId={environmentId}
+            instanceId={instanceId}
+            runtimeVoice={readConfigString(instance.config, "voice") ?? ""}
+            onRuntimeVoiceChange={(voice) =>
+              onUpdate({
+                ...instance,
+                config: nextConfigBlobWithValue(instance.config, "voice", voice),
+              })
+            }
+          />
+        ) : null}
+        {instance.driver === "codex" && readCodexSetupMode(instance.config) === "managed" ? (
+          <SettingsRow
+            title={gt`Voice`}
+            description={gt`For live voice, add Codex and choose Sign in to Codex with your ChatGPT account.`}
+          />
+        ) : null}
         {readsUsage ? (
           <SettingsRow
             title={gt`Usage access`}

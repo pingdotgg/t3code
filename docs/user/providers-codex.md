@@ -62,9 +62,18 @@ Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://lear
 
 ## Voice conversations
 
-A Codex thread can hold a spoken conversation. You talk with
-a voice model that hands coding requests to Codex and reads its answers back to
-you. Send at least one message in the thread first.
+In **Settings > Providers > Add provider > Codex**, choose **Sign in to Codex**
+and sign in with ChatGPT. T3 Code handles Codex setup. The separate **Connect a
+ChatGPT account instead** option uses token sharing and does not provide the
+ChatGPT voice picker.
+
+Select the signed-in Codex provider and open **Voice > Choose voice**. T3 Code
+loads the voice names and current selection from your account. Saving a choice
+changes your next voice conversation in ChatGPT and Codex. Older Codex versions
+offer their own voice list and save the choice on the provider instead.
+
+Send at least one message in the thread first. During a call you can talk,
+hand coding requests to Codex and hear the answers in the same conversation.
 
 Start or stop it with the waveform button in the composer. On web and desktop you
 can also send `/voice` or press `F8`. While it runs, the strip above the composer shows whether it is
@@ -72,9 +81,7 @@ listening or speaking, with buttons to mute your microphone and stop. The comman
 palette offers the same actions, and **Voice: Toggle Mute** can be bound in
 **Settings > Keybindings**.
 
-Choose the voice in **Settings > Providers > Codex > Voice**. The change applies
-to your next conversation. On web and desktop, voice uses your preferred
-microphone from **Settings > Voice**.
+On web and desktop, voice uses your preferred microphone from **Settings > Voice**.
 
 On mobile, the conversation stops when you leave the thread or the app. The mobile
 app needs an update that includes voice support.

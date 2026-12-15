@@ -1,5 +1,7 @@
 import {
   ProviderSetupError,
+  ProviderVoiceSettings,
+  type ProviderVoiceSettingsInput,
   type ProviderAuthMethod,
   type ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -22,6 +24,16 @@ const METHODS: ReadonlyArray<ProviderAuthMethod> = [
 
 const isSpawnError = Schema.is(CodexErrors.CodexAppServerSpawnError);
 const isRequestError = Schema.is(CodexErrors.CodexAppServerRequestError);
+const isProviderSetupError = Schema.is(ProviderSetupError);
+const decodeVoiceSettings = Schema.decodeUnknownEffect(ProviderVoiceSettings);
+const decodeRuntimeVoices = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    voices: Schema.Struct({
+      v1: Schema.Array(Schema.String),
+      v3: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  }),
+);
 const SIGN_IN_URL = /^https?:\/\//i;
 // Codex's text when the OpenAI auth server refuses device-code sign-in for this account or server.
 const DEVICE_CODE_DISABLED =
@@ -216,7 +228,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     Effect.as("Signed out of Codex."),
   );
 
-  return yield* ProviderAuthFlow.make({
+  const auth = yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: { owner: "provider", key: options.credentialKey },
     methods: Effect.succeed(METHODS),
@@ -224,4 +236,79 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     authenticate,
     logout,
   });
+  const voiceSettings = Effect.fn("CodexCliAuth.voiceSettings")(
+    function* (change: ProviderVoiceSettingsInput["change"]) {
+      const client = yield* openClient("voice");
+      const { account } = yield* client.request("account/read", { refreshToken: false });
+      if (account?.type !== "chatgpt")
+        return yield* failure("voice", "Sign in to Codex with ChatGPT to choose a voice.");
+      const accountEmail = account.email;
+      if (change && change.accountEmail !== accountEmail)
+        return yield* failure("voice", "The signed-in account changed. Reopen the voice picker.");
+      const read = client.raw.request("account/voiceSettings/read", {}).pipe(
+        Effect.flatMap((result) =>
+          decodeVoiceSettings({
+            ...(typeof result === "object" && result !== null ? result : {}),
+            accountEmail,
+            source: "account",
+          }),
+        ),
+      );
+      const settings = yield* read.pipe(
+        Effect.catchIf(
+          (error) =>
+            !change &&
+            isRequestError(error) &&
+            (error.code === -32601 ||
+              (error.code === -32600 && error.errorMessage.includes("unknown variant"))),
+          () =>
+            Effect.gen(function* () {
+              const { voices } = yield* decodeRuntimeVoices(
+                yield* client.raw.request("thread/realtime/listVoices", {}),
+              );
+              const ids = voices.v3?.length ? voices.v3 : voices.v1;
+              return yield* decodeVoiceSettings({
+                source: "runtime",
+                accountEmail,
+                selected: "",
+                voices: ids.map((voice) => ({
+                  voice,
+                  name: voice.charAt(0).toUpperCase() + voice.slice(1),
+                })),
+              });
+            }),
+        ),
+      );
+      if (!change || settings.selected === change.voice) return settings;
+      if (
+        settings.source !== "account" ||
+        settings.selected !== change.previous ||
+        !settings.voices.some((item) => item.voice === change.voice)
+      )
+        return yield* failure(
+          "voice",
+          "The available voices or selection changed. Reopen the voice picker.",
+        );
+      yield* client.raw.request("account/voiceSettings/write", { voice: change.voice });
+      const saved = yield* read;
+      if (saved.selected !== change.voice)
+        return yield* failure(
+          "voice",
+          "ChatGPT did not confirm the new voice. Check the selection again.",
+        );
+      return saved;
+    },
+    Effect.timeout("20 seconds"),
+    Effect.mapError((cause) =>
+      isProviderSetupError(cause)
+        ? cause
+        : failure(
+            "voice",
+            "Could not verify your ChatGPT voice settings. Reopen the picker or sign in to Codex again.",
+          ),
+    ),
+    (task) => auth.withAccess!(task),
+    Effect.scoped,
+  );
+  return { ...auth, voiceSettings };
 });

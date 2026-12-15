@@ -4,12 +4,17 @@ import type {
   ProviderAuthRespondInput,
   ProviderAuthState,
   ProviderSetupError,
+  ProviderVoiceSettings,
+  ProviderVoiceSettingsInput,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 export interface ProviderAuthController {
+  readonly voiceSettings?: (
+    change: ProviderVoiceSettingsInput["change"],
+  ) => Effect.Effect<ProviderVoiceSettings, ProviderSetupError>;
   readonly credentialBinding?: { readonly owner: "provider" | "t3"; readonly key: string };
   readonly reconnectProfile?: (
     methodId: string,

@@ -7,6 +7,8 @@ import {
   type ProviderAuthState,
   type ProviderInstanceId,
   type ProviderSessionId,
+  type ProviderVoiceSettings,
+  type ProviderVoiceSettingsInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -29,6 +31,9 @@ interface ProviderAuthTarget {
 export class ProviderAuthService extends Context.Service<
   ProviderAuthService,
   {
+    readonly voiceSettings: (
+      input: ProviderVoiceSettingsInput,
+    ) => Effect.Effect<ProviderVoiceSettings, ProviderSetupError>;
     readonly reconnectProfile: (
       input: ProviderAuthTarget & { methodId: string },
     ) => Effect.Effect<ChatGptReconnectProfile | null, ProviderSetupError>;
@@ -178,7 +183,7 @@ const makeProviderAuthService = Effect.gen(function* () {
 
   const checkSharedBinding = Effect.fnUntraced(function* (
     instanceId: ProviderInstanceId,
-    operation: "start" | "logout" | "removeMethod",
+    operation: "start" | "logout" | "removeMethod" | "voice",
     auth: ProviderAuthController,
   ) {
     const binding = auth.credentialBinding;
@@ -203,6 +208,18 @@ const makeProviderAuthService = Effect.gen(function* () {
   });
 
   return ProviderAuthService.of({
+    voiceSettings: Effect.fn("ProviderAuthService.voiceSettings")(function* (input) {
+      const instance = yield* registry.getInstance(input.instanceId);
+      const auth = instance?.auth;
+      if (!instance?.enabled || !auth?.voiceSettings)
+        return yield* new ProviderSetupError({
+          instanceId: input.instanceId,
+          operation: "voice",
+          detail: "Use Sign in to Codex with a ChatGPT account to choose a voice.",
+        });
+      yield* checkSharedBinding(input.instanceId, "voice", auth);
+      return yield* auth.voiceSettings(input.change);
+    }, credentialChanges.withPermit),
     reconnectProfile: Effect.fnUntraced(function* (input) {
       const auth = yield* getController(input.instanceId, "export");
       if (!auth.reconnectProfile)

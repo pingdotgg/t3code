@@ -2091,6 +2091,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:auth-cancel",
       tag: WS_METHODS.providerAuthCancel,
     }),
+    providerVoiceSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:provider:voice-settings",
+      tag: WS_METHODS.providerVoiceSettings,
+    }),
     removeProviderAuthMethod: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:auth-remove-method",
       tag: WS_METHODS.providerAuthRemoveMethod,

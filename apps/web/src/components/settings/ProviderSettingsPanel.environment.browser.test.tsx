@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
+  voiceSettings: vi.fn(),
   updateSettings: vi.fn(),
   updateModelPreferences: vi.fn(),
   toggleFavorite: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       ...labelled,
+      providerVoiceSettings: { label: "voice-settings", permissionAtom: () => Atom.make(true) },
       configValueAtom: (() => config) as never,
       providerAuthState: (() => providerAuth) as never,
       providersValueAtom: (() => providers) as never,
@@ -78,6 +80,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       update: state.updateProvider,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
+      "voice-settings": state.voiceSettings,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
 vi.mock(import("~/localApi"), async (original) => {
@@ -349,6 +352,57 @@ describe("EnvironmentProviderSettings routing", () => {
       .toBeVisible();
 
     expect(page.getByRole("switch", { name: "Enable Antigravity" }).elements()).toHaveLength(1);
+  });
+
+  it("uses the signed-in provider's voice IDs only after Save", async () => {
+    await setup();
+    const settings = {
+      source: "account",
+      accountEmail: "a@example.com",
+      selected: "aube",
+      voices: [
+        { voice: "aube", name: "Aube" },
+        { voice: "glimmer", name: "Sol" },
+      ],
+    };
+    state.voiceSettings.mockReset().mockResolvedValue(AsyncResult.success(settings));
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: { setupMode: "existing" },
+        },
+      },
+    };
+    await setProviders([
+      {
+        ...provider(),
+        supportsVoice: true,
+        auth: { status: "authenticated", type: "chatgpt", email: settings.accountEmail },
+      },
+    ]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await userEvent.click(page.getByRole("button", { name: "Choose voice" }));
+    await expect.element(page.getByRole("radio", { name: "Aube" })).toBeChecked();
+    await userEvent.click(page.getByRole("radio", { name: "Sol" }));
+    expect(state.voiceSettings).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: { instanceId: codexId },
+    });
+    state.voiceSettings.mockResolvedValueOnce(
+      AsyncResult.success({ ...settings, selected: "glimmer" }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save", exact: true }));
+    expect(state.voiceSettings).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        instanceId: codexId,
+        change: { accountEmail: settings.accountEmail, previous: "aube", voice: "glimmer" },
+      },
+    });
+    await expect.element(page.getByRole("button", { name: "Sol", exact: true })).toBeVisible();
   });
 
   it("lets a signed-out managed Codex account switch to the existing CLI", async () => {

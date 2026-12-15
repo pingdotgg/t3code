@@ -15,6 +15,29 @@ export const ProviderSetupInput = Schema.Struct({
 export type ProviderSetupInput = typeof ProviderSetupInput.Type;
 
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+const VoiceProfileId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+export const ProviderVoiceSettingsInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  change: Schema.optionalKey(
+    Schema.Struct({
+      accountEmail: TrimmedNonEmptyString,
+      previous: Schema.String,
+      voice: VoiceProfileId,
+    }),
+  ),
+});
+export type ProviderVoiceSettingsInput = typeof ProviderVoiceSettingsInput.Type;
+export const ProviderVoiceSettings = Schema.Struct({
+  source: Schema.Literals(["account", "runtime"]),
+  accountEmail: TrimmedNonEmptyString,
+  selected: Schema.String,
+  voices: Schema.Array(Schema.Struct({ voice: VoiceProfileId, name: TrimmedNonEmptyString })).check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(256),
+  ),
+});
+export type ProviderVoiceSettings = typeof ProviderVoiceSettings.Type;
+
 // Environments supply these and clients open them, so a `javascript:` URL would run as the client.
 export const SignInUrl = TrimmedNonEmptyString.check(
   Schema.isMaxLength(16_384),

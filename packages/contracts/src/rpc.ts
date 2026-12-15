@@ -74,6 +74,8 @@ import {
   ProviderInstallState,
   ProviderSetupError,
   ProviderSetupInput,
+  ProviderVoiceSettings,
+  ProviderVoiceSettingsInput,
 } from "./providerSetup.ts";
 
 import {
@@ -566,6 +568,7 @@ export const WS_METHODS = {
   mcpGatewaySignOut: "mcpGateway.signOut",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerVoiceSession: "provider.voice.session",
+  providerVoiceSettings: "provider.voice.settings",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -885,6 +888,12 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
+
+const WsProviderVoiceSettingsRpc = Rpc.make(WS_METHODS.providerVoiceSettings, {
+  payload: ProviderVoiceSettingsInput,
+  success: ProviderVoiceSettings,
+  error: ProviderSetupRpcError,
+});
 
 const WsProviderConsumeResetCreditRpc = Rpc.make(WS_METHODS.providerConsumeResetCredit, {
   payload: ProviderConsumeResetCreditInput,
@@ -2740,6 +2749,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
+  WsProviderVoiceSettingsRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,

@@ -24,7 +24,7 @@ const isAlive = (pid: number) => {
 };
 
 const makeHarness = Effect.fn("CodexCliAuth.test.makeHarness")(function* (
-  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey",
+  scenario: "complete" | "hang" | "deviceCodeDisabled" | "rejectApiKey" | "legacyVoices",
   options: { readonly missingBinary?: boolean } = {},
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -81,7 +81,47 @@ it.live("completes ChatGPT browser sign-in on the matching login notification", 
     const methods = (yield* h.requests).map((request) => request.method);
     assert.deepEqual(methods.slice(1), ["initialized", "account/login/start", "account/read"]);
     assert.deepEqual((yield* h.requests)[2]!.params, { type: "chatgpt" });
+    const settings = yield* h.controller.voiceSettings(undefined);
+    assert.equal(settings.source, "account");
+    assert.deepEqual(settings.voices, [
+      { voice: "glimmer", name: "Sol" },
+      { voice: "tonada", name: "Tonada" },
+    ]);
+    const change = {
+      accountEmail: settings.accountEmail,
+      previous: settings.selected,
+      voice: "tonada",
+    };
+    yield* h.controller
+      .voiceSettings({ ...change, accountEmail: "other@example.com" })
+      .pipe(Effect.flip);
+    yield* h.controller.voiceSettings({ ...change, voice: "missing" }).pipe(Effect.flip);
+    yield* h.controller.voiceSettings({ ...change, previous: "stale" }).pipe(Effect.flip);
+    const saved = yield* h.controller.voiceSettings(change);
+    assert.equal(saved.selected, "tonada");
+    assert.deepEqual(
+      (yield* h.requests).filter((r) => r.method === "account/voiceSettings/write"),
+      [{ method: "account/voiceSettings/write", params: { voice: "tonada" } }],
+    );
   }).pipe(Effect.scoped, provide),
+);
+
+it.live(
+  "requires a login and uses an older Codex runtime's V3 voices only when account settings are unsupported",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness("legacyVoices");
+      yield* h.controller.voiceSettings(undefined).pipe(Effect.flip);
+      yield* h.controller.start("owner", undefined, undefined, undefined, "server");
+      yield* h.phase("succeeded");
+      const settings = yield* h.controller.voiceSettings(undefined);
+      assert.equal(settings.source, "runtime");
+      assert.deepEqual(
+        settings.voices.map((voice) => voice.voice),
+        ["cove", "aube"],
+      );
+      assert.isFalse((yield* h.requests).some((r) => r.method === "account/voiceSettings/write"));
+    }).pipe(Effect.scoped, provide),
 );
 
 it.live.each([

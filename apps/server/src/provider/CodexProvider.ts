@@ -152,7 +152,6 @@ const CODEX_PRESENTATION = {
   displayName: "Codex",
   showInteractionModeToggle: true,
   reportsContextWindow: true,
-  supportsVoice: true,
 } as const;
 
 export interface CodexAppServerProviderSnapshot {
@@ -1325,7 +1324,13 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           });
 
   return buildServerProvider({
-    presentation: CODEX_PRESENTATION,
+    presentation: {
+      ...CODEX_PRESENTATION,
+      supportsVoice:
+        !managedAuth &&
+        snapshot.account.account?.type === "chatgpt" &&
+        snapshot.nativeUsage === true,
+    },
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(
