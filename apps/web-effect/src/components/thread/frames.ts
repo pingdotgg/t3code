@@ -40,6 +40,7 @@ import {
   T3_CODE_DARK_THEME_COLORS,
   T3_CODE_LIGHT_THEME_COLORS,
 } from "@t3tools/shared/themePalettes";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FiberSet from "effect/FiberSet";
@@ -52,6 +53,7 @@ import { createElement, Minimize2 } from "lucide";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import {
@@ -251,11 +253,29 @@ export const MountHtmlRender = Mount.makeStream(
         );
         node.replaceChildren(frame);
         if (fullscreen) frame.focus();
-        yield* Stream.runForEach(serverConfig.config, (config) =>
-          Effect.sync(() => {
-            shortcuts = htmlRenderShortcuts(config.keybindings, view.navigator.platform);
-            postShortcuts();
-          }),
+        // apps/web: the app's shortcuts are the primary's; the thread's own environment's chords
+        // are blocked too, so a page on a linked machine forwards neither machine's.
+        const servers = yield* Effect.serviceOption(EnvironmentServers.EnvironmentServers);
+        const environments = yield* Effect.serviceOption(EnvironmentServices.EnvironmentServices);
+        const primaryConfig =
+          Option.isSome(servers) && Option.isSome(environments)
+            ? Stream.unwrap(
+                Effect.map(environments.value.primaryId, (primaryId) =>
+                  servers.value.config(primaryId).pipe(Stream.filter((config) => config !== null)),
+                ),
+              )
+            : serverConfig.config;
+        yield* Stream.runForEach(
+          Stream.zipLatest(primaryConfig, serverConfig.config),
+          ([primary, own]) =>
+            Effect.sync(() => {
+              shortcuts = htmlRenderShortcuts(
+                primary.keybindings,
+                view.navigator.platform,
+                own.keybindings,
+              );
+              postShortcuts();
+            }),
         ).pipe(Effect.forkScoped);
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {

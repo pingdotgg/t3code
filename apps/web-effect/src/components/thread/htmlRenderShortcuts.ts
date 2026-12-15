@@ -48,6 +48,8 @@ export interface HtmlRenderShortcuts {
 export function htmlRenderShortcuts(
   keybindings: ResolvedKeybindingsConfig,
   platform: string,
+  /** The thread's own environment's, whose chords stay the page's too (apps/web blocks both). */
+  environmentKeybindings: ResolvedKeybindingsConfig = [],
 ): HtmlRenderShortcuts {
   const mac = isMacPlatform(platform);
   const resolve = (shortcut: KeybindingShortcut): HtmlRenderShortcut => ({
@@ -57,7 +59,7 @@ export function htmlRenderShortcuts(
     shiftKey: shortcut.shiftKey,
     altKey: shortcut.altKey,
   });
-  const blocked = keybindings
+  const blocked = [...keybindings, ...environmentKeybindings]
     .filter((binding) => !HTML_RENDER_SHORTCUT_COMMANDS.has(binding.command))
     .map((binding) => resolve(binding.shortcut));
   const byKey = new Map<string, HtmlRenderShortcut>();

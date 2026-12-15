@@ -18,3 +18,41 @@ it("an HTML render page forwards only shortcuts that change what the reader sees
   // A plain key stays the page's own.
   assert.isFalse(isHtmlRenderShortcut(press("k"), shortcuts, "MacIntel"));
 });
+
+it("blocks the thread's own environment's chords too, as apps/web", () => {
+  const press = {
+    key: "k",
+    code: "KeyK",
+    metaKey: true,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+  };
+  const environment = [
+    {
+      command: "chat.new" as const,
+      shortcut: {
+        key: "k",
+        metaKey: true,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        modKey: false,
+      },
+    },
+  ];
+  assert.isTrue(
+    isHtmlRenderShortcut(
+      press,
+      htmlRenderShortcuts(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel"),
+      "MacIntel",
+    ),
+  );
+  assert.isFalse(
+    isHtmlRenderShortcut(
+      press,
+      htmlRenderShortcuts(DEFAULT_RESOLVED_KEYBINDINGS, "MacIntel", environment),
+      "MacIntel",
+    ),
+  );
+});
