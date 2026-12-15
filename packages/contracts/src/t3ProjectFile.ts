@@ -9,6 +9,9 @@ export const T3_PROJECT_FILE_NAME = "t3.json";
 
 export const T3_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/t3.json";
 
+export const BrowserVerificationMode = Schema.Literals(["on-request", "always"]);
+export type BrowserVerificationMode = typeof BrowserVerificationMode.Type;
+
 const T3_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const T3_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
 const T3_PROJECT_FILE_MAX_SCRIPTS = 50;
@@ -95,6 +98,12 @@ export const T3ProjectFile = Schema.Struct({
     ThreadEnvMode.annotate({
       description:
         'Where new threads start for this repository: "worktree" for a fresh git worktree, "local" for the current checkout. A per-project setting in T3 Code overrides this; when neither is set, the global default applies.',
+    }),
+  ),
+  browserVerification: Schema.optionalKey(
+    BrowserVerificationMode.annotate({
+      description:
+        'Whether agents proactively verify UI changes with `preview_*` tools: "on-request" (default) uses `preview_*` only when asked; "always" instructs agents to verify UI edits in the shared preview browser.',
     }),
   ),
   worktreeSubmodules: Schema.optionalKey(
