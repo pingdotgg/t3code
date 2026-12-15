@@ -4144,6 +4144,7 @@
   ],
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
+  "b709e8234d6ea3fc": "Czat boczny rozpoczęty. Twój szkic zmienił się w międzyczasie, więc nie został wysłany. Usuń część z /side i wyślij go ponownie.",
   "5763c826957910cf": "Czat boczny został utworzony, ale nie dotarł do tego urządzenia.",
   "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "9f2c6d51d49ab51c": "Nie udało się ustawić trybu uprawnień czatu bocznego.",
@@ -12023,6 +12024,12 @@
   "13e193600720c760": "Czat boczny nie został rozpoczęty",
   "41eefa9664feb838": "Zadaj pytanie boczne",
   "a2d531704cf91055": ["Wpisz pytanie po ", ["command"], ", a następnie wyślij je."],
+  "5559824bac3fd40f": "Czat boczny rozpoczęty",
+  "5fe9d3499195be03": [
+    "Twój szkic zmienił się w międzyczasie, więc nie został wysłany. Usuń część z ",
+    ["command"],
+    " i wyślij go ponownie."
+  ],
   "52149553c01146a9": ["Najpierw uruchom wątek ", ["provider"]],
   "bae08e8a0a01c39a": "Wyślij wiadomość przed przesłaniem informacji zwrotnej.",
   "b5b36c15ab6a86c1": "Nie udało się zapisać wiadomości w kolejce.",

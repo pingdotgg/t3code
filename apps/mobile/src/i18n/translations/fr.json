@@ -4038,6 +4038,7 @@
   ],
   "48b6684ebd5e0190": "Disponible une fois le worktree du fil configuré.",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
+  "b709e8234d6ea3fc": "Discussion annexe démarrée. Votre brouillon a changé entre-temps, il n’a donc pas été envoyé. Retirez la partie /side et renvoyez-le.",
   "5763c826957910cf": "La discussion annexe a été créée, mais elle n’est pas parvenue sur cet appareil.",
   "e83195b8efce45d6": "La discussion annexe n’est plus disponible.",
   "9f2c6d51d49ab51c": "Impossible de définir le mode d’autorisation de la discussion annexe.",
@@ -11096,6 +11097,12 @@
   "13e193600720c760": "Discussion annexe non démarrée",
   "41eefa9664feb838": "Poser une question annexe",
   "a2d531704cf91055": ["Tapez la question après ", ["command"], ", puis envoyez-la."],
+  "5559824bac3fd40f": "Discussion annexe démarrée",
+  "5fe9d3499195be03": [
+    "Votre brouillon a changé entre-temps, il n’a donc pas été envoyé. Retirez la partie ",
+    ["command"],
+    " et renvoyez-le."
+  ],
   "52149553c01146a9": ["Démarrez d’abord un fil ", ["provider"]],
   "bae08e8a0a01c39a": "Envoyez un message avant de soumettre des commentaires.",
   "b5b36c15ab6a86c1": "Échec de l’enregistrement du message en file d’attente.",

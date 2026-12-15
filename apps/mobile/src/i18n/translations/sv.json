@@ -3990,6 +3990,7 @@
   "dccf14facc5fd5a5": ["Uppdatera miljöns ", ["product"], "-server för att använda sidochattar."],
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
+  "b709e8234d6ea3fc": "Sidochatten startades. Ditt utkast ändrades under tiden, så det skickades inte. Ta bort delen med /side och skicka det igen.",
   "5763c826957910cf": "Sidochatten skapades, men den nådde inte den här enheten.",
   "e83195b8efce45d6": "Sidochatten är inte längre tillgänglig.",
   "9f2c6d51d49ab51c": "Kunde inte ange sidochattens behörighetsläge.",
@@ -10958,6 +10959,12 @@
   "13e193600720c760": "Sidochatten startades inte",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
+  "5559824bac3fd40f": "Sidochatten startades",
+  "5fe9d3499195be03": [
+    "Ditt utkast ändrades under tiden, så det skickades inte. Ta bort delen med ",
+    ["command"],
+    " och skicka det igen."
+  ],
   "52149553c01146a9": ["Starta en ", ["provider"], "-tråd först"],
   "bae08e8a0a01c39a": "Skicka ett meddelande innan du skickar feedback.",
   "b5b36c15ab6a86c1": "Kunde inte spara det köade meddelandet.",
