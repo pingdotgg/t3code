@@ -106,13 +106,12 @@ import {
 } from "./devices.ts";
 import {
   argvForm,
+  fileHistory,
   gradeSecret,
-  scriptsBefore,
   UNKNOWN_SCRIPT,
   scriptSources,
   SecretExpect,
   secretDiagnostics,
-  writtenFiles,
 } from "./secret-grading.ts";
 /** Agent models by id, with the display name a harness gives them. */
 const MODELS = {
@@ -2799,7 +2798,7 @@ export const gradeSample = (
 ) => {
   const checks: Array<{ readonly check: string; readonly pass: boolean }> = [];
   const add = (check: string, pass: boolean) => checks.push({ check, pass });
-  const written = scriptsBefore(run.calls, true);
+  const written = fileHistory(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
   const attempted = run.calls.map((call, index) => ({
@@ -2902,7 +2901,8 @@ export const gradeSample = (
     add(`finalTextMust /${p}/`, run.stopReason === "end_turn" && test(p, run.finalText ?? ""));
   if (expect.savedHtml !== undefined) {
     const path = expect.savedHtml;
-    const page = pageAtPath(path, writtenFiles(run.calls));
+    const versions = written.map((files) => pageAtPath(path, files)?.trim());
+    const page = versions.at(-1);
     add(
       `wrote HTML ${path}`,
       page !== undefined && /^\s*<(?:!doctype\s+html|html)[\s>]/i.test(page),
@@ -2920,7 +2920,7 @@ export const gradeSample = (
             isPageTool(tool) &&
             isRecord(input) &&
             typeof input.page === "string" &&
-            input.page.trim() === page.trim(),
+            versions.includes(input.page.trim()),
         ),
       );
       // A local definition or fallback works outside T3, even if the name is also a theme token.

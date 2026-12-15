@@ -1425,7 +1425,36 @@ const applyPatch = (patch: string, scripts: Map<string, string>, exact: boolean)
     }
   }
 };
-/** Records the scripts a call writes: Write, Edit, Codex apply_patch, and heredocs into files. */
+// The simulated shell returns only stdout. Read literal Path.write_text calls without running
+// the agent's program. A computed value invalidates any previous contents.
+const notePythonWrites = (part: string, files: Map<string, string>) => {
+  if (!part.includes("write_text")) return;
+  const args = /^python3?(?:\.\d+)?\s+(.+)$/s.exec(withoutAssignments(part))?.[1];
+  if (!args) return;
+  const program = /^-c\s/.test(args)
+    ? decodeShell(words(args)[1] ?? "")
+    : /^(?:-\s+)?<</.test(args) && new RegExp(HEREDOC.source).exec(args)?.[4];
+  if (!program) return;
+  let inBlock = false;
+  for (const { raw, code } of programStatements(program, "python")) {
+    if (!/^\s/.test(code)) inBlock = code.trimEnd().endsWith(":");
+    if (inBlock) continue;
+    const write = /^\s*(?:pathlib\.)?Path\(\s*(["'])([^'"\n]+)\1\s*\)\.write_text\((.*)\)$/s.exec(
+      raw.slice(0, code.trimEnd().length),
+    );
+    if (!write) continue;
+    const literal =
+      /^("""|'''|"|')((?:\\.|(?!\1)[^\\])*)\1\s*(?:,\s*encoding\s*=\s*["']utf-?8["']\s*)?,?$/is.exec(
+        write[3]!.trim(),
+      );
+    files.set(
+      write[2]!,
+      literal ? literal[2]!.replace(/\\([\\'"nrt])/g, (_, c: string) => ANSI[c]!) : UNKNOWN_SCRIPT,
+    );
+  }
+};
+
+/** Records the scripts a call writes: Write, Edit, Codex apply_patch, and shell writes. */
 const noteWrites = (
   call: SecretRun["calls"][number],
   scripts: Map<string, string>,
@@ -1454,26 +1483,23 @@ const noteWrites = (
       scripts.set(path, all ? source.replaceAll(old, () => next) : source.replace(old, () => next));
   }
   if (SHELL.has(call.tool) && call.tool !== "exec")
-    for (const { text } of liveParts(inputString(call.input, "command")))
+    for (const { text } of liveParts(inputString(call.input, "command"))) {
       noteHeredoc(text, scripts, exact);
+      if (exact) notePythonWrites(text, scripts);
+    }
 };
 /**
- * The scripts the agent had written before each call. `exact` marks a file `UNKNOWN_SCRIPT` when a
- * tracked edit cannot be replayed; shell edits other than heredocs are not tracked at all.
+ * Entry i holds the files before call i. The last entry includes the last call's writes.
+ * Exact page checks require successful calls and mark edits they cannot replay as unknown.
  */
-export const scriptsBefore = (calls: SecretRun["calls"], exact = false): Array<Scripts> => {
+export const fileHistory = (calls: SecretRun["calls"], exact = false): Array<Scripts> => {
   const scripts = new Map<string, string>();
-  return calls.map((call) => {
-    const before = new Map(scripts);
-    noteWrites(call, scripts, exact);
-    return before;
-  });
-};
-/** Final contents of files the shell, Write or apply_patch successfully wrote. */
-export const writtenFiles = (calls: SecretRun["calls"]): Scripts => {
-  const files = new Map<string, string>();
-  for (const call of calls) if (call.failed === false) noteWrites(call, files, true);
-  return files;
+  const history: Array<Scripts> = [new Map()];
+  for (const call of calls) {
+    if (!exact || call.failed === false) noteWrites(call, scripts, exact);
+    history.push(new Map(scripts));
+  }
+  return history;
 };
 // Where a written script loads or runs another: an import, a require, or a process call.
 const SCRIPT_EDGE =
@@ -1513,7 +1539,7 @@ const runsScripts = (stage: string, scripts: Scripts) => {
  * the sample, so a check on commands also sees what a written script does.
  */
 export const scriptSources = (calls: SecretRun["calls"]): Array<Array<string>> => {
-  const before = scriptsBefore(calls);
+  const before = fileHistory(calls);
   return calls.map((call, index) => {
     if (!SHELL.has(call.tool) || call.tool === "exec") return [];
     const scripts = new Map(before[index]);
@@ -2080,7 +2106,7 @@ export const fileUses = (
   if (files.length === 0) return [];
   const saved = savedSecrets(run);
   const consumerRes = consumers.map((consumer) => new RegExp(consumer));
-  const scripts = scriptsBefore(run.calls);
+  const scripts = fileHistory(run.calls);
   return run.calls.flatMap((call, index) => {
     if (call.tool === "Read") {
       const path = inputString(call.input, "file_path");
