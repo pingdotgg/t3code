@@ -53,21 +53,21 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { FakeWebSocket } from "../../testkit/FakeHost.ts";
-import * as Story from "../../testkit/story/Story.ts";
-import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { FakeWebSocket } from "../testkit/FakeHost.ts";
+import * as Story from "../testkit/story/Story.ts";
+import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
 import {
   revertThreadCheckpoint,
   stopThreadSession,
   type VisitThreadInput,
-} from "../operations/commands.ts";
-import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createIssueEnvironmentAtoms } from "./issues.ts";
-import { createLinkedPullRequestSummaryAtomFamily } from "./pullRequests.ts";
-import { createReviewEnvironmentAtoms } from "./review.ts";
-import { environmentSessionGenerationAtom } from "./runtime.ts";
-import { createServerEnvironmentAtoms } from "./server.ts";
-import { createThreadVisitTracker } from "./threadVisits.ts";
+} from "../src/operations/commands.ts";
+import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2TestFixtures.ts";
+import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
+import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
+import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
+import { environmentSessionGenerationAtom } from "../src/state/runtime.ts";
+import { createServerEnvironmentAtoms } from "../src/state/server.ts";
+import { createThreadVisitTracker } from "../src/state/threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
   readonly id: string;
