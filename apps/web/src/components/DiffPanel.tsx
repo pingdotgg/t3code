@@ -572,10 +572,7 @@ export default function DiffPanel({
         }
       : null;
   const checkpointDiffScopeKey =
-    (isGitRepo || hasRepositoryChanges) &&
-    selectedTurn !== undefined &&
-    activeThread &&
-    selectedCheckpointRange
+    canDiffSelectedTurn && selectedTurn !== undefined && activeThread && selectedCheckpointRange
       ? JSON.stringify([
           activeThread.environmentId,
           activeThreadId,
@@ -594,7 +591,7 @@ export default function DiffPanel({
       ignoreWhitespace: diffIgnoreWhitespace,
       cacheScope: selectedTurn ? `turn:${selectedTurn.runId}` : null,
     },
-    { enabled: visible && (isGitRepo || hasRepositoryChanges) && selectedTurn !== undefined },
+    { enabled: visible && canDiffSelectedTurn && selectedTurn !== undefined },
   );
   const checkpointDiffData = useRetainedScopedValue(
     checkpointDiffScopeKey,

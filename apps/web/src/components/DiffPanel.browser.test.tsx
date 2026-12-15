@@ -102,7 +102,7 @@ vi.mock("~/hooks/useTheme", () => ({
 vi.mock("~/state/queries", () => ({
   useCheckpointDiff: (_input: unknown, options?: { readonly enabled?: boolean }) => {
     if (options?.enabled) state.checkpointDiffReads += 1;
-    return { data: state.checkpointDiff, error: null, isPending: false };
+    return { data: options?.enabled ? state.checkpointDiff : null, error: null, isPending: false };
   },
   useTurnItemDetail: (target: unknown) => {
     if (target !== null) state.turnItemDetailReads += 1;
