@@ -167,6 +167,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -362,7 +363,7 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
-import { ChatHeader } from "./chat/ChatHeader";
+import { ChatHeader, type ChatHeaderHandle } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -581,6 +582,7 @@ function createPromptHistoryReader(input: {
 }
 
 export default function ChatView(props: ChatViewProps) {
+  const chatHeaderRef = useRef<ChatHeaderHandle>(null);
   const gt = useGT();
   const messages = useMessages();
   const {
@@ -1284,6 +1286,24 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+  const [renamingTitleState, setRenamingTitleState] = useState<{
+    threadKey: string | null;
+    title: string;
+  } | null>(null);
+  if (
+    renamingTitleState &&
+    (renamingTitleState.threadKey !== activeThreadKey || !canOperateThread)
+  ) {
+    setRenamingTitleState(null);
+  }
+  const renamingTitle =
+    canOperateThread && renamingTitleState && renamingTitleState.threadKey === activeThreadKey
+      ? renamingTitleState.title
+      : null;
+  const handleRenamingTitleChange = useStableCallback((title: string | null) => {
+    setRenamingTitleState(title === null ? null : { threadKey: activeThreadKey, title });
+  });
+
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
   );
@@ -1358,13 +1378,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  // Keep the panel mounted, but don't let it reclaim focus mid-rename when the window widens.
+  const hidePanelForTitleRename =
+    renamingTitle !== null && (prefersPlanSidebarSheet || rightPanelState.maximized === true);
+  const rightPanelOpen = rightPanelState.isOpen && !hidePanelForTitleRename;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
   // store's own object. An object built in this render is new each time, and renders forever.
   const rightPanelPresence = usePanelPresence(
-    rightPanelOpen && activeThreadRef !== null,
+    rightPanelState.isOpen && activeThreadRef !== null,
     storedRightPanelState,
     panelAnimationsActive,
     activeThreadKey,
@@ -3292,6 +3315,16 @@ export default function ChatView(props: ChatViewProps) {
       ...terminalShortcuts,
       ...rightPanelShortcuts,
       ...threadLifecycleShortcuts,
+      "thread.rename": ({ event }) => {
+        if (!isServerThread || !activeThreadId || !canOperateThread) return false;
+        if (event.repeat) return;
+        if (activeThreadRef && rightPanelMaximized && !prefersPlanSidebarSheet) {
+          flushSync(() => {
+            useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+          });
+        }
+        chatHeaderRef.current?.startRename();
+      },
       "rightPanel.close": ({ event }) => {
         if (!activeRightPanelSurface) return false;
         if (!event.repeat) closeActiveRightPanelSurfaceStable();
@@ -4064,10 +4097,13 @@ export default function ChatView(props: ChatViewProps) {
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
+              ref={chatHeaderRef}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
+              renamingTitle={renamingTitle}
+              onRenamingTitleChange={handleRenamingTitleChange}
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
                   ? null
