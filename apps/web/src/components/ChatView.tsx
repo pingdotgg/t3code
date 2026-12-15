@@ -160,6 +160,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type SetStateAction,
   use,
   useEffect,
@@ -507,6 +508,8 @@ type ChatViewProps =
       /** Hides the composer model picker when the model is owned externally (e.g. a bot). */
       hideModelPicker?: boolean;
       botConversation?: BotConversation;
+      /** Rises out of the prompt input, e.g. a bot's request for a secret. Not inside its form. */
+      composerBanner?: ReactNode;
       routeKind: "server";
       draftId?: never;
     }
@@ -4299,6 +4302,7 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                               />
                             ) : null}
+                            {props.routeKind === "server" ? props.composerBanner : null}
                             {!composerMounted ? null : (
                               <ChatComposer
                                 {...(props.routeKind === "server" && props.hideModelPicker

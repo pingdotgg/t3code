@@ -3,7 +3,7 @@ import { botFailure } from "@t3tools/client-runtime/state/bots";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { Bot, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { composerSubmissionIntentForKey } from "~/composer-logic";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -42,6 +42,7 @@ export function BotComposer({
   onStartedThread,
   botState,
   onResumeLatest,
+  composerBanner,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
@@ -49,6 +50,8 @@ export function BotComposer({
   readonly botState: BotSpriteState;
   readonly onResumeLatest?: (() => void) | undefined;
   readonly onStartedThread: (threadId: ThreadId) => void;
+  /** Rises out of the prompt input, as in a bot's chat. */
+  readonly composerBanner?: ReactNode;
 }) {
   const gt = useGT();
   const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
@@ -187,6 +190,7 @@ export function BotComposer({
         ) : null}
         <ComposerSurface.Shell>
           <ComposerSurface.Host>
+            {composerBanner}
             <form
               onSubmit={(event) => {
                 event.preventDefault();
