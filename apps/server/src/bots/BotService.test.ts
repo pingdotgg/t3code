@@ -2013,6 +2013,114 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
     }),
   );
 
+  it.effect("offers full access once to a bot made before it, and never widens one silently", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          // A new bot is made with the default, narrowed or not: never offered it.
+          const { bot: fresh } = yield* bots.upsert(
+            botInput({ toolPolicy: { mcpServers: [], allow: ["*"], deny: [] } }),
+          );
+          assert.deepStrictEqual(fresh.toolPolicy.allow, ["*"]);
+          assert.strictEqual(fresh.toolPolicy.fullAccessOffer, "not-offered");
+          assert.isUndefined(fresh.fullAccessOffer);
+          const { bot: narrowed } = yield* bots.upsert(botInput({ name: "Narrowed" }));
+          assert.isUndefined(narrowed.fullAccessOffer);
+
+          // Bots saved before the default: stored policies without the stamp.
+          const legacyPolicy = { mcpServers: [], allow: ["Read", "Write"], deny: ["Edit"] };
+          const make = (name: string, kind: "personal" | "team" = "personal") =>
+            Effect.gen(function* () {
+              const { bot } = yield* bots.upsert(botInput({ name, kind }));
+              yield* sql`UPDATE bot SET tool_policy_json = ${JSON.stringify(legacyPolicy)}
+                WHERE bot_id = ${bot.id}`;
+              return bot;
+            });
+          const accepting = yield* make("Accepting");
+          const dismissing = yield* make("Dismissing");
+          const team = yield* make("Team", "team");
+          const gatewayDismissed = yield* make("Gateway dismissed");
+          yield* sql`UPDATE bot SET tool_policy_json = ${JSON.stringify({
+            ...legacyPolicy,
+            ownerGateway: {
+              inherit: false,
+              exclude: [],
+              shareWithOthers: false,
+              offerDismissed: true,
+            },
+          })} WHERE bot_id = ${gatewayDismissed.id}`;
+          const listed = () =>
+            bots
+              .list()
+              .pipe(Effect.map(({ bots: all }) => new Map(all.map((entry) => [entry.id, entry]))));
+          const before = yield* listed();
+          for (const bot of [accepting, dismissing, team, gatewayDismissed]) {
+            assert.isTrue(before.get(bot.id)?.fullAccessOffer, bot.name);
+            assert.deepStrictEqual(before.get(bot.id)?.toolPolicy.allow, legacyPolicy.allow);
+          }
+          // A save from a client that doesn't know the setting keeps the bot's list and its offer.
+          const renamed = yield* bots.upsert(
+            botInput({ id: accepting.id, name: "Accepting", toolPolicy: legacyPolicy }),
+          );
+          assert.deepStrictEqual(renamed.bot.toolPolicy.allow, legacyPolicy.allow);
+          assert.isTrue(renamed.bot.fullAccessOffer);
+
+          const accepted = yield* bots.answerFullAccessOffer({ id: accepting.id, accept: true });
+          assert.deepStrictEqual(accepted.bot.toolPolicy.allow, ["*"]);
+          assert.deepStrictEqual(accepted.bot.toolPolicy.deny, legacyPolicy.deny);
+          assert.strictEqual(accepted.bot.toolPolicy.fullAccessOffer, "accepted");
+          // Full access includes the gateway when its own offer was still open.
+          assert.deepStrictEqual(accepted.bot.toolPolicy.ownerGateway, DEFAULT_BOT_OWNER_GATEWAY);
+          assert.isUndefined(accepted.bot.fullAccessOffer);
+          assert.isUndefined(accepted.bot.ownerGatewayOffer);
+          assert.strictEqual(accepted.bot.rulesRev, renamed.bot.rulesRev + 1);
+
+          // A gateway the owner turned down stays off.
+          const keptOff = yield* bots.answerFullAccessOffer({
+            id: gatewayDismissed.id,
+            accept: true,
+          });
+          assert.deepStrictEqual(keptOff.bot.toolPolicy.allow, ["*"]);
+          assert.isFalse(keptOff.bot.toolPolicy.ownerGateway?.inherit);
+          // A team bot never takes the gateway.
+          const teamAccepted = yield* bots.answerFullAccessOffer({ id: team.id, accept: true });
+          assert.deepStrictEqual(teamAccepted.bot.toolPolicy.allow, ["*"]);
+          assert.isUndefined(teamAccepted.bot.toolPolicy.ownerGateway);
+
+          const dismissed = yield* bots.answerFullAccessOffer({ id: dismissing.id, accept: false });
+          assert.deepStrictEqual(dismissed.bot.toolPolicy.allow, legacyPolicy.allow);
+          assert.strictEqual(dismissed.bot.toolPolicy.fullAccessOffer, "dismissed");
+          assert.isUndefined(dismissed.bot.fullAccessOffer);
+          // The gateway offer is its own, and still open.
+          assert.isTrue(dismissed.bot.ownerGatewayOffer);
+
+          // A second answer changes nothing: the offer is gone for good.
+          const again = yield* bots.answerFullAccessOffer({ id: dismissing.id, accept: true });
+          assert.deepStrictEqual(again.bot.toolPolicy.allow, legacyPolicy.allow);
+          const after = yield* listed();
+          for (const bot of [accepting, dismissing, team, gatewayDismissed]) {
+            assert.isUndefined(after.get(bot.id)?.fullAccessOffer, bot.name);
+          }
+          // Saving the dismissed bot from an older client keeps the answer.
+          const resaved = yield* bots.upsert(
+            botInput({ id: dismissing.id, name: "Dismissing", toolPolicy: legacyPolicy }),
+          );
+          assert.strictEqual(resaved.bot.toolPolicy.fullAccessOffer, "dismissed");
+          assert.isUndefined(resaved.bot.fullAccessOffer);
+
+          const missing = yield* bots
+            .answerFullAccessOffer({ id: BotId.make("bot:missing"), accept: true })
+            .pipe(Effect.exit);
+          assert.include(JSON.stringify(missing), "not-found");
+        }),
+      );
+    }),
+  );
+
   it.effect("tells channels about every saved, toggled and deleted bot, after stopping turns", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

@@ -16,7 +16,8 @@ const BOT_MEMORY_FENCE_CODE = "BOT_MEMORY_FENCE";
 
 const ASKERS_FOLDER = "askers";
 const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-const SHELL_TOOLS = new Set(["Bash"]);
+// Monitor runs a command too; PowerShell is the shell on Windows.
+const SHELL_TOOLS = new Set(["Bash", "PowerShell", "Monitor"]);
 const BOT_ROUTINES_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_routines");
 /** What any turn may do with its bot's routines: read them, or propose changes for the owner. */
 const OPEN_ROUTINE_ACTIONS = new Set(["list", "read_memory", "propose"]);

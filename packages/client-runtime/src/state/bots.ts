@@ -171,6 +171,14 @@ export function createBotsEnvironmentAtoms<R, E>(
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
     }),
+    /** The owner's one-time answer to a bot's `fullAccessOffer`. */
+    answerFullAccessOffer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:answer-full-access-offer",
+      tag: WS_METHODS.botsAnswerFullAccessOffer,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
     delete: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:delete",
       tag: WS_METHODS.botsDelete,

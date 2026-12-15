@@ -95,6 +95,13 @@ describe("BotMemoryScope", () => {
             }),
             "BOT_MEMORY_FENCE",
           );
+          // Every built-in that runs a command is the shell, under full access too.
+          for (const shell of ["PowerShell", "Monitor"]) {
+            assert.include(
+              yield* BotMemoryScope.memoryFenceRefusal(stranger, shell, { command: "ls" }),
+              "BOT_MEMORY_FENCE",
+            );
+          }
           assert.include(
             yield* BotMemoryScope.memoryFenceRefusal(stranger, routines, { action: "save" }),
             "BOT_MEMORY_FENCE",

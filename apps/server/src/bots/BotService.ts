@@ -26,7 +26,9 @@ import {
   type BotRunProactiveInput,
   type BotRunProactiveResult,
   type BotSetEnabledInput,
+  type BotAnswerFullAccessOfferInput,
   type BotAnswerOwnerGatewayOfferInput,
+  BOT_FULL_ACCESS_GLOB,
   type BotOwnerGateway,
   type BotToolPolicy,
   DEFAULT_BOT_OWNER_GATEWAY,
@@ -170,6 +172,10 @@ export class BotService extends Context.Service<
     readonly answerOwnerGatewayOffer: (
       input: BotAnswerOwnerGatewayOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
+    /** The owner gives a bot made before the full-access default full access, or turns it down. */
+    readonly answerFullAccessOffer: (
+      input: BotAnswerFullAccessOfferInput,
+    ) => Effect.Effect<BotMutationResult, BotError>;
     readonly delete: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
     readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
     /** A wake from T3 Code's own UI, asked by the environment's owner. */
@@ -265,6 +271,11 @@ const LOCAL_OWNER = "owner";
 /** A Personal bot made before `ownerGateway` existed, whose owner hasn't answered the offer. */
 const offersOwnerGateway = (bot: Bot) =>
   bot.kind === "personal" && bot.toolPolicy.ownerGateway === undefined;
+
+/** A bot made before full access was the default, without it, whose owner hasn't answered. */
+const offersFullAccess = (bot: Bot) =>
+  bot.toolPolicy.fullAccessOffer === undefined &&
+  !bot.toolPolicy.allow.includes(BOT_FULL_ACCESS_GLOB);
 
 /** How often due check-ins and proactive work are looked for; their own intervals are longer. */
 const BEHAVIOUR_SWEEP_INTERVAL = Duration.minutes(5);
@@ -388,7 +399,11 @@ const make = Effect.gen(function* () {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     });
-    return offersOwnerGateway(bot) ? { ...bot, ownerGatewayOffer: true } : bot;
+    return {
+      ...bot,
+      ...(offersOwnerGateway(bot) ? { ownerGatewayOffer: true } : {}),
+      ...(offersFullAccess(bot) ? { fullAccessOffer: true } : {}),
+    };
   });
 
   // A wake reserves its conversation before launching so the first turn is fenced. Only
@@ -558,8 +573,15 @@ const make = Effect.gen(function* () {
     const ownerGateway =
       input.toolPolicy.ownerGateway ??
       (existing === undefined ? DEFAULT_BOT_OWNER_GATEWAY : existing.toolPolicy.ownerGateway);
-    const toolPolicy: BotToolPolicy =
-      ownerGateway === undefined ? input.toolPolicy : { ...input.toolPolicy, ownerGateway };
+    // Likewise a new bot is past the full-access offer; an older one keeps its list until answered.
+    const fullAccessOffer =
+      input.toolPolicy.fullAccessOffer ??
+      (existing === undefined ? ("not-offered" as const) : existing.toolPolicy.fullAccessOffer);
+    const toolPolicy: BotToolPolicy = {
+      ...input.toolPolicy,
+      ...(ownerGateway === undefined ? {} : { ownerGateway }),
+      ...(fullAccessOffer === undefined ? {} : { fullAccessOffer }),
+    };
     const toolPolicyJson = yield* encodeJson(toolPolicy).pipe(
       Effect.mapError((cause) => fail("invalid", "The tool policy is not valid.", id, cause)),
     );
@@ -764,6 +786,22 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const saveToolPolicy = (bot: Bot, toolPolicy: BotToolPolicy) =>
+    upsert({
+      id: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
+      instructions: bot.instructions,
+      modelSelection: bot.modelSelection,
+      runtimeMode: bot.runtimeMode,
+      projectId: bot.projectId,
+      workspaceStrategy: bot.workspaceStrategy,
+      toolPolicy,
+      wake: bot.wake,
+      enabled: bot.enabled,
+    });
+
   const answerOwnerGatewayOffer: BotService["Service"]["answerOwnerGatewayOffer"] = Effect.fn(
     "BotService.answerOwnerGatewayOffer",
   )(function* (input) {
@@ -774,19 +812,24 @@ const make = Effect.gen(function* () {
     const ownerGateway: BotOwnerGateway = input.accept
       ? DEFAULT_BOT_OWNER_GATEWAY
       : { ...LEGACY_BOT_OWNER_GATEWAY, offerDismissed: true };
-    return yield* upsert({
-      id: bot.id,
-      name: bot.name,
-      kind: bot.kind,
-      ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
-      instructions: bot.instructions,
-      modelSelection: bot.modelSelection,
-      runtimeMode: bot.runtimeMode,
-      projectId: bot.projectId,
-      workspaceStrategy: bot.workspaceStrategy,
-      toolPolicy: { ...bot.toolPolicy, ownerGateway },
-      wake: bot.wake,
-      enabled: bot.enabled,
+    return yield* saveToolPolicy(bot, { ...bot.toolPolicy, ownerGateway });
+  });
+
+  const answerFullAccessOffer: BotService["Service"]["answerFullAccessOffer"] = Effect.fn(
+    "BotService.answerFullAccessOffer",
+  )(function* (input) {
+    yield* requireEnabledInSettings;
+    const bot = yield* getBot(input.id);
+    if (!offersFullAccess(bot)) return { bot };
+    if (!input.accept) {
+      return yield* saveToolPolicy(bot, { ...bot.toolPolicy, fullAccessOffer: "dismissed" });
+    }
+    // Full access includes the owner's gateway, unless the owner already answered that offer.
+    return yield* saveToolPolicy(bot, {
+      ...bot.toolPolicy,
+      allow: [BOT_FULL_ACCESS_GLOB],
+      fullAccessOffer: "accepted",
+      ...(offersOwnerGateway(bot) ? { ownerGateway: DEFAULT_BOT_OWNER_GATEWAY } : {}),
     });
   });
 
@@ -1721,6 +1764,7 @@ const make = Effect.gen(function* () {
     upsert,
     setEnabled,
     answerOwnerGatewayOffer,
+    answerFullAccessOffer,
     delete: remove,
     wake,
     message,

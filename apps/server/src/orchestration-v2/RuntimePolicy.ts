@@ -22,6 +22,7 @@ import * as BotThreads from "../bots/BotThreads.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
+  botTurnToolPolicy,
   mcpToolName,
   supportsBotToolPolicy,
   T3_MCP_SERVER_NAME,
@@ -431,14 +432,20 @@ export const layerEnforcingBotPolicy: Layer.Layer<
             },
           });
         }
+        // A team bot has no gateway, but its owner's own turns are still the owner's.
+        const ownerTurn =
+          bot.kind === "personal"
+            ? identity.ownerGatewayEligible
+            : BotThreads.ownerGatewayTurn(effectiveAsker);
+        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn });
         const instructions = botInstructions(
-          bot,
+          { ...bot, toolPolicy: turnPolicy },
           yield* coreContextOf(bot.brainPath),
           fenced,
           identity.instruction,
         );
         const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
-        const toolPolicy = withOwnerGateway(bot.toolPolicy, {
+        const toolPolicy = withOwnerGateway(turnPolicy, {
           kind: bot.kind,
           gatewayServers: yield* gatewayServersOf(input.thread.projectId),
           ownerTurn: identity.ownerGatewayEligible,

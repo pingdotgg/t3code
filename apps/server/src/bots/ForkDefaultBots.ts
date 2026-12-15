@@ -2,6 +2,7 @@
 // bots are on and a Claude provider is ready and authenticated; the marker row keeps a deleted
 // Chief of Staff deleted.
 import {
+  DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_MODEL_BY_PROVIDER,
   isProviderAvailable,
   ProviderDriverKind,
@@ -18,7 +19,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
-import { DEFAULT_BOT_ALLOW_TOOLS } from "../mcp/toolkits/botFleet/handlers.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "./BotService.ts";
@@ -122,7 +122,7 @@ const seedChiefOfStaffOnce = Effect.fn("ForkDefaultBots.seedChiefOfStaff")(funct
         instructions: CHIEF_OF_STAFF_INSTRUCTIONS,
         modelSelection,
         runtimeMode: "full-access",
-        toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_TOOLS], deny: [] },
+        toolPolicy: { mcpServers: [], allow: [...DEFAULT_BOT_ALLOW_GLOBS], deny: [] },
         wake: { mentions: true, directMessages: true, routines: true },
         enabled: true,
       },

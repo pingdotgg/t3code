@@ -3,6 +3,8 @@ import { assert, it } from "@effect/vitest";
 import {
   type BotAsker,
   BotId,
+  BOT_SHARED_ALLOW_GLOBS,
+  DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_BOT_OWNER_GATEWAY,
   MessageId,
   type OrchestrationV2AppThread,
@@ -519,6 +521,60 @@ it.effect("keeps the owner's gateway from someone else's turn unless the owner s
   }).pipe(
     Effect.provide(
       layer(true, false).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),
+    ),
+  ),
+);
+
+const fullAccessPolicy = {
+  mcpServers: [],
+  allow: [...DEFAULT_BOT_ALLOW_GLOBS],
+  deny: [],
+  ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+  fullAccessOffer: "not-offered" as const,
+};
+
+it.effect.each([
+  ["a brain bot", { brainPath: "/bots/brain" }],
+  ["a project bot", {}],
+] as const)(
+  "gives %s full access in its owner's turns and the old default to anyone else",
+  ([, bot]) =>
+    Effect.gen(function* () {
+      const owner = (yield* resolve(botThreadId)).bot?.toolPolicy;
+      assert.includeMembers([...(owner?.allow ?? [])], ["*", "mcp__glean__*"]);
+      assert.deepStrictEqual(owner?.mcpServers, ["glean"]);
+      assert.isTrue(botToolAllowed(owner!, "Bash"));
+      assert.isTrue(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")));
+      assert.isFalse(botToolAllowed(owner!, mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_launch")));
+
+      const visitor = (yield* resolve(botThreadId, claude, "visitor")).bot?.toolPolicy;
+      assert.deepStrictEqual(visitor?.allow, BOT_SHARED_ALLOW_GLOBS);
+      assert.deepStrictEqual(visitor?.mcpServers, []);
+      assert.isFalse(botToolAllowed(visitor!, "Bash"));
+      assert.isFalse(
+        botToolAllowed(visitor!, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")),
+      );
+    }).pipe(
+      Effect.provide(
+        layer(true, false, { toolPolicy: fullAccessPolicy, ...bot }).pipe(
+          Layer.provide(gatewaySettings(["glean"])),
+        ),
+      ),
+    ),
+);
+
+it.effect("gives a team bot full access only in its owner's turns", () =>
+  Effect.gen(function* () {
+    const owner = (yield* resolve(botThreadId)).bot?.toolPolicy;
+    assert.isTrue(botToolAllowed(owner!, "Bash"));
+    assert.deepStrictEqual(owner?.mcpServers, []);
+    const visitor = (yield* resolve(botThreadId, claude, "visitor")).bot?.toolPolicy;
+    assert.isFalse(botToolAllowed(visitor!, "Bash"));
+  }).pipe(
+    Effect.provide(
+      layer(true, false, { kind: "team", toolPolicy: fullAccessPolicy }).pipe(
+        Layer.provide(gatewaySettings(["glean"])),
+      ),
     ),
   ),
 );
