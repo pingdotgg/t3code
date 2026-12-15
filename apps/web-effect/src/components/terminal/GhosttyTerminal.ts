@@ -143,6 +143,8 @@ export const MountGhosttyTerminal = Mount.makeStream(
       readOnly: Schema.Boolean,
       /** Whether paths in output may become links, which needs a stat on the host. */
       canOpenPaths: Schema.Boolean,
+      /** The host's home folder, which `~/` paths in output name. */
+      homeDirectory: Schema.optional(Schema.String),
       /** Web links open in the in-app browser; otherwise, or with Cmd/Ctrl, in the system's. */
       linksInApp: Schema.Boolean,
       /** A picked menu item the mount has not reported handled; it runs once per `seq`. */
@@ -175,6 +177,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             const pathChecks = yield* Queue.unbounded<PathCheck>();
             let readOnly = initial.readOnly;
             let canOpenPaths = initial.canOpenPaths;
+            let homeDirectory = initial.homeDirectory;
             let linksInApp = initial.linksInApp;
             // What earlier stats found, so a link hovered once activates without asking again.
             const knownPaths = new Map<string, boolean>();
@@ -258,7 +261,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
               Effect.forkScoped,
             );
             const pathExists = (text: string): Promise<boolean> => {
-              const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
+              const target = canOpenPaths ? terminalPathTarget(text, cwd, homeDirectory) : null;
               if (target === null) return Promise.resolve(false);
               const known = knownPaths.get(target.path);
               if (known !== undefined) return Promise.resolve(known);
@@ -338,7 +341,9 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   canActivateLink: (text) => {
                     if (isTerminalUrl(text)) return true;
                     const known = (reading: string) => {
-                      const target = canOpenPaths ? terminalPathTarget(reading, cwd) : null;
+                      const target = canOpenPaths
+                        ? terminalPathTarget(reading, cwd, homeDirectory)
+                        : null;
                       return target === null ? false : knownPaths.get(target.path);
                     };
                     // A shorter reading stands in only once every longer one is known to be no file.
@@ -365,7 +370,9 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       window.open(text, "_blank", "noopener,noreferrer");
                       return;
                     }
-                    const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
+                    const target = canOpenPaths
+                      ? terminalPathTarget(text, cwd, homeDirectory)
+                      : null;
                     if (target !== null) report(GhosttyTerminalEvent.ActivatedPath(target));
                   },
                 }),
@@ -632,6 +639,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
                 readOnly = next.readOnly;
                 linksInApp = next.linksInApp;
                 surface.input.readOnly = readOnly;
+                homeDirectory = next.homeDirectory;
                 if (next.canOpenPaths !== canOpenPaths) {
                   canOpenPaths = next.canOpenPaths;
                   knownPaths.clear();

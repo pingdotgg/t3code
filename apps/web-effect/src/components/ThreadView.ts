@@ -196,7 +196,7 @@ import {
   threadPath,
 } from "../lib/markdown/citations.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../lib/markdown/mentions.ts";
-import { MarkdownServerOrigin, MarkdownWindowsDrivePaths } from "../lib/markdown/serverOrigin.ts";
+import { MarkdownHostPaths, MarkdownServerOrigin } from "../lib/markdown/serverOrigin.ts";
 import { LiveEnvironmentOrigin } from "../queries/LiveEnvironmentOrigin.ts";
 import {
   kitItems,
@@ -4910,13 +4910,9 @@ const ThreadViewBase = Html.component({
               ),
             },
             view: () =>
-              MarkdownWindowsDrivePaths(h, {
-                key: "markdown-windows-drive-paths",
-                props: {
-                  windowsDrivePaths:
-                    Option.getOrNull(AsyncResult.value(h.queries.config))?.environment.capabilities
-                      .windowsDrivePaths ?? null,
-                },
+              MarkdownHostPaths(h, {
+                key: "markdown-host-paths",
+                props: hostPathsOf(Option.getOrNull(AsyncResult.value(h.queries.config))),
                 view: () => content,
               }),
           }),
@@ -5624,6 +5620,17 @@ function localCheckoutOf(props: ThreadViewProps, snapshot: ThreadSnapshot | null
     ? { cwd: props.cwd, branch }
     : null;
 }
+
+/** What chat markdown needs to know about the host's paths, from its config. */
+const hostPathsOf = (
+  config: {
+    readonly homeDirectory?: string;
+    readonly environment: { readonly capabilities: { readonly windowsDrivePaths?: boolean } };
+  } | null,
+) => ({
+  windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths ?? null,
+  homeDirectory: config?.homeDirectory ?? null,
+});
 
 /** apps/web resolveLocalCheckoutBranchMismatch and branchMismatchKey. */
 function branchMismatchOf(

@@ -59,8 +59,9 @@ export function resolveFileChip(
   source: string,
   cwd: string | undefined,
   baseDir = cwd,
+  homeDirectory?: string,
 ): FileChip | null {
-  const resolved = resolveMarkdownFileLink(source, cwd, baseDir);
+  const resolved = resolveMarkdownFileLink(source, cwd, baseDir, homeDirectory);
   if (resolved === null) return null;
   const { path, ...lines } = resolved.position;
   const lookup =
@@ -76,9 +77,19 @@ export function resolveFileChip(
 }
 
 /** apps/web resolveInlineCodeFileLinkMeta: a code span that is a file path. */
-export function resolveInlineCodeChip(codeText: string, cwd: string | undefined): FileChip | null {
+export function resolveInlineCodeChip(
+  codeText: string,
+  cwd: string | undefined,
+  homeDirectory?: string,
+): FileChip | null {
   const candidate = inlineCodeFilePathCandidate(codeText);
-  return candidate === null ? null : resolveFileChip(candidate, cwd);
+  return candidate === null ? null : resolveFileChip(candidate, cwd, cwd, homeDirectory);
+}
+
+/** What the thread's host says about paths: see `MarkdownHostPaths`. */
+export interface HostPaths {
+  readonly windowsDrivePaths?: boolean | undefined;
+  readonly homeDirectory?: string | undefined;
 }
 
 /** A link written to a folder ends in a separator; apps/web asks the host, which costs a request. */
@@ -167,14 +178,19 @@ export interface FoundFileChip {
 export function findFileChips(
   node: ParentNode,
   cwd: string | undefined,
-  windowsDrivePaths?: boolean,
+  host: HostPaths = {},
 ): Array<FoundFileChip> {
   const found: Array<FoundFileChip> = [];
   for (const anchor of node.querySelectorAll("a[href]")) {
     if (anchor.closest("[data-assistant-citation]") !== null) continue;
     const raw = anchor.getAttribute("href") ?? "";
     const fileUrl = parseFileUrlHref(normalizeMarkdownLinkDestination(raw));
-    const chip = resolveFileChip(fileUrl ? `${fileUrl.path}${fileUrl.hash}` : raw, cwd);
+    const chip = resolveFileChip(
+      fileUrl ? `${fileUrl.path}${fileUrl.hash}` : raw,
+      cwd,
+      cwd,
+      host.homeDirectory,
+    );
     if (chip !== null) {
       const label = anchor.textContent ?? "";
       found.push({
@@ -190,9 +206,11 @@ export function findFileChips(
     // Code in a link's label is part of that link, so it is no chip and shares no label.
     if (code.closest("a") !== null) continue;
     const text = code.textContent ?? "";
-    const chip = resolveInlineCodeChip(text, cwd);
+    const chip = resolveInlineCodeChip(text, cwd, host.homeDirectory);
     // On a host that cannot open drive paths, `C:\x` in code names a file on another machine.
-    if (chip !== null && windowsDrivePaths === false && isWindowsDrivePath(chip.filePath)) continue;
+    if (chip !== null && host.windowsDrivePaths === false && isWindowsDrivePath(chip.filePath)) {
+      continue;
+    }
     if (chip !== null) found.push({ element: code, chip, copy: `\`${text}\``, spoken: true });
   }
   return found;

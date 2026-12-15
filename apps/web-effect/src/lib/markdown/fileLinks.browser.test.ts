@@ -45,7 +45,16 @@ it("copies a destination with an unmatched parenthesis that parses back to the f
 it("keeps a drive path in code as code on a host that cannot open drive paths, as apps/web (#55930)", () => {
   const markdown = "Open `C:\\work\\app.ts` and `./src/app.ts`";
   const paths = (windowsDrivePaths?: boolean) =>
-    findFileChips(rendered(markdown), "/repo", windowsDrivePaths).map(({ chip }) => chip.filePath);
+    findFileChips(rendered(markdown), "/repo", { windowsDrivePaths }).map(
+      ({ chip }) => chip.filePath,
+    );
   expect(paths(false)).toEqual(["/repo/src/app.ts"]);
   expect(paths(undefined)).toHaveLength(2);
+});
+
+it("opens a ~/ link under the host's home folder, as apps/web (#56165)", () => {
+  const [found] = findFileChips(rendered("See `~/notes/todo.md`"), "/srv/app", {
+    homeDirectory: "/var/lib/agent",
+  });
+  expect(found?.chip.filePath).toBe("/var/lib/agent/notes/todo.md");
 });

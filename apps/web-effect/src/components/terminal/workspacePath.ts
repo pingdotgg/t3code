@@ -17,8 +17,9 @@ export function workspacePathFor(path: string, cwd: string): string {
 export function terminalPathTarget(
   text: string,
   cwd: string,
+  homeDirectory?: string,
 ): { readonly path: string; readonly line: number } | null {
-  const target = resolveTerminalLinkTarget(text, cwd);
+  const target = resolveTerminalLinkTarget(text, cwd, undefined, homeDirectory);
   const uri = parseFileUrlHref(target);
   const position = uri
     ? splitFilePathPosition(safeDecode(uri.path), uri.hash)

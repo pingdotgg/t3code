@@ -931,6 +931,7 @@ export const TerminalDrawer = Html.component({
           onNone: () => false,
           onSome: (config: ServerConfig) => config.environment.capabilities.serverBrowser === true,
         });
+      const homeDirectory = Option.getOrNull(AsyncResult.value(h.queries.config))?.homeDirectory;
       const icon = (node: LucideIconNode, className: string) =>
         LucideIcon(h, node, { size: 13 }).attr("class", `pointer-events-none ${className}`);
 
@@ -1239,6 +1240,7 @@ export const TerminalDrawer = Html.component({
                     visible,
                     readOnly: !canOperate,
                     canOpenPaths: access.openPaths,
+                    ...(homeDirectory === undefined ? {} : { homeDirectory }),
                     linksInApp,
                     menuAction:
                       model.menuAction?.terminalId === terminalId

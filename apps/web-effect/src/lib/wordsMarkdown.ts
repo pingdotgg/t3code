@@ -84,6 +84,7 @@ import {
   isFileChipMenuAction,
   type FileChip,
   type FileChipGesture,
+  type HostPaths,
 } from "./markdown/fileLinks.ts";
 import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
@@ -124,7 +125,7 @@ import { LazyPullRequestLinkCard } from "../components/pullRequest/lazyPullReque
 import { LazyIssueLinkCard } from "../components/issue/lazyIssueLinkCard.ts";
 import { mayBeIssueLink } from "../components/issue/issueLinkShape.ts";
 import { LazyThreadChipCard } from "../components/thread/lazyThreadChipCard.ts";
-import { MarkdownServerOrigin, MarkdownWindowsDrivePaths } from "./markdown/serverOrigin.ts";
+import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import {
   drawMentionChips,
   MarkdownMentionCatalog,
@@ -1330,6 +1331,8 @@ const MarkdownArgs = {
   serverOrigin: Schema.optional(Schema.String),
   /** False where the message's host cannot open Windows drive paths: they stay code. */
   windowsDrivePaths: Schema.optional(Schema.Boolean),
+  /** The host's home folder, which `~/` links name. */
+  homeDirectory: Schema.optional(Schema.String),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
   /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
@@ -1353,6 +1356,7 @@ interface MarkdownInput {
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
   readonly serverOrigin?: string | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
+  readonly homeDirectory?: string | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
@@ -1476,9 +1480,9 @@ function fileChips(
   cwd: string | undefined,
   mode: ChipMode,
   resolve: M,
-  windowsDrivePaths?: boolean,
+  host: HostPaths = {},
 ) {
-  const found = findFileChips(node, cwd, windowsDrivePaths);
+  const found = findFileChips(node, cwd, host);
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));
   found.forEach(({ element, chip, copy, spoken }, index) => {
@@ -1641,7 +1645,10 @@ function renderMarkdown(
       const citation = parseAssistantCitationHref(anchor.getAttribute("href") ?? "");
       if (citation !== null) replaceWithCitationCard(anchor, citation, resolve);
     }
-    fileChips(node, input.cwd, handlers.chips, resolve, input.windowsDrivePaths);
+    fileChips(node, input.cwd, handlers.chips, resolve, {
+      windowsDrivePaths: input.windowsDrivePaths,
+      homeDirectory: input.homeDirectory,
+    });
     decorateLinks(node, input, resolve);
     const pendingTasks = taskLists(
       node,
@@ -1718,6 +1725,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   sameLabels(a.environmentLabels, b.environmentLabels) &&
   a.serverOrigin === b.serverOrigin &&
   a.windowsDrivePaths === b.windowsDrivePaths &&
+  a.homeDirectory === b.homeDirectory &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
@@ -2804,7 +2812,7 @@ export const ChatMarkdown = Html.component({
     workspace: { owner: WorkspaceRevision, optional: true },
     mentions: { owner: MarkdownMentionCatalog, optional: true },
     serverOrigin: { owner: MarkdownServerOrigin, optional: true },
-    windowsDrivePaths: { owner: MarkdownWindowsDrivePaths, optional: true },
+    hostPaths: { owner: MarkdownHostPaths, optional: true },
   },
 })
   .make({
@@ -3140,7 +3148,10 @@ export const ChatMarkdown = Html.component({
             ...(props.cwd ? { cwd: props.cwd } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
             ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
-            ...(h.reads.windowsDrivePaths === false ? { windowsDrivePaths: false } : {}),
+            ...(h.reads.hostPaths?.windowsDrivePaths === false ? { windowsDrivePaths: false } : {}),
+            ...(h.reads.hostPaths?.homeDirectory
+              ? { homeDirectory: h.reads.hostPaths.homeDirectory }
+              : {}),
             ...(props.userMessage === true ? { userMessage: true } : {}),
             ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
             ...(props.contextChips ? { contextChips: props.contextChips } : {}),
