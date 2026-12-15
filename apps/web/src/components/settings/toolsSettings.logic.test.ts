@@ -121,6 +121,39 @@ describe("projectMcpServerRow", () => {
     });
   });
 
+  it("keeps the environment's sign-in when a project only changes headers", () => {
+    const signedIn: McpGatewayServer = { ...server, signIn: "signed-in" };
+    const row = projectMcpServerRow(
+      signedIn,
+      config,
+      [
+        {
+          enabled: true,
+          transport: {
+            ...transport,
+            headers: [{ name: "X-Workspace", value: "staging", sensitive: false }],
+          },
+        },
+      ],
+      true,
+    );
+    expect(row).toEqual({
+      server: signedIn,
+      note: null,
+      source: "project",
+      environmentTransport: true,
+      command: false,
+    });
+    expect(
+      projectMcpServerRow(
+        signedIn,
+        config,
+        [{ enabled: true, transport: { ...transport, oauth: { clientId: "other" } } }],
+        true,
+      ).environmentTransport,
+    ).toBe(false);
+  });
+
   it("drops the environment's sign-in for a replaced address", () => {
     const url = "https://staging.example/mcp";
     const row = projectMcpServerRow(

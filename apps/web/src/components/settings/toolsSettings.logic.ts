@@ -101,6 +101,13 @@ function mcpServerNote(
   }
 }
 
+/**
+ * What T3's sign-in to a server is held for: its address and OAuth client, not its headers. Two
+ * transports with the same key show the same address and share the environment's sign-in.
+ */
+const signInKey = (transport: McpServerTransport) =>
+  JSON.stringify(transport.type === "http" ? [transport.url, transport.oauth ?? null] : transport);
+
 export interface ProjectMcpServerRow {
   /** What the row groups and sorts by: the environment's server, or the project's replacement. */
   readonly server: McpGatewayServer;
@@ -137,15 +144,15 @@ export function projectMcpServerRow(
     transport: override?.transport ?? config.transport,
   }));
   const first = resolved[0]!;
-  const transportKey = JSON.stringify(first.transport);
-  const sameTransport = resolved.every((entry) => JSON.stringify(entry.transport) === transportKey);
+  const transportKey = signInKey(first.transport);
+  const sameTransport = resolved.every((entry) => signInKey(entry.transport) === transportKey);
   const sameSwitch = resolved.every((entry) => entry.enabled === first.enabled);
   const mixed: Pick<ProjectMcpServerRow, "note" | "source"> = {
     note: { kind: "mixed", tone: "warning" },
     source: "mixed",
   };
 
-  if (sameTransport && transportKey !== JSON.stringify(config.transport)) {
+  if (sameTransport && transportKey !== signInKey(config.transport)) {
     // The environment's sign-in, reachability and icon belong to the address it replaces.
     const command = first.transport.type === "stdio";
     const unavailable =
@@ -177,7 +184,7 @@ export function projectMcpServerRow(
         ? undefined
         : "labs-off";
   const effective: McpGatewayServer = unavailable === undefined ? rest : { ...rest, unavailable };
-  const note = mcpServerNote(effective, config);
+  const note = mcpServerNote(effective, first);
   return {
     ...inherited,
     // An inherited-off server switched on has no off note left to say so.
