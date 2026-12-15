@@ -16,6 +16,8 @@ type EditorDefinition = {
   readonly workspaceMarker?: string;
   // Opened through the OS URL handler as `<openUrl>?path=<absolute path>`.
   readonly openUrl?: string;
+  // Lowercase extensions a workspace editor opens itself; any file when omitted.
+  readonly fileExtensions?: ReadonlyArray<string>;
 };
 
 export const EDITORS = [
@@ -158,14 +160,54 @@ export const EDITORS = [
     launchStyle: "direct-path",
     workspaceMarker: ".obsidian",
     openUrl: "obsidian://open",
+    // Other files make Obsidian warn that they will open outside the app.
+    fileExtensions: [
+      "md",
+      "canvas",
+      "base",
+      "pdf",
+      "png",
+      "jpg",
+      "jpeg",
+      "gif",
+      "bmp",
+      "svg",
+      "webp",
+      "avif",
+      "mp3",
+      "webm",
+      "wav",
+      "m4a",
+      "ogg",
+      "3gp",
+      "flac",
+      "mp4",
+      "ogv",
+      "mov",
+      "mkv",
+    ],
   },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
 
-export const WORKSPACE_EDITORS = EDITORS.flatMap((editor) =>
-  "workspaceMarker" in editor ? [{ id: editor.id, marker: editor.workspaceMarker }] : [],
+export type WorkspaceEditor = {
+  readonly id: EditorId;
+  readonly marker: string;
+  readonly fileExtensions: ReadonlyArray<string> | undefined;
+};
+
+export const WORKSPACE_EDITORS: ReadonlyArray<WorkspaceEditor> = EDITORS.flatMap((editor) =>
+  "workspaceMarker" in editor
+    ? [
+        {
+          id: editor.id,
+          marker: editor.workspaceMarker,
+          fileExtensions: "fileExtensions" in editor ? editor.fileExtensions : undefined,
+        },
+      ]
+    : [],
 );
 
 export const isWorkspaceEditor = (id: EditorId): boolean =>

@@ -1,7 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { useFileContextMenu } from "./fileContextMenu";
+import { useFileContextMenu, type FileContextMenuTarget } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
@@ -29,6 +29,14 @@ vi.mock(import("./state/session"), async (original) => ({
   useEnvironmentScope: () => true,
 }));
 vi.mock("./components/files/useFileCopy", () => ({ useFileCopy: () => null }));
+vi.mock(import("./workspaceEditors"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEditorsForWorkspace: (_environmentId, editors) =>
+      actual.editorsForWorkspace(editors, [{ kind: "directory" }]),
+  };
+});
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 vi.mock(import("./remoteOpen"), async (original) => ({
@@ -111,5 +119,23 @@ describe("useFileContextMenu", () => {
         },
       ],
     ]);
+  });
+  it("offers Obsidian in a vault only for the files it opens natively", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.config.availableEditors = ["obsidian", "file-manager"];
+    state.openInEditor.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId, BASE_TARGET.workspaceRoot);
+    const offersObsidian = (target: FileContextMenuTarget) =>
+      menu.buildItems(target).some((item) => item.id === "open-with");
+
+    expect(offersObsidian({ ...BASE_TARGET, filePath: "notes/Daily.MD" })).toBe(true);
+    expect(offersObsidian({ ...BASE_TARGET, filePath: "assets/diagram.png" })).toBe(true);
+    expect(offersObsidian(BASE_TARGET)).toBe(false);
+    expect(offersObsidian({ ...BASE_TARGET, filePath: ".gitignore" })).toBe(false);
+    const subfolder = { ...BASE_TARGET, filePath: "notes", isDirectory: true };
+    expect(offersObsidian(subfolder)).toBe(false);
+    await menu.activate("editor:obsidian", subfolder);
+    expect(state.openInEditor).not.toHaveBeenCalled();
+    state.config.availableEditors = ["cursor", "file-manager"];
   });
 });

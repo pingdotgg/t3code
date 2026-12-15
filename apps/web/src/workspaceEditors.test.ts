@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { editorsForWorkspace, workspaceMarkerPaths } from "./workspaceEditors";
+import {
+  editorsForTarget,
+  editorsForWorkspace,
+  workspaceEditorTarget,
+  workspaceMarkerPaths,
+} from "./workspaceEditors";
 
 describe("workspace editors", () => {
   it("checks for the vault folder at the workspace root", () => {
@@ -19,5 +24,18 @@ describe("workspace editors", () => {
     ]);
     expect(editorsForWorkspace(installed, [])).toEqual(["vscode", "file-manager"]);
     expect(editorsForWorkspace(["vscode"], [{ kind: "directory" }])).toEqual(["vscode"]);
+  });
+  it("opens Obsidian on the vault root and native files but not on subfolders", () => {
+    const editors = ["vscode", "obsidian"] as const;
+    const target = (path: string, isFile: boolean) =>
+      editorsForTarget(editors, workspaceEditorTarget({ path, workspaceRoot: "/notes", isFile }));
+
+    expect(target("/notes/", false)).toEqual(editors);
+    expect(target("/notes/daily", false)).toEqual(["vscode"]);
+    expect(target("/notes/Daily.MD", true)).toEqual(editors);
+    expect(target("/notes/board.canvas", true)).toEqual(editors);
+    expect(target("/notes/script.py", true)).toEqual(["vscode"]);
+    expect(target("/notes/.gitignore", true)).toEqual(["vscode"]);
+    expect(target("/notes/md", true)).toEqual(["vscode"]);
   });
 });
