@@ -67,10 +67,12 @@ const work: BackgroundWork = [
       commandItemId: itemId,
       threadId,
       running: true,
+      status: "running",
       startedAtMs: 1_000,
       activity: null,
       updatedAtMs: 0,
       remoteChild: null,
+      subagent: null,
     },
   },
 ];
@@ -91,10 +93,12 @@ it.effect("Details streams a running command's output under its command", () =>
     const play = yield* HtmlPlay.make(Hosted, { canForceStop: true });
     yield* play.expect(Locator.text("Running · Audit")).toExist();
     yield* play.click(button("Details"));
-    yield* play.expect(HtmlLocator.role("heading", { name: "Audit" })).toExist();
+    yield* play.expect(HtmlLocator.role("dialog")).toExist();
     // The command reads as words whether or not the grammar has loaded.
     yield* play.expect(Locator.text("audit.py")).toExist();
-    yield* play.expect(Locator.text("collecting 6 modules")).toExist();
+    yield* play
+      .expect(HtmlLocator.role("region", { name: "Output" }))
+      .toHaveText("Earlier output not showncollecting 6 modules");
     yield* play.expect(Locator.text("Earlier output not shown")).toExist();
     yield* play.click(button("Close"));
     yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();

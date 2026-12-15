@@ -10,10 +10,17 @@ import {
   providerGoalControls,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
-import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
+import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  commandDisplayText,
+  withVisibleControlCharacters,
+} from "@t3tools/client-runtime/work-log/command-label";
 import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/syntax-tokens";
 import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  isPullRequestWatchTask,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   TERMINAL_PALETTES,
   terminalOutputSpans,
@@ -49,12 +56,22 @@ import { LiveRunStop } from "../../queries/LiveRunStop.ts";
 import { LiveThreadGoal } from "../../queries/LiveThreadGoal.ts";
 import { LiveThreadSyncPhase } from "../../queries/LiveThreadSyncPhase.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
-import { LinkedThreadTarget } from "../panel/panelRequest.ts";
+import { LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
-import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
+import {
+  Dialog,
+  InlineButton,
+  inlineButtonClass,
+  PlainButton,
+  Popover,
+  Toast,
+} from "../../ui/index.ts";
 import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
 import { LiveDuration } from "./LiveDuration.ts";
-import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
+import { ROW } from "./detailsStyles.ts";
+import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff } from "./mounts.ts";
+import { subagentStatusLabel } from "./subagentStatus.ts";
+import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 import {
   linkedThreadOpenOf,
   LiveLinkedThreadOpen,
@@ -211,6 +228,8 @@ export const CommandOutputPanel = Html.component({
     threadId: ThreadId,
     itemId: TurnItemId,
     appearance: Appearance,
+    /** Several tasks share the dialog: the output keeps to a few unwrapped lines. */
+    compact: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({}),
   message: UiSchema.TaggedEnum({}),
@@ -249,7 +268,10 @@ export const CommandOutputPanel = Html.component({
           : h.div.class("text-muted-foreground italic").children(m(msg("No output.")));
       }
       return h.div
-        .class("max-h-80 overflow-auto text-muted-foreground")
+        .class(
+          "overflow-auto text-muted-foreground",
+          h.props.compact === true ? "max-h-16 whitespace-pre" : "max-h-80",
+        )
         .onMount(FollowOutputEnd({}))
         .children(
           output?.truncated === true &&
@@ -285,6 +307,12 @@ export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   PressedOpenSubagent: { threadId: ThreadId },
   PressedOpenRemoteSubagent: { child: RemoteSubagent, intent: SideThreadIntent },
   RightClickedRemoteSubagent: { child: RemoteSubagent, x: Schema.Number, y: Schema.Number },
+  PressedToggleCommand: { taskId: Schema.String },
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
 });
 type BackgroundWorkLineMessage = typeof BackgroundWorkLineMessage.Type;
 
@@ -295,6 +323,12 @@ export const BackgroundWorkLineEvents = UiSchema.TaggedEnum({
   /** A remote task's thread, read-only through this environment's link, where `intent` asks. */
   RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   FailedStop: { message: Schema.String },
+  /** A watched pull request: in the right panel, or `url` in the browser. */
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
 });
 
 const BackgroundWorkLineProps = Schema.Struct({
@@ -309,6 +343,8 @@ const BackgroundWorkLineProps = Schema.Struct({
   hidden: Schema.Boolean,
   /** apps/web's "Waiting on you" line: only the work the user must finish, apart from the rest. */
   forUser: Schema.optional(Schema.Boolean),
+  /** Subagents waiting on the user, whose Details rows offer their question instead. */
+  childInputs: Schema.optional(Schema.Array(ChildThreadInput)),
 });
 
 /** apps/web's Stop on the work line: interrupts the thread, which ends its background work. */
@@ -401,27 +437,43 @@ function detailSectionsOf(
   streamsOutput: boolean,
   lineLabel: string | undefined,
 ) {
-  return work.map(({ task, detail }) => {
-    const command = task.command ?? detail?.command ?? undefined;
-    const description = task.description?.trim();
-    const describedApart = !!description && description !== command?.trim();
-    const title = describedApart
-      ? description
-      : command
-        ? m(msg({ context: "title of a background shell command" })`Command`)
-        : kindLabel(task.kind, m);
-    const itemId = task.itemId ?? detail?.commandItemId ?? null;
-    const outputItemId =
-      itemId !== null && streamsOutput && detail?.running === true ? itemId : null;
-    const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-    const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
-    const addsToLine =
-      (describedApart && description !== lineLabel) ||
-      (!!command && command.trim() !== lineLabel) ||
-      childThreadId !== undefined ||
-      remoteChild !== null;
-    return { task, detail, command, title, outputItemId, childThreadId, remoteChild, addsToLine };
-  });
+  return work
+    .filter(({ task }) => !isPullRequestWatchTask(task))
+    .map(({ task, detail }) => {
+      const command = task.command ?? detail?.command ?? undefined;
+      const description = task.description?.trim();
+      const describedApart = !!description && description !== command?.trim();
+      const title = describedApart
+        ? description
+        : command
+          ? m(msg({ context: "title of a background shell command" })`Command`)
+          : kindLabel(task.kind, m);
+      const itemId = task.itemId ?? detail?.commandItemId ?? null;
+      const outputItemId =
+        itemId !== null && streamsOutput && detail?.running === true ? itemId : null;
+      const childThreadId =
+        task.kind === "subagent"
+          ? (task.childThreadId ?? detail?.subagent?.childThreadId ?? undefined)
+          : undefined;
+      const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
+      const addsToLine =
+        (describedApart && description !== lineLabel) ||
+        (!!command && command.trim() !== lineLabel) ||
+        childThreadId !== undefined ||
+        remoteChild !== null ||
+        (task.kind === "subagent" && detail?.subagent != null);
+      return {
+        task,
+        detail,
+        command,
+        commandAsTitle: !!command && !describedApart,
+        title,
+        outputItemId,
+        childThreadId,
+        remoteChild,
+        addsToLine,
+      };
+    });
 }
 
 /** The line's lone task, and the running command's output to watch until it prints anything. */
@@ -440,7 +492,8 @@ function loneSection(
   const lineLabel =
     !forUser && presentation?.items.length === 1 ? presentation.items[0]?.label : undefined;
   const sections = detailSectionsOf(work, m, streamsOutput, lineLabel);
-  const [only] = sections.length === 1 ? sections : [];
+  const watches = work.map((entry) => entry.task).filter(isPullRequestWatchTask);
+  const [only] = work.length === 1 ? sections : [];
   const probedItemId =
     only && !only.addsToLine && only.outputItemId !== outputSeenFor ? only.outputItemId : null;
   // Opening a dialog that only repeats the line is noise, unless the line is cut off.
@@ -448,86 +501,271 @@ function loneSection(
     !!only &&
     !only.addsToLine &&
     (only.outputItemId === null || only.outputItemId !== outputSeenFor);
-  return { sections, only, probedItemId, repeatsLine };
+  return { sections, watches, only, probedItemId, repeatsLine };
+}
+
+/** apps/web BackgroundWorkStatus: the task's status, or its elapsed time while it runs. */
+function backgroundWorkStatus(h: LineH, label: string, item: Entry["detail"]) {
+  const running = item?.running === true && item.startedAtMs !== null;
+  return h.span
+    .class("ms-auto flex shrink-0 items-baseline gap-2 text-xs text-muted-foreground")
+    .children(
+      running ? null : label,
+      item?.startedAtMs != null &&
+        item.running &&
+        h.span.class("min-w-14 text-right").children(
+          LiveDuration(h, {
+            key: `elapsed:${item.startedAtMs}`,
+            props: { sinceMs: item.startedAtMs },
+          }),
+        ),
+    );
 }
 
 /**
- * apps/web BackgroundWorkDetails: one section per task, with its highlighted command, the live
- * output of a command still running, and its subagent link.
+ * apps/web BackgroundWorkDetails: the subagents, with their status or the question they wait on;
+ * the commands and other tasks, each command clamped with its live output; then the watched pull
+ * requests.
  */
 function detailSections(
   h: LineH,
   m: M,
   sections: ReturnType<typeof detailSectionsOf>,
+  watches: ReadonlyArray<Entry["task"]>,
   props: typeof BackgroundWorkLineProps.Type,
+  expandedCommands: ReadonlyArray<string>,
 ) {
-  return h.div.class("space-y-5").children(
-    sections.map(({ task, detail, command, title, outputItemId, childThreadId, remoteChild }) => {
-      return h.section
-        .key(task.taskId)
-        .class("space-y-2 text-sm")
+  const several = sections.length + watches.length > 1;
+  const agents = sections
+    .filter((row) => row.task.kind === "subagent")
+    .map((row) => {
+      const remote = row.remoteChild;
+      const request = (props.childInputs ?? []).find(
+        (child) =>
+          child.environmentId === (remote?.environmentId ?? props.environmentId) &&
+          child.threadId === (remote?.threadId ?? row.childThreadId),
+      );
+      return { ...row, request };
+    })
+    .toSorted((left, right) => Number(!!right.request) - Number(!!left.request));
+  const other = sections.filter((row) => row.task.kind !== "subagent");
+  const agentRow = ({
+    task,
+    detail,
+    title,
+    childThreadId,
+    remoteChild,
+    request,
+  }: (typeof agents)[number]) => {
+    const name = formatSubagentDisplayTitle(detail?.subagent?.title || title);
+    const statusLabel =
+      detail === null
+        ? backgroundWorkHoldsCompletion([task])
+          ? m(msg({ context: "agent status" })`Waiting`)
+          : m(msg({ context: "agent status" })`Running`)
+        : subagentStatusLabel(m, detail.status);
+    const opens = childThreadId !== undefined || remoteChild !== null;
+    const shown = detail?.subagent?.detail;
+    const showDetail = shown != null && shown !== name;
+    const children = [
+      h.span
+        .class("flex min-w-0 flex-1 items-baseline gap-2")
         .children(
-          h.div
-            .class("flex items-baseline justify-between gap-3")
-            .children(
-              h.h3.class("font-medium").children(title),
-              h.span
-                .class("shrink-0 text-xs text-muted-foreground")
+          h.span
+            .class("truncate text-foreground", showDetail ? "sm:max-w-3/5 sm:shrink-0" : "")
+            .children(name),
+          showDetail &&
+            h.span
+              .class("truncate text-xs font-normal text-muted-foreground max-sm:hidden")
+              .children(shown),
+        ),
+      h.span
+        .class(
+          "shrink-0 text-xs font-normal text-muted-foreground",
+          detail?.status === "failed" ? "text-destructive-foreground" : "",
+        )
+        .children(
+          opens && request !== undefined
+            ? h.span
+                .class("text-info-foreground group-hover/subagent:underline underline-offset-2")
+                .children(request.approval ? m(msg("Open approval")) : m(msg("Open question")))
+            : statusLabel,
+        ),
+      detail?.startedAtMs != null &&
+        detail.running &&
+        h.span
+          .class("min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums")
+          .children(
+            LiveDuration(h, {
+              key: `elapsed:${detail.startedAtMs}`,
+              props: { sinceMs: detail.startedAtMs },
+            }),
+          ),
+    ];
+    const rowClass = `${ROW} group/subagent px-2`;
+    const label =
+      opens && request === undefined ? `${m(msg("Open subagent"))}: ${name}` : undefined;
+    if (childThreadId !== undefined) {
+      return PlainButton(h, {
+        onPress: BackgroundWorkLineMessage.PressedOpenSubagent({ threadId: childThreadId }),
+      })
+        .key(task.taskId)
+        .attr("data-v2-item-type", "subagent")
+        .attr("aria-label", label)
+        .attr("aria-description", statusLabel)
+        .class(rowClass)
+        .children(children);
+    }
+    if (remoteChild !== null) {
+      return sideThreadTrigger(
+        PlainButton(h, {}),
+        (intent) =>
+          BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
+            child: { ...remoteChild, title: name },
+            intent,
+          }),
+        ({ x, y }) =>
+          BackgroundWorkLineMessage.RightClickedRemoteSubagent({
+            child: { ...remoteChild, title: name },
+            x,
+            y,
+          }),
+      )
+        .key(task.taskId)
+        .attr("data-v2-item-type", "subagent")
+        .attr("aria-label", label)
+        .attr("aria-description", statusLabel)
+        .class(rowClass)
+        .children(children);
+    }
+    return h.div
+      .key(task.taskId)
+      .attr("aria-description", statusLabel)
+      .class(rowClass, "cursor-default hover:!bg-transparent")
+      .children(children);
+  };
+  return h.div
+    .class(
+      "divide-y divide-border/70 px-4 pb-4 [&>section:not(:first-child)]:pt-2 [&>section:not(:last-child)]:pb-2",
+    )
+    .children(
+      agents.length > 0 &&
+        h.section
+          .key("subagents")
+          .attr("aria-labelledby", "background-work-subagents")
+          .children(
+            h.h3
+              .attr("id", "background-work-subagents")
+              .class("flex min-h-7 items-center px-2 text-sm font-bold")
+              .children(m(msg("Subagents"))),
+            agents.map(agentRow),
+          ),
+      other.length > 0 &&
+        h.section
+          .key("tasks")
+          .attr(
+            "aria-label",
+            other.every((row) => row.task.kind === "command")
+              ? m(msg("Commands"))
+              : m(msg("Tasks")),
+          )
+          .children(
+            other.map(({ task, detail, command, commandAsTitle, title, outputItemId }) => {
+              const status = backgroundWorkStatus(
+                h,
+                (
+                  detail === null
+                    ? backgroundWorkHoldsCompletion([task])
+                    : detail.status === "waiting"
+                )
+                  ? m(msg({ context: "status of background work" })`Waiting`)
+                  : m(msg({ context: "status of background work" })`Running`),
+                detail,
+              );
+              const expanded = expandedCommands.includes(task.taskId);
+              return h.div
+                .key(task.taskId)
+                .class("space-y-1.5 px-2 py-1.5 text-sm")
                 .children(
-                  backgroundWorkHoldsCompletion([task])
-                    ? m(msg({ context: "status of background work" })`Waiting`)
-                    : m(msg({ context: "status of background work" })`Running`),
-                ),
-            ),
-          command &&
-            h.div
-              .class(
-                "rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words",
-              )
-              .children(
-                ShellCommandBlock(h, {
-                  key: `command:${task.taskId}`,
-                  props: { command, appearance: props.appearance },
-                }),
-              ),
-          outputItemId !== null &&
-            h.div.class("font-mono text-xs whitespace-pre-wrap break-words").children(
-              CommandOutputPanel(h, {
-                key: `output:${task.taskId}:${outputItemId}`,
-                props: {
-                  environmentId: props.environmentId,
-                  threadId: task.sourceThreadId ?? detail?.threadId ?? props.threadId,
-                  itemId: outputItemId,
-                  appearance: props.appearance,
-                },
-              }),
-            ),
-          childThreadId !== undefined
-            ? Button(h, {
-                size: "sm",
-                variant: "outline",
-                onPress: BackgroundWorkLineMessage.PressedOpenSubagent({
-                  threadId: childThreadId,
-                }),
-              }).children(m(msg("Open subagent")))
-            : remoteChild !== null &&
-                sideThreadTrigger(
-                  Button(h, { size: "sm", variant: "outline" }),
-                  (intent) =>
-                    BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
-                      child: { ...remoteChild, title },
-                      intent,
-                    }),
-                  ({ x, y }) =>
-                    BackgroundWorkLineMessage.RightClickedRemoteSubagent({
-                      child: { ...remoteChild, title },
-                      x,
-                      y,
-                    }),
-                ).children(m(msg("Open subagent"))),
-        );
-    }),
-  );
+                  !commandAsTitle &&
+                    h.div
+                      .class("flex items-baseline gap-2")
+                      .children(h.span.class("font-medium wrap-anywhere").children(title), status),
+                  (command || outputItemId !== null) &&
+                    h.div
+                      .class("overflow-hidden rounded-lg border border-border bg-code text-xs")
+                      .children(
+                        command &&
+                          h.div
+                            .class("flex items-baseline gap-2 bg-foreground/5 px-3 py-1.5")
+                            .children(
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class("font-mono text-muted-foreground select-none")
+                                .children("$"),
+                              h.div.class("min-w-0 flex-1").children(
+                                h.div.class("font-mono whitespace-pre-wrap wrap-anywhere").children(
+                                  h.div
+                                    .attr("id", `background-command:${task.taskId}`)
+                                    .class(expanded ? "" : "line-clamp-4")
+                                    .onMount(MarkLinesCutOff({}))
+                                    .children(
+                                      ShellCommandBlock(h, {
+                                        key: `command:${task.taskId}`,
+                                        props: {
+                                          command: commandDisplayText(command),
+                                          appearance: props.appearance,
+                                        },
+                                      }),
+                                    ),
+                                  InlineButton(h, {
+                                    tone: "muted",
+                                    onPress: BackgroundWorkLineMessage.PressedToggleCommand({
+                                      taskId: task.taskId,
+                                    }),
+                                  })
+                                    .attr("aria-expanded", expanded ? "true" : "false")
+                                    .attr("aria-controls", `background-command:${task.taskId}`)
+                                    .class(
+                                      "mt-1 font-sans",
+                                      expanded ? "" : "hidden in-data-lines-cut-off:inline-flex",
+                                    )
+                                    .children(expanded ? m(msg("Show less")) : m(msg("Show more"))),
+                                ),
+                              ),
+                              commandAsTitle && status,
+                            ),
+                        outputItemId !== null &&
+                          h.div
+                            .attr("role", "region")
+                            .attr("aria-label", m(msg("Output")))
+                            .class(
+                              "border-t border-border px-3 py-1.5 font-mono whitespace-pre-wrap wrap-anywhere first:border-t-0 empty:hidden",
+                            )
+                            .children(
+                              CommandOutputPanel(h, {
+                                key: `output:${task.taskId}:${outputItemId}`,
+                                props: {
+                                  environmentId: props.environmentId,
+                                  threadId:
+                                    task.sourceThreadId ?? detail?.threadId ?? props.threadId,
+                                  itemId: outputItemId,
+                                  appearance: props.appearance,
+                                  compact: several,
+                                },
+                              }),
+                            ),
+                      ),
+                );
+            }),
+          ),
+      watches.length > 0 &&
+        WatchedPullRequests(h, {
+          key: "watched-pull-requests",
+          props: { environmentId: props.environmentId, threadId: props.threadId, tasks: watches },
+          onEmit: (event) => BackgroundWorkLineMessage.RequestedOpenChangeRequest(event),
+        }),
+    );
 }
 
 /**
@@ -542,6 +780,8 @@ export const BackgroundWorkLine = Html.component({
     detailsOpen: Schema.Boolean,
     /** The lone running command whose output has printed something, which Details then adds. */
     outputSeenFor: Schema.NullOr(TurnItemId),
+    /** Commands shown whole in Details instead of clamped to four lines. */
+    expandedCommands: Schema.Array(Schema.String),
   }),
   message: BackgroundWorkLineMessage,
   events: BackgroundWorkLineEvents,
@@ -598,7 +838,7 @@ export const BackgroundWorkLine = Html.component({
   restore: (model) => ({ ...model, detailsOpen: false }),
 })
   .make({
-    init: () => ({ stop: null, detailsOpen: false, outputSeenFor: null }),
+    init: () => ({ stop: null, detailsOpen: false, outputSeenFor: null, expandedCommands: [] }),
     update: {
       PressedStop: ($) => {
         const work = workOf($.queries.work);
@@ -622,6 +862,16 @@ export const BackgroundWorkLine = Html.component({
           $.model.outputSeenFor,
         );
         return probedItemId === null ? $ : $.evolve({ outputSeenFor: probedItemId });
+      },
+      PressedToggleCommand: ($, { taskId }) =>
+        $.evolve({
+          expandedCommands: $.model.expandedCommands.includes(taskId)
+            ? $.model.expandedCommands.filter((id) => id !== taskId)
+            : [...$.model.expandedCommands, taskId],
+        }),
+      RequestedOpenChangeRequest: ($, event) => {
+        const closed = $.evolve({ detailsOpen: false });
+        return closed.emit(BackgroundWorkLineEvents.RequestedOpenChangeRequest(event));
       },
       PressedOpenSubagent: ($, { threadId }) =>
         $.evolve({ detailsOpen: false }).emit(
@@ -709,7 +959,7 @@ export const BackgroundWorkLine = Html.component({
         )[0];
       const startedAtMs = only?.entry.line?.startedAtMs ?? null;
       const isStopping = stopping(model.stop, work);
-      const { sections, repeatsLine } = loneSection(
+      const { sections, watches, repeatsLine } = loneSection(
         work,
         m,
         h.props.streamsOutput,
@@ -775,11 +1025,16 @@ export const BackgroundWorkLine = Html.component({
               .children(m(msg("Details"))),
             Dialog.Content(h, dialog, {
               resolve: m,
+              size: "lg",
               children: [
-                Dialog.Header(h).children(
-                  Dialog.Title(h, dialog).children(m(msg("Background work"))),
-                ),
-                Dialog.Panel(h).children(detailSections(h, m, sections, h.props)),
+                h.div
+                  .class("flex min-h-13 shrink-0 items-center ps-6 pe-12")
+                  .children(Dialog.Title(h, dialog).children(m(msg("Background work")))),
+                h.div
+                  .class("min-h-0 flex-1 overflow-y-auto")
+                  .children(
+                    detailSections(h, m, sections, watches, h.props, model.expandedCommands),
+                  ),
               ],
             }),
           ),
@@ -850,6 +1105,11 @@ export const ThreadNowMessage = UiSchema.TaggedEnum({
   PressedOpenChild: { environmentId: EnvironmentId, threadId: ThreadId },
   RequestedOpenThread: { threadId: ThreadId },
   RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
   FailedAction: { message: Schema.String },
 });
 type ThreadNowMessage = typeof ThreadNowMessage.Type;
@@ -867,6 +1127,11 @@ export const ThreadNowEvents = UiSchema.TaggedEnum({
    * the main screen, as `intent` and "Open subagents and side chats in" say.
    */
   RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
+  RequestedOpenChangeRequest: {
+    url: Schema.String,
+    ask: Schema.NullOr(PanelAsk),
+    external: Schema.Boolean,
+  },
   FailedAction: { message: Schema.String },
 });
 
@@ -1100,6 +1365,8 @@ export const ThreadNow = Html.component({
         ),
       RequestedOpenLinkedThread: ($, { target, intent }) =>
         $.emit(ThreadNowEvents.RequestedOpenLinkedThread({ target, intent })),
+      RequestedOpenChangeRequest: ($, event) =>
+        $.emit(ThreadNowEvents.RequestedOpenChangeRequest(event)),
       FailedAction: ($, { message }) => $.emit(ThreadNowEvents.FailedAction({ message })),
     },
     view: (h, model) => {
@@ -1196,6 +1463,7 @@ export const ThreadNow = Html.component({
             appearance: h.props.appearance,
             hidden: stop?.state === "stopping",
             forUser,
+            childInputs: h.props.childInputs,
           },
           onEmit: (event) => {
             switch (event._tag) {
@@ -1213,6 +1481,8 @@ export const ThreadNow = Html.component({
                 });
               case "FailedStop":
                 return ThreadNowMessage.FailedAction({ message: event.message });
+              case "RequestedOpenChangeRequest":
+                return ThreadNowMessage.RequestedOpenChangeRequest(event);
             }
           },
         });

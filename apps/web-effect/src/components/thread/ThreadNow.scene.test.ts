@@ -20,7 +20,8 @@ import {
   ThreadNowMessage,
   ThreadSyncStatus,
 } from "./ThreadNow.ts";
-import { FollowOutputEnd, MarkTextCutOff } from "./mounts.ts";
+import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff } from "./mounts.ts";
+import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -34,10 +35,12 @@ const shell: BackgroundWork = [
       commandItemId: null,
       threadId,
       running: true,
+      status: "running",
       startedAtMs: 1_000,
       activity: null,
       updatedAtMs: 0,
       remoteChild: null,
+      subagent: null,
     },
     detail: null,
   },
@@ -51,10 +54,12 @@ const subagents: BackgroundWork = [
       commandItemId: null,
       threadId,
       running: true,
+      status: "running",
       startedAtMs: 1_000,
       activity: "Reading files",
       updatedAtMs: 2_000,
       remoteChild: null,
+      subagent: null,
     },
     detail: null,
   },
@@ -163,7 +168,7 @@ describe("BackgroundWorkLine", () => {
         .toHaveAttribute("aria-expanded", "true")
         .expect(Locator.text("Background work"))
         .toExist()
-        .click(button("Open subagent"))
+        .click(button("Open subagent: Audit tests"))
         .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }));
     }),
   );
@@ -181,10 +186,12 @@ describe("BackgroundWorkLine", () => {
             commandItemId: null,
             threadId,
             running: true,
+            status: "running",
             startedAtMs: 1_000,
             activity: null,
             updatedAtMs: 2_000,
             remoteChild: { environmentId: studio, threadId: remoteThreadId, label: "Studio" },
+            subagent: null,
           },
         },
       ];
@@ -224,14 +231,14 @@ describe("BackgroundWorkLine", () => {
           triggerId: null,
         })
         .loaded("remoteOpens", opens, { mode: "linked", label: null })
-        .click(button("Open subagent"))
+        .click(button("Open subagent: Audit tests"))
         .emitted(BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "primary" }))
         .childEmit(DialogRoot, "background-work-details", {
           _tag: "RequestedOpen",
           triggerId: null,
         })
         .loaded("remoteOpens", opens, { mode: "linked", label: null })
-        .fire(button("Open subagent"), "click", press)
+        .fire(button("Open subagent: Audit tests"), "click", press)
         .emitted(
           BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "alternate" }),
         );
@@ -245,7 +252,7 @@ describe("BackgroundWorkLine", () => {
           triggerId: null,
         })
         .loaded("remoteOpens", opens, { mode: "direct", label: "Studio" })
-        .click(button("Open subagent"))
+        .click(button("Open subagent: Audit tests"))
         .emitted(
           BackgroundWorkLineEvents.RequestedOpenRemoteThread({
             environmentId: studio,
@@ -355,6 +362,64 @@ describe("BackgroundWorkLine", () => {
     }),
   );
 
+  it.effect("Details groups subagents, puts one asking a question first, and lists watches", () =>
+    Effect.gen(function* () {
+      const watch: BackgroundWork[number] = {
+        task: {
+          taskId: "pull-request-watch:github.com/pingdotgg/t3code#12",
+          kind: "monitor",
+          description: "Watching pull request #12",
+        },
+        line: null,
+        detail: null,
+      };
+      const opened = {
+        _tag: "RequestedOpenChangeRequest" as const,
+        url: "https://github.com/pingdotgg/t3code/pull/12",
+        ask: null,
+        external: false,
+      };
+      const s = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: true,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
+        childInputs: [
+          {
+            environmentId,
+            threadId: childThreadId,
+            title: "Audit tests",
+            sideChat: false,
+            approval: false,
+          },
+        ],
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("work", [...subagents.toReversed(), watch])
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .expect(HtmlLocator.role("heading", { name: "Subagents" }))
+        .toExist()
+        // The subagent waiting on a question names it instead of its status, and comes first.
+        .expect(HtmlLocator.role("button", { name: "Audit testsOpen question" }))
+        .toExist()
+        .expect(Locator.text("Fix lint"))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Audit testsOpen question" }))
+        .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }))
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .childEmit(WatchedPullRequests, "watched-pull-requests", opened)
+        .emitted(BackgroundWorkLineEvents.RequestedOpenChangeRequest(opened));
+    }),
+  );
+
   it.effect("draws nothing without background work", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BackgroundWorkLine, {
@@ -422,10 +487,12 @@ describe("BackgroundWorkLine details", () => {
               commandItemId: itemId,
               threadId,
               running: true,
+              status: "running",
               startedAtMs: 1_000,
               activity: null,
               updatedAtMs: 0,
               remoteChild: null,
+              subagent: null,
             },
           },
         ])
@@ -433,9 +500,18 @@ describe("BackgroundWorkLine details", () => {
           _tag: "RequestedOpen",
           triggerId: null,
         })
-        .expect(HtmlLocator.role("heading", { name: "Audit" }))
+        .expectMount(MarkLinesCutOff({}))
+        .expect(Locator.text("Audit"))
         .toExist()
-        .expect(Locator.text("Running"))
+        // The command reads behind a prompt, clamped until Show more when it runs long.
+        .expect(Locator.text("$"))
+        .toExist()
+        .expect(button("Show more").pipe(Locator.and(Locator.className("hidden"))))
+        .toExist()
+        .click(button("Show more"))
+        .expect(button("Show less"))
+        .toHaveAttribute("aria-expanded", "true")
+        .expect(HtmlLocator.role("region", { name: "Output" }))
         .toExist();
     }),
   );

@@ -1,9 +1,11 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadPendingBackgroundTasks } from "@t3tools/client-runtime/state/thread-execution";
+import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import {
   EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
+  OrchestrationV2TurnItemStatus,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -20,6 +22,8 @@ const BackgroundWorkItem = Schema.Struct({
   /** The thread the item ran in, which holds its output. */
   threadId: ThreadId,
   running: Schema.Boolean,
+  /** The item's own status, which a subagent row and a task's Waiting read. */
+  status: OrchestrationV2TurnItemStatus,
   startedAtMs: Schema.NullOr(Schema.Number),
   /** A subagent's latest progress line, on one line. */
   activity: Schema.NullOr(Schema.String),
@@ -28,6 +32,14 @@ const BackgroundWorkItem = Schema.Struct({
   /** A task delegated to a linked environment, which opens there. */
   remoteChild: Schema.NullOr(
     Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
+  ),
+  /** A subagent item's title, child thread and one-line detail, as its Details row shows them. */
+  subagent: Schema.NullOr(
+    Schema.Struct({
+      title: Schema.NullOr(Schema.String),
+      childThreadId: Schema.NullOr(ThreadId),
+      detail: Schema.NullOr(Schema.String),
+    }),
   ),
 });
 type BackgroundWorkItem = typeof BackgroundWorkItem.Type;
@@ -55,6 +67,7 @@ function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
     commandItemId: item.type === "command_execution" ? item.id : null,
     threadId: item.threadId,
     running: item.status === "running",
+    status: item.status,
     startedAtMs: item.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
     activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
     updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
@@ -66,7 +79,24 @@ function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
             threadId: subagent.remoteChild.threadId,
             label: subagent.remoteChild.label,
           },
+    subagent: subagent
+      ? {
+          title: subagent.title || null,
+          childThreadId: subagent.childThreadId,
+          detail: subagentDetail(subagent),
+        }
+      : null,
   };
+}
+
+const SETTLED = new Set(["completed", "failed", "cancelled", "interrupted"]);
+
+/** apps/web SubagentTimelineLink's detail: its progress or result, else the start of its prompt. */
+function subagentDetail(item: Extract<TurnItem, { type: "subagent" }>) {
+  const progress = item.progress?.trim();
+  const result = item.result?.trim();
+  const raw = SETTLED.has(item.status) ? result || progress : progress || result;
+  return subagentCardDetail(raw || item.prompt.slice(0, 500));
 }
 
 /**
@@ -81,7 +111,14 @@ export function projectBackgroundWork(
   const turnItems = projection?.turnItems ?? [];
   return tasks.map((task) => {
     const key = task.nativeItemId ?? task.taskId;
-    const lineItem = turnItems.findLast((candidate) => itemKey(candidate) === key);
+    const lineItem = turnItems.findLast(
+      (candidate) =>
+        itemKey(candidate) === key ||
+        candidate.id === key ||
+        (task.kind === "subagent" &&
+          candidate.type === "subagent" &&
+          candidate.subagentId === task.taskId),
+    );
     const detailItem =
       task.itemId === undefined
         ? lineItem
@@ -103,6 +140,10 @@ const sameItem = (left: BackgroundWorkItem | null, right: BackgroundWorkItem | n
     left.commandItemId === right.commandItemId &&
     left.threadId === right.threadId &&
     left.running === right.running &&
+    left.status === right.status &&
+    left.subagent?.title === right.subagent?.title &&
+    left.subagent?.childThreadId === right.subagent?.childThreadId &&
+    left.subagent?.detail === right.subagent?.detail &&
     left.startedAtMs === right.startedAtMs &&
     left.activity === right.activity &&
     left.updatedAtMs === right.updatedAtMs &&

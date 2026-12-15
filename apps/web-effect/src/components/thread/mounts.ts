@@ -898,6 +898,28 @@ export const MarkTextCutOff = Mount.make("MarkTextCutOff", { args: {} }, (node: 
 );
 
 /**
+ * apps/web BackgroundCommand's measure: marks the parent `data-lines-cut-off` while the clamped
+ * node hides lines, so its Show more shows then.
+ */
+export const MarkLinesCutOff = Mount.make("MarkLinesCutOff", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const measure = () =>
+        node.parentElement?.toggleAttribute(
+          "data-lines-cut-off",
+          node.scrollHeight > node.clientHeight + 1,
+        );
+      measure();
+      if (typeof ResizeObserver === "undefined") return null;
+      const resize = new ResizeObserver(measure);
+      resize.observe(node);
+      return resize;
+    }),
+    (resize) => Effect.sync(() => resize?.disconnect()),
+  ).pipe(Effect.as(Component.noop)),
+);
+
+/**
  * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
  * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
  * focus already inside the thread keeps focus where it is, as does a phone-width window, where

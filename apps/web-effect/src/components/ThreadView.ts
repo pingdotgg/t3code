@@ -4032,11 +4032,13 @@ const ThreadViewBase = Html.component({
                       target: event.target,
                       intent: event.intent,
                     })
-                  : event.environmentId === h.props.environmentId
-                    ? ThreadViewMessage.PressedOpenSideThread({ threadId: event.threadId })
-                    : ThreadViewMessage.ForwardedOpenThread({
-                        thread: { environmentId: event.environmentId, threadId: event.threadId },
-                      }),
+                  : event._tag === "RequestedOpenChangeRequest"
+                    ? ThreadViewMessage.RequestedOpenChangeRequest(event)
+                    : event.environmentId === h.props.environmentId
+                      ? ThreadViewMessage.PressedOpenSideThread({ threadId: event.threadId })
+                      : ThreadViewMessage.ForwardedOpenThread({
+                          thread: { environmentId: event.environmentId, threadId: event.threadId },
+                        }),
         }),
         ...heldSends.map((entry) => HeldMessage(h, entry)),
         meta !== null &&
