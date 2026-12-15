@@ -15,7 +15,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private enum Event {
     case ready, tap(CGSize), photo(Data)
     case hold(AVAuthorizationStatus), permission(Bool), release, prepared, recording
-    case stopped, sizeLimit, movie(URL)
+    case stopped, sizeLimit, emptyMovie, movie(URL)
     case cancelHold, cancel, failure
   }
 
@@ -45,6 +45,8 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       case (.startingMovie, .release): return .discardingMovie
       case (.discardingMovie, .stopped): return .restoringPhoto
       case (.recording, .release): return .stopping
+      case (.stopping, .emptyMovie), (.validating, .emptyMovie): return .restoringPhoto
+      case (.recording, .emptyMovie), (.startingMovie, .emptyMovie): return .failed
       case (.recording, .sizeLimit), (.stopping, .sizeLimit), (.stopping, .stopped): return .validating
       case (.recording, .stopped): return .cancelled
       case (.validating, .movie(let url)): return .captured(.movie(url))
@@ -305,7 +307,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
         let valid = [AVMediaType.audio, .video].allSatisfy { type in
           asset.tracks(withMediaType: type).contains { $0.timeRange.duration.seconds > 0 }
         }
-        DispatchQueue.main.async { self.send(valid ? .movie(movieURL) : .failure) }
+        DispatchQueue.main.async { self.send(valid ? .movie(movieURL) : .emptyMovie) }
       }
       timeout(next)
     case .captured(let capture): finish(.success(capture))
@@ -360,7 +362,12 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   ) {
     let reachedLimit = (error as? AVError)?.code == .maximumFileSizeReached
       && ((error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
-    let event: Event = error == nil ? .stopped : (reachedLimit ? .sizeLimit : .failure)
+    let event: Event
+    if (error as? AVError)?.code == .noDataCaptured {
+      event = .emptyMovie
+    } else {
+      event = error == nil ? .stopped : (reachedLimit ? .sizeLimit : .failure)
+    }
     DispatchQueue.main.async {
       if fileURL.lastPathComponent != self.movieURL.lastPathComponent
         || self.phase == .cancelled || self.phase == .failed

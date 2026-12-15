@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewOutlineProvider
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.activity.ComponentDialog
@@ -62,7 +63,7 @@ internal class ComposerCamera(
   }
 
   private enum class Event {
-    Streaming, Press, Click, ReleaseOutside, RequestMic, MicGranted, Record, Started, Discarded, Finish,
+    Streaming, Press, Click, ReleaseOutside, RequestMic, MicAnswered, Record, Started, Discarded, Finish,
   }
 
   private fun transition(state: Phase, event: Event): Phase = when (event) {
@@ -77,7 +78,7 @@ internal class ComposerCamera(
     Event.ReleaseOutside -> if (state == Phase.Pressed) Phase.Ready else state
     Event.RequestMic -> if (state == Phase.Pressed) Phase.RequestingMic else state
     // The system prompt interrupts the gesture. Wait for another hold after permission is granted.
-    Event.MicGranted -> if (state == Phase.RequestingMic) Phase.Ready else state
+    Event.MicAnswered -> if (state == Phase.RequestingMic) Phase.Ready else state
     Event.Record -> if (state == Phase.Pressed) Phase.StartingVideo else state
     Event.Started -> if (state == Phase.StartingVideo) Phase.Recording else state
     Event.Discarded -> if (state == Phase.Discarding || state == Phase.Saving) Phase.Ready else state
@@ -92,7 +93,20 @@ internal class ComposerCamera(
     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
     scaleType = PreviewView.ScaleType.FILL_CENTER
   }
-  private val shutter = FrameLayout(activity)
+  private val shutter = object : FrameLayout(activity) {
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+      super.onInitializeAccessibilityNodeInfo(info)
+      if (phase == Phase.Ready) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+          AccessibilityNodeInfo.ACTION_LONG_CLICK, options.startVideoLabel,
+        ))
+      } else if (phase.filming) {
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(
+          AccessibilityNodeInfo.ACTION_CLICK, options.stopVideoLabel,
+        ))
+      }
+    }
+  }
   private val disk = GradientDrawable().apply { shape = GradientDrawable.OVAL }
   private val imageCapture = ImageCapture.Builder().build()
   private val videoCapture = VideoCapture.withOutput(
@@ -219,6 +233,7 @@ internal class ComposerCamera(
   }
 
   private fun render() {
+    shutter.isLongClickable = phase == Phase.Ready
     shutter.isEnabled = phase.filming || phase == Phase.Ready || phase == Phase.Pressed
     shutter.alpha = if (shutter.isEnabled) 1f else 0.5f
     shutter.contentDescription = if (phase == Phase.Recording) options.recordingLabel else options.shutterLabel
@@ -285,7 +300,11 @@ internal class ComposerCamera(
             "t3_camera_mic_${video.name}", ActivityResultContracts.RequestPermission(),
           ) { granted ->
             permission?.unregister()
-            if (granted) dispatch(Event.MicGranted) else fail(Error("Microphone access was denied."))
+            if (granted || activity.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+              dispatch(Event.MicAnswered)
+            } else {
+              fail(Error("Microphone access was denied."))
+            }
           }
           permission?.launch(Manifest.permission.RECORD_AUDIO)
         }
@@ -343,6 +362,7 @@ internal class ComposerCamera(
     ) return fail(Error("Microphone access was denied."))
     shutter.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     bindSingleCapture?.invoke(videoCapture)
+    // CameraX reserves 5% of this limit for the MP4 container.
     val output = FileOutputOptions.Builder(video)
       .setFileSizeLimit(options.maxVideoBytes.toLong())
       .build()

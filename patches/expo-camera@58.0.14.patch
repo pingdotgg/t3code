@@ -1,0 +1,48 @@
+diff --git a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+index a676d64e853b96fc838ea27165cf265929df91a1..60fcdffb73f6c9e7c2efd3bccbe69ecaff3688c0 100644
+--- a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
++++ b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
+@@ -369,2 +369,4 @@ class ExpoCameraView(
+       }
++      val requireAudio = !mute
++      var audioFailed = false
+       activeRecording = it.prepareRecording(context, fileOutputOptions)
+@@ -376,2 +378,6 @@ class ExpoCameraView(
+         .start(ContextCompat.getMainExecutor(context)) { event ->
++          // CameraX can finalize successfully after losing its audio source or encoder.
++          if (requireAudio && !event.recordingStats.audioStats.hasAudio()) {
++            audioFailed = true
++          }
+           when (event) {
+@@ -401,2 +407,7 @@ class ExpoCameraView(
+             is VideoRecordEvent.Finalize -> {
++              if (audioFailed) {
++                file.delete()
++                promise.reject(CameraExceptions.VideoRecordingFailed("Could not record audio"))
++                return@start
++              }
+               when (event.error) {
+diff --git a/ios/Current/CameraVideoRecording.swift b/ios/Current/CameraVideoRecording.swift
+index ee1c0520c028fd43bcfd550f757391b911c61af2..8ad7bdd271649c5708d14e1e583abe1c5f7cb083 100644
+--- a/ios/Current/CameraVideoRecording.swift
++++ b/ios/Current/CameraVideoRecording.swift
+@@ -5,2 +5,3 @@ import ExpoModulesCore
+ protocol CameraVideoRecordingDelegate: AnyObject {
++  var isMuted: Bool { get }
+   var responsiveWhenOrientationLocked: Bool { get }
+@@ -19,2 +20,3 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+   private var videoRecordedPromise: Promise?
++  private var requireAudio = false
+   private var videoCodecType: AVVideoCodecType?
+@@ -62,2 +64,3 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+     videoRecordedPromise = promise
++    requireAudio = delegate?.isMuted == false
+     let maxDuration = options.maxDuration
+@@ -188,2 +191,7 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+     if success {
++      if requireAudio && !AVURLAsset(url: outputFileURL).tracks(withMediaType: .audio).contains(where: { $0.timeRange.duration.seconds > 0 }) {
++        try? FileManager.default.removeItem(at: outputFileURL)
++        videoRecordedPromise?.reject(CameraRecordingFailedException())
++        return
++      }
+       videoRecordedPromise?.resolve(["uri": outputFileURL.absoluteString])

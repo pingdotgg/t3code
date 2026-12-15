@@ -126,6 +126,7 @@ type Phase =
   | "capturing"
   | "permission"
   | "openingVideo"
+  | "cancelOpening"
   | "startingRecorder"
   | "recording"
   | "stopping";
@@ -149,12 +150,15 @@ function transition(phase: Phase, event: CameraEvent): Phase {
     case "granted":
       return phase === "permission" ? "openingVideo" : phase;
     case "videoReady":
+      if (phase === "cancelOpening") return "starting";
       return phase === "openingVideo" ? "startingRecorder" : phase;
     case "progress":
       return phase === "startingRecorder" ? "recording" : phase;
     case "release":
       if (phase === "permission") return "ready";
-      if (phase === "openingVideo" || phase === "startingRecorder") return "starting";
+      // Finish switching modes even if grant and release arrive in the same render.
+      if (phase === "openingVideo") return "cancelOpening";
+      if (phase === "startingRecorder") return "starting";
       return phase === "recording" ? "stopping" : phase;
   }
 }
@@ -164,11 +168,13 @@ function ComposerCamera({ request }: { request: Capture }) {
   const gt = useGT();
   const camera = useRef<CameraView>(null);
   const requestingMicrophone = useRef(false);
+  const touch = useRef<{ id: number; timer?: ReturnType<typeof setTimeout> } | null>(null);
   const previewRatio = useRef(0);
   const [facing, setFacing] = useState<CameraType>("back");
   const [phase, dispatch] = useReducer(transition, "starting");
   const recording = phase === "startingRecorder" || phase === "recording";
-  const video = phase === "openingVideo" || recording || phase === "stopping";
+  const video =
+    phase === "openingVideo" || phase === "cancelOpening" || recording || phase === "stopping";
   const canRecord = request.maxVideoBytes > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the OS can stop the recorder and return a partial movie when the app backgrounds.
@@ -176,7 +182,10 @@ function ComposerCamera({ request }: { request: Capture }) {
     const subscription = AppState.addEventListener("change", (state) => {
       if (state === "background" && !requestingMicrophone.current) request.resolve(null);
     });
-    return () => subscription.remove();
+    return () => {
+      clearTimeout(touch.current?.timer);
+      subscription.remove();
+    };
   }, [request]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a microphone prompt can outlive the gesture that requested it.
@@ -341,14 +350,67 @@ function ComposerCamera({ request }: { request: Capture }) {
           if (nativeEvent.actionName === "startVideo" && canRecord) dispatch("hold");
           if (nativeEvent.actionName === "stopVideo" && recording) dispatch("release");
         }}
-        disabled={phase === "starting" || phase === "capturing" || phase === "stopping"}
-        delayLongPress={400}
-        onLongPress={canRecord ? () => dispatch("hold") : undefined}
-        onPressOut={() => dispatch("release")}
-        onPress={() => (recording ? dispatch("release") : void shoot())}
+        disabled={
+          phase === "starting" ||
+          phase === "capturing" ||
+          phase === "stopping" ||
+          phase === "cancelOpening"
+        }
+        onTouchStart={({ nativeEvent }) => {
+          if (!canRecord || nativeEvent.touches.length !== 1) return;
+          if (phase === "recording") {
+            touch.current = { id: nativeEvent.identifier };
+            return;
+          }
+          if (phase !== "ready") return;
+          // Pressable cancels a long press after 10 points of movement, even inside the shutter.
+          const id = nativeEvent.identifier;
+          const timer = setTimeout(() => {
+            touch.current = { id };
+            dispatch("hold");
+          }, 400);
+          touch.current = { id, timer };
+        }}
+        onTouchMove={({ nativeEvent }) => {
+          const press = touch.current;
+          if (press?.timer === undefined) return;
+          const point = nativeEvent.touches.find((item) => item.identifier === press.id);
+          if (!point) return;
+          const { locationX: x, locationY: y } = point;
+          if (x < 0 || y < 0 || x >= 80 || y >= 80) {
+            clearTimeout(press.timer);
+            touch.current = null;
+          }
+        }}
+        onTouchEnd={({ nativeEvent }) => {
+          const press = touch.current;
+          if (!press || !nativeEvent.changedTouches.some((item) => item.identifier === press.id))
+            return;
+          touch.current = null;
+          if (press.timer !== undefined) {
+            clearTimeout(press.timer);
+            void shoot();
+          } else {
+            dispatch("release");
+          }
+        }}
+        onTouchCancel={() => {
+          const press = touch.current;
+          touch.current = null;
+          clearTimeout(press?.timer);
+          if (press && press.timer === undefined && video) close();
+          else dispatch("release");
+        }}
+        onPress={({ nativeEvent }) => {
+          // Accessibility activation has no touches. A second finger must not extend a hold.
+          if (canRecord && "touches" in nativeEvent) return;
+          if (recording) dispatch("release");
+          else void shoot();
+        }}
         className="size-[80px] items-center justify-center rounded-full border-4 border-white bg-black/25 active:opacity-70 disabled:opacity-50"
       >
         <View
+          pointerEvents="none"
           className={
             phase === "recording"
               ? "size-[64px] rounded-full bg-red-500"
