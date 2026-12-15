@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   VoiceInputController,
+  resolveVoiceInputState,
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
@@ -18,7 +19,8 @@ import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { useSyncExternalStore } from "react";
 
-import { m as mNow } from "../../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -33,6 +35,7 @@ import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
+const NO_SPEECH_NOTE_MS = 2_500;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
@@ -63,7 +66,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
       throwIfVoiceTranscriptionAborted(signal);
       throw new VoiceTranscriptionError({
         code: "preparation-failed",
-        message: mNow(msg("Voice transcription could not prepare this language.")),
+        ...translatableMessage(msg("Voice transcription could not prepare this language.")),
         cause,
       });
     }
@@ -72,7 +75,7 @@ async function prepareAppleLocale(signal: AbortSignal): Promise<string> {
   }
   throw new VoiceTranscriptionError({
     code: "unsupported-locale",
-    message: mNow(msg("Voice transcription does not support any of your languages.")),
+    ...translatableMessage(msg("Voice transcription does not support any of your languages.")),
   });
 }
 
@@ -83,7 +86,7 @@ const appleTranscriber: VoiceTranscriber = {
     if (!voice.isAppleSpeechAvailable()) {
       throw new VoiceTranscriptionError({
         code: "unavailable",
-        message: mNow(
+        ...translatableMessage(
           msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
         ),
       });
@@ -111,7 +114,7 @@ const appleTranscriber: VoiceTranscriber = {
           if (isVoiceTranscriptionError(cause)) throw cause;
           throw new VoiceTranscriptionError({
             code: "transcription-failed",
-            message: mNow(msg("Voice transcription failed.")),
+            ...translatableMessage(msg("Voice transcription failed.")),
             cause,
           });
         }
@@ -184,6 +187,7 @@ class GlobalVoiceSession {
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
@@ -322,7 +326,6 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
-      resolve: mNow,
       recorder: this.recorder,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
@@ -406,6 +409,14 @@ class GlobalVoiceSession {
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
     }
+    // Silence is not a failure: its note clears itself.
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer =
+      state.errorCode === "no-speech"
+        ? setTimeout(() => {
+            if (this.snapshot.state === state) this.controller?.cancel();
+          }, NO_SPEECH_NOTE_MS)
+        : null;
   }
 
   private startRecordingActivity(): void {
@@ -453,6 +464,8 @@ class GlobalVoiceSession {
   }
 
   dispose(): void {
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer = null;
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
     this.unsubscribeRawAudio?.();
@@ -538,10 +551,12 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
+  const m = useMessages();
   const localSpeech = useLocalSpeechAvailable();
   const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
   return {
     ...snapshot,
+    state: resolveVoiceInputState(snapshot.state, m),
     isAvailable,
     canRetry: !snapshot.rawAudio && isAvailable,
     isBusy: voiceInputBlocksSubmission(snapshot.state),

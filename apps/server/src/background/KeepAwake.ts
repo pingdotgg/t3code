@@ -19,6 +19,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import { forkParked } from "../serverActivation.ts";
 import * as Settings from "../serverSettings.ts";
+import { holdWindowsSleepInhibitorNative } from "./windowsKeepAwake.ts";
 
 // Bridges gaps between back-to-back runs, so a long-idle machine does not sleep mid-queue.
 const RELEASE_GRACE = Duration.seconds(60);
@@ -166,7 +167,10 @@ export const hasActiveWork = Effect.gen(function* () {
     SELECT (
       EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('preparing', 'starting', 'running')
+          INDEXED BY orchestration_v2_projection_runs_recovery_idx
+        -- SQLite needs the index's own WHERE term to pick a partial index; the narrower IN does not count.
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+          AND status IN ('preparing', 'starting', 'running')
       )
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -191,6 +195,7 @@ export const hasActiveWork = Effect.gen(function* () {
       )
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
+          INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
         WHERE thread.deleted_at IS NULL
           AND thread.archived_at IS NULL
           AND (CASE WHEN json_valid(thread.payload_json)
@@ -268,7 +273,7 @@ export const layer = Layer.effectDiscard(
       }),
     );
 
-    const holdOnce = Effect.gen(function* () {
+    const holdSubprocess = Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(command.command, command.args, {
           detached: false,
@@ -304,6 +309,13 @@ export const layer = Layer.effectDiscard(
         stderr: (yield* Fiber.join(stderr)).trim(),
       });
     }).pipe(Effect.scoped);
+    const holdOnce = Effect.gen(function* () {
+      if (platform === "win32") {
+        // Holds until interrupted on success; returns false when FFI is unavailable or rejected.
+        yield* holdWindowsSleepInhibitorNative();
+      }
+      return yield* holdSubprocess;
+    });
     const hold = holdOnce.pipe(
       retryWithBackoff("keep-awake sleep inhibitor stopped"),
       Effect.ignore,

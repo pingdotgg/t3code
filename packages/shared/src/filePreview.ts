@@ -111,6 +111,7 @@ export function filePreviewKind(
         extension,
       ) ||
       /^(?:\.gitmodules|\.gitconfig|\.git-blame-ignore-revs|codeowners)$/.test(basename) ||
+      /^\.(?:profile|bash_profile|bash_login|zprofile|zshenv|zlogin)$/.test(basename) ||
       /^(dockerfile|containerfile|jenkinsfile|procfile|vagrantfile|brewfile|justfile|tiltfile|caddyfile|go\.(?:mod|sum|work)|(?:gnu)?makefile|gemfile|pipfile|podfile|rakefile|licen[cs]e(?:-[\w.-]+)?|copying|readme|\.[a-z]*ignore|\.[a-z]+rc|\.gitattributes|\.editorconfig|\.env)(\.|$)/i.test(
         basename,
       )

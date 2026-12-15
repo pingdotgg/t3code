@@ -76,7 +76,6 @@ import {
   isModelSelectionUnavailable,
 } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { armLiveActivityForLocalWork } from "../notifications/pushRegistration.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   addPastedImages,
@@ -115,6 +114,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
+  armLiveActivityForThread,
   endQueuedRunEdit,
   removeQueuedRunEditAttachment,
   saveQueuedRunEdit,
@@ -123,7 +123,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { environmentProjects, environmentThreadShells, sendMessage } from "../../state/threads.ts";
+import { sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1068,6 +1068,7 @@ export function Composer(props: {
         return;
       }
       settle(null);
+      armLiveActivityForThread(started.ref);
       navigation.push("Thread", {
         ...started.ref,
         title: m(msg("Side chat")),
@@ -1122,21 +1123,10 @@ export function Composer(props: {
     else {
       if (freshContext) setFreshSessionPending(composerKey, false);
       setKeepFullHistory(composerKey, false);
-      const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(props.threadRef));
-      const project = shell
-        ? appAtomRegistry
-            .get(environmentProjects.projectsAtom)
-            .find(
-              (entry) =>
-                entry.environmentId === props.threadRef.environmentId &&
-                entry.id === shell.projectId,
-            )
-        : undefined;
-      armLiveActivityForLocalWork({
-        environmentId: props.threadRef.environmentId,
-        threadTitle: shell?.title || reviewComments.text.split("\n")[0]?.slice(0, 60) || "",
-        projectTitle: project?.title ?? "",
-      });
+      armLiveActivityForThread(
+        props.threadRef,
+        reviewComments.text.split("\n")[0]?.slice(0, 60) ?? "",
+      );
     }
     settle(failure);
   };
@@ -1515,12 +1505,16 @@ export function Composer(props: {
       )}
       <ComposerFeedback composerKey={composerKey} />
       {dictation.state.error !== null ? (
-        <ComposerNotice
-          icon="exclamationmark.circle"
-          text={dictation.state.error}
-          tone="danger"
-          onDismiss={dictation.cancel}
-        />
+        dictation.state.errorCode === "no-speech" ? (
+          <ComposerNotice icon="mic" text={dictation.state.error} />
+        ) : (
+          <ComposerNotice
+            icon="exclamationmark.circle"
+            text={dictation.state.error}
+            tone="danger"
+            onDismiss={dictation.cancel}
+          />
+        )
       ) : message === null ? null : (
         <Text
           fontSize={13}

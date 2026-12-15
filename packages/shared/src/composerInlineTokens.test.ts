@@ -79,6 +79,17 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("ignores `$` in file links and context references wherever they sit", () => {
+    const text =
+      "$a$ [cost $a+b$](t3-context://v1/image/ctx_abc) [posts.$id.tsx](posts.$id.tsx) and $x$ ok";
+    expect(
+      composerMathRanges(text, markdownMathRanges).map(({ source, start }) => [source, start]),
+    ).toEqual([
+      ["$a$", 0],
+      ["$x$", text.indexOf("$x$")],
+    ]);
+  });
+
   it("does not convert incomplete trailing tokens", () => {
     expect(collectComposerInlineTokens("Use $ui")).toEqual([]);
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);
@@ -292,6 +303,7 @@ describe("collectComposerInlineTokens", () => {
     ["花了$20（$x$）和$30（$y$）", ["$x$", "$y$"], []],
     ["Use $review on [a.md](a.md) and ($x$) now", ["$x$"], ["$review", "[a.md](a.md)"]],
     ["Use $review on [a.md](a.md) and *$x$* now", ["$x$"], ["$review", "[a.md](a.md)"]],
+    ["Paid $20 for [a.md](a.md) ($x$+$y$)", ["$x$", "$y$"], ["[a.md](a.md)"]],
     ["Costs $20 or **$a + b$** now", ["$a + b$"], []],
     ["Use $review and ~~$a + b$~~ now", ["$a + b$"], ["$review"]],
     ["Paid $20 ($$x$$) and ($y$)", ["$$x$$", "$y$"], []],

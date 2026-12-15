@@ -1,7 +1,9 @@
 import { it } from "@effect/vitest";
+import { EMPTY_SPEECH_SYNTHESIS_CATALOG } from "@t3tools/contracts";
 import { describe, expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
@@ -27,13 +29,23 @@ const setup = (options: {
   );
   const layer = SpeechAligner.layer.pipe(
     Layer.provide(
-      Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({
-        wordTiming: Effect.succeed({
-          state: options.installed ? "installed" : "downloadable",
-          size: 205_171_744,
+      Layer.succeed(
+        LocalSpeechSynthesis.LocalSpeechSynthesis,
+        LocalSpeechSynthesis.LocalSpeechSynthesis.of({
+          catalog: Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          download: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          cancel: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          prepare: () => Effect.void,
+          link: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          remove: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          stream: () => Stream.empty,
+          wordTiming: Effect.succeed({
+            state: options.installed ? "installed" : "downloadable",
+            size: 205_171_744,
+          }),
+          align,
         }),
-        align,
-      }),
+      ),
     ),
   );
   return { align, layer };
