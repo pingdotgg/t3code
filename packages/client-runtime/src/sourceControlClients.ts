@@ -5,12 +5,14 @@ import {
   type SourceControlAppSignIn,
   type SourceControlDefinition,
 } from "@t3tools/source-control-core/shared/definition";
-import type {
-  ServerSettings,
-  SourceControlAppAccessInput,
-  SourceControlProviderKind,
+import {
+  PullRequestUnavailableError,
+  type ServerSettings,
+  type SourceControlAppAccessInput,
+  type SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
+import * as Schema from "effect/Schema";
 
 export {
   isMonochromeSourceControlIcon,
@@ -29,6 +31,21 @@ export {
 } from "@t3tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+
+const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
+
+export function pullRequestAuthenticationSettingsProvider(
+  failure: unknown,
+): SourceControlProviderKind | undefined {
+  if (
+    !isPullRequestUnavailable(failure) ||
+    failure.reason !== "cli-unauthenticated" ||
+    failure.provider !== "bitbucket"
+  ) {
+    return undefined;
+  }
+  return failure.provider;
+}
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */
 export function readHostCredentialSettings(

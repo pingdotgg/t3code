@@ -109,12 +109,10 @@ export type BitbucketPullRequestApiError =
   | BitbucketRepositoryUnsupportedError
   | BitbucketDiffCommitError;
 
-function isRepositoryPermissionUnavailableError(
-  error: BitbucketPullRequestApiError,
-): error is BitbucketApi.BitbucketResponseError {
+function isRepositoryPermissionUnavailableError(error: BitbucketPullRequestApiError): boolean {
   return (
-    error._tag === "BitbucketResponseError" &&
-    (error.status === 403 || error.status === 404 || error.status === 410)
+    (error._tag === "BitbucketAuthenticationError" && error.status === 403) ||
+    (error._tag === "BitbucketResponseError" && (error.status === 404 || error.status === 410))
   );
 }
 
