@@ -56,7 +56,7 @@ import {
 } from "./models.ts";
 import { commandDisplayText } from "../work-log/commandLabel.ts";
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
-import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
+import { mSource, msg, plural, part, type Msg } from "gt-i18n";
 import { markedTextEnglish } from "../errors/translatable.ts";
 import type { M } from "gt-i18n";
 
@@ -427,7 +427,7 @@ const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], str
 export function formatProviderSubagentStatus(
   status: ProviderSubagentStatus | null,
   nowMs: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (status === null) return resolve(msg("Starting"));
   const label = resolve(SUBAGENT_STATUS_LABELS[status.status]);
@@ -845,7 +845,7 @@ export function compactBackgroundWorkLabels<Label>(
     readonly kind: BackgroundWorkKind;
     readonly label: Label;
   }>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   if (items.length < 2) return items;
 
@@ -893,7 +893,7 @@ export function isBackgroundWorkStopPending(
 
 export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -955,7 +955,7 @@ export function presentPendingBackgroundWork(
  */
 export function splitPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const forUser = presentPendingBackgroundWork(
     tasks.filter((task) => task.needsUserAction === true),
@@ -1046,7 +1046,7 @@ function formatGoalTokens(tokens: number): string {
 export function presentProviderGoal(
   goal: OrchestrationV2ProviderGoal,
   working: boolean,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ProviderGoalPresentation {
   const usage: Array<string> = [];
   if (goal.tokensUsed !== undefined && goal.tokensUsed > 0) {

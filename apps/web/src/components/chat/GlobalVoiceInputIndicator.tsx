@@ -1,10 +1,10 @@
 import { useGT, useMessages } from "gt-react";
+import { textDirection } from "~/textDirection";
 
 import { useVoiceTranscriptionDestination } from "../../speech/useEnvironmentSpeechInput";
 import {
   IDLE_VOICE_STATE,
   useRetainedVoiceInputSession,
-  useVoiceInputSessionActivity,
   useVoiceInputSessionSnapshot,
   useVoiceOwnerPresented,
 } from "../../speech/voiceInputSession";
@@ -25,10 +25,6 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const { session } = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
-  const { levels } = useVoiceInputSessionActivity(
-    hidden || presented ? null : session,
-    target?.ownerKey ?? null,
-  );
   // The draft's own composer shows this note while it is on screen; off screen it shows here.
   const heardNothing = useQuietNoSpeech(
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
@@ -54,7 +50,9 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
             onClick={() => target.open?.()}
             className="min-w-0 shrink"
           >
-            <span className="truncate">{threadLabel}</span>
+            <span className="truncate" dir={textDirection(threadLabel)}>
+              {threadLabel}
+            </span>
           </Button>
         ) : (
           // The level is the whole face of the pill; the thread it records into is its tooltip.
@@ -73,7 +71,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
           >
             <span className="sr-only">{threadLabel}</span>
             <VoiceLevelLine
-              revision={levels}
+              subscribe={session.subscribeLevel}
               history={session.getLevelHistory()}
               className="h-4 w-16 shrink-0 text-foreground"
             />
