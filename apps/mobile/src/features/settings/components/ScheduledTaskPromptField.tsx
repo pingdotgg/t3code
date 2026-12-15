@@ -7,8 +7,8 @@ import {
   ComposerDictationButton,
   ComposerDictationError,
   ComposerDictationLevelPill,
-  VoiceWaveform,
 } from "../../voice-input/ComposerDictationControl";
+import { VoiceWaveform } from "../../voice-input/VoiceWaveform";
 import type { useVoiceInputController } from "../../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../../voice-input/voiceInputPresentation";
 

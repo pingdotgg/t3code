@@ -29,13 +29,20 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
     hidden || presented || !session ? IDLE_VOICE_STATE : state,
     () => session?.cancel(),
   );
-  if (hidden || !session || !target || state.phase === "idle" || presented) return null;
+  if (hidden) return null;
   const recording = state.phase === "recording";
-  const threadLabel = target.label ?? gt`Untitled thread`;
   const status =
-    target.attachRecording && state.phase === "transcribing"
+    target?.attachRecording && state.phase === "transcribing"
       ? gt`Saving…`
       : (resolveSpeechPresentation(state, null, m).status ?? "");
+  if (!session || !target || state.phase === "idle" || presented) {
+    return (
+      <span role="status" className="sr-only">
+        {recording || state.phase === "transcribing" ? status : null}
+      </span>
+    );
+  }
+  const threadLabel = target.label ?? gt`Untitled thread`;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4">

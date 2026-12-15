@@ -113,12 +113,7 @@ import {
   workspaceConnections,
   workspaceStateAtom,
 } from "../../state/threadList.ts";
-import {
-  launchingChatsAtom,
-  type PendingTask,
-  pendingTasksAtom,
-  withLaunchingThreads,
-} from "../../state/threadOutbox.ts";
+import { launchingChatsAtom, withLaunchingThreads } from "../../state/threadOutbox.ts";
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import {
   environmentProjects,
@@ -153,7 +148,7 @@ import {
   threadJumpIndex,
   useHardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
-import { PendingTaskRow } from "./PendingTaskRow.tsx";
+import { PendingTaskRow, usePendingTasks, type ListedTask } from "./PendingTaskRow.tsx";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
@@ -204,7 +199,7 @@ type Rows = {
   threadGroup: ThreadRowData;
   threadSlim: ThreadRowData;
   pending: {
-    readonly task: PendingTask;
+    readonly task: ListedTask;
     readonly showDivider: boolean;
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
@@ -577,7 +572,7 @@ function ChatsContent() {
   );
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
-  const allPendingTasks = useAtomValue(pendingTasksAtom);
+  const allPendingTasks = usePendingTasks();
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const workspaceState = useAtomValue(workspaceStateAtom);

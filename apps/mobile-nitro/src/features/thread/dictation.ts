@@ -4,9 +4,13 @@ import {
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
+import { prepareDictatedChat } from "../../state/composerDrafts.ts";
+import { newChatDraftAtom } from "../../state/newChat.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
 import {
@@ -47,7 +51,7 @@ export function useDictation(draft: {
   readonly ownerKey: string;
   readonly label: string;
   readonly recordingHandler: VoiceInputTarget["recordingHandler"];
-  readonly read: () => VoiceDraftSnapshot;
+  readonly read: () => VoiceDraftSnapshot | null;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 }): Dictation {
   const global = useGlobalVoiceInput();
@@ -90,18 +94,26 @@ export function useDictation(draft: {
       )
         return;
       const startSnapshot = captured.read();
+      if (!startSnapshot) return;
       void globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
         recordingHandler: captured.recordingHandler,
-        readDraft: () => ({
-          ownerKey: captured.ownerKey,
-          text:
-            draftRef.current.ownerKey === captured.ownerKey
-              ? draftRef.current.read().text
-              : captured.read().text,
-          selection: startSnapshot.selection,
-        }),
+        prepareDraft: () => {
+          const chat = appAtomRegistry.get(newChatDraftAtom);
+          if (!chat?.environmentId) return;
+          const { environmentId, threadId } = chat;
+          if (scopedThreadKey({ environmentId, threadId }) !== captured.ownerKey) return;
+          return prepareDictatedChat(captured.ownerKey, chat);
+        },
+        readDraft: () => {
+          const latest = captured.read();
+          if (!latest) return null;
+          if (latest.text === startSnapshot.text) return startSnapshot;
+          // A floating retry can outlive the editor that owned the original selection.
+          const end = latest.text.length;
+          return { ...latest, selection: { start: end, end } };
+        },
         commitDraft: (text, selection) => {
           captured.commit(text, selection);
         },
@@ -110,9 +122,7 @@ export function useDictation(draft: {
     stop: () => globalVoiceSession.stop(),
     cancel: () => globalVoiceSession.cancel(draft.ownerKey),
     sendQueued: pendingSend !== null,
-    sendReady:
-      pendingSend !== null &&
-      resolvePendingVoiceSend(state.phase, pendingSend.committed) === "fire",
+    sendReady: pendingSend !== null && resolvePendingVoiceSend(state.phase, pendingSend) === "fire",
     queueSend: () => globalVoiceSession.queueSend(draft.ownerKey),
     takeQueuedSend: () => globalVoiceSession.takePendingSend(draft.ownerKey),
   };

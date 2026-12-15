@@ -154,7 +154,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // The model chip and picker read the draft's project for its default model.
   useEffect(() => {
     if (draft.projectId === null && fallbackProject !== null) {
-      updateNewChat({ projectId: fallbackProject.id });
+      updateNewChat({
+        environmentId: fallbackProject.environmentId,
+        projectId: fallbackProject.id,
+      });
     }
   }, [draft.projectId, fallbackProject]);
 
@@ -555,6 +558,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ) : null}
       {threadRef === null || project === null ? null : (
         <Composer
+          key={threadRef.environmentId}
           threadRef={threadRef}
           bottomInset={insets.bottom}
           placeholder={m(msg("Ask anything"))}

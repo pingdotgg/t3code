@@ -12,6 +12,7 @@ import {
   holdEditingQueuedMessage,
   releaseEditingQueuedMessage,
 } from "../../state/use-thread-outbox";
+import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { withThreadDismissal } from "./thread-dismissal";
 
 // A repeated Delete tap would read the first confirmation's hold as an editor's and drop it.
@@ -47,28 +48,26 @@ export function usePendingTaskListActions(
   const confirmDeletePendingTask = useCallback(
     (pendingTask: PendingNewTask) => {
       if (pendingTask.kind === "draft") {
-        Dialog.alert(
-          m(msg("Discard draft?")),
-          m(msg`“${{ title: pendingTask.title }}” will be removed.`),
-          [
-            { text: m(msg("Cancel")), style: "cancel" },
-            {
-              text: m(msg({ context: "verb, discards a draft" })`Discard`),
-              style: "destructive",
-              onPress: () => {
-                void withThreadDismissal(
-                  pendingTask.key,
-                  async () =>
-                    clearComposerDraftContent(pendingTask.draftKey, {
-                      clearModelSelection: true,
-                      clearWorkspaceSelection: true,
-                    }),
-                  () => true,
-                );
-              },
-            },
-          ],
-        );
+        const { session } = appAtomRegistry.get(voiceInputAtom);
+        Dialog.confirm({
+          title: m(msg("Discard draft?")),
+          message: m(msg`“${{ title: pendingTask.title }}” will be removed.`),
+          confirmText: m(msg({ context: "verb, discards a draft" })`Discard`),
+          destructive: true,
+          onCancel: session.holdPendingSend(pendingTask.draftKey),
+          onConfirm: () => {
+            session.cancel(pendingTask.draftKey);
+            void withThreadDismissal(
+              pendingTask.key,
+              async () =>
+                clearComposerDraftContent(pendingTask.draftKey, {
+                  clearModelSelection: true,
+                  clearWorkspaceSelection: true,
+                }),
+              () => true,
+            );
+          },
+        });
         return;
       }
       // Hold delivery while the confirmation is open so a reconnect cannot send the task the

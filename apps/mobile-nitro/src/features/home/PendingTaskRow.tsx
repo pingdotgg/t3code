@@ -1,13 +1,26 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
+import { useMemo, useSyncExternalStore } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
+import { clearDraftAttachments, draftAttachmentsAtom } from "../../state/composerAttachments.ts";
+import { clearComposerDraft, dictatedChatsAtom } from "../../state/composerDrafts.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { type NewChatDraft, newChatDraftAtom, resetNewChat } from "../../state/newChat.ts";
+import { Waveform } from "../voice/Waveform.tsx";
+import { globalVoiceSession } from "../voice/voiceSession.ts";
+import { resolveVoiceComposerPresentation } from "../voice/voiceInputPresentation.ts";
 import {
   holdQueuedChat,
   type PendingTask,
+  pendingTasksAtom,
   removeQueuedChat,
   retryQueuedChat,
 } from "../../state/threadOutbox.ts";
@@ -24,8 +37,117 @@ import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
 
+export type ListedTask =
+  | PendingTask
+  | (Pick<PendingTask, "key" | "title" | "environmentId" | "projectId" | "branch"> & {
+      readonly draft: NewChatDraft;
+      readonly recording: boolean;
+      readonly failure?: never;
+    });
+
+const voiceDraftsAtom = Atom.make((get) =>
+  get(dictatedChatsAtom).map((draft) => ({
+    ...draft,
+    hasRecording: get(draftAttachmentsAtom(draft.key)).some(
+      (file) => voiceMessageDuration(file) !== null,
+    ),
+  })),
+);
+
+export function usePendingTasks(): ReadonlyArray<ListedTask> {
+  const m = useMessages();
+  const queued = useAtomValue(pendingTasksAtom);
+  const chats = useAtomValue(voiceDraftsAtom);
+  const { subscribe, getSnapshot } = globalVoiceSession;
+  const ownerKey = useSyncExternalStore(subscribe, () => getSnapshot().ownerKey);
+  const state = useSyncExternalStore(subscribe, () => getSnapshot().state);
+  const rawAudio = useSyncExternalStore(subscribe, () => getSnapshot().rawAudio);
+  const status =
+    rawAudio && state.phase === "transcribing"
+      ? m(msg("Saving…"))
+      : state.phase === "recording" ||
+          state.phase === "transcribing" ||
+          state.phase === "post-processing"
+        ? resolveVoiceComposerPresentation(state, m).statusLabel
+        : null;
+  return useMemo(() => {
+    const rows: ListedTask[] = [];
+    for (const { key, chat, text, hasRecording } of chats) {
+      const title =
+        (ownerKey === key ? status : null) ??
+        (text.trim().split("\n", 1)[0] || (hasRecording ? m(msg("Audio")) : null));
+      if (!chat.projectId || !chat.environmentId || !title) continue;
+      rows.push({
+        draft: chat,
+        recording: ownerKey === key && state.phase === "recording",
+        key: `draft-task:${key}`,
+        title,
+        environmentId: chat.environmentId,
+        projectId: chat.projectId,
+        branch: chat.workspaceMode === "local" ? null : chat.baseBranch,
+      });
+    }
+    return rows.length ? [...rows, ...queued] : queued;
+  }, [chats, ownerKey, queued, state.phase, status, m]);
+}
+
+const RECORDING_WIDTH = 63;
+const RECORDING_HEIGHT = 14;
+
+function RecordingDraftTitle({ label }: { label: string }) {
+  const { subscribe, getSnapshot } = globalVoiceSession;
+  const levels = useSyncExternalStore(subscribe, () => getSnapshot().levels);
+  return (
+    <View layout={{ flex: 1, height: TITLE_LINE_HEIGHT }}>
+      {/* Keep the native label for screen readers while the bars replace its visible text. */}
+      <Text color="transparent" lineHeight={TITLE_LINE_HEIGHT} numberOfLines={1}>
+        {label}
+      </Text>
+      <View
+        layout={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: RECORDING_WIDTH,
+          height: TITLE_LINE_HEIGHT,
+        }}
+      >
+        <Waveform
+          levels={levels}
+          width={RECORDING_WIDTH}
+          height={RECORDING_HEIGHT}
+          top={(TITLE_LINE_HEIGHT - RECORDING_HEIGHT) / 2}
+        />
+      </View>
+    </View>
+  );
+}
+
 /** apps/mobile's confirmation before a pending task leaves the outbox; delivery waits meanwhile. */
-async function confirmDelete(task: PendingTask): Promise<boolean> {
+async function confirmDelete(task: ListedTask): Promise<boolean> {
+  if ("draft" in task) {
+    const key = scopedThreadKey({
+      environmentId: task.environmentId,
+      threadId: task.draft.threadId,
+    });
+    const release = globalVoiceSession.holdPendingSend(key);
+    try {
+      const confirmed = await confirmAlert({
+        title: mNow(msg("Discard draft?")),
+        message: mNow(msg`“${{ title: task.title }}” will be removed.`),
+        confirmTitle: mNow(msg({ context: "verb, discards a draft" })`Discard`),
+        destructive: true,
+      });
+      if (!confirmed) return false;
+      globalVoiceSession.cancel(key);
+      clearComposerDraft(key);
+      clearDraftAttachments(key, task.environmentId);
+      resetNewChat(task.draft);
+      return true;
+    } finally {
+      release();
+    }
+  }
   const release = holdQueuedChat(task.messageId);
   try {
     const confirmed = await confirmAlert({
@@ -111,7 +233,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
  * environment reconnects, or one the server refused, which waits for Retry or Delete.
  */
 export function PendingTaskRow(props: {
-  readonly task: PendingTask;
+  readonly task: ListedTask;
   readonly showDivider: boolean;
   readonly environmentLabel: string | null;
   readonly machine: EnvironmentMachineKind | undefined;
@@ -142,13 +264,21 @@ export function PendingTaskRow(props: {
       destructive: true,
     },
   ];
-  const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" ? retryQueuedChat(task.messageId).then(() => true) : confirmDelete(task);
+  const handleAction = (id: string): Promise<boolean> => {
+    return id === "retry" && !("draft" in task)
+      ? retryQueuedChat(task.messageId).then(() => true)
+      : confirmDelete(task);
+  };
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
-      onPress={() => void openTask(task, props.environmentLabel)}
+      onPress={() => {
+        if ("draft" in task) {
+          appAtomRegistry.set(newChatDraftAtom, task.draft);
+          openNewChatWithDraft();
+        } else void openTask(task, props.environmentLabel);
+      }}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View
@@ -175,16 +305,20 @@ export function PendingTaskRow(props: {
               />
             </View>
           )}
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight="medium"
-            color={tone.foreground}
-            numberOfLines={2}
-            layout={{ flex: 1 }}
-          >
-            {task.title}
-          </Text>
+          {"draft" in task && task.recording ? (
+            <RecordingDraftTitle label={task.title} />
+          ) : (
+            <Text
+              fontSize={16}
+              lineHeight={TITLE_LINE_HEIGHT}
+              fontWeight="medium"
+              color={tone.foreground}
+              numberOfLines={2}
+              layout={{ flex: 1 }}
+            >
+              {task.title}
+            </Text>
+          )}
           {failed ? (
             <View
               layout={{
@@ -207,7 +341,7 @@ export function PendingTaskRow(props: {
           numberOfLines={failed ? 2 : 1}
           layout={{ marginTop: 4, marginLeft: titleInset }}
         >
-          {task.failure ?? m(msg("Sends on reconnect"))}
+          {"draft" in task ? project?.title : (task.failure ?? m(msg("Sends on reconnect")))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View

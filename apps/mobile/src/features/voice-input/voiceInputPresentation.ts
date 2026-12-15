@@ -46,9 +46,11 @@ export function resolveVoiceComposerPresentation(
 export function resolvePendingDictationSend(input: {
   readonly phase: VoiceInputPhase;
   readonly committed: boolean;
+  readonly held: boolean;
   readonly sameOwner: boolean;
 }): "wait" | "send" | "clear" {
   if (!input.sameOwner || input.phase === "error") return "clear";
   if (input.phase !== "idle") return "wait";
-  return input.committed ? "send" : "clear";
+  if (!input.committed) return "clear";
+  return input.held ? "wait" : "send";
 }

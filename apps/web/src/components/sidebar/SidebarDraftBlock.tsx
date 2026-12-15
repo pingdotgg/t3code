@@ -20,6 +20,9 @@ import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
+import { useActiveDictation, type VoiceInputSession } from "~/speech/voiceInputSession";
+import { VoiceLevelLine } from "../chat/VoiceLevelLine";
+import { resolveSpeechPresentation } from "../chat/ComposerSpeechButton";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import {
@@ -125,6 +128,8 @@ export function draftTerminalLabel(
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
   composer: ComposerThreadDraftState | null;
+  voiceStatus: string | null;
+  recording: VoiceInputSession | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
@@ -168,7 +173,8 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
     composer.previewAnnotations.length +
     composer.reviewComments.length;
   const preview =
-    promptPreview.length > 0
+    props.voiceStatus ??
+    (promptPreview.length > 0
       ? promptPreview
       : attachmentCount === 0 && props.terminalLabel !== null
         ? props.terminalLabel
@@ -178,7 +184,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               one: part`${{ count: attachmentCount }} attachment`,
               other: part`${{ count: attachmentCount }} attachments`,
             },
-          )}`;
+          )}`);
   const accessibility = resolveSidebarRowAccessibility({
     title: preview,
     statusLabel: gt`Unsent draft`,
@@ -277,7 +283,17 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
             dir={markdownProseDirection(preview)}
           >
-            {preview}
+            {props.recording ? (
+              <div className="flex h-5 items-center">
+                <VoiceLevelLine
+                  subscribe={props.recording.subscribeLevel}
+                  history={props.recording.getLevelHistory()}
+                  className="h-4 w-16 max-w-full"
+                />
+              </div>
+            ) : (
+              preview
+            )}
           </div>
         </div>
       </div>
@@ -303,13 +319,18 @@ export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
-): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
+) {
+  const voice = useActiveDictation();
+  const voiceKey = voice?.target?.ownerKey ?? null;
+  const dictating = voiceKey !== null && voiceKey === routeDraftId;
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
+    dictating: boolean;
     composer: ComposerThreadDraftState | null;
-  }>({ routeDraftId: null, composer: null });
-  if (frozenRoute.routeDraftId !== routeDraftId) {
-    setFrozenRoute({ routeDraftId, composer: listedDraftComposer(routeDraftId) });
+  }>({ routeDraftId: null, dictating: false, composer: null });
+  // Refresh once when dictation ends, after the transcript has reached the draft.
+  if (frozenRoute.routeDraftId !== routeDraftId || frozenRoute.dictating !== dictating) {
+    setFrozenRoute({ routeDraftId, dictating, composer: listedDraftComposer(routeDraftId) });
   }
   const routeDraftComposer =
     frozenRoute.routeDraftId === routeDraftId ? frozenRoute.composer : null;
@@ -326,6 +347,7 @@ export function useSidebarDrafts(
         }
         // Composer edits stay frozen while open; terminals come and go live.
         const isListed =
+          draftKey === voiceKey ||
           draftTerminalLabel(session, terminalLabels) !== null ||
           (draftKey === routeDraftId
             ? routeDraftComposer !== null
@@ -356,6 +378,15 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
     source: ContextMenuSource,
   ) => void;
 }) {
+  const voice = useActiveDictation();
+  const resolve = useMessages();
+  const gt = useGT();
+  const status =
+    voice?.target?.attachRecording && voice.state.phase === "transcribing"
+      ? gt`Saving…`
+      : voice
+        ? resolveSpeechPresentation(voice.state, null, resolve).status
+        : null;
   const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
   const draftsByThreadKey = useComposerDraftStore(
     useShallow((store) =>
@@ -390,6 +421,12 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             key={draftId}
             draftId={draftId}
             composer={composer}
+            voiceStatus={voice?.target?.ownerKey === draftId ? status : null}
+            recording={
+              voice?.target?.ownerKey === draftId && voice.state.phase === "recording"
+                ? voice.session
+                : null
+            }
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
             project={props.projectByKey.get(projectKey) ?? null}
             projectIconFallbacks={

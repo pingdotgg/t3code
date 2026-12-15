@@ -86,6 +86,7 @@ export class VoiceInputSession {
     readonly ownerKey: string;
     readonly send: () => void;
     committed: boolean;
+    held: boolean;
   } | null = null;
   private snapshot: VoiceInputSnapshot = {
     state: IDLE_STATE,
@@ -157,7 +158,23 @@ export class VoiceInputSession {
   }
 
   cancel(ownerKey: string | null): void {
-    if (ownerKey !== null && this.ownerKey === ownerKey) this.controller.cancel();
+    if (ownerKey === null || this.ownerKey !== ownerKey) return;
+    if (this.pendingSend) {
+      this.pendingSend = null;
+      this.publish({ ...this.snapshot, pendingSendOwnerKey: null });
+    }
+    this.controller.cancel();
+  }
+
+  holdPendingSend(ownerKey: string): () => void {
+    const pending = this.pendingSend;
+    if (pending?.ownerKey !== ownerKey || pending.held) return () => {};
+    pending.held = true;
+    return () => {
+      if (this.pendingSend !== pending) return;
+      pending.held = false;
+      if (this.snapshot.state.phase === "idle") this.handleStateChange(this.snapshot.state);
+    };
   }
 
   // The first visible note starts the deadline. Moving between the composer and pill
@@ -189,7 +206,7 @@ export class VoiceInputSession {
     ) {
       return false;
     }
-    this.pendingSend = { ownerKey, send, committed: false };
+    this.pendingSend = { ownerKey, send, committed: false, held: false };
     this.publish({ ...this.snapshot, pendingSendOwnerKey: ownerKey });
     if (phase === "recording") void this.controller.stop();
     return true;
@@ -238,6 +255,7 @@ export class VoiceInputSession {
       ? resolvePendingDictationSend({
           phase: state.phase,
           committed: pendingSend.committed,
+          held: pendingSend.held,
           sameOwner: pendingSend.ownerKey === this.ownerKey,
         })
       : null;

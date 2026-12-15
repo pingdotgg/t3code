@@ -11,6 +11,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { cancelVoiceInput } from "../speech/voiceInputSession";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
 
@@ -48,6 +49,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
   cancelPreparingComposerImages(composerTargetKey(target));
   cancelPreparingComposerImages(key);
   if (discardsSession) {
+    cancelVoiceInput(key);
     store.clearDraftThread(target);
   } else {
     store.clearComposerContent(target);

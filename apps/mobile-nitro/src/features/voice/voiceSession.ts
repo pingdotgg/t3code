@@ -124,6 +124,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly prepareDraft: () => (() => void) | undefined;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -139,7 +140,11 @@ export type VoiceInputSnapshot = {
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
   /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
-  readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
+  readonly pendingSend: {
+    readonly ownerKey: string;
+    readonly committed: boolean;
+    readonly hold: symbol | null;
+  } | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
   readonly rawAudio: boolean;
@@ -177,6 +182,7 @@ function canStartVoice(rawAudio: boolean): boolean {
 class GlobalVoiceSession {
   private controller: VoiceInputController | null = null;
   private target: VoiceInputTarget | null = null;
+  private undoPreparation: (() => void) | undefined;
   private startText: string | null = null;
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
@@ -248,9 +254,20 @@ class GlobalVoiceSession {
     ) {
       return false;
     }
-    this.setPendingSend({ ownerKey, committed: false });
+    this.setPendingSend({ ownerKey, committed: false, hold: null });
     if (phase === "recording") void this.controller?.stop();
     return true;
+  }
+
+  holdPendingSend(ownerKey: string): () => void {
+    const pending = this.snapshot.pendingSend;
+    if (pending?.ownerKey !== ownerKey || pending.hold !== null) return () => {};
+    const hold = Symbol();
+    this.setPendingSend({ ...pending, hold });
+    return () => {
+      const current = this.snapshot.pendingSend;
+      if (current?.hold === hold) this.setPendingSend({ ...current, hold: null });
+    };
   }
 
   /** Claims the owner's queued send once it may fire; the caller then sends the draft. */
@@ -258,7 +275,7 @@ class GlobalVoiceSession {
     const pending = this.snapshot.pendingSend;
     if (
       pending?.ownerKey !== ownerKey ||
-      resolvePendingVoiceSend(this.snapshot.state.phase, pending.committed) !== "fire"
+      resolvePendingVoiceSend(this.snapshot.state.phase, pending) !== "fire"
     ) {
       return false;
     }
@@ -362,6 +379,12 @@ class GlobalVoiceSession {
     let elapsedSeconds = this.snapshot.elapsedSeconds;
     let levels = this.snapshot.levels;
     if (state.phase !== previousPhase) {
+      // Keep the draft reachable during permission prompts, but only retain it once recording starts.
+      if (state.phase === "preparing") this.undoPreparation = this.target?.prepareDraft();
+      if (previousPhase === "preparing") {
+        if (state.phase !== "recording") this.undoPreparation?.();
+        this.undoPreparation = undefined;
+      }
       if (previousPhase === "recording") this.stopRecordingActivity();
       if (capturesAudio(state.phase)) {
         levels = SILENT_LEVELS;
@@ -370,7 +393,7 @@ class GlobalVoiceSession {
     }
     const pendingSend =
       this.snapshot.pendingSend !== null &&
-      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend.committed) === "clear"
+      resolvePendingVoiceSend(state.phase, this.snapshot.pendingSend) === "clear"
         ? null
         : this.snapshot.pendingSend;
     this.publish({

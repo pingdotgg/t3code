@@ -9,6 +9,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { t3Platform } from "../platform/native.ts";
+import type { NewChatDraft } from "./newChat.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /**
@@ -22,6 +23,7 @@ const SAVE_DELAY_MS = 300;
 export interface ComposerDraft {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
+  readonly dictatedChat?: NewChatDraft;
 }
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
@@ -109,6 +111,28 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
+// The active NewChat screen can switch to a different project or thread during transcription.
+export function keepDictatedChat(key: string, chat: NewChatDraft): void {
+  update(key, (draft) => ({ ...draft, dictatedChat: chat }));
+}
+
+export function prepareDictatedChat(key: string, chat: NewChatDraft): (() => void) | undefined {
+  if (readComposerDraft(key).dictatedChat) return;
+  keepDictatedChat(key, chat);
+  return () => update(key, ({ dictatedChat: _, ...draft }) => draft);
+}
+
+export const dictatedChatsAtom = Atom.withEquality(
+  Atom.make((get) =>
+    Object.entries(get(state).drafts).flatMap(([key, draft]) =>
+      draft.dictatedChat ? [{ key, chat: draft.dictatedChat, text: draft.text }] : [],
+    ),
+  ),
+  (a, b) =>
+    a.length === b.length &&
+    a.every(({ chat, text }, i) => chat === b[i]?.chat && text === b[i]?.text),
+);
+
 /** Resolves once the saved drafts file has been read into memory. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
@@ -155,7 +179,7 @@ export function composerDraftContext(
 
 export function clearComposerDraft(key: string): void {
   const draft = readComposerDraft(key);
-  if (draft.text === "" && draft.records.length === 0) return;
+  if (draft.text === "" && draft.records.length === 0 && !draft.dictatedChat) return;
   update(key, () => EMPTY_DRAFT);
 }
 
@@ -166,6 +190,7 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
+    ...draft,
     text:
       text === "" || draft.text === text
         ? draft.text
@@ -173,10 +198,10 @@ export function restoreComposerDraft(
           ? text
           : `${text}\n\n${draft.text}`,
     records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
+      ...records.filter(
+        (record) => !draft.records.some((current) => current.contextId === record.contextId),
       ),
+      ...draft.records,
     ],
   }));
 }

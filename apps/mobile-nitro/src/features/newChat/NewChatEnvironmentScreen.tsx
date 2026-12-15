@@ -30,7 +30,7 @@ import {
   environmentStatusText,
   phaseColor,
 } from "../settings/environmentStatus.ts";
-import { useNewChatContext } from "./newChatContext.ts";
+import { movePlainPrompt, useNewChatContext } from "./newChatContext.ts";
 
 function EnvironmentRow(props: {
   readonly environmentId: EnvironmentId;
@@ -163,6 +163,7 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
           ? props.draft.baseBranch
           : null;
+      movePlainPrompt(props.draft, chosen);
       updateNewChat({
         environmentId: chosen,
         projectId: match?.id ?? null,
@@ -178,7 +179,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
           const draft = appAtomRegistry.get(newChatDraftAtom);
           if (
             exists === false &&
-            draft?.environmentId === chosen &&
+            draft?.threadId === props.draft.threadId &&
+            draft.environmentId === chosen &&
             draft.projectId === match.id &&
             draft.baseBranch === base
           )

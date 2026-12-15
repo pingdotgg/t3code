@@ -9,7 +9,8 @@ import { FullWindowOverlay } from "react-native-screens";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
-import { CompactVoiceWaveform, ComposerDictationError } from "./ComposerDictationControl";
+import { ComposerDictationError } from "./ComposerDictationControl";
+import { CompactVoiceWaveform } from "./VoiceWaveform";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "./voiceInputPresentation";
 
