@@ -11,7 +11,9 @@ import {
   type MoorageWorkRemoveInput,
   type MoorageWorkSaveMilestoneInput,
   type MoorageWorkSetMilestoneInput,
+  type MoorageWorkTieInput,
   MoorageWorkUnavailableError,
+  type MoorageWorkUntieInput,
   type MoorageWorkUpdateInput,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -67,5 +69,9 @@ export const makeWorkRpcHandlers = Effect.gen(function* () {
       withStore((service) => service.put(input)),
     [WS_METHODS.moorageWorkRemove]: (input: MoorageWorkRemoveInput) =>
       withStore((service) => service.remove(input)),
+    [WS_METHODS.moorageWorkTie]: (input: MoorageWorkTieInput) =>
+      withStore((service) => service.tie(input, PERSON)),
+    [WS_METHODS.moorageWorkUntie]: (input: MoorageWorkUntieInput) =>
+      withStore((service) => service.untie(input)),
   };
 });

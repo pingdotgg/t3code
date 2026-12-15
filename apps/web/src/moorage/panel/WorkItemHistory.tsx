@@ -20,7 +20,10 @@ import { timeAgo } from "./workItem";
 const EVENTS: Record<WorkEvent["kind"], { icon: LucideIcon; title: (event: WorkEvent) => string }> =
   {
     filed: { icon: PlusIcon, title: () => "Filed" },
-    accepted: { icon: CheckIcon, title: () => "Accepted" },
+    accepted: {
+      icon: CheckIcon,
+      title: (event) => (event.byWorkOnIt ? "Accepted by Work on it" : "Accepted"),
+    },
     started: { icon: PlayIcon, title: () => "Started" },
     "pull-request": {
       icon: PullRequestGlyph.pullRequest,

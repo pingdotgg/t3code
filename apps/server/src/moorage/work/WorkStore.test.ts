@@ -1,7 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { MoorageWorkActor, MoorageWorkItem } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type MoorageWorkActor,
+  type MoorageWorkItem,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -24,6 +29,9 @@ const layer = WorkStore.layer.pipe(
 const PERSON: MoorageWorkActor = { type: "person", name: null };
 const AGENT: MoorageWorkActor = { type: "agent", name: "Builder" };
 const COMMIT = "a".repeat(40);
+const HOME = EnvironmentId.make("home");
+const LAPTOP = EnvironmentId.make("laptop");
+const THREAD = ThreadId.make("thread-1");
 
 const withProject = Effect.gen(function* () {
   const products = yield* ProductStore.ProductStore;
@@ -259,6 +267,112 @@ describe("WorkStore", () => {
         PERSON,
       );
       assert.strictEqual(reworded.state, "in_progress");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "ties items and threads both ways, keeps the ties through a copy, and takes them off",
+    () =>
+      Effect.gen(function* () {
+        yield* withProject;
+        const work = yield* WorkStore.WorkStore;
+        const story = yield* work.create(
+          { project: "wayfarer-app", kind: "story", title: "A" },
+          PERSON,
+        );
+        const bug = yield* work.create(
+          { project: "wayfarer-app", kind: "bug", title: "B" },
+          PERSON,
+        );
+        const here = { environmentId: HOME, threadId: THREAD };
+        yield* work.tie({ number: story.number, ...here, how: "worked_on" }, PERSON);
+        // Tying again keeps the first tie.
+        const again = yield* work.tie({ number: story.number, ...here, how: "filed" }, PERSON);
+        assert.strictEqual(again.how, "worked_on");
+        yield* work.tie({ number: bug.number, ...here, how: "filed" }, PERSON);
+        // The same thread id on another server is another thread.
+        yield* work.tie(
+          { number: story.number, environmentId: LAPTOP, threadId: THREAD, how: "handed" },
+          PERSON,
+        );
+        const tied = (yield* work.list).threads ?? [];
+        const ofThread = tied.filter(
+          (tie) => tie.environmentId === HOME && tie.threadId === THREAD,
+        );
+        assert.deepStrictEqual(
+          ofThread.map(({ number, how }) => ({ number, how })),
+          [
+            { number: story.number, how: "worked_on" },
+            { number: bug.number, how: "filed" },
+          ],
+        );
+        assert.deepStrictEqual(
+          tied.filter((tie) => tie.number === story.number).map((tie) => tie.environmentId),
+          [HOME, LAPTOP],
+        );
+
+        // A copy replaces the item whole, but its threads stay tied.
+        yield* work.put({ items: [{ ...(yield* work.get(story.number)).item, title: "A again" }] });
+        assert.strictEqual((yield* work.list).threads?.length, 3);
+
+        yield* work.untie({ number: story.number, ...here });
+        yield* work.untie({ number: story.number, ...here });
+        assert.deepStrictEqual(
+          ((yield* work.list).threads ?? []).map(({ number, environmentId }) => [
+            number,
+            environmentId,
+          ]),
+          [
+            [bug.number, HOME],
+            [story.number, LAPTOP],
+          ],
+        );
+        yield* work.remove({ numbers: [bug.number, story.number] });
+        assert.deepStrictEqual((yield* work.list).threads, []);
+        const missing = yield* work
+          .tie({ number: story.number, ...here, how: "filed" }, PERSON)
+          .pipe(Effect.flip);
+        assert.strictEqual(missing._tag, "MoorageWorkNotFoundError");
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("takes Work on it as the person's accept of a Proposed Story, without words", () =>
+    Effect.gen(function* () {
+      yield* withProject;
+      const work = yield* WorkStore.WorkStore;
+      const story = yield* work.create(
+        { project: "wayfarer-app", kind: "story", title: "A" },
+        PERSON,
+      );
+      const notByAgent = yield* work
+        .decide(
+          { number: story.number, expectedRevision: 1, decision: "accept", way: "work_on_it" },
+          AGENT,
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(notByAgent._tag, "MoorageWorkRejectedError");
+      const notARejection = yield* work
+        .decide(
+          { number: story.number, expectedRevision: 1, decision: "reject", way: "work_on_it" },
+          PERSON,
+        )
+        .pipe(Effect.flip);
+      assert.deepInclude(notARejection, { reason: "move-not-allowed" });
+
+      const accepted = yield* work.decide(
+        { number: story.number, expectedRevision: 1, decision: "accept", way: "work_on_it" },
+        PERSON,
+      );
+      assert.strictEqual(accepted.state, "accepted");
+      assert.deepInclude(accepted.decisions[0], { way: "work_on_it", words: null, by: PERSON });
+      assert.deepInclude(accepted.timeline.at(-1), { to: "accepted", decision: 1 });
+      const stale = yield* work
+        .decide(
+          { number: story.number, expectedRevision: 1, decision: "accept", way: "work_on_it" },
+          PERSON,
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(stale._tag, "MoorageWorkChangedError");
     }).pipe(Effect.provide(layer)),
   );
 });

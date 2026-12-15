@@ -1,5 +1,6 @@
 import { useKeepsArtifacts } from "~/moorage/artifacts/data";
 import { openThreadArtifacts } from "~/moorage/artifacts/thread/openArtifact";
+import { useThreadWorkCount } from "~/moorage/panel/threadWorkCount";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -2385,9 +2386,10 @@ export default function ChatView(props: ChatViewProps) {
   const visiblePullRequestCount = visiblePullRequests.length;
   const pullRequestsSurfaceAvailable =
     isServerThread && supportsThreadPullRequests && visiblePullRequestCount > 0;
+  const threadWorkCount = useThreadWorkCount(isServerThread ? activeThreadRef : null);
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
-    (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+    (isServerThread && ((activeThreadShell?.issues?.length ?? 0) > 0 || threadWorkCount > 0));
   const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
     partitionProjectionSubagents(serverProjection);
   const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
