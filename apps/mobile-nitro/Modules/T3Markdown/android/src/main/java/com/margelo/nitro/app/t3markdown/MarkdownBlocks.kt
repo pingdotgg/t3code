@@ -89,6 +89,7 @@ internal class CodeSegment(
 
 /** A table's cells laid out: column widths come from the cells alone, never from the screen. */
 internal class TableGrid(
+  val source: String,
   val columnWidths: IntArray,
   val rowHeights: IntArray,
   val cells: Array<Array<StaticLayout?>>,
@@ -185,7 +186,7 @@ internal class TableSegment(
       layouts
     }
     val border = max(1, (tableStyle.blockBorderWidth * density).roundToInt())
-    TableGrid(widths, heights, cells, border, padH, padV)
+    TableGrid(source, widths, heights, cells, border, padH, padV)
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
@@ -519,8 +520,13 @@ private class TableGridView(context: Context) : View(context) {
     fun beforeChange(next: TableGrid?) {
       fun changed(id: Int): Boolean {
         if (id == INVALID_ID) return false
-        val previous = grid?.accessibleRows?.getOrNull(id) ?: return true
-        return next?.accessibleRows?.getOrNull(id)?.label != previous.label
+        val previous = grid ?: return true
+        val before = previous.accessibleRows.getOrNull(id) ?: return true
+        val after = next?.accessibleRows?.getOrNull(id) ?: return true
+        if (before.label == after.label) return false
+        // A trailing pipe can finish a cell before the rest of its row arrives.
+        return id != previous.rowHeights.lastIndex || next.source.length <= previous.source.length ||
+          !next.source.startsWith(previous.source)
       }
 
       val focused = accessibilityFocusedVirtualViewId
