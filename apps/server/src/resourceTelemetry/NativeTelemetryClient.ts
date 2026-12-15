@@ -53,6 +53,10 @@ const INITIAL_RESTART_DELAY = Duration.millis(500);
 const MAX_RESTART_DELAY = Duration.seconds(10);
 const FAILURE_WINDOW_MS = 60_000;
 const MAX_FAILURES_PER_WINDOW = 5;
+const HISTORY_RETENTION_MS = 60 * 60_000;
+const MAX_HISTORY_SNAPSHOTS = 3_600;
+const MAX_HISTORY_RETAINED_ENTRIES = 20_000;
+const MAX_HISTORY_RETAINED_BYTES = 16 * 1024 * 1024;
 
 export class NativeTelemetrySpawnFailed extends Schema.TaggedError<NativeTelemetrySpawnFailed>()(
   "NativeTelemetrySpawnFailed",
@@ -243,7 +247,210 @@ interface PendingHistoryRequest {
     ReadonlyArray<ResourceMonitorSnapshotEvent>,
     NativeTelemetryClientError
   >;
+  readonly snapshots: Array<ResourceMonitorSnapshotEvent>;
+}
+
+interface NativeHistoryCache {
+  readonly generation: number;
   readonly snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>;
+  readonly lastSequence: number;
+  readonly seededWindowMs: number;
+  readonly seededAtUnixMs: number;
+  readonly complete: boolean;
+}
+
+function createEmptyHistoryCache(generation: number): NativeHistoryCache {
+  return {
+    generation,
+    snapshots: [],
+    lastSequence: 0,
+    seededWindowMs: generation >= 0 ? HISTORY_RETENTION_MS : 0,
+    seededAtUnixMs: 0,
+    complete: generation >= 0,
+  };
+}
+
+function normalizeHistorySnapshot(
+  snapshot: ResourceMonitorSnapshotEvent,
+): ResourceMonitorSnapshotEvent {
+  if (snapshot.requestId === undefined) return snapshot;
+  const { requestId: _requestId, ...rest } = snapshot;
+  return rest;
+}
+
+function snapshotEntryCount(snapshot: ResourceMonitorSnapshotEvent): number {
+  return snapshot.processes.length + (snapshot.externalProcesses?.length ?? 0);
+}
+
+function estimatedSnapshotHistoryBytes(snapshot: ResourceMonitorSnapshotEvent): number {
+  let bytes = 256 + (snapshot.externalProcesses?.length ?? 0) * 64;
+  for (const process of snapshot.processes) {
+    bytes += 256 + (process.name.length + process.command.length + process.status.length) * 2;
+  }
+  return bytes;
+}
+
+function trimHistorySnapshots(
+  snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
+  nowMs: number,
+  clockMovedBackward: boolean,
+): {
+  readonly snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>;
+  readonly evictedByBytes: boolean;
+} {
+  let retained = clockMovedBackward
+    ? snapshots.filter((snapshot) => snapshot.sampledAtUnixMs <= nowMs)
+    : [...snapshots];
+  let retainedEntries = 0;
+  let retainedBytes = 0;
+  for (const snapshot of retained) {
+    retainedEntries += snapshotEntryCount(snapshot);
+    retainedBytes += estimatedSnapshotHistoryBytes(snapshot);
+  }
+  const cutoffMs = Math.max(0, nowMs - HISTORY_RETENTION_MS);
+  let start = 0;
+  let evictedByBytes = false;
+  while (start < retained.length) {
+    const oldest = retained[start]!;
+    const exceedsAgeOrCount =
+      oldest.sampledAtUnixMs < cutoffMs ||
+      retained.length - start > MAX_HISTORY_SNAPSHOTS ||
+      retainedEntries > MAX_HISTORY_RETAINED_ENTRIES;
+    const exceedsBytes = retainedBytes > MAX_HISTORY_RETAINED_BYTES;
+    if (!exceedsAgeOrCount && !exceedsBytes) break;
+    if (!exceedsAgeOrCount && exceedsBytes) {
+      evictedByBytes = true;
+    }
+    retainedEntries -= snapshotEntryCount(oldest);
+    retainedBytes -= estimatedSnapshotHistoryBytes(oldest);
+    start += 1;
+  }
+  if (start > 0) {
+    retained = retained.slice(start);
+  }
+  return { snapshots: retained, evictedByBytes };
+}
+
+function recordStreamedHistorySnapshot(
+  cache: NativeHistoryCache,
+  generation: number,
+  event: ResourceMonitorSnapshotEvent,
+): NativeHistoryCache {
+  if (cache.generation !== generation) return cache;
+  const normalized = normalizeHistorySnapshot(event);
+  if (normalized.sequence <= cache.lastSequence) {
+    return { ...cache, complete: false, seededWindowMs: 0 };
+  }
+  const contiguous = cache.complete && normalized.sequence === cache.lastSequence + 1;
+  const previous = cache.snapshots.at(-1);
+  const clockMovedBackward =
+    previous !== undefined && previous.sampledAtUnixMs > normalized.sampledAtUnixMs;
+  const { snapshots, evictedByBytes } = trimHistorySnapshots(
+    [...cache.snapshots, normalized],
+    normalized.sampledAtUnixMs,
+    clockMovedBackward,
+  );
+  const oldestRetained = snapshots[0];
+  const maxRetainedSpan =
+    oldestRetained === undefined
+      ? 0
+      : Math.max(0, normalized.sampledAtUnixMs - oldestRetained.sampledAtUnixMs);
+  const baseWindow = normalized.sequence === 1 ? HISTORY_RETENTION_MS : cache.seededWindowMs;
+  const seededWindowMs = !contiguous
+    ? 0
+    : evictedByBytes
+      ? Math.min(baseWindow, maxRetainedSpan)
+      : baseWindow;
+  return {
+    generation,
+    snapshots,
+    lastSequence: normalized.sequence,
+    seededWindowMs,
+    seededAtUnixMs: Math.max(cache.seededAtUnixMs, normalized.sampledAtUnixMs),
+    complete: contiguous,
+  };
+}
+
+function mergeSeededHistorySnapshots(
+  cache: NativeHistoryCache,
+  generation: number,
+  requestedWindowMs: number,
+  seededSnapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
+  seededAtUnixMs: number,
+): NativeHistoryCache {
+  if (cache.generation !== generation) return cache;
+  const normalizedSeeded = seededSnapshots.map(normalizeHistorySnapshot);
+  const maxSeededSeq = normalizedSeeded.at(-1)?.sequence ?? 0;
+  const trailing = cache.snapshots.filter((snapshot) => snapshot.sequence > maxSeededSeq);
+  const seededLatest = normalizedSeeded.at(-1);
+  const seededNowMs = seededLatest?.sampledAtUnixMs ?? 0;
+  const { snapshots: seededRetained, evictedByBytes } = trimHistorySnapshots(
+    normalizedSeeded,
+    seededNowMs,
+    false,
+  );
+  const clampedWindowMs = Math.min(
+    Math.max(0, Math.round(requestedWindowMs)),
+    HISTORY_RETENTION_MS,
+  );
+  const coversFromBoot = normalizedSeeded[0]?.sequence === 1;
+  const oldestSeeded = seededRetained[0];
+  const maxSeededSpan =
+    oldestSeeded === undefined ? 0 : Math.max(0, seededNowMs - oldestSeeded.sampledAtUnixMs);
+  const priorWindow = cache.complete ? cache.seededWindowMs : 0;
+  const baseWindow = coversFromBoot ? HISTORY_RETENTION_MS : Math.max(priorWindow, clampedWindowMs);
+  const effectiveSeededAtMs = Math.max(seededAtUnixMs, seededNowMs);
+  let merged: NativeHistoryCache = {
+    generation,
+    snapshots: seededRetained,
+    lastSequence: maxSeededSeq,
+    seededWindowMs: evictedByBytes ? Math.min(baseWindow, maxSeededSpan) : baseWindow,
+    seededAtUnixMs: effectiveSeededAtMs,
+    complete: true,
+  };
+  for (const snapshot of trailing) {
+    merged = recordStreamedHistorySnapshot(merged, generation, snapshot);
+    if (!merged.complete) {
+      return {
+        generation,
+        snapshots: seededRetained,
+        lastSequence: maxSeededSeq,
+        seededWindowMs: 0,
+        seededAtUnixMs: effectiveSeededAtMs,
+        complete: false,
+      };
+    }
+  }
+  return merged;
+}
+
+function sliceCachedHistory(
+  cache: NativeHistoryCache,
+  generation: number,
+  windowMs: number,
+  nowMs: number,
+): Option.Option<ReadonlyArray<ResourceMonitorSnapshotEvent>> {
+  const clampedWindowMs = Math.min(Math.max(0, Math.round(windowMs)), HISTORY_RETENTION_MS);
+  if (
+    cache.generation !== generation ||
+    !cache.complete ||
+    cache.seededWindowMs < clampedWindowMs
+  ) {
+    return Option.none();
+  }
+  const latest = cache.snapshots.at(-1);
+  if (
+    cache.seededWindowMs < HISTORY_RETENTION_MS &&
+    (nowMs < cache.seededAtUnixMs || (latest !== undefined && nowMs < latest.sampledAtUnixMs))
+  ) {
+    return Option.none();
+  }
+  const startedAtMs = Math.max(0, nowMs - clampedWindowMs);
+  return Option.some(
+    cache.snapshots.filter(
+      (snapshot) => snapshot.sampledAtUnixMs >= startedAtMs && snapshot.sampledAtUnixMs <= nowMs,
+    ),
+  );
 }
 
 const initialState: ClientState = {
@@ -431,11 +638,13 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     new Map<string, Deferred.Deferred<number | null, NativeTelemetryClientError>>(),
   );
   const pendingHistories = yield* Ref.make(new Map<string, PendingHistoryRequest>());
+  const historyCache = yield* Ref.make<NativeHistoryCache>(createEmptyHistoryCache(-1));
   const snapshots = yield* PubSub.sliding<NativeTelemetrySnapshot>(8);
   const healthChanges = yield* PubSub.sliding<NativeTelemetryClientHealth>(4);
   const retryQueue = yield* Queue.sliding<void>(1);
   const commandMutex = yield* Semaphore.make(1);
   const controlMutex = yield* Semaphore.make(1);
+  const historySyncMutex = yield* Semaphore.make(1);
   const currentHealth = Effect.all([Ref.get(state), Ref.get(collectionControl)]).pipe(
     Effect.map(([current, control]) => toHealth(current, control.sampleIntervalMs)),
   );
@@ -451,6 +660,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     const processTables = yield* Ref.getAndSet(pendingProcessTables, new Map());
     const pressureLevels = yield* Ref.getAndSet(pendingPressureLevels, new Map());
     const histories = yield* Ref.getAndSet(pendingHistories, new Map());
+    yield* Ref.set(historyCache, createEmptyHistoryCache(-1));
     yield* Effect.forEach(samples.values(), (deferred) => Deferred.fail(deferred, error), {
       discard: true,
     });
@@ -525,6 +735,10 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
             },
           ]);
           if (healthChanged) yield* publishHealth;
+          // Record into the bounded history cache before PubSub so sliding backpressure never drops samples.
+          yield* Ref.update(historyCache, (cache) =>
+            recordStreamedHistorySnapshot(cache, generation, event),
+          );
           yield* PubSub.publish(snapshots, nativeSnapshot);
           if (event.requestId) {
             const deferred = yield* Ref.modify(pendingSamples, (pending) => {
@@ -586,14 +800,16 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
           const completed = yield* Ref.modify(pendingHistories, (pending) => {
             const request = pending.get(event.requestId);
             if (!request) return [Option.none(), pending] as const;
-            const snapshots = [...request.snapshots, ...event.snapshots];
-            const next = new Map(pending);
+            request.snapshots.push(...event.snapshots);
             if (event.done) {
+              const next = new Map(pending);
               next.delete(event.requestId);
-              return [Option.some({ deferred: request.deferred, snapshots }), next] as const;
+              return [
+                Option.some({ deferred: request.deferred, snapshots: request.snapshots }),
+                next,
+              ] as const;
             }
-            next.set(event.requestId, { deferred: request.deferred, snapshots });
-            return [Option.none(), next] as const;
+            return [Option.none(), pending] as const;
           });
           if (Option.isSome(completed)) {
             yield* Deferred.succeed(completed.value.deferred, completed.value.snapshots);
@@ -652,6 +868,7 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       }));
       yield* publishHealth;
       const generation = (yield* Ref.get(state)).restartCount;
+      yield* Ref.set(historyCache, createEmptyHistoryCache(generation));
 
       const helloDeferred = yield* Deferred.make<ResourceMonitorHelloEvent>();
       const eventFiber = yield* handle.stdout.pipe(
@@ -707,13 +924,6 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
         appliedCollectionControl,
         (control) =>
           Effect.gen(function* () {
-            yield* writeCommand(handle, {
-              version: RESOURCE_MONITOR_PROTOCOL_VERSION,
-              type: "configure",
-              rootPid: process.pid,
-              sampleIntervalMs: control.sampleIntervalMs,
-              externalProcesses: [...(yield* Ref.get(externalProcesses))],
-            });
             if (control.liveSubscriberCount > 0) {
               yield* writeCommand(handle, {
                 version: RESOURCE_MONITOR_PROTOCOL_VERSION,
@@ -721,6 +931,13 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
                 enabled: true,
               });
             }
+            yield* writeCommand(handle, {
+              version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+              type: "configure",
+              rootPid: process.pid,
+              sampleIntervalMs: control.sampleIntervalMs,
+              externalProcesses: [...(yield* Ref.get(externalProcesses))],
+            });
           }),
         Ref.update(state, (current) => ({
           ...current,
@@ -838,6 +1055,15 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
     const current = yield* Ref.get(state);
     if (canCommandNativeTelemetrySidecar(current.status, Option.isSome(current.handle))) {
       const handle = Option.getOrThrow(current.handle);
+      const wasStreaming = previous.liveSubscriberCount > 0;
+      const isStreaming = next.liveSubscriberCount > 0;
+      if (!wasStreaming && isStreaming) {
+        yield* writeCommand(handle, {
+          version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+          type: "setStreaming",
+          enabled: true,
+        });
+      }
       if (previous.sampleIntervalMs !== next.sampleIntervalMs) {
         yield* writeCommand(handle, {
           version: RESOURCE_MONITOR_PROTOCOL_VERSION,
@@ -845,13 +1071,11 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
           sampleIntervalMs: next.sampleIntervalMs,
         });
       }
-      const wasStreaming = previous.liveSubscriberCount > 0;
-      const isStreaming = next.liveSubscriberCount > 0;
-      if (wasStreaming !== isStreaming) {
+      if (wasStreaming && !isStreaming) {
         yield* writeCommand(handle, {
           version: RESOURCE_MONITOR_PROTOCOL_VERSION,
           type: "setStreaming",
-          enabled: isStreaming,
+          enabled: false,
         });
       }
     }
@@ -910,6 +1134,69 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       });
     });
 
+  const fetchHistoryFromSidecar = Effect.fn("NativeTelemetryClient.fetchHistoryFromSidecar")(
+    function* (
+      handle: ChildProcessSpawner.ChildProcessHandle,
+      generation: number,
+      windowMs: number,
+      seededAtUnixMs: number,
+    ): Effect.fn.Return<ReadonlyArray<ResourceMonitorSnapshotEvent>, NativeTelemetryClientError> {
+      const requestId = yield* random.uuidV4().pipe(
+        Effect.mapError(
+          (cause) =>
+            new NativeTelemetryCommandFailed({
+              operation: "createHistoryRequestId",
+              cause,
+            }),
+        ),
+      );
+      const deferred = yield* Deferred.make<
+        ReadonlyArray<ResourceMonitorSnapshotEvent>,
+        NativeTelemetryClientError
+      >();
+      yield* Ref.update(pendingHistories, (pending) => {
+        const next = new Map(pending);
+        next.set(requestId, { deferred, snapshots: [] });
+        return next;
+      });
+      const fetched = yield* writeCommand(handle, {
+        version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+        type: "readHistory",
+        requestId,
+        windowMs: Math.max(0, Math.round(windowMs)),
+      }).pipe(
+        Effect.andThen(
+          Deferred.await(deferred).pipe(
+            Effect.timeoutOption(HISTORY_REQUEST_TIMEOUT),
+            Effect.flatMap(
+              Option.match({
+                onNone: () =>
+                  Effect.fail(
+                    new NativeTelemetryRequestTimedOut({
+                      operation: "readHistory",
+                      timeoutMs: Duration.toMillis(HISTORY_REQUEST_TIMEOUT),
+                    }),
+                  ),
+                onSome: Effect.succeed,
+              }),
+            ),
+          ),
+        ),
+        Effect.ensuring(
+          Ref.update(pendingHistories, (pending) => {
+            const next = new Map(pending);
+            next.delete(requestId);
+            return next;
+          }),
+        ),
+      );
+      yield* Ref.update(historyCache, (cache) =>
+        mergeSeededHistorySnapshots(cache, generation, windowMs, fetched, seededAtUnixMs),
+      );
+      return fetched;
+    },
+  );
+
   const readHistory: NativeTelemetryClient["Service"]["readHistory"] = Effect.fn(
     "NativeTelemetryClient.readHistory",
   )(function* (windowMs) {
@@ -919,54 +1206,38 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
         reason: Option.getOrElse(current.lastError, () => "sidecar is not running"),
       });
     }
-    const requestId = yield* random.uuidV4().pipe(
-      Effect.mapError(
-        (cause) =>
-          new NativeTelemetryCommandFailed({
-            operation: "createHistoryRequestId",
-            cause,
-          }),
-      ),
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const fastCached = sliceCachedHistory(
+      yield* Ref.get(historyCache),
+      current.restartCount,
+      windowMs,
+      nowMs,
     );
-    const deferred = yield* Deferred.make<
-      ReadonlyArray<ResourceMonitorSnapshotEvent>,
-      NativeTelemetryClientError
-    >();
-    yield* Ref.update(pendingHistories, (pending) => {
-      const next = new Map(pending);
-      next.set(requestId, { deferred, snapshots: [] });
-      return next;
-    });
-    return yield* writeCommand(Option.getOrThrow(current.handle), {
-      version: RESOURCE_MONITOR_PROTOCOL_VERSION,
-      type: "readHistory",
-      requestId,
-      windowMs: Math.max(0, Math.round(windowMs)),
-    }).pipe(
-      Effect.andThen(
-        Deferred.await(deferred).pipe(
-          Effect.timeoutOption(HISTORY_REQUEST_TIMEOUT),
-          Effect.flatMap(
-            Option.match({
-              onNone: () =>
-                Effect.fail(
-                  new NativeTelemetryRequestTimedOut({
-                    operation: "readHistory",
-                    timeoutMs: Duration.toMillis(HISTORY_REQUEST_TIMEOUT),
-                  }),
-                ),
-              onSome: Effect.succeed,
-            }),
-          ),
-        ),
-      ),
-      Effect.ensuring(
-        Ref.update(pendingHistories, (pending) => {
-          const next = new Map(pending);
-          next.delete(requestId);
-          return next;
-        }),
-      ),
+    if (Option.isSome(fastCached)) return fastCached.value;
+
+    return yield* historySyncMutex.withPermits(1)(
+      Effect.gen(function* () {
+        const latest = yield* Ref.get(state);
+        if (!canCommandNativeTelemetrySidecar(latest.status, Option.isSome(latest.handle))) {
+          return yield* new NativeTelemetryUnavailable({
+            reason: Option.getOrElse(latest.lastError, () => "sidecar is not running"),
+          });
+        }
+        const retryNowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        const cached = sliceCachedHistory(
+          yield* Ref.get(historyCache),
+          latest.restartCount,
+          windowMs,
+          retryNowMs,
+        );
+        if (Option.isSome(cached)) return cached.value;
+        return yield* fetchHistoryFromSidecar(
+          Option.getOrThrow(latest.handle),
+          latest.restartCount,
+          windowMs,
+          retryNowMs,
+        );
+      }),
     );
   });
 
