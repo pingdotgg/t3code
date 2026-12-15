@@ -10009,6 +10009,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // regression: #56332 a failed pre-push hook was reported as a generic push failure
+    it.effect("names a pre-push hook that fails without echoing its output", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(hook, "#!/bin/sh\necho 'hook-secret-output' >&2\nexit 1\n", {
+          mode: 0o755,
+        });
+        const approved = yield* repo.driver.pushHooks(repo.cwd);
+
+        const error = yield* repo.push(approved!.digest).pipe(Effect.flip);
+
+        assert.equal<string | undefined>(error.reason, "push_hook_failed");
+        assert.include(error.detail, "pre-push");
+        assert.notInclude(error.message, "hook-secret-output");
+      }),
+    );
+
     it.effect("finds the hooks from a folder inside the checkout", () =>
       Effect.gen(function* () {
         const repo = yield* repoToPush();
