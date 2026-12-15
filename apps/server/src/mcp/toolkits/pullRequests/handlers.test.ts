@@ -216,7 +216,34 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       addressedProject: () => Effect.succeed(project ?? undefined),
       ...options.pullRequests,
     }),
-    Layer.mock(GitManager.GitManager)(options.git ?? {}),
+    Layer.mock(GitManager.GitManager)({
+      pullRequestRead: ({ reference, diff }) =>
+        Effect.gen(function* () {
+          const detail = yield* (
+            options.pullRequests?.detail?.({
+              ...reference,
+              allowStale: false,
+            }) ?? Effect.die("pullRequests.detail is not mocked")
+          );
+          const activity = yield* (
+            options.pullRequests?.activity?.(reference, "conversation") ??
+            Effect.die("pullRequests.activity is not mocked")
+          );
+          const diffResult =
+            diff === undefined
+              ? Option.none()
+              : Option.some(
+                  yield* (
+                    options.pullRequests?.diff?.({
+                      ...reference,
+                      ...(diff.cursor === undefined ? {} : { cursor: diff.cursor }),
+                    }) ?? Effect.die("pullRequests.diff is not mocked")
+                  ),
+                );
+          return { detail, activity, diff: diffResult };
+        }),
+      ...options.git,
+    }),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     ServerSettings.layerTest({}, options.managedPolicy),
     McpToolAccessTestkit.liveThreadsLayer,
