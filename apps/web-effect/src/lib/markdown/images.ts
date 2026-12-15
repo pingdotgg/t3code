@@ -4,8 +4,9 @@ import {
   mediaReferenceFileName,
   mediaUrlReference,
 } from "@t3tools/client-runtime/media-reference";
+import type { OrchestrationV2MessageMediaSizes } from "@t3tools/contracts";
 import { DRIVE_COLON } from "@t3tools/shared/markdownClipboard";
-import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
+import { classifyMarkdownImageSource, markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Schema from "effect/Schema";
@@ -440,6 +441,7 @@ export function prepareImages(
   resolve: M,
   locale: string,
   canOpenFiles = false,
+  mediaSizes?: OrchestrationV2MessageMediaSizes,
 ): void {
   markStandaloneImages(root);
   for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
@@ -490,6 +492,12 @@ export function prepareImages(
     if (fileLinkOfImage(img, cwd)) continue;
     if (source._tag === "WorkspaceFile" && canResolve) {
       applyAuthoredSize(img);
+      // apps/web knownSize: the size the message recorded sizes the frame before the URL arrives.
+      const known = raw === null ? undefined : mediaSizes?.[markdownImageSizeKey(raw)];
+      if (known !== undefined && img.dataset.t3AuthoredSize === undefined) {
+        const size = authoredMediaSize(String(known.width), String(known.height));
+        if (size !== null) Object.assign(img.style, size);
+      }
       img.dataset.markdownCopy = copyOf(img, alt);
       img.removeAttribute("src");
       img.setAttribute(PATH_ATTR, source.path);

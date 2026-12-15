@@ -62,3 +62,14 @@ it.each([
 ])("writes the destination %j as apps/web does", (src, markdown) => {
   expect(markdownImageSource("Shot", src)).toBe(markdown);
 });
+
+it("sizes a host image's loading frame from the size its message recorded, as apps/web (#55894)", () => {
+  const frame = (mediaSizes?: Record<string, { width: number; height: number }>) => {
+    const template = document.createElement("template");
+    template.innerHTML = renderWordsHtml("![shot](shot.png)", false, false);
+    prepareImages(template.content, "/repo", true, messagesFor("en"), "en", false, mediaSizes);
+    return template.content.querySelector<HTMLElement>("img");
+  };
+  expect(frame()?.style.aspectRatio).toBe("");
+  expect(frame({ "shot.png": { width: 800, height: 400 } })?.style.aspectRatio).not.toBe("");
+});

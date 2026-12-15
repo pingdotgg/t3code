@@ -90,6 +90,7 @@ import {
   missingWorkspacePath,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
+  OrchestrationV2MessageMediaSizes,
   type OrchestrationV2TurnItem,
   type ChatAttachment,
   ComposerContextRecord,
@@ -438,6 +439,8 @@ const AssistantMessageFields = {
   canFork: Schema.Boolean,
   /** The subagents whose results it reported on, which a reply to it names. */
   replySubagents: Schema.optional(Schema.Array(ResponseSubagent)),
+  /** Sizes the server read for its local images, which size their frames before they load. */
+  mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   /**
    * apps/web's showAssistantMeta: only a run's last reply carries the copy, fork and reply row,
    * and not while that run still answers. Absent counts as shown.
@@ -3076,6 +3079,7 @@ export function projectThreadSnapshot(
                 embedsResult,
                 canFork: local && runId !== null && !item.streaming,
                 ...(replySubagents.length > 0 ? { replySubagents } : {}),
+                ...(item.mediaSizes === undefined ? {} : { mediaSizes: item.mediaSizes }),
               }),
           ),
         });

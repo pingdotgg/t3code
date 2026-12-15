@@ -52,6 +52,7 @@ import {
   FileManagerRevealKind,
   PullRequestContextMetadata,
   ThreadId,
+  OrchestrationV2MessageMediaSizes,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
@@ -1333,6 +1334,8 @@ const MarkdownArgs = {
   windowsDrivePaths: Schema.optional(Schema.Boolean),
   /** The host's home folder, which `~/` links name. */
   homeDirectory: Schema.optional(Schema.String),
+  /** Sizes the server read for the message's local images: their frames take them at once. */
+  mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
   /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
   userMessage: Schema.optional(Schema.Boolean),
   /** apps/web's `lineBreaks`: single newlines break, as a sent message's do. */
@@ -1357,6 +1360,7 @@ interface MarkdownInput {
   readonly serverOrigin?: string | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
   readonly homeDirectory?: string | undefined;
+  readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
   readonly userMessage?: boolean | undefined;
@@ -1633,6 +1637,7 @@ function renderMarkdown(
       resolve,
       input.locale ?? DEFAULT_LOCALE,
       handlers.openFiles,
+      input.mediaSizes,
     );
     node.replaceChildren(template.content);
     autolink(node, absoluteFilePathLinks);
@@ -1726,6 +1731,7 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.serverOrigin === b.serverOrigin &&
   a.windowsDrivePaths === b.windowsDrivePaths &&
   a.homeDirectory === b.homeDirectory &&
+  a.mediaSizes === b.mediaSizes &&
   a.userMessage === b.userMessage &&
   a.lineBreaks === b.lineBreaks &&
   a.insights === b.insights &&
@@ -2770,6 +2776,8 @@ export const ChatMarkdown = Html.component({
     canOpenInBrowser: Schema.optional(Schema.Boolean),
     /** The owner finds relative media links before previewing them, for `RequestedPreviewMedia`. */
     previewLookup: Schema.optional(Schema.Boolean),
+    /** Sizes the server read for the message's local images. */
+    mediaSizes: Schema.optional(OrchestrationV2MessageMediaSizes),
     /** The owner shows this thread's Diff beside it, from its folder (`cwd`), for `RequestedOpenInDiff`. */
     opensDiff: Schema.optional(Schema.Boolean),
     /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
@@ -3182,6 +3190,7 @@ export const ChatMarkdown = Html.component({
             ...(props.insights === true ? { insights: true } : {}),
             ...(mentions ? { mentions } : {}),
             ...(props.footnotes ? { footnotes: props.footnotes } : {}),
+            ...(props.mediaSizes ? { mediaSizes: props.mediaSizes } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {

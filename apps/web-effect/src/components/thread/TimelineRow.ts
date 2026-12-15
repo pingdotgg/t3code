@@ -29,6 +29,7 @@ import {
   type ToolActivityNativeAppReference,
   type PreviewAnnotationContextRecord,
   type WorktreeSetupSnapshot,
+  type OrchestrationV2MessageMediaSizes,
 } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
@@ -660,6 +661,7 @@ function markdown(
     readonly insights?: boolean;
     /** apps/web passes a plan card no skills, and a workflow script no thread. */
     readonly mentionKinds?: "models" | "none";
+    readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   } = {},
 ) {
   // Guests and read-only viewers get the copy items only; nothing reaches the host.
@@ -684,6 +686,7 @@ function markdown(
         ? { contextChips: options.contextChips }
         : {}),
       ...(options.mentionKinds ? { mentionKinds: options.mentionKinds } : {}),
+      ...(options.mediaSizes ? { mediaSizes: options.mediaSizes } : {}),
     },
     onEmit: (event) => TimelineRowMessage.EmittedMarkdown({ event }),
   });
@@ -1927,7 +1930,11 @@ function renderAssistantMessage(
         citationSource(
           h,
           row.messageId,
-          markdown(h, text, props, { findText: true, insights: true }),
+          markdown(h, text, props, {
+            findText: true,
+            insights: true,
+            ...(row.mediaSizes ? { mediaSizes: row.mediaSizes } : {}),
+          }),
         ),
       ),
       !meta &&
