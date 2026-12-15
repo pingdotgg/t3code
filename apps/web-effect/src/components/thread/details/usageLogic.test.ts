@@ -5,7 +5,7 @@ import { messagesFor } from "../../../i18n/messages.ts";
 
 import * as ServerConfigFixtures from "../../../services/ServerConfig.test-fixtures.ts";
 import { formatContextWindowTokens, resolveThreadDetailsLimits } from "./usageLogic.ts";
-import { poolRows } from "./UsageSection.ts";
+import { limitGroups } from "./UsageSection.ts";
 
 it("rounds exact half-step context token counts up in both units (#49207)", () => {
   assert.deepStrictEqual(
@@ -95,30 +95,54 @@ it("averages a weekly pool's reporting accounts and lists each account's balance
     { account: account("a", "ada@example.com"), window: weekly(20), refillPercent: 0 },
     { account: account("b", "bo@example.com"), window: weekly(60), refillPercent: 0 },
   ];
-  const rows = poolRows(
+  const groups = limitGroups(
     messagesFor("en"),
-    {
-      id: "weekly",
-      kind: "weekly",
-      label: "Weekly",
-      members,
-      // The account that reports no window doesn't count toward the average.
-      columns: [...members, { account: account("c", undefined), window: null }],
-      remainingPercent: 10,
-      usedPercent: 90,
-      pace: null,
-      paceRemainingPercent: null,
-      resets: [],
-    },
+    [
+      {
+        key: "weekly:weekly",
+        accountLabel: undefined,
+        driver: ProviderDriverKind.make("codex"),
+        window: {
+          id: "weekly",
+          kind: "weekly",
+          label: "Weekly",
+          members,
+          // The account that reports no window doesn't count toward the average.
+          columns: [...members, { account: account("c", undefined), window: null }],
+          remainingPercent: 10,
+          usedPercent: 90,
+          pace: null,
+          paceRemainingPercent: null,
+          resets: [],
+        },
+      },
+    ],
+    undefined,
     Date.parse("2026-11-26T12:00:00.000Z"),
     { timestampFormat: "locale", showUsed: false },
   );
+  // The closed provider row shows the average; opened, it lists each account's own balance.
   assert.deepStrictEqual(
-    rows.map(({ label, value }) => [label, value]),
+    groups.map(({ label, weeklyLabel, summary, closedByDefault, accounts, tiles }) => ({
+      label,
+      weeklyLabel,
+      summary: summary.map(({ value }) => value),
+      closedByDefault,
+      accounts,
+      tiles: tiles.map(({ label, chip, value }) => [label, chip, value]),
+    })),
     [
-      ["Weekly", "60%"],
-      ["ada@example.com", "80%"],
-      ["bo@example.com", "40%"],
+      {
+        label: "Codex",
+        weeklyLabel: "Weekly",
+        summary: ["60%"],
+        closedByDefault: true,
+        accounts: 3,
+        tiles: [
+          ["Weekly", "ada@example.com", "80%"],
+          ["Weekly", "bo@example.com", "40%"],
+        ],
+      },
     ],
   );
 });

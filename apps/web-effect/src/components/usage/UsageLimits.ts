@@ -50,6 +50,7 @@ import {
   type ResetCreditChoiceView,
 } from "../../domain/usage/usageModel.ts";
 import { driverColor } from "./usagePresentation.ts";
+import { AccountChip, accountInitials } from "./accountChip.ts";
 
 type H = Html.H<UsageMessage>;
 
@@ -124,33 +125,8 @@ const PaceIcon = (h: H, m: M, pace: LimitPace, key: string) =>
         .children(LucideIcon(h, PACE[pace].icon, { size: 14 })),
   });
 
-const accountInitials = (email: string) => {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase() || "?";
-};
-
-const accountHue = (email: string) => {
-  let hash = 0;
-  for (let index = 0; index < email.length; index += 1) {
-    hash = (hash * 31 + email.charCodeAt(index)) | 0;
-  }
-  return Math.abs(hash) % 360;
-};
-
 const providerLabel = (driver: string) =>
   providerClients.get(driver as ServerProvider["driver"])?.label ?? driver;
-
-const AccountChip = (h: H, m: M, email: string) => {
-  const hue = accountHue(email);
-  return h.span
-    .attr("role", "img")
-    .attr("aria-label", m(msg`Account ${{ initials: accountInitials(email) }}`))
-    .attr("style", `background-color:oklch(0.85 0.08 ${hue});color:oklch(0.35 0.1 ${hue})`)
-    .class(
-      "inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold",
-    )
-    .children(accountInitials(email));
-};
 
 const AccountName = (h: H, m: M, account: LimitAccount, className: string) =>
   account.displayName

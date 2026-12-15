@@ -1,15 +1,17 @@
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Router, Subscription, UiAtom, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   EnvironmentId,
   ProviderInstanceId,
   ServerProviders,
   TimestampFormat,
+  type ServerProvider,
   type ServerConfig as ServerConfigSchema,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
   type LimitPace,
+  type LimitPoolMember,
   type LimitPoolWindow,
   paceOf,
   paceRemainingPercent,
@@ -20,28 +22,33 @@ import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { Atom, AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { msg, part, plural } from "gt-i18n";
+import { ChevronDown, TrendingUp } from "lucide";
 import type { M } from "gt-i18n";
 
 import { DEFAULT_USAGE_PREFERENCES, usagePreferences } from "../../../domain/usage/usageModel.ts";
 import { I18n } from "../../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../../i18n/messages.ts";
+import { storedAtom } from "../../../lib/storage.ts";
 import { formatUpcomingTimestamp } from "../../../lib/time.ts";
 import { AppRoute } from "../../../routes.ts";
 import { LiveClientSettings } from "../../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../../queries/LiveServerConfig.ts";
 import * as WorkflowsApi from "../../../services/WorkflowsApi.ts";
-import { Button, Toast, Tooltip } from "../../../ui/index.ts";
+import { Button, Collapsible, LucideIcon, Toast, Tooltip } from "../../../ui/index.ts";
+import { ProviderIcon } from "../../composer/providerIcons.ts";
+import { AccountChip, accountInitials } from "../../usage/accountChip.ts";
 import {
   SaveUsageAccess,
   UsageAccessDialog,
   usageAccessAnswers,
   type UsageAccessPrompt,
 } from "../../usage/UsageAccess.ts";
-import { SECTION, SECTION_RULE } from "../detailsStyles.ts";
+import { ROW, SECTION, SECTION_RULE } from "../detailsStyles.ts";
 import { ContextWindow } from "../../../domain/thread/detailsData.ts";
 import {
   formatContextWindowTokens,
@@ -69,7 +76,7 @@ const UsageSectionProps = Schema.Struct({
   showContext: Schema.Boolean,
 });
 
-const UsageSectionMessage = UiSchema.TaggedEnum({
+export const UsageSectionMessage = UiSchema.TaggedEnum({
   /** The server config changed; resets are measured from the time it arrived. */
   ReceivedConfig: {},
   ReadClock: { nowMs: Schema.Number },
@@ -80,12 +87,18 @@ const UsageSectionMessage = UiSchema.TaggedEnum({
   ToggledAccess: { key: Schema.String, checked: Schema.Boolean },
   PressedAnswerAccess: { allow: Schema.Boolean },
   CompletedSaveAccess: { error: Schema.NullOr(Schema.String) },
+  ToggledLimitGroup: {
+    key: Schema.String,
+    open: Schema.Boolean,
+    groupKeys: Schema.Array(Schema.String),
+  },
 });
 type UsageSectionMessage = typeof UsageSectionMessage.Type;
 type H = Html.H<UsageSectionMessage>;
 
 export type Tone = "error" | "warning" | null;
-const limitTone = (left: number): Tone => (left <= 10 ? "error" : left <= 20 ? "warning" : null);
+const limitTone = (left: number, ahead: boolean): Tone =>
+  left <= 10 ? "error" : left <= 20 || ahead ? "warning" : null;
 
 export interface Row {
   readonly key: string;
@@ -264,50 +277,6 @@ export interface UsageDisplay {
   readonly showUsed: boolean;
 }
 
-function limitRow(
-  m: M,
-  window: ServerProviderUsageWindow,
-  now: number,
-  display: UsageDisplay,
-  key: string,
-  accountLabel?: string,
-): Row {
-  const format = display.timestampFormat;
-  const showUsed = display.showUsed;
-  const left = remainingPercent(window);
-  const displayed = usageLimitDisplayPercent(left, showUsed);
-  const pace = paceOf(window, now);
-  const timeLeft = paceRemainingPercent(window, now);
-  const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
-  return {
-    key,
-    label: window.label,
-    fill: displayed,
-    tone: limitTone(left),
-    tick: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-    value: `${displayed}%`,
-    ariaValue: showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ left }}% left`),
-    muted: false,
-    opensUsage: true,
-    tooltip: [
-      showUsed
-        ? m(msg`${{ label: window.label }}: ${{ used: displayed }}% used`)
-        : m(msg`${{ label: window.label }}: ${{ left }}% left`),
-      ...(accountLabel ? [accountLabel] : []),
-      ...(pace && timeLeft !== null
-        ? [`${m(PACE_LABEL[pace])} · ${m(msg`${{ timeLeft }}% of the window left`)}`]
-        : []),
-      ...(window.resetsAt && resetsAt > now
-        ? [
-            m(
-              msg`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, format, now, undefined, m) }}`,
-            ),
-          ]
-        : []),
-    ],
-  };
-}
-
 /** apps/web limitReading's weekly accounts: a weekly pool's accounts that report a window. */
 function weeklyMembers(window: LimitPoolWindow) {
   return window.kind === "weekly" && window.columns.length > 1
@@ -315,92 +284,430 @@ function weeklyMembers(window: LimitPoolWindow) {
     : null;
 }
 
-function poolRow(m: M, window: LimitPoolWindow, now: number, display: UsageDisplay): Row {
-  const format = display.timestampFormat;
-  const showUsed = display.showUsed;
-  const members = weeklyMembers(window);
+function limitReading(
+  window: ServerProviderUsageWindow | LimitPoolWindow,
+  now: number,
+  showUsed: boolean,
+) {
+  const pool = "members" in window ? window : null;
+  const members = pool === null ? null : weeklyMembers(pool);
   // The Usage page weights some plans by capacity. Here each reporting account counts once.
   const left =
-    members === null || members.length === 0
-      ? window.remainingPercent
-      : Math.round(
+    members !== null && members.length > 0
+      ? Math.round(
           100 -
             members.reduce((sum, member) => sum + member.window.usedPercent, 0) / members.length,
-        );
+        )
+      : pool
+        ? pool.remainingPercent
+        : remainingPercent(window);
   const displayed = usageLimitDisplayPercent(left, showUsed);
-  const accounts = window.members.length;
-  const from = poolSources(window);
-  const sources = [...from.hubs, ...(from.signedIn ? [m(msg("Signed-in accounts"))] : [])];
-  const next = nextPoolReset(window, now);
-  const resetsAt = next?.member.window.resetsAt;
-  const reset =
-    next && resetsAt
-      ? {
-          duration: formatDuration(next.at - now, m),
-          time: formatUpcomingTimestamp(resetsAt, format, now, undefined, m),
-        }
-      : null;
+  const pace = pool ? pool.pace : paceOf(window, now);
+  const timeLeft = pool ? pool.paceRemainingPercent : paceRemainingPercent(window, now);
+  const next = pool && nextPoolReset(pool, now);
+  // A pooled limit can be ahead on average but refill before it runs out.
+  const untilReset = pool ? next && paceRemainingPercent(next.member.window, now) : timeLeft;
+  const ahead =
+    pace === "ahead" && left > 0 && untilReset !== null && left < untilReset && untilReset < 100;
   return {
-    key: window.id,
-    label: window.label,
-    fill: displayed,
-    tone: limitTone(left),
-    tick: null,
-    value: `${displayed}%`,
-    ariaValue: showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ left }}% left`),
-    muted: false,
-    opensUsage: true,
-    tooltip: [
-      showUsed
-        ? accounts > 1
-          ? m(
-              msg`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`,
-            )
-          : m(msg`${{ label: window.label }}: ${{ used: displayed }}% used`)
-        : accounts > 1
-          ? m(msg`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`)
-          : m(msg`${{ label: window.label }}: ${{ left }}% left`),
-      ...(window.pace ? [m(PACE_LABEL[window.pace])] : []),
-      ...(next && reset
-        ? [
-            accounts > 1
-              ? m(
-                  msg`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`,
-                )
-              : m(msg`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`),
-          ]
-        : []),
-      ...(sources.length > 0 ? [m(msg`From ${{ sources: sources.join(", ") }}`)] : []),
-    ],
+    window,
+    pool,
+    weeklyMembers: members,
+    left,
+    displayed,
+    pace,
+    timeLeft,
+    next,
+    ahead,
+    tone: limitTone(left, ahead),
   };
 }
 
-/**
- * A pool window's rows: its balance, then for a weekly pool of several accounts each account's own
- * balance, as apps/web's expanded provider row lists them.
- */
-export function poolRows(
+type LimitReading = ReturnType<typeof limitReading>;
+
+/** One limit in an open provider row: a tile whose fill is the balance, as apps/web's LimitRow. */
+export interface LimitTile {
+  readonly key: string;
+  readonly label: string;
+  /** The pool account the tile is for: its email draws a chip, any other name shows as text. */
+  readonly chip: string | null;
+  readonly name: string | null;
+  readonly fill: number;
+  readonly tick: number | null;
+  readonly tone: Tone;
+  readonly ahead: boolean;
+  readonly value: string;
+  readonly ariaLabel: string;
+  readonly title: string;
+  readonly details: ReadonlyArray<string>;
+  readonly wide: boolean;
+}
+
+function limitTile(
   m: M,
-  window: LimitPoolWindow,
+  key: string,
+  reading: LimitReading,
   now: number,
   display: UsageDisplay,
-): ReadonlyArray<Row> {
-  return [
-    poolRow(m, window, now, display),
-    ...(weeklyMembers(window) ?? []).map((member) => {
-      const name = member.account.displayName ?? member.account.email ?? null;
-      const row = limitRow(
-        m,
-        member.window,
-        now,
-        display,
-        JSON.stringify([window.id, member.account.key]),
-        name ?? undefined,
-      );
-      return name === null ? row : { ...row, label: name };
-    }),
-  ];
+  accountLabel: string | undefined,
+  member?: LimitPoolMember,
+): LimitTile {
+  const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
+  const { showUsed } = display;
+  const accounts = pool?.members.length ?? 1;
+  const from = member ? poolSources({ members: [member] }) : pool && poolSources(pool);
+  const name = member?.account.displayName ?? member?.account.email;
+  const chip = name?.includes("@") ? name : null;
+  const identity = chip ? m(msg`Account ${{ initials: accountInitials(chip) }}`) : name;
+  const sources = from
+    ? [...from.hubs, ...(from.signedIn ? [m(msg("Signed-in accounts"))] : [])]
+    : [];
+  const resetsAt = "members" in window ? next?.member.window.resetsAt : window.resetsAt;
+  const resetAt = resetsAt ? Date.parse(resetsAt) : Number.NaN;
+  const reset =
+    resetsAt && resetAt > now
+      ? {
+          duration: formatDuration(resetAt - now, m),
+          time: formatUpcomingTimestamp(resetsAt, display.timestampFormat, now, undefined, m),
+        }
+      : null;
+  const details = [
+    identity || accountLabel || null,
+    pace && timeLeft !== null
+      ? `${m(PACE_LABEL[pace])} · ${m(msg`${{ timeLeft }}% of the window left`)}`
+      : null,
+    reset
+      ? accounts > 1 && next
+        ? m(
+            msg`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`,
+          )
+        : m(msg`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`)
+      : null,
+    sources.length > 0 ? m(msg`From ${{ sources: sources.join(", ") }}`) : null,
+  ].filter((detail) => detail !== null);
+  const title = showUsed
+    ? accounts > 1
+      ? m(
+          msg`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`,
+        )
+      : m(msg`${{ label: window.label }}: ${{ used: displayed }}% used`)
+    : accounts > 1
+      ? m(msg`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`)
+      : m(msg`${{ label: window.label }}: ${{ left }}% left`);
+  const ariaValue = showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ left }}% left`);
+  return {
+    key,
+    label: window.label,
+    chip,
+    name: chip === null ? (name ?? null) : null,
+    fill: displayed,
+    tick: timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
+    tone,
+    ahead,
+    value: `${displayed}%`,
+    ariaLabel: accounts > 1 ? title : m(msg`${{ label: window.label }}: ${{ value: ariaValue }}`),
+    title,
+    details,
+    wide: member !== undefined || window.label.length > 9 || window.label.includes("·"),
+  };
 }
+
+/** apps/web's collapsible provider row: one agent's or account's limits under one header. */
+export interface LimitGroup {
+  readonly key: string;
+  readonly driver: ServerProvider["driver"] | undefined;
+  readonly label: string;
+  readonly accountLabel: string | undefined;
+  /** Accounts in the group's pool; the open header names more than one. */
+  readonly accounts: number;
+  /** The general weekly window the closed header names, when the group has one. */
+  readonly weeklyLabel: string | null;
+  /** What the closed header shows: the weekly balance, or up to three balances. */
+  readonly summary: ReadonlyArray<{
+    readonly key: string;
+    readonly value: string;
+    readonly tone: Tone;
+    readonly srLabel: string | null;
+  }>;
+  readonly overflow: number;
+  /** A group with a weekly balance starts closed; any other starts open. */
+  readonly closedByDefault: boolean;
+  readonly tiles: ReadonlyArray<LimitTile>;
+}
+
+type LimitEntry = {
+  readonly key: string;
+  readonly window: ServerProviderUsageWindow | LimitPoolWindow;
+  readonly accountLabel: string | undefined;
+  readonly driver: ServerProvider["driver"] | undefined;
+};
+
+/** apps/web ThreadDetailsUsage's groups: limits by agent and quota account, in first-seen order. */
+export function limitGroups(
+  m: M,
+  entries: ReadonlyArray<LimitEntry>,
+  provider: ServerProvider | undefined,
+  now: number,
+  display: UsageDisplay,
+): ReadonlyArray<LimitGroup> {
+  const byKey = new Map<string, Array<LimitEntry>>();
+  for (const entry of entries) {
+    const key = JSON.stringify([entry.driver, entry.accountLabel]);
+    const group = byKey.get(key);
+    if (group === undefined) byKey.set(key, [entry]);
+    else group.push(entry);
+  }
+  return [...byKey].flatMap(([key, group]) => {
+    const [first] = group;
+    if (first === undefined) return [];
+    const { driver, accountLabel } = first;
+    const pool = "members" in first.window ? first.window : null;
+    const limits = group.map((entry) => ({
+      key: entry.key,
+      reading: limitReading(entry.window, now, display.showUsed),
+    }));
+    // Only native Claude windows use seven_day to distinguish the general allowance.
+    const weeklyLimits = limits.filter(
+      ({ reading }) =>
+        reading.window.kind === "weekly" &&
+        (accountLabel !== undefined ||
+          driver !== "claudeAgent" ||
+          reading.window.id === "seven_day"),
+    );
+    const [weekly] = weeklyLimits;
+    const summary = weekly ? [weekly] : limits.length > 3 ? limits.slice(0, 2) : limits;
+    return [
+      {
+        key,
+        driver,
+        label:
+          (driver === provider?.driver && !pool && provider?.displayName?.trim()) ||
+          (driver ? (providerClients.get(driver)?.label ?? driver) : m(msg("Usage limits"))),
+        accountLabel,
+        accounts: pool?.columns.length ?? 1,
+        weeklyLabel: weekly ? weekly.reading.window.label : null,
+        summary: summary.map(({ key, reading }) => ({
+          key,
+          value: `${reading.displayed}%`,
+          tone: reading.tone,
+          srLabel: weekly ? null : reading.window.label,
+        })),
+        overflow: (weekly ? weeklyLimits : limits).length - summary.length,
+        closedByDefault: weekly !== undefined,
+        tiles: limits.flatMap(({ key, reading }) =>
+          reading.weeklyMembers === null
+            ? [limitTile(m, key, reading, now, display, accountLabel)]
+            : reading.weeklyMembers.map((member) =>
+                limitTile(
+                  m,
+                  JSON.stringify([key, member.account.key]),
+                  limitReading(member.window, now, display.showUsed),
+                  now,
+                  display,
+                  accountLabel,
+                  member,
+                ),
+              ),
+        ),
+      },
+    ];
+  });
+}
+
+const LegacyCollapsedLimitGroups = Schema.Array(Schema.String);
+const CollapsedLimitGroups = Schema.Union([
+  LegacyCollapsedLimitGroups,
+  Schema.Record(Schema.String, Schema.Boolean),
+]);
+type CollapsedLimitGroups = typeof CollapsedLimitGroups.Type;
+const isLegacyCollapsed = Schema.is(LegacyCollapsedLimitGroups);
+
+/** apps/web's saved provider rows, per thread environment and agent: which ones are closed. */
+export const CollapsedLimits = UiAtom.family(
+  Atom.family((key: string) => storedAtom(key, CollapsedLimitGroups, () => ({}))),
+  { name: "ThreadDetailsCollapsedLimits", schema: CollapsedLimitGroups },
+);
+
+export const collapsedLimitsKey = (
+  environmentId: EnvironmentId,
+  providerInstanceId: ProviderInstanceId | null,
+) =>
+  `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`;
+
+/** The old array named the closed rows and implicitly marked every other visible one open. */
+const collapsedGroups = (
+  value: CollapsedLimitGroups,
+  groupKeys: ReadonlyArray<string>,
+): Readonly<Record<string, boolean>> =>
+  isLegacyCollapsed(value)
+    ? Object.fromEntries([
+        ...groupKeys.map((key) => [key, false] as const),
+        ...value.map((key) => [key, true] as const),
+      ])
+    : value;
+
+const limitValueColor = (tone: Tone) =>
+  tone === "error"
+    ? "text-error-foreground"
+    : tone === "warning"
+      ? "text-warning-foreground"
+      : "text-foreground";
+
+const limitTileView = (h: H, m: M, tile: LimitTile) =>
+  Tooltip.Trigger(h, {
+    key: tile.key,
+    side: "left",
+    sideOffset: 16,
+    label: h.div.class("flex flex-col gap-0.5 text-muted-foreground").children(
+      h.span.class("text-foreground").children(tile.title),
+      tile.details.map((detail) => h.span.key(detail).children(detail)),
+      h.span.children(m(msg("Open usage"))),
+    ),
+    render: (trigger) =>
+      trigger(h.button.attr("type", "button"))
+        .attr("aria-label", tile.ariaLabel)
+        .attr("aria-description", tile.details.length > 0 ? tile.details.join(". ") : undefined)
+        .class(
+          "relative isolate flex min-h-8 min-w-[min(7rem,100%)] grow cursor-pointer items-center justify-between gap-1 rounded-md px-2 py-1 text-left text-foreground/80 outline-none hover:bg-black/[0.035] hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:bg-black/[0.06] data-popup-open:bg-black/[0.035] dark:hover:bg-white/[0.08] dark:active:bg-white/[0.12] dark:data-popup-open:bg-white/[0.08]",
+          tile.wide ? "basis-full" : "basis-[45%]",
+        )
+        .on("click", () => UsageSectionMessage.PressedRow())
+        .children(
+          h.span
+            .attr("aria-hidden", "true")
+            .class(
+              "pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit] bg-foreground/[0.035] dark:bg-foreground/[0.055]",
+            )
+            .children(
+              h.span
+                .class(
+                  "absolute inset-y-0 start-0",
+                  tile.tone === "error"
+                    ? "bg-error/15"
+                    : tile.tone === "warning"
+                      ? "bg-warning/15"
+                      : "bg-foreground/10",
+                )
+                .style({ width: `${tile.fill}%` }),
+              tile.tick !== null &&
+                h.span
+                  .class("absolute inset-y-0 w-px border-y-5 border-foreground/50")
+                  .style({ insetInlineStart: `clamp(3px, ${tile.tick}%, calc(100% - 4px))` }),
+            ),
+          h.span
+            .class("flex min-w-0 items-center gap-1.5 wrap-anywhere")
+            .children(
+              tile.label,
+              tile.chip !== null
+                ? AccountChip(h, m, tile.chip)
+                : tile.name !== null &&
+                    h.span.class("truncate text-muted-foreground").children(tile.name),
+            ),
+          h.span
+            .class(
+              "inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums",
+              limitValueColor(tile.tone),
+              tile.tone !== null && "light:brightness-85",
+            )
+            .children(
+              tile.ahead &&
+                LucideIcon(h, TrendingUp, { size: 12 })
+                  .attr("class", "size-3")
+                  .attr("aria-hidden", "true"),
+              tile.value,
+            ),
+        ),
+  });
+
+const limitGroupView = (
+  h: H,
+  m: M,
+  group: LimitGroup,
+  open: boolean,
+  showUsed: boolean,
+  groupKeys: ReadonlyArray<string>,
+) =>
+  Collapsible.Root(h, {
+    key: group.key,
+    props: { open },
+    onEmit: Collapsible.events(h, {
+      onToggle: (next) =>
+        UsageSectionMessage.ToggledLimitGroup({ key: group.key, open: next, groupKeys }),
+    }),
+    view: (fold) =>
+      fold.root(h.div.class("col-span-3 min-w-0")).children(
+        fold.trigger(h.button.attr("type", "button").class(ROW, "group/limits")).children(
+          group.driver !== undefined &&
+            ProviderIcon(h, { driver: group.driver, displayName: group.label, size: 16 }),
+          h.span.class("flex min-w-0 items-baseline gap-1.5").children(
+            h.span.class("truncate").children(group.label),
+            group.weeklyLabel !== null &&
+              h.span
+                .class(
+                  "truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden",
+                )
+                .children(group.weeklyLabel),
+            group.accountLabel !== undefined
+              ? h.span
+                  .class("truncate text-xs font-normal text-muted-foreground")
+                  .children(group.accountLabel)
+              : group.accounts > 1 &&
+                  h.span
+                    .class(
+                      "hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline",
+                    )
+                    .children(
+                      m(
+                        msg`${plural(
+                          { count: group.accounts },
+                          {
+                            one: part`${{ count: group.accounts }} account`,
+                            other: part`${{ count: group.accounts }} accounts`,
+                          },
+                        )}`,
+                      ),
+                    ),
+          ),
+          h.span.class("ms-auto flex shrink-0 items-center gap-2").children(
+            h.span
+              .class(
+                "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
+                group.weeklyLabel !== null ? "gap-1.5" : "gap-3",
+              )
+              .children(
+                group.summary.map((entry) =>
+                  h.span
+                    .key(entry.key)
+                    .class(limitValueColor(entry.tone))
+                    .children(
+                      entry.srLabel !== null &&
+                        h.span.class("sr-only").children(`${entry.srLabel} `),
+                      entry.value,
+                    ),
+                ),
+                group.overflow > 0 &&
+                  h.span.class("text-muted-foreground").children(`+${group.overflow}`),
+              ),
+            h.span
+              .class("sr-only group-aria-expanded/limits:hidden")
+              .children(
+                showUsed
+                  ? m(msg({ context: "consumed usage" })`Used`)
+                  : m(msg({ context: "remaining usage" })`Left`),
+              ),
+            LucideIcon(h, ChevronDown, { size: 16 }).attr(
+              "class",
+              "size-4 shrink-0 -rotate-90 text-muted-foreground transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+            ),
+          ),
+        ),
+        Collapsible.Panel(h, fold)?.children(
+          h.div
+            .class("mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5")
+            .children(group.tiles.map((tile) => limitTileView(h, m, tile))),
+        ),
+      ),
+  });
 
 /** The agent whose limits wait on usage access, as the dialog asks about it. */
 const accessPromptOf = (
@@ -512,7 +819,7 @@ const ShowUsageLimits = Command.make("t3/thread/details/ShowUsageLimits", { args
   }),
 );
 
-class ReadNow extends Command.Service<ReadNow>()("t3/thread/details/ReadNow", {
+export class ReadNow extends Command.Service<ReadNow>()("t3/thread/details/ReadNow", {
   args: {},
   success: UsageSectionMessage,
 }) {
@@ -533,7 +840,13 @@ export const UsageSection = Html.component({
     accessDeclined: Schema.Array(Schema.String),
   }),
   message: UsageSectionMessage,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    collapsedLimits: {
+      owner: CollapsedLimits,
+      select: (_model, props) => collapsedLimitsKey(props.environmentId, props.providerInstanceId),
+    },
+  },
   queries: {
     config: {
       query: LiveServerConfig,
@@ -581,6 +894,16 @@ export const UsageSection = Html.component({
               }).pipe(Command.map((error) => UsageSectionMessage.CompletedSaveAccess({ error }))),
             );
       },
+      ToggledLimitGroup: ($, { key, open, groupKeys }) =>
+        $.run(
+          CollapsedLimits.set(
+            collapsedLimitsKey($.props.environmentId, $.props.providerInstanceId),
+            {
+              ...collapsedGroups($.reads.collapsedLimits, groupKeys),
+              [key]: !open,
+            },
+          ),
+        ),
       CompletedSaveAccess: ($, { error }) =>
         error === null
           ? $.evolve({ accessOpen: false })
@@ -646,37 +969,49 @@ export const UsageSection = Html.component({
         props.providerInstanceId !== null
           ? accessPromptOf(props, model.providers)
           : null;
-      const limitRows: ReadonlyArray<Row> =
+      const limits = resolved?.kind === "instance" ? resolved.limits : null;
+      const notice = limits === null ? null : limitsNotice(limits, m);
+      const noticeRow: Row | null =
+        accessPrompt === null && notice !== null && quotas.length === 0
+          ? {
+              key: "notice",
+              label: m(msg({ context: "usage limits row label" })`Limits`),
+              fill: null,
+              tone: null,
+              tick: null,
+              value: m(msg("Unavailable")),
+              ariaValue: m(msg("Unavailable")),
+              tooltip: [notice],
+              muted: false,
+              opensUsage: true,
+            }
+          : null;
+      const provider = model.providers.find(
+        (entry) => entry.instanceId === props.providerInstanceId,
+      );
+      const windows =
         resolved?.kind === "pool"
-          ? resolved.windows.flatMap((window) => poolRows(m, window, now, model.display))
-          : accessPrompt !== null
+          ? resolved.windows
+          : notice !== null || limits === null
             ? []
-            : resolved !== null && (quotas.length === 0 || limitsNotice(resolved.limits) === null)
-              ? limitsNotice(resolved.limits, m) !== null
-                ? [
-                    {
-                      key: "notice",
-                      label: m(msg({ context: "usage limits row label" })`Limits`),
-                      fill: null,
-                      tone: null,
-                      tick: null,
-                      value: m(msg("Unavailable")),
-                      ariaValue: m(msg("Unavailable")),
-                      tooltip: [limitsNotice(resolved.limits, m) ?? ""],
-                      muted: false,
-                      opensUsage: true,
-                    },
-                  ]
-                : resolved.limits.windows.map((window) =>
-                    limitRow(m, window, now, model.display, window.id),
-                  )
-              : [];
-      const rows = [
-        ...limitRows,
-        ...quotas.map(({ key, accountLabel, window }) =>
-          limitRow(m, window, now, model.display, key, accountLabel),
-        ),
-      ];
+            : limits.windows;
+      const groups = limitGroups(
+        m,
+        [
+          ...windows.map((window) => ({
+            key: `${window.kind}:${window.id}`,
+            window,
+            accountLabel: undefined,
+            driver: "members" in window ? window.members[0]?.account.driver : provider?.driver,
+          })),
+          ...quotas.map((quota) => ({ ...quota, driver: provider?.driver })),
+        ],
+        provider,
+        now,
+        model.display,
+      );
+      const groupKeys = groups.map((group) => group.key);
+      const collapsed = collapsedGroups(h.reads.collapsedLimits, groupKeys);
       const context =
         props.showContext && props.context !== null
           ? contextRow(m, h.reads.i18n.locale, props.context)
@@ -684,29 +1019,45 @@ export const UsageSection = Html.component({
       const section = (
         id: string,
         title: string,
-        list: ReadonlyArray<Row>,
-        lead: View.Input<UsageSectionMessage> = null,
+        compact: boolean,
+        ...content: ReadonlyArray<View.Input<UsageSectionMessage>>
       ) =>
         h.section
           .key(id)
           .attr("aria-label", title)
-          .attr("data-thread-details-compact-rows", "")
+          .attr("data-thread-details-compact-rows", compact ? "" : undefined)
           .class(SECTION, SECTION_RULE)
           .children(
-            h.div.class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs").children(
-              lead,
-              list.map((row) => usageRow(h, m, row, UsageSectionMessage.PressedRow())),
-            ),
+            h.div
+              .class("grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 gap-y-1 text-xs")
+              .children(...content),
           );
       return h.div.class("contents").children(
-        (accessPrompt !== null || rows.length > 0) &&
+        (accessPrompt !== null || noticeRow !== null || groups.length > 0) &&
           section(
             "usage",
             m(msg("Usage limits")),
-            rows,
-            accessPrompt === null ? null : accessRow(h, m, model.canAnswerAccess),
+            accessPrompt !== null || groups.length === 0,
+            accessPrompt !== null && accessRow(h, m, model.canAnswerAccess),
+            noticeRow !== null && usageRow(h, m, noticeRow, UsageSectionMessage.PressedRow()),
+            groups.map((group) =>
+              limitGroupView(
+                h,
+                m,
+                group,
+                !(collapsed[group.key] ?? group.closedByDefault),
+                model.display.showUsed,
+                groupKeys,
+              ),
+            ),
           ),
-        context !== null && section("context", m(msg("Context window")), [context]),
+        context !== null &&
+          section(
+            "context",
+            m(msg("Context window")),
+            true,
+            usageRow(h, m, context, UsageSectionMessage.PressedRow()),
+          ),
         accessPrompt !== null &&
           model.accessOpen &&
           UsageAccessDialog(h, {
