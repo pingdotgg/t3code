@@ -71,16 +71,11 @@ function retryAt(item: LimitSignal, rateLimited: boolean) {
     return;
   const at = DateTime.toEpochMillis(item.updatedAt);
   const reset = failure.resetAt == null ? 0 : Date.parse(failure.resetAt);
-  return {
-    at,
-    reset,
-    // Terminal items retain the last retry for display. Its timer began
-    // with the running notification and must not restart at failure.
-    until:
-      at +
-      ((item.status === "running" ? item.retry?.retryDelayMs : null) ??
-        (reset > at ? 0 : BACKOFF_MS)),
-  };
+  // The running notification already set the deadline. A terminal item
+  // retains that delay for display, and transition keeps any remaining wait.
+  const delay = item.retry?.retryDelayMs;
+  if (delay != null) return { at, reset, until: item.status === "running" ? at + delay : at };
+  return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
 
 function transition(
