@@ -990,7 +990,7 @@ function htmlCellContent(cell: Element): string {
       const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
       if (!text) continue;
       if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
-      html += escapeHtml(text).replace(/[\u00a0\u0003]/g, "&nbsp;");
+      html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }

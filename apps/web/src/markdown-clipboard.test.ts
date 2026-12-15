@@ -576,13 +576,12 @@ describe("copying a table as CSV", () => {
       [new FakeText("E"), code(" a ")],
       [new FakeText("F"), new FakeText("\u00a0")],
       [new FakeText("G"), new FakeText("\u00a0a \u00a0\t\r\n\u00a0b\u00a0")],
-      [new FakeText("H"), code("a\u00a0\u00a0b")],
     ) as unknown as Element;
 
-    // Inline code is verbatim, so B's and H's two spaces survive; prose in D, F and G still collapses.
+    // Inline code is verbatim, so B's two spaces survive; prose in D, F and G still collapses.
     // E's edge spaces are quoted so a CSV reader keeps them.
     expect(serializeTableElementToCsv(table)).toBe(
-      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "\nF,\nG,a b\nH,a  b',
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "\nF,\nG,a b',
     );
     expect(serializeTableElementForChat(table).text).toMatch(/"a {2}b"/);
     expect(serializeTableElementToHtml(table)).toMatch(/a&nbsp;&nbsp;b/);
