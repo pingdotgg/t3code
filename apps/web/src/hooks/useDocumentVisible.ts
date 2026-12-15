@@ -1,36 +1,14 @@
-import { use, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 
-import { OwnerWindowContext } from "../lib/ownerWindow";
+import { getDocumentActivity, subscribeDocumentActivity } from "../lib/documentActivity";
+import { useOwnerWindow } from "../lib/ownerWindow";
 
-const subscribers = new WeakMap<Document, (onStoreChange: () => void) => () => void>();
-
-function noopSubscribe(): () => void {
-  return () => {};
-}
-
-function subscribeForDocument(doc: Document | null): (onStoreChange: () => void) => () => void {
-  if (doc === null) return noopSubscribe;
-  const existing = subscribers.get(doc);
-  if (existing !== undefined) return existing;
-  const subscribe = (onStoreChange: () => void) => {
-    doc.addEventListener("visibilitychange", onStoreChange);
-    return () => doc.removeEventListener("visibilitychange", onStoreChange);
-  };
-  subscribers.set(doc, subscribe);
-  return subscribe;
-}
-
-function readServerDocumentVisible(): boolean {
-  return true;
-}
-
-/** Whether the caller's window is currently visible (`visibilityState !== "hidden"`). */
+/** Whether the window drawing the caller is visible. Losing focus alone does not count. */
 export function useDocumentVisible(): boolean {
-  const view = use(OwnerWindowContext) ?? (typeof window === "undefined" ? null : window);
-  const doc = view?.document ?? (typeof document === "undefined" ? null : document);
+  const view = useOwnerWindow();
   return useSyncExternalStore(
-    subscribeForDocument(doc),
-    () => doc === null || doc.visibilityState !== "hidden",
-    readServerDocumentVisible,
+    (onStoreChange) => subscribeDocumentActivity(onStoreChange, view),
+    () => getDocumentActivity(view).visible,
+    () => true,
   );
 }

@@ -32,7 +32,6 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
 import { formatBytes } from "../../lib/formatBytes";
-import { useProcessResourceHistory } from "../../lib/resourceTelemetryState";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
@@ -796,13 +795,17 @@ function DiagnosticsSettingsBody() {
     error: resourceError,
     isPending: isResourcePending,
     refresh: refreshResources,
-  } = useProcessResourceHistory(
-    {
-      windowMs: selectedResourceWindow.windowMs,
-      bucketMs: selectedResourceWindow.bucketMs,
-    },
-    environmentId,
-    { enabled: canReadDiagnostics, resolve: m },
+  } = useEnvironmentQuery(
+    environmentId === null || !canReadDiagnostics || !documentVisible
+      ? null
+      : serverEnvironment.processResourceHistory({
+          environmentId,
+          input: {
+            windowMs: selectedResourceWindow.windowMs,
+            bucketMs: selectedResourceWindow.bucketMs,
+          },
+        }),
+    m,
   );
   const [isOpeningLogsDirectory, setIsOpeningLogsDirectory] = useState(false);
   const [openLogsDirectoryError, setOpenLogsDirectoryError] = useState<string | null>(null);

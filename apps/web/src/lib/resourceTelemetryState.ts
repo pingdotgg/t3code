@@ -4,12 +4,9 @@ import type {
   EnvironmentId,
   ResourceTelemetryHistoryInput,
   ResourceTelemetrySnapshot,
-  ServerProcessResourceHistoryInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg, useMessages } from "gt-react";
-
-import type { MessageResolver } from "../i18n/messages";
 
 import { useDocumentVisible } from "../hooks/useDocumentVisible";
 import { usePrimaryEnvironment } from "../state/environments";
@@ -85,27 +82,6 @@ export function useResourceTelemetryHistory(
     environmentId === null || !canReadDiagnostics || !documentVisible
       ? null
       : serverEnvironment.resourceTelemetryHistory({ environmentId, input }),
-    resolve,
-  );
-}
-
-export function useProcessResourceHistory(
-  input: ServerProcessResourceHistoryInput,
-  environmentId: EnvironmentId | null,
-  options?: {
-    readonly enabled?: boolean;
-    readonly resolve?: MessageResolver;
-  },
-) {
-  const hasScope = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
-  const enabled = options?.enabled ?? hasScope;
-  const documentVisible = useDocumentVisible();
-  const currentMessages = useMessages();
-  const resolve = options?.resolve ?? currentMessages;
-  return useEnvironmentQuery(
-    environmentId === null || !enabled || !documentVisible
-      ? null
-      : serverEnvironment.processResourceHistory({ environmentId, input }),
     resolve,
   );
 }
