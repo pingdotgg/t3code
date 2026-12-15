@@ -761,9 +761,9 @@ export function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
-  const hasServerConfig = useAtomValue(
+  const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config !== null,
+    (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
@@ -1296,7 +1296,7 @@ export function Composer(props: {
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
-      supportsFiles={hasServerConfig}
+      supportsFiles={supportsFiles}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
   );
