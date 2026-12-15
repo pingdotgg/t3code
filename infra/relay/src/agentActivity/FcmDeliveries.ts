@@ -88,6 +88,21 @@ function resultKey(
   return JSON.stringify([row.environmentId, row.threadId, row.phase, row.updatedAt]);
 }
 
+const decodeResultKey = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String])),
+);
+
+// Turning off the card clears its rows without re-reading them. Alerts can still be enabled.
+function clearedCardBaseline(stored: typeof LiveActivities.DeliveryBaseline.Type, nowMs: number) {
+  const alertedResults = stored.alertedResults?.filter((key) => {
+    const result = decodeResultKey(key);
+    return Option.isSome(result) && isFreshTerminalNotification(result.value[3], nowMs);
+  });
+  return alertedResults?.length
+    ? { ...stored, activeCount: 0, activities: [], alertedResults }
+    : null;
+}
+
 function androidAlertForAggregate(activities: ReadonlyArray<RelayAgentActivityAggregateRow>) {
   const first = activities[0];
   const alert = alertForActivityRows(activities);
@@ -229,12 +244,15 @@ const make = Effect.gen(function* () {
       });
       // A cleared card still has a delivery timestamp. Compare all queued threads against
       // an empty card so the first job cannot silently acknowledge another thread's alert.
-      const previousAggregate = target.last_aggregate_json
+      const stored = target.last_aggregate_json
         ? Option.getOrNull(decodePreviousActivity(target.last_aggregate_json))
+        : null;
+      const previousAggregate = stored?.activities.length
+        ? stored
         : target.last_live_activity_delivery_at && aggregate
-          ? { activities: [], alertedResults: [] }
+          ? { activities: [] }
           : null;
-      const alertedResults = new Set(previousAggregate?.alertedResults);
+      const alertedResults = new Set(stored?.alertedResults);
       let alert: ReturnType<typeof androidAlertForState | typeof androidAlertForAggregate> = null;
       // Deletions update the card but must not consume another thread's pending completion alert.
       let acknowledgeAggregate = job.state !== null || job.replay === true || aggregate === null;
@@ -371,13 +389,22 @@ const make = Effect.gen(function* () {
           )
           .map(resultKey)
           .filter((key) => alertedResults.has(key));
+        let baseline: typeof LiveActivities.DeliveryBaseline.Type | null = aggregate;
+        if (aggregate && recent.length > 0) {
+          baseline = { ...aggregate, alertedResults: recent };
+        } else if (
+          stored &&
+          !preferences.value.liveActivitiesEnabled &&
+          preferences.value.notificationsEnabled
+        ) {
+          baseline = clearedCardBaseline(stored, now.epochMilliseconds);
+        }
         yield* devices.markDelivery({
           userId: job.userId,
           deviceId: job.deviceId,
           kind: active ? "live_activity_update" : "live_activity_end",
           // Retain terminal rows as the baseline so finished-card replays cannot alert again.
-          aggregate:
-            aggregate && recent.length > 0 ? { ...aggregate, alertedResults: recent } : aggregate,
+          aggregate: baseline,
           deliveredAt: DateTime.formatIso(now),
         });
       }

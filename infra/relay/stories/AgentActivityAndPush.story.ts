@@ -334,6 +334,19 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         ctx.queues.fcmJobs.push(firstJob);
       }),
       Story.drainFcm({ acked: 1, retried: 0 }),
+      [false, true].flatMap((liveActivitiesEnabled) => [
+        Story.User.registerDevice(user, {
+          ...pixel,
+          preferences: { ...pixel.preferences, liveActivitiesEnabled },
+        }),
+        Story.ok(),
+        Story.drainFcm({ acked: 1, retried: 0 }),
+        Story.expect("replay clears or restores the card without an alert", ({ ctx }) => {
+          const data = parseFcmMessages(ctx.http.fcmRequests).at(-1)?.data;
+          expect(data?.active).toBe(String(liveActivitiesEnabled));
+          expect(data?.alert_id).toBeUndefined();
+        }),
+      ]),
       Story.User.unlink(user, busy),
       Story.ok(),
       Story.Host.publishActivity(box, "next"),
