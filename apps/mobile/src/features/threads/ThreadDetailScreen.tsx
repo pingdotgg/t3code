@@ -606,8 +606,6 @@ function ThreadDetailBody(
   };
   const [anchorMessageId, setAnchorMessageId] = useState<MessageId | null>(null);
   const [isAtEnd, setIsAtEnd] = useState(true);
-  const [sendingWithKeyboard, setSendingWithKeyboard] = useState(false);
-  if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
   const composerBottomInset = useComposerBottomInset();
   const composerKeyboardOffset = composerBottomInset;
@@ -1424,7 +1422,6 @@ function ThreadDetailBody(
         !KeyboardController.isVisible()
       )
         return;
-      setSendingWithKeyboard(true);
       dismissingKeyboard = true;
     });
     if (messageId === null || scope.aborted) {
@@ -1703,7 +1700,6 @@ function ThreadDetailBody(
                     onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
                     contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                     keyboardOffset={composerKeyboardOffset}
-                    sendingWithKeyboard={sendingWithKeyboard}
                     fitShortFeedToViewport={questionInFlow && !isKeyboardVisible}
                     contentBottomInset={
                       questionInFlow
