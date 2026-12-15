@@ -407,7 +407,6 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        environmentId={EnvironmentId.make(props.params.environmentId)}
         item={{
           subject: pr.url,
           pullRequest: {

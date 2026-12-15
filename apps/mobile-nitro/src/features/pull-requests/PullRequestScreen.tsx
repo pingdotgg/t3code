@@ -360,7 +360,6 @@ function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = overview;
   return (
     <WorkflowRunsAbout
-      environmentId={params.environmentId}
       item={{
         subject: props.pr.url,
         pullRequest: {
