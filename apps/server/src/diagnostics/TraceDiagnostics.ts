@@ -106,7 +106,14 @@ function isStreamingSubscriptionSpan(
   const method = rpcMethod ?? (name.startsWith("ws.rpc.") ? name.slice("ws.rpc.".length) : name);
   return (
     method === "terminal.observe" ||
-    method.split(".").some((segment) => segment === "subscribe" || /^subscribe[A-Z]/u.test(segment))
+    method
+      .split(".")
+      .some(
+        (segment) =>
+          segment === "subscribe" ||
+          /^subscribe[A-Z]/u.test(segment) ||
+          /[a-z]Subscribe$/u.test(segment),
+      )
   );
 }
 
