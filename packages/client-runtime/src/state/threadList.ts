@@ -261,14 +261,15 @@ export function partitionThreadList<T extends PartitionableThread>(
 
   placePinnedGroups(pinned, active);
   const pinnedThreads = adjacentGroupMembers(sortPinnedThreadsByOrderKey(pinned));
-  const activeThreads = adjacentGroupMembers(
-    input.sortActiveBySend
-      ? sortWorkingThreadsBySend(active)
-      : workingShelfEnabled
-        ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
-        : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
-    true,
-  );
+  // Project folders show flat rows, so hidden groups must not change send order.
+  const activeThreads = input.sortActiveBySend
+    ? sortWorkingThreadsBySend(active)
+    : adjacentGroupMembers(
+        workingShelfEnabled
+          ? sortInboxThreadsByReturn(active, input.inboxReturnAt, visibleThreads)
+          : sortActiveThreadsByOrderKey(active, undefined, visibleThreads),
+        true,
+      );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
   const snoozedThreads = adjacentGroupMembers(snoozedByWake, true);
