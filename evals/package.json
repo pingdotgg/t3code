@@ -11,7 +11,7 @@
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
-    "typecheck": "effect-tsgo tsrs --noEmit",
+    "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "test": "vp test run --config ../vite.config.ts --dir ."
   },
   "dependencies": {

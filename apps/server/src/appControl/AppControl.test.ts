@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { type AppCommand, AuthSessionId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { AppCommand, AuthSessionId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -9,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as AppControl from "./AppControl.ts";
 
+const isAppCommand = Schema.is(AppCommand);
 const commandAction = (command: AppCommand) => ({ _tag: "command", command }) as const;
 const makeAppControl = AppControl.make.pipe(Effect.provide(NodeCrypto.layer));
 const desktop = { sessionId: AuthSessionId.make("desktop"), windowId: "socket-a:0" };
@@ -60,3 +62,15 @@ it.effect("fails when no window is open or the window does not answer", () =>
     );
   }).pipe(Effect.scoped),
 );
+
+it("keeps send and selection shortcuts under user control", () => {
+  for (const command of [
+    "composer.sendAlternate",
+    "composer.sendBackground",
+    "composer.sendAndNewThread",
+    "composer.sendAndNextThread",
+    "chat.citeSelection",
+  ]) {
+    expect(isAppCommand(command)).toBe(false);
+  }
+});
