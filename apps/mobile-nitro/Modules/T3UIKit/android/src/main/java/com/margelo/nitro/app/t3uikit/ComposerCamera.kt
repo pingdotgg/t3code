@@ -382,7 +382,8 @@ internal class ComposerCamera(
         // CameraX sends Start before the first frame reaches the file.
         dispatch(Event.Started)
       } else if (event is VideoRecordEvent.Finalize) {
-        if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED) {
+        val reachedLimit = event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+        if ((!event.hasError() || reachedLimit) && video.length() > 0L) {
           dispatch(Event.Finish, Result.success(video))
         } else {
           fail(event.cause ?: Error("Could not record video."))

@@ -139,15 +139,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     preview.frame = panel.bounds
     shutter.center = CGPoint(
       x: bounds.midX, y: height - max(view.safeAreaInsets.bottom + 8, 32) - 40)
-    guard phase == .ready, let connection = preview.connection else { return }
-    let angle: CGFloat
-    switch view.window?.windowScene?.interfaceOrientation {
-    case .landscapeLeft: angle = 180
-    case .landscapeRight: angle = 0
-    case .portraitUpsideDown: angle = 270
-    default: angle = 90
-    }
-    if connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+    if phase == .ready || phase == .preparing { align() }
   }
 
   override func viewDidAppear(_ animated: Bool) {
@@ -317,10 +309,18 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
     }
   }
 
-  private func align(_ output: AVCaptureOutput) {
-    if let camera = output.connection(with: .video), let angle = preview.connection?.videoRotationAngle,
-      camera.isVideoRotationAngleSupported(angle)
-    {
+  private func align(_ output: AVCaptureOutput? = nil) {
+    let angle: CGFloat
+    switch view.window?.windowScene?.interfaceOrientation {
+    case .landscapeLeft: angle = 180
+    case .landscapeRight: angle = 0
+    case .portraitUpsideDown: angle = 270
+    default: angle = 90
+    }
+    if let connection = preview.connection, connection.isVideoRotationAngleSupported(angle) {
+      connection.videoRotationAngle = angle
+    }
+    if let camera = output?.connection(with: .video), camera.isVideoRotationAngleSupported(angle) {
       camera.videoRotationAngle = angle
     }
   }
