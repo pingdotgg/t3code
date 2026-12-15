@@ -107,9 +107,19 @@ fork's file.
   the phone connected to it and a Windows desktop app that also connects to it show the same list.
   While the home is away, the last list read stays on screen and changes are refused; an app never
   takes another server's list instead. Settings > Products names the home.
-- Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) show only
-  on a dev version (`moorageExampleWork`, a server run by the dev runner), joined to its Projects
-  by repository. The real app shows their empty states.
+- Work Items, Milestones and Goals, a part of their own, kept on the server that keeps Products
+  (the same rule, `products/home.ts`) and apart from it: a Work failure leaves Products and
+  Artifacts on. Ours alone: `apps/server/src/moorage/work/`, `packages/contracts/src/moorageWork.ts`,
+  `packages/client-runtime/src/moorageWork.ts` and `state/moorageWork.ts`. It holds everything
+  Moorage keeps about an item (decisions, landings, notes, state history, links, holds, triggers,
+  old numbers) so Moorage's items can be copied in later with `moorage.work.put`. The kinds, states
+  and moves are rows in its database that the server checks. Numbers are one sequence for items,
+  Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
+  Story moves to Merged when somebody records that the pull request with its landings merged
+  (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) exist only
+  on a dev version: `scripts/moorage-next/example-work.ts` puts them on its server through
+  `moorage.work.put`. Every other server shows the empty states.
 - `knip.jsonc`: the script that fills the dev version.
 - `apps/server/scripts/dev-replay-agent.ts`: our example conversations, turns that stay at work or
   fail, and real calls of T3 Code's own tools.
@@ -125,6 +135,8 @@ Moorage Next keeps its own data beside T3 Code's, in the same state folder (`use
 
 - `moorage-products.sqlite`, the Products and Projects, with numbered steps of its own in
   `apps/server/src/moorage/products/migrations`. Only a server that keeps Products has it.
+- `moorage-work.sqlite`, the Work Items, Milestones and Goals, with numbered steps of its own in
+  `apps/server/src/moorage/work/migrations`. Only a server that keeps Products has it.
 
 - `moorage.sqlite`, with numbered steps of its own in `apps/server/src/moorage/migrations`. T3 Code
   skips its migrator once its own newest step is reached, so a step of ours in its list would not run
@@ -133,10 +145,11 @@ Moorage Next keeps its own data beside T3 Code's, in the same state folder (`use
   folders, so a record never points there. A file goes only when the bin is emptied and nothing else
   uses it.
 
-Back up all three together, with the server stopped. The backup an update makes and the dev seed
+Back up all of them together, with the server stopped. The backup an update makes and the dev seed
 (`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
 `moorage/artifacts` stay but nothing names them. If `moorage-products.sqlite` is lost, the
-Products and Projects have to be added again; nothing else is lost with them.
+Products and Projects have to be added again; nothing else is lost with them. If
+`moorage-work.sqlite` is lost, every Work Item, Milestone and Goal and its history is gone.
 
 An older release that finds steps it does not know leaves the storage alone: the server runs, the
 artifact calls answer that the storage did not open, and the log says why. The next release that knows
@@ -242,8 +255,8 @@ plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so the
 carry the names the example Work Items use, so links between them open. The example artifacts are in
 `example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
 
-`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts
-and Products it made itself, which it lists in `examples/made.json`. It makes the example Products
+`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts,
+Products and Work it made itself, which it lists in `examples/made.json`. It makes the example Products
 through the server's own calls, and leaves out one whose name or repository a person already has. The server can only empty the whole bin, so the
 script takes those out of `moorage.sqlite` directly; this is for the dev version's data alone. A
 restart ends the thread that is at work; `examples` brings it back.

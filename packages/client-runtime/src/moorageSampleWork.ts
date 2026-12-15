@@ -1,8 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- sample content, as a person would have typed it */
 /**
- * Prototype stand-in for the server's Work: made-up items, the same ones on the web, desktop and
- * phone. The server keeps the Products and Projects; a dev version joins these to its example
- * Projects by repository (moorageProducts.ts), and the real app shows none of them.
+ * The shapes the Work, Milestone and Goal pages draw, and the made-up items a dev version's
+ * examples put on its server (scripts/moorage-next/example-work.ts). The pages read the server's
+ * own items, turned into these shapes by moorageWork.ts.
  */
 import type { MoorageWorkItem } from "@t3tools/contracts";
 

@@ -232,7 +232,7 @@ function ProjectPageFor({
         {view === "work" && mayChange && projects.length > 0 ? (
           <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
             <PlusIcon />
-            New item
+            <span className="@max-xl/top-bar:sr-only">New item</span>
           </Button>
         ) : null}
       </PageTopBar>

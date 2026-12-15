@@ -20,6 +20,7 @@ import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { cn } from "~/lib/utils";
 import { pretend } from "../panel/pretend";
+import { useProductsState } from "../products/store";
 import { Happening, Timeline } from "../panel/Timeline";
 import { itemKey, timeAgo } from "../panel/workItem";
 import type { Goal, WorkScope } from "../products/data";
@@ -207,6 +208,7 @@ export function GoalView({
   readonly onOpen: (row: WorkRowView) => void;
 }) {
   const { goal, product } = entry;
+  const { exampleWork } = useProductsState().home;
   const { measure } = goal;
   const projects = scope.project ? [scope.project] : product.projects;
   const { open, finished } = workTowards(goal, projects);
@@ -365,7 +367,9 @@ export function GoalView({
             <Activity {...earlier} />
           </PullRequestSection>
         ) : null}
-        <p className="px-4 pt-3 text-xs text-muted-foreground">Example data</p>
+        {exampleWork ? (
+          <p className="px-4 pt-3 text-xs text-muted-foreground">Example data</p>
+        ) : null}
       </div>
     </article>
   );

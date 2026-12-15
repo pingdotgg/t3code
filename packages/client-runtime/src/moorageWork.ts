@@ -26,7 +26,7 @@ const LISTED = new Set(["feature", "story", "bug"]);
 const hoursSince = (at: number, now: number) => Math.max(0, Math.round((now - at) / HOUR));
 
 /** Who did it, as the pages name them: "You" for this server's own person. */
-export const actorName = (actor: MoorageWorkActor) => actor.name ?? "You";
+const actorName = (actor: MoorageWorkActor) => actor.name ?? "You";
 
 const lines = (text: string) =>
   text
@@ -37,7 +37,7 @@ const lines = (text: string) =>
 const pullRequestNumber = (url: string) => Number(/\/pull\/(\d+)/.exec(url)?.[1] ?? 0);
 
 /** A row of the list: what the summary says, and the text of the item once it was read whole. */
-export function workRowOf(
+function workRowOf(
   summary: MoorageWorkSummary,
   byNumber: ReadonlyMap<number, MoorageWorkSummary>,
   now: number,
@@ -158,7 +158,7 @@ function taskOf(task: MoorageWorkItem, parent: MoorageWorkItem, now: number): Wo
 }
 
 /** The whole item as the opened item shows it. */
-export function fullWorkRow(
+function fullWorkRow(
   row: WorkRow,
   read: MoorageWorkRead,
   summaries: ReadonlyArray<MoorageWorkSummary>,
@@ -247,7 +247,7 @@ export function wholeWorkRow(
     : fullWorkRow(workRowOf(summary, byNumber, now), read, summaries, now);
 }
 
-export const milestoneOf = (milestone: MoorageWorkMilestone): Milestone => ({
+const milestoneOf = (milestone: MoorageWorkMilestone): Milestone => ({
   key: String(milestone.number),
   title: milestone.title,
   outcome: milestone.outcome,
@@ -256,7 +256,7 @@ export const milestoneOf = (milestone: MoorageWorkMilestone): Milestone => ({
   version: milestone.version,
 });
 
-export function goalOf(goal: MoorageWorkGoal, now: number): Goal {
+function goalOf(goal: MoorageWorkGoal, now: number): Goal {
   const ago = (at: number) => hoursSince(at, now);
   const measure: Goal["measure"] =
     goal.measure.kind === "number"
