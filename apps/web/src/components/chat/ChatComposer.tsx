@@ -27,6 +27,7 @@ import {
 import {
   createPendingUserInputVoicePersistentDraft,
   hasActiveVoiceInputForQuestionRequest,
+  holdQuestionAttachmentPreparation,
   questionAttachmentDraftId,
   trackOpenQuestionAttachmentDraft,
   trackPendingUserInputRequest,
@@ -3652,9 +3653,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event.stopPropagation();
     const draftKey = attachmentTargetKeyRef.current;
     pendingDraftWork.begin(draftKey);
+    const questionPreparation = questionAttachmentTarget
+      ? holdQuestionAttachmentPreparation(questionAttachmentTarget)
+      : null;
     void delivery
       .then(async (mail) => {
         if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
+        if (questionPreparation && !questionPreparation.owns()) return;
         if (!mail) {
           toastManager.add({ type: "error", title: gt`Unable to add to chat` });
           return;
@@ -3663,7 +3668,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           new File([mail.bytes], mail.name, { type: "message/rfc822" }),
         ]);
       })
-      .finally(() => pendingDraftWork.end(draftKey));
+      .finally(() => {
+        questionPreparation?.release();
+        pendingDraftWork.end(draftKey);
+      });
     return true;
   };
 

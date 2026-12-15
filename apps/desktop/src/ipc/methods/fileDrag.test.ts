@@ -64,20 +64,26 @@ it.effect("only imports the promised message inside this drop's directory", () =
     const raw = "From: alice@example.org\r\nSubject: Demo\r\n\r\nBody\r\n";
     const file = path.join(dir, "Demo.eml");
     const outside = path.join(other, "Other.eml");
-    const link = path.join(dir, "Link.eml");
     yield* fs.writeFileString(file, raw);
     yield* fs.writeFileString(outside, raw);
     assert.deepEqual(yield* Effect.promise(() => readPromisedMail(dir, file)), {
       name: "Demo.eml",
       bytes: new TextEncoder().encode(raw),
     });
+    assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, outside)));
     yield* fs.writeFileString(path.join(dir, "Second.eml"), raw);
     assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, file)));
     yield* fs.remove(path.join(dir, "Second.eml"));
-    if (path.sep === "/") yield* fs.symlink(outside, link);
-    yield* fs.writeFileString(path.join(dir, "other.txt"), raw);
-    for (const invalid of [outside, link, path.join(dir, "other.txt")]) {
-      assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, invalid)));
+
+    const text = path.join(dir, "other.txt");
+    yield* fs.rename(file, text);
+    assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, text)));
+
+    if (path.sep === "/") {
+      yield* fs.remove(text);
+      const link = path.join(dir, "Link.eml");
+      yield* fs.symlink(outside, link);
+      assert.isNull(yield* Effect.promise(() => readPromisedMail(dir, link)));
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
