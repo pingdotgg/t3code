@@ -212,13 +212,25 @@ const folderProbes = Effect.gen(function* () {
   const ownsHistory = (folder: string) =>
     gitEntryType(folder).pipe(Effect.map((type) => type === "Directory"));
 
+  // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
+  const readEntries = (folder: string) =>
+    fileSystem
+      .readDirectoryEntries(folder)
+      .pipe(
+        Effect.catchReason("PlatformError", "NotFound", () =>
+          fileSystem
+            .readDirectory(folder)
+            .pipe(Effect.map((names) => names.map((name) => ({ name, type: "Unknown" as const })))),
+        ),
+      );
+
   const childFolders = (folder: string) =>
-    fileSystem.readDirectoryEntries(folder).pipe(
+    readEntries(folder).pipe(
       Effect.map((entries) => folderNames(entries).map((name) => path.join(folder, name))),
       Effect.orElseSucceed(() => []),
     );
 
-  return { exists, realPath, classify, gitEntryType, ownsHistory, childFolders };
+  return { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders };
 });
 
 const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFolders")(function* (
@@ -257,14 +269,13 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   WorkspaceFoldersError,
   FileSystem.FileSystem | Path.Path
 > {
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const { exists, realPath, classify, gitEntryType, ownsHistory, childFolders } =
+  const { exists, realPath, classify, gitEntryType, ownsHistory, readEntries, childFolders } =
     yield* folderProbes;
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
-  const entries = yield* fileSystem.readDirectoryEntries(root).pipe(
+  const entries = yield* readEntries(root).pipe(
     Effect.mapError(
       // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
       () => new WorkspaceFoldersError({ operation: "scan", detail: `Could not read ${root}.` }),
