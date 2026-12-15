@@ -985,7 +985,9 @@ export const ProviderEvents = {
       Effect.fn("Story.Provider.steerUpdated")(function* (turn, ctx) {
         const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
         const steer = turnItems.findLast(
-          (item) => item.type === "user_message" && item.inputIntent === "steer",
+          (item) =>
+            item.type === "user_message" &&
+            (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
         );
         if (steer?.type !== "user_message" || steer.runId === null) {
           return yield* new StepFailed({

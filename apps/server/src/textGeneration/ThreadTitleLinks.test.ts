@@ -1,27 +1,42 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { SourceControlProviderError, SourceControlProviderKind } from "@t3tools/contracts";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { SourceControlProviderError } from "@t3tools/contracts";
-import { resolveThreadTitleLinks } from "./ThreadTitleLinks.ts";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
+import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { resolveThreadTitleLinks } from "./ThreadTitleLinks.ts";
 
 const layerRegistry = (
   resolveLink: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveLink"],
-) =>
-  Layer.succeed(
+) => {
+  const serverConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-thread-title-links-" });
+  const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
+  return Layer.effect(
     SourceControlProviderRegistry.SourceControlProviderRegistry,
-    SourceControlProviderRegistry.SourceControlProviderRegistry.of({
-      resolveLink,
-      get: () => Effect.die("unused"),
-      resolveHandle: () => Effect.die("unused"),
-      resolve: () => Effect.die("unused"),
-      discover: Effect.succeed([]),
-    }),
+    Effect.map(SourceControlProviderRegistry.makeWithProviders([]), (registry) =>
+      SourceControlProviderRegistry.SourceControlProviderRegistry.of({
+        ...registry,
+        resolveLink,
+      }),
+    ),
+  ).pipe(
+    Layer.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
+    Layer.provide(TestSourceControlHost.layer()),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(serverConfig),
+    Layer.provide(node),
   );
+};
 const encodeSubject = Schema.encodeSync(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String, body: Schema.String })),
 );

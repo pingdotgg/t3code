@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.core.view.WindowCompat
-import com.margelo.nitro.app.t3clerk.HybridT3Clerk
 import com.margelo.nitro.app.t3platform.HybridT3Platform
 import com.margelo.nitro.app.t3uikit.HybridT3UIKit
 import com.margelo.nitro.navigation.AndroidNavigationChrome
@@ -67,13 +66,6 @@ class MainActivity : NitroActivity() {
     var consumed = false
     val url = intent.dataString
     if (url != null) {
-      if (
-        (url.startsWith("t3nitro://") || url.startsWith("t3nitro-dev://")) &&
-        HybridT3Clerk.handleOAuthCallback(url)
-      ) {
-        clearNavigationIntent()
-        return
-      }
       if (
         url.startsWith("t3nitro://") ||
         url.startsWith("t3nitro-dev://") ||

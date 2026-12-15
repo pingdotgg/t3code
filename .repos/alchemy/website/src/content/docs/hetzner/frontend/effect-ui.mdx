@@ -1,0 +1,252 @@
+---
+title: Effect UI
+description: Deploy Effect UI SPA, SSR, SSG, and hybrid applications to Hetzner with native local development.
+sidebar:
+  order: 9
+---
+
+import PackageManagers from "../../../../components/PackageManagers.astro";
+
+export const devDeps = "@alchemy.run/frontend-frameworks";
+
+`Hetzner.Website.EffectUI` deploys an [Effect UI](https://ui.effect.website) app to
+Hetzner. It supports browser-only SPAs, server-side rendering (SSR), static
+site generation (SSG), and hybrid rendering. `HtmlServerVite.plugin` in your
+Vite config renders the pages and emits the handler; Alchemy packages them
+for deployment.
+
+## Install
+
+The build integration is not bundled with alchemy. Install
+`@alchemy.run/frontend-frameworks`; the resource loads its `/effect-ui`
+and `/effect-ui/node` exports from your project at deploy time. It is only
+used at build time, so a dev dependency is enough:
+
+<PackageManagers dev={devDeps} />
+
+Install `effect@~4.2.0` in the application. Effect UI is part of that package.
+
+## Configure Vite
+
+A browser-only app needs no plugin. Its Vite config stays what the
+[Effect UI quick start](https://github.com/Effect-TS/effect/tree/main/ai-docs/src/90_ui/01_basics)
+gives you, and the build deploys as static files.
+
+## Render pages on the server
+
+Add `HtmlServerVite.plugin` and point it at a server entry. With
+`serverOutDir`, the build also emits a request handler, which answers
+every request that matches no file:
+
+```typescript
+// vite.config.ts
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  build: { outDir: "dist/client" },
+  plugins: [
+    htmlServer({
+      entry: "/src/entry.server.ts",
+      serverOutDir: "dist/server",
+    }),
+  ],
+});
+```
+
+The server output must not overlap the client's, so the client builds
+to `dist/client`.
+
+The server entry's default export is a Layer that adds the app's routes
+to `HttpRouter`. `prerender` lists the pages the build renders ahead of
+time. They are served as files, and the server renders everything else:
+
+```typescript
+// src/entry.server.ts
+/// <reference types="effect/ui/html/HtmlServerViteDocument" />
+import { layerHttp } from "effect/ui/html/HtmlServerHttp";
+import { document } from "virtual:effect/ui/document";
+import { App } from "./App.ts";
+import { AppRoute } from "./routes.ts";
+
+export default layerHttp(App, { routes: AppRoute, document });
+
+export const prerender = ["/about", "/404"];
+```
+
+`index.html` marks where the page goes with `<!--app-html-->`. The
+browser entry hydrates the server's HTML instead of mounting a new app:
+
+```typescript
+// src/entry.client.ts
+import { Router } from "effect/ui";
+import { BrowserRouter, HtmlHydrate } from "effect/ui/html";
+import { Effect, Layer } from "effect";
+import { App } from "./App.ts";
+import { AppRoute } from "./routes.ts";
+
+const Main = HtmlHydrate.hydrate(
+  App,
+  Router.props(AppRoute),
+  document.getElementById("app")!,
+  JSON.parse(document.getElementById("state")!.textContent!),
+).pipe(Layer.provide(BrowserRouter.layer({ routes: AppRoute })));
+
+Layer.launch(Main).pipe(Effect.runFork);
+```
+
+## Prerender without a server
+
+Leave `serverOutDir` out and the build keeps only the prerendered pages.
+The site deploys as static files, and a prerendered `/404` is the page
+for paths that match nothing:
+
+```typescript
+// vite.config.ts
+import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [htmlServer({ entry: "/src/entry.server.ts" })],
+});
+```
+
+## Declare the Website
+
+Declare the site as a module-level const (rather than inline in the
+Stack):
+
+```typescript
+// alchemy.run.ts
+import * as Hetzner from "@alchemy.run/hetzner";
+
+export const Website = Hetzner.Website.EffectUI("Website");
+```
+
+For an app in a subdirectory of a monorepo, point `rootDir` at it:
+
+```typescript
+export const Website = Hetzner.Website.EffectUI("Website", {
+  rootDir: "applications/web",
+});
+```
+
+## Add it to the Stack
+
+Yield the site from your Stack and return its URL:
+
+```typescript
+// alchemy.run.ts
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+
+export default Alchemy.Stack(
+  "MyEffectUISite",
+  {
+    providers: Hetzner.providers(),
+    state: Alchemy.localState(),
+  },
+  Effect.gen(function* () {
+    const site = yield* Website;
+    return { url: site.url };
+  }),
+);
+```
+
+`site.url` is `http://{ipv4}:3000`. The site also exposes `server`
+and `service` — they are `undefined` under `alchemy dev`.
+
+## Add environment variables
+
+Set process environment variables through the top-level `env` map. Server
+code reads private values from `process.env`; Vite inlines `VITE_*` values
+into the browser build. Values must be strings or `Redacted` strings.
+
+```diff lang="typescript"
+// alchemy.run.ts
+export const Website = Hetzner.Website.EffectUI("Website", {
++  env: {
++    API_BASE: "https://api.example.com",
++    VITE_API_URL: "https://api.example.com",
++  },
+});
+```
+
+The values are copied onto `process.env` before Vite dev and build, and
+onto the systemd unit. Server code reads `process.env.API_BASE`. Client code reads
+`import.meta.env.VITE_API_URL`. Keep secrets out of `VITE_*` keys and the server-rendered
+state; both reach the browser.
+
+## Read the environment in client code
+
+Type a custom public key with Vite's standard environment declaration:
+
+```typescript
+// src/vite-env.d.ts
+/// <reference types="vite/client" />
+
+interface ImportMetaEnv {
+  readonly VITE_API_URL: string;
+}
+```
+
+```typescript
+const apiUrl = import.meta.env.VITE_API_URL;
+```
+
+## Deep links
+
+A browser-only app routes on the client, so a deep link like
+`/counter/42` arrives as a request for a file that doesn't exist.
+
+For browser-only builds, `EffectUI` defaults `assets.notFoundHandling` to
+`"single-page-application"`, which returns `index.html` (200) for
+unmatched paths so the app's router can resolve the route. Use
+`"404-page"` to serve a real 404 instead:
+
+```typescript
+export const Website = Hetzner.Website.EffectUI("Website", {
+  assets: { notFoundHandling: "404-page" },
+});
+```
+
+## Local dev
+
+`alchemy dev` runs the project's Vite dev server, where `HtmlServerVite`
+renders every page, instead of deploying; `site.url` is the local address and
+no Server or Service is created. Wrap the site in `Alchemy.remote()`
+to deploy the live unit even during dev.
+
+Pin the dev server's address when several apps run in one Stack:
+
+```typescript
+export const Website = Hetzner.Website.EffectUI("Website", {
+  dev: { host: "127.0.0.1", port: 5180, strictPort: true },
+});
+```
+
+## Custom domain
+
+`domain` requires an existing [`Hetzner.Zone`](/hetzner/networking/dns)
+— v1 does not create one. Alchemy adds an A record pointing at the
+Server's public IPv4. `url` becomes `http://{domain}:3000`. There is
+no TLS on the Service.
+
+```typescript
+const site = yield* Hetzner.Website.EffectUI("Web", {
+  domain: "app.example.com",
+  zone,
+});
+```
+
+## Where next
+
+- [`EffectUI` reference](/providers/hetzner/website#effectui) — every
+  prop and attribute
+- [Vite](/hetzner/frontend/vite) — the same static-file unit, with
+  `assets.notFoundHandling`
+- [Websites](/hetzner/frontend/websites) — the rest of the Hetzner
+  frontend family
+- [Servers](/hetzner/compute/servers),
+  [Services](/hetzner/compute/services),
+  [DNS](/hetzner/networking/dns)
