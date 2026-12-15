@@ -96,6 +96,8 @@ function resolveBaseStorage(): { storage: StateStorage; durable: boolean } {
 const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStorage();
 
 const unpersistedFinalizedEntryIds = new Set<string>();
+// Only this tab's encoders can finish; another tab's pending count is mirrored as stored.
+const locallyEncodingEntryIds = new Set<string>();
 
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
@@ -138,27 +140,30 @@ function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
 
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
- * Local encoding and failed finalize writes retain ownership while the stored entry exists.
+ * Local encoding and failed finalize writes retain ownership while the stored entry exists,
+ * as do entries this tab cleared as orphaned on load.
  */
 function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
   const stored = readStoredEntries();
   if (!stored) return memory;
   const storedIds = new Set(stored.map((entry) => entry.id));
-  for (const id of unpersistedFinalizedEntryIds) {
-    if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
+  for (const ids of [unpersistedFinalizedEntryIds, locallyEncodingEntryIds]) {
+    for (const id of ids) {
+      if (!storedIds.has(id)) ids.delete(id);
+    }
   }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return stored.map((entry) => {
     const local = memoryById.get(entry.id);
     if (
       local &&
-      (local.pendingImageCount ||
-        entry.pendingImageCount ||
-        unpersistedFinalizedEntryIds.has(entry.id))
+      (locallyEncodingEntryIds.has(entry.id) ||
+        unpersistedFinalizedEntryIds.has(entry.id) ||
+        (entry.pendingImageCount && !local.pendingImageCount))
     ) {
       return local;
     }
-    return clearOrphanedPendingImages(entry);
+    return entry;
   });
 }
 
@@ -200,6 +205,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     if (!written) {
       return { full: false, written: false, durable: false };
     }
+    if (entry.pendingImageCount) locallyEncodingEntryIds.add(entry.id);
     set(() => ({ entries: nextEntries }));
     return { full: false, written: true, durable };
   },
@@ -210,6 +216,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
     unpersistedFinalizedEntryIds.delete(entryId);
+    locallyEncodingEntryIds.delete(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
   },
@@ -237,6 +244,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       pendingImageCount: 0,
     };
     const { written, durable } = persistEntries(nextEntries);
+    locallyEncodingEntryIds.delete(entryId);
     if (!written) unpersistedFinalizedEntryIds.add(entryId);
     set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
