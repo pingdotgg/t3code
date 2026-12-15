@@ -4197,14 +4197,6 @@ function compactedLabel(
     : m(msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`);
 }
 
-/** apps/web draws the "→" of a token count as an arrow icon. */
-function withArrow(h: H, text: string) {
-  const [before, ...after] = text.split("→");
-  return after.length === 0
-    ? text
-    : [before!.trimEnd(), LucideIcon(h, ArrowRight, { size: 12 }), after.join("→").trimStart()];
-}
-
 /**
  * apps/web TimelineWorkEntryRow for a provider error: a failed one reads in its tone with the
  * failure under it and its time always shown; a retry in progress or recovered is a plain line.
@@ -4346,35 +4338,80 @@ function renderCompaction(
     : tokens !== null
       ? compactedLabel(m, "", tokens)
       : m(row.label);
-  const rule = () => h.span.class("h-px flex-1", failed ? "bg-destructive/30" : "bg-border/70");
-  const content = () =>
-    h.span
-      .class("flex min-w-0 items-center gap-1.5")
+  // apps/web WorkLogRow with a wrapped label: aligned with the tool calls around it.
+  const line = (highlighted: boolean) =>
+    h.div
+      .class("group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left")
       .children(
-        LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 12 }),
-        tokens !== null
-          ? withArrow(h, compactedLabel(m, row.title, tokens))
-          : failed
-            ? h.span.class("shrink-0 whitespace-nowrap").children(label)
-            : label,
-        failed && h.span.class("min-w-0 opacity-80").children(`· ${row.failure}`),
+        h.div
+          .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed select-none")
+          .children(
+            h.div
+              .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+              .children(
+                h.span
+                  .class("relative w-6 shrink-0 leading-0")
+                  .children(
+                    h.span
+                      .class("inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]")
+                      .children(
+                        h.span
+                          .class(
+                            "flex size-full items-center justify-center",
+                            failed
+                              ? "text-destructive"
+                              : highlighted
+                                ? "text-foreground"
+                                : "text-icon-muted",
+                          )
+                          .children(LucideIcon(h, failed ? CircleAlert : Minimize2, { size: 16 })),
+                      ),
+                  ),
+                h.div
+                  .class("min-w-0 flex-1 text-secondary-label wrap-anywhere")
+                  .children(
+                    h.span
+                      .class(failed && "text-destructive", highlighted && "text-foreground")
+                      .children(
+                        tokens !== null
+                          ? withArrow(h, compactedLabel(m, row.title, tokens))
+                          : label,
+                        failed &&
+                          h.span
+                            .class("opacity-80")
+                            .children(" · ", h.span.class("select-text!").children(row.failure)),
+                      ),
+                  ),
+              ),
+          ),
       );
   return h.div
     .attr("data-timeline-row", "compaction")
     .attr("data-active", row.active ? "true" : undefined)
     .attr("role", "separator")
     .attr("aria-label", failed ? `${label}: ${row.failure}` : label)
-    .class(
-      "flex w-full items-center gap-3 py-1 text-xs",
-      failed ? "text-destructive" : "text-muted-foreground",
-    )
+    .class("py-1")
     .children(
-      rule(),
       row.active
-        ? withShimmer(h, "relative min-w-0 overflow-hidden", () => [content()])
-        : content(),
-      rule(),
+        ? withShimmer(h, "relative block w-fit max-w-full overflow-hidden", (copy) => [
+            line(copy === "shimmer"),
+          ])
+        : h.div.class("relative w-fit max-w-full overflow-hidden").children(line(false)),
     );
+}
+
+/** apps/web draws the "→" of a token count as an inline arrow icon in the running text. */
+function withArrow(h: H, text: string) {
+  const [before, ...after] = text.split("→");
+  return after.length === 0
+    ? text
+    : [
+        before?.trimEnd(),
+        h.span
+          .class("mx-1 inline-block align-[-0.125em]")
+          .children(LucideIcon(h, ArrowRight, { size: 12 })),
+        after.join("→").trimStart(),
+      ];
 }
 
 const DIVIDER_ICONS = {

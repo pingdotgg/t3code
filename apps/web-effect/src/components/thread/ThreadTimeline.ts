@@ -375,6 +375,7 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
       // apps/web: pb-4 only above an answer's meta row.
       return assistantShowsMeta(row) ? "pb-4" : "pb-2";
     case "SentMessage":
+    case "Compaction":
     case "Notice":
     case "ProviderError":
     case "HtmlRender":

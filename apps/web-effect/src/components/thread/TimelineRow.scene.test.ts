@@ -163,6 +163,31 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect(
+    "lines a compaction notice up with the tool calls, its failure selectable, as apps/web (#55117)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.Compaction({
+            id: "compaction-3",
+            foldId: null,
+            title: "",
+            label: "Context compaction failed",
+            before: null,
+            after: null,
+            failure: "Request timed out",
+            active: false,
+          }),
+        });
+        s.shared(I18n, { locale: "en" })
+          .expect(Locator.attr("data-timeline-row", "compaction"))
+          .toHaveAttribute("class", "py-1")
+          .expect(Locator.text("Request timed out"))
+          .toHaveAttribute("class", "select-text!");
+      }),
+  );
+
   it.effect("marks a steer the agent has not read yet, and only the first of a run", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });
