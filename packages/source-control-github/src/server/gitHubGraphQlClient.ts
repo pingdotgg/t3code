@@ -154,6 +154,11 @@ export class GitHubGraphQlAuth extends GraphQLMiddleware.Service<
                   const limit = GitHubRequestPolicy.rateLimitTag({
                     status: status ?? 200,
                     headers: responseHeaders,
+                    partialData:
+                      target.operation === "getIssueSummaries" &&
+                      status === 200 &&
+                      answer.data != null &&
+                      answer.errors?.every((error) => error.path?.length) === true,
                     ...(answer.errors === undefined ? {} : { graphqlErrors: answer.errors }),
                   });
                   const errors = answer.errors ?? [];

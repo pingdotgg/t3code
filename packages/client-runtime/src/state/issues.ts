@@ -1,7 +1,9 @@
 import {
+  GITHUB_ISSUE_SUMMARY_BATCH_LIMIT,
   ISSUE_SUMMARY_BATCH_LIMIT,
   WS_METHODS,
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -13,7 +15,8 @@ import {
   type IssueListInput,
   type IssueListResult,
   type IssueRef,
-  type IssueSummary,
+  IssueSummary,
+  type IssueTrackerKind,
   type IssueCandidatesInput,
 } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
@@ -23,6 +26,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Struct from "effect/Struct";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import {
@@ -40,6 +44,18 @@ import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 
 type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
+
+const hasIssueSummaries = (tracker: IssueTrackerKind) =>
+  tracker === "gitlab" || tracker === "github";
+
+/** Whether this environment reads the tracker's linked issues through `issues.summaries`. */
+export const readsIssueSummaries = (
+  capabilities: ExecutionEnvironmentCapabilities | undefined,
+  tracker: IssueTrackerKind,
+) =>
+  tracker === "gitlab"
+    ? capabilities?.gitLabIssueSummaries === true
+    : tracker === "github" && capabilities?.gitHubIssueSummaries === true;
 
 class IssueSummaryRequest extends Request.Class<
   {
@@ -312,19 +328,28 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      if (
-        Exit.isFailure(config) ||
-        config.value.environment.capabilities.gitLabIssueSummaries !== true
-      ) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
+      const capabilities = Exit.isSuccess(config)
+        ? config.value.environment.capabilities
+        : undefined;
+      const unavailable = Exit.map(config, () => null);
+      const readable = entries.filter(({ request }) =>
+        readsIssueSummaries(capabilities, request.ref.tracker),
+      );
+      for (const entry of entries) {
+        if (!readable.includes(entry)) entry.completeUnsafe(unavailable);
       }
-      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
+      const groups = Arr.groupBy(readable, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
       yield* Effect.forEach(
-        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
+        Object.values(groups).flatMap((group) =>
+          Arr.chunksOf(
+            group,
+            group[0].request.ref.tracker === "github"
+              ? GITHUB_ISSUE_SUMMARY_BATCH_LIMIT
+              : ISSUE_SUMMARY_BATCH_LIMIT,
+          ),
+        ),
         Effect.fnUntraced(function* (batch) {
           const { key: _key, ...scope } = batch[0].request.ref;
           const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
@@ -347,6 +372,23 @@ export function createIssueEnvironmentAtoms<R, E>(
   });
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
+    onAnswer: (target: IssueTarget, issue: IssueSummary | null, registry): Effect.Effect<void> =>
+      Effect.sync(() => {
+        if (target.input.tracker !== "github" || !issue) return;
+        const panel = detail(target);
+        const cache = panel.initialValueTarget ?? panel;
+        const previous = registry.getNodes().get(cache)?.valueOption();
+        if (!previous || Option.isNone(previous)) return;
+        const result = previous.value as AsyncResult.AsyncResult<IssueDetail, unknown>;
+        // An in-flight detail checks the badge when it arrives. Restarting it here
+        // can spend a second GitHub request after the same write.
+        if (result.waiting) return;
+        const current = AsyncResult.getOrElse(result, () => null);
+        if (current && current.updatedAt < issue.updatedAt) {
+          owe(registry, panel);
+          registry.refresh(panel);
+        }
+      }),
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
@@ -359,7 +401,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        if (!hasIssueSummaries(target.input.tracker)) return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
         const linked = summary({
@@ -367,8 +409,20 @@ export function createIssueEnvironmentAtoms<R, E>(
           input: detailRef(target.input),
         });
         const cache = linked.initialValueTarget ?? linked;
-        if (!registry.getNodes().has(cache)) return;
-        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
+        const node = registry.getNodes().get(cache);
+        if (!node) return;
+        const result = registry.get(cache);
+        const current = AsyncResult.getOrElse(result, () => null);
+        if (target.input.tracker === "github") {
+          // The detail can spend the last available quota. Reuse its summary and
+          // supersede any older in-flight read that could put the badge back.
+          if (current && current.updatedAt > issue.updatedAt) return;
+          node.setInitialValue(
+            AsyncResult.success(Struct.pick(issue, Struct.keys(IssueSummary.fields))),
+          );
+          if (result.waiting) registry.refresh(linked);
+          return;
+        }
         if (
           current?.updatedAt !== issue.updatedAt ||
           current.state.category !== issue.state.category ||
@@ -388,9 +442,29 @@ export function createIssueEnvironmentAtoms<R, E>(
       const {
         target: { environmentId },
       } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-      return yield* readOwing(detail({ environmentId, input }), (refresh) =>
-        request(WS_METHODS.issuesDetail, refresh ? { ...input, refresh } : input),
-      );
+      const registry = yield* AtomRegistry.AtomRegistry;
+      return yield* readOwing(detail({ environmentId, input }), (refresh) => {
+        const fresh = request(WS_METHODS.issuesDetail, { ...input, refresh: true });
+        if (refresh) return fresh;
+        return request(WS_METHODS.issuesDetail, input).pipe(
+          Effect.flatMap((issue) => {
+            if (input.tracker !== "github") return Effect.succeed(issue);
+            // Another client may have populated the server's 30-second detail cache
+            // before this badge read a newer issue directly from GitHub.
+            const badge = summary({ environmentId, input: detailRef(input) });
+            const cache = badge.initialValueTarget ?? badge;
+            const result = registry.getNodes().get(cache)?.valueOption();
+            const current =
+              result && Option.isSome(result)
+                ? AsyncResult.getOrElse(
+                    result.value as AsyncResult.AsyncResult<IssueSummary | null, unknown>,
+                    () => null,
+                  )
+                : null;
+            return current && issue.updatedAt < current.updatedAt ? fresh : Effect.succeed(issue);
+          }),
+        );
+      });
     }),
   });
   const detailRef = ({ projectId, tracker, host, scope, key }: IssueRef): IssueRef => ({
@@ -407,7 +481,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (input.tracker === "gitlab") registry.refresh(summary(target));
+      if (hasIssueSummaries(input.tracker)) registry.refresh(summary(target));
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;

@@ -275,6 +275,31 @@ query IssueComments($owner: String!, $name: String!, $number: Int!, $cursor: Str
   }
 }
 
+# Linked-issue badges read many issues at once; aliases batch these into one document.
+query IssueSummary($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...IssueRow
+      assignees(first: 20) {
+        nodes {
+          login
+          name
+          avatarUrl
+        }
+      }
+      labels(first: 20) {
+        nodes {
+          name
+          color
+        }
+      }
+      comments {
+        totalCount
+      }
+    }
+  }
+}
+
 query IssueLinkMetadata($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
@@ -496,6 +521,33 @@ query IssueDetailWithStatus($owner: String!, $name: String!, $number: Int!) {
       viewerCanSetStatus
       status {
         ...PlanningStatusFields
+      }
+    }
+  }
+}
+
+query IssueSummaryWithStatus($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ...IssueRow
+      status {
+        ...PlanningStatusFields
+      }
+      assignees(first: 20) {
+        nodes {
+          login
+          name
+          avatarUrl
+        }
+      }
+      labels(first: 20) {
+        nodes {
+          name
+          color
+        }
+      }
+      comments {
+        totalCount
       }
     }
   }

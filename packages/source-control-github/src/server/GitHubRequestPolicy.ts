@@ -194,13 +194,18 @@ export function rateLimitTag(input: {
   readonly status: number;
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly graphqlErrors?: ReadonlyArray<{ readonly type?: unknown; readonly message?: unknown }>;
+  readonly partialData?: boolean;
   readonly body?: string;
 }): "RateLimited" | "SecondaryRateLimited" | undefined {
   const { status, headers, graphqlErrors: errors } = input;
   const limited =
     status === 429 ||
     (errors !== undefined &&
-      (headers["x-ratelimit-remaining"] === "0" ||
+      // A successful batch can spend the last point and still have a typed
+      // error on one field. Quota observation will block the next request.
+      ((headers["x-ratelimit-remaining"] === "0" &&
+        (!input.partialData ||
+          errors.some((error) => typeof error.type !== "string" || namesLimit(error.message)))) ||
         errors.some(
           (error) =>
             error.type === "RATE_LIMITED" ||

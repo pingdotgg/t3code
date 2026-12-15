@@ -1,4 +1,5 @@
 import {
+  readsIssueSummaries,
   createIssueEnvironmentAtoms,
   createMergedIssueCandidatesAtoms,
   createMergedIssueListAtoms,
@@ -9,7 +10,12 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ExecutionEnvironmentCapabilities,
+  IssueState,
+  ThreadIssueLink,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -29,23 +35,22 @@ const linkedIssueRef = ({ projectId, tracker, host, scope, key }: ThreadIssueLin
   key,
 });
 
-function useLinkedIssueReadMode(environmentId: EnvironmentId, enabled: boolean) {
+function useLinkedIssueCapabilities(environmentId: EnvironmentId, enabled: boolean) {
   return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
     if (!enabled) return null;
     const capabilities = configs.get(environmentId)?.environment.capabilities;
-    if (capabilities?.issues !== true) return null;
-    return capabilities.gitLabIssueSummaries === true ? "summary" : "detail";
+    return capabilities?.issues === true ? capabilities : null;
   });
 }
 
 function linkedIssueQuery(
   environmentId: EnvironmentId,
   link: ThreadIssueLink,
-  mode: "summary" | "detail",
+  capabilities: ExecutionEnvironmentCapabilities,
   mountScope?: string,
 ) {
   const target = { environmentId, input: linkedIssueRef(link) };
-  return mode === "summary" && link.tracker === "gitlab"
+  return readsIssueSummaries(capabilities, link.tracker)
     ? issueEnvironment.summary(target, mountScope)
     : issueEnvironment.detail(target, mountScope);
 }
@@ -55,9 +60,9 @@ export function useLinkedIssueDetail(
   link: ThreadIssueLink | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, link !== undefined);
+  const capabilities = useLinkedIssueCapabilities(environmentId, link !== undefined);
   return useEnvironmentQueryData(
-    link && mode ? linkedIssueQuery(environmentId, link, mode, mountScope) : null,
+    link && capabilities ? linkedIssueQuery(environmentId, link, capabilities, mountScope) : null,
   );
 }
 
@@ -67,14 +72,14 @@ export function useSidebarLinkedIssueState(
   environmentId: EnvironmentId,
   links: ReadonlyArray<ThreadIssueLink> | undefined,
 ) {
-  const mode = useLinkedIssueReadMode(environmentId, Boolean(links?.length));
+  const capabilities = useLinkedIssueCapabilities(environmentId, Boolean(links?.length));
   const aggregate =
-    links?.length && mode
+    links?.length && capabilities
       ? Atom.make((get): IssueState | null => {
           const states = links.map(
             (link) =>
               selectEnvironmentQueryData(
-                get(linkedIssueQuery(environmentId, link, mode, "sidebar")),
+                get(linkedIssueQuery(environmentId, link, capabilities, "sidebar")),
               )?.state,
           );
           const open = states.find((state) => state?.category === "open");

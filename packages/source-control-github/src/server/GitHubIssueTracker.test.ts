@@ -560,15 +560,15 @@ describe("GitHubIssueTracker", () => {
           labels: { pageInfo: page, nodes: [] },
           closedByPullRequestsReferences: { pageInfo: page, nodes: [] },
         });
-        const body =
-          operation === "IssueSearchWithStatus" || operation === "IssueDetailWithStatus"
-            ? {
-                data: null,
-                errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
-              }
-            : operation === "IssueDetail"
-              ? detail
-              : { data: { search: { pageInfo: page, nodes: [] } } };
+        if (operation === "IssueSummary") detail.data._0_repository = detail.data.repository;
+        const body = operation.endsWith("WithStatus")
+          ? {
+              data: null,
+              errors: [{ message: "Field 'status' doesn't exist on type 'Issue'" }],
+            }
+          : operation === "IssueDetail" || operation === "IssueSummary"
+            ? detail
+            : { data: { search: { pageInfo: page, nodes: [] } } };
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
@@ -596,11 +596,20 @@ describe("GitHubIssueTracker", () => {
         key: "42",
       });
       expect(issue.key).toBe("42");
+      const summaries = yield* api.getIssueSummaries({
+        cwd: "/w",
+        host: "github.com",
+        scope: "acme/web",
+        keys: ["42"],
+      });
+      expect(summaries).toMatchObject([{ key: issue.key, state: issue.state }]);
       expect(operations).toEqual([
         "IssueSearchWithStatus",
         "IssueSearch",
         "IssueDetailWithStatus",
         "IssueDetail",
+        "IssueSummaryWithStatus",
+        "IssueSummary",
       ]);
     }),
   );

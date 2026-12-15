@@ -1,8 +1,11 @@
 import * as Effect from "effect/Effect";
+import * as RequestResolver from "effect/RequestResolver";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GraphQLClient, GraphQLClientError, GraphQLGroup } from "effect/graphql";
+import * as GraphQLResolver from "effect/graphql/GraphQLResolver";
 import {
+  GITHUB_ISSUE_SUMMARY_BATCH_LIMIT,
   IssueTrackerKind,
   type IssueCapabilities,
   type IssueActor,
@@ -15,6 +18,7 @@ import {
   type IssueInvolvementFilter,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
+import { normalizeHost } from "@t3tools/source-control-core/server/pullRequestUtils";
 
 import * as GitHubRest from "./GitHubRest.ts";
 import { readIssueTemplates } from "./gitHubIssueTemplates.ts";
@@ -33,6 +37,7 @@ import {
   toIssueComments,
   toIssueDetail,
   toIssueSearch,
+  toSummary,
 } from "./gitHubIssueJson.ts";
 
 const KIND = IssueTrackerKind.make("github");
@@ -54,6 +59,7 @@ const CAPABILITIES: IssueCapabilities = {
 const asksStatuses = (host: string) => host.toLowerCase() === "github.com";
 
 const isResponseError = Schema.is(GitHubRequestPolicy.GitHubApiResponseError);
+const isMissing = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
 
 /** GitHub refused the status fields themselves, as it may for an account the preview skips. */
 const statusesRefused = (error: IssueTrackerError) =>
@@ -63,6 +69,13 @@ const statusesRefused = (error: IssueTrackerError) =>
   );
 
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9_.-]+$/;
+
+const issueNumber = (key: string) => {
+  const number = Number(key);
+  return /^[1-9]\d*$/.test(key) && Number.isSafeInteger(number) && number <= 2_147_483_647
+    ? number
+    : null;
+};
 
 /** Quoted, so no character in it can start a qualifier of its own. */
 function quotedTerm(value: string): string {
@@ -179,10 +192,8 @@ export const make = Effect.gen(function* () {
     operation: string,
   ) {
     const repo = yield* repository(input.scope, operation);
-    const number = Number(input.key);
-    if (!/^[1-9]\d*$/.test(input.key) || !Number.isSafeInteger(number) || number > 2_147_483_647) {
-      return yield* notFound(operation);
-    }
+    const number = issueNumber(input.key);
+    if (number === null) return yield* notFound(operation);
     return { ...repo, number, path: `repos/${repo.owner}/${repo.name}/issues/${number}` };
   });
 
@@ -262,6 +273,87 @@ export const make = Effect.gen(function* () {
             : legacy;
         }),
       ),
+
+    getIssueSummaries: Effect.fn("GitHubIssueTracker.getIssueSummaries")(function* (input) {
+      const { owner, name } = yield* repository(input.scope, "getIssueSummaries");
+      const numbers = new Set(input.keys.flatMap((key) => issueNumber(key) ?? []));
+      if (numbers.size === 0) return [];
+      const summaryResolver = GraphQLResolver.aliased(client.IssueSummary, {
+        batchKey: GitHubGraphQlClient.batchKey,
+      }).pipe(RequestResolver.batchN(GITHUB_ISSUE_SUMMARY_BATCH_LIMIT));
+      const summaryWithStatusResolver = GraphQLResolver.aliased(client.IssueSummaryWithStatus, {
+        batchKey: GitHubGraphQlClient.batchKey,
+      }).pipe(RequestResolver.batchN(GITHUB_ISSUE_SUMMARY_BATCH_LIMIT));
+      const read = (number: number) => {
+        const variables = { owner, name, number };
+        const legacy = GraphQLResolver.request(variables, summaryResolver).pipe(
+          graphql(input.host, "getIssueSummaries"),
+          Effect.map((result) => result.repository?.issue ?? null),
+        );
+        return (
+          asksStatuses(input.host)
+            ? GraphQLResolver.request(variables, summaryWithStatusResolver).pipe(
+                graphql(input.host, "getIssueSummaries"),
+                Effect.map((result) => result.repository?.issue ?? null),
+                Effect.catchIf(statusesRefused, () => legacy),
+              )
+            : legacy
+        ).pipe(
+          // A missing issue in a visible repository is missing for either credential.
+          Effect.catchIf(
+            (error) =>
+              error.reason === "not-found" ||
+              (isResponseError(error.cause) &&
+                ((error.cause.status === 200 &&
+                  error.cause.githubErrorTypes?.every(
+                    (type) => type === "FORBIDDEN" || type === "NOT_FOUND",
+                  ) === true) ||
+                  (error.cause.status === 403 &&
+                    error.cause.githubErrors?.some((message) =>
+                      /not accessible by integration/i.test(message),
+                    ) === true))),
+            (error) =>
+              Effect.succeed(
+                isMissing(error.cause) && error.cause.repositoryVisible ? null : number,
+              ),
+          ),
+        );
+      };
+      // The policy normally retries the whole GraphQL response. Pin each pass so a personal
+      // credential with less access cannot replace the app's readable aliases.
+      const host = normalizeHost(input.host);
+      const batch = (keys: Iterable<number>, held: GitHubRequestPolicy.GitHubHeldCredential) =>
+        Effect.partition(keys, read, { concurrency: "unbounded" }).pipe(
+          Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
+            host,
+            token: held.token,
+            credentialFingerprint: held.fingerprint,
+            ...(held.source === undefined ? {} : { source: held.source }),
+            ...(held.account === undefined ? {} : { account: held.account }),
+          }),
+        );
+      const primary = yield* api.credential(host).pipe(Effect.mapError(fail("getIssueSummaries")));
+      const [issues, failures] = yield* batch(numbers, primary);
+      const denied = issues.filter((issue) => typeof issue === "number");
+      if (
+        denied.length > 0 &&
+        primary.source === "app" &&
+        !(yield* GitHubRequestPolicy.PinnedGitHubCredential)
+      ) {
+        const personal = yield* Effect.result(api.credential(host, { personal: true }));
+        if (Result.isSuccess(personal)) {
+          const [retried, retryFailures] = yield* batch(denied, personal.success);
+          issues.push(...retried);
+          failures.push(...retryFailures);
+        }
+      }
+      const summaries = issues.flatMap((issue) =>
+        issue === null || typeof issue === "number" ? [] : [toSummary(issue)],
+      );
+      // A field error belongs to its alias. Surface request failures if nothing was readable.
+      if (summaries.length === 0 && failures[0]) return yield* failures[0];
+      return summaries;
+    }),
 
     getIssue: Effect.fn("GitHubIssueTracker.getIssue")(function* (input) {
       const { owner, name, number } = yield* issue(input, "getIssue");

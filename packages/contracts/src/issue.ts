@@ -137,6 +137,8 @@ export type IssueSummary = typeof IssueSummary.Type;
 
 /** One bounded read for links in the same tracker project. A missing key stays unknown. */
 export const ISSUE_SUMMARY_BATCH_LIMIT = 64;
+// Keep each GitHub badge batch within one GraphQL request so a failed request only affects its keys.
+export const GITHUB_ISSUE_SUMMARY_BATCH_LIMIT = 25;
 export const IssueSummariesInput = Schema.Struct({
   ...IssueScopeRef.fields,
   keys: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
