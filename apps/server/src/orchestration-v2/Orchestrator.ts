@@ -10109,6 +10109,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
     const forksParentHead =
       sideChatWithoutSource &&
+      sourceHeadRun !== undefined &&
+      // A fresh-context run still starting has already cleared the head's conversation.
+      !sourceRunsAfterFork.some(
+        (run) =>
+          run.ordinal > sourceHeadRun.ordinal &&
+          run.freshContext === true &&
+          run.status !== "queued" &&
+          !cancelledBeforeStart(run),
+      ) &&
       sourceProviderThread?.providerInstanceId === modelSelection.instanceId &&
       sourceProviderThread.nativeThreadRef?.strength === "strong" &&
       forkCapabilities.threads.canForkRunningTurn === true;

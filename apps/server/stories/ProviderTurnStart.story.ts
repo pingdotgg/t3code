@@ -162,6 +162,32 @@ describe("Spec: Provider turn startup", () => {
     },
   );
 
+  it.effect("[#55369] does not fork a side chat from before a starting fresh-context run", () => {
+    const parent = Thread.ref("cleared-parent");
+    const side = Thread.ref("cleared-side");
+    const sideEnsure = Story.tag("side", Provider.ensureThread);
+    return Story.make({
+      name: "side-chat-cleared-head",
+      providers: { codex: { scriptEnsureThread: true } },
+    })(
+      Story.when(Thread.create(parent), Thread.send(parent, "OLD_PROMPT")),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.succeed(Provider.ensureThread),
+      ...Story.turnStarts(parent, "OLD_PROMPT"),
+      Story.emit(Provider.turnInterrupted(parent)),
+      Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
+      Story.call(Provider.ensureThread, { threadId: parent }),
+      Story.runs(parent, ["interrupted", "starting"]),
+      Story.when(Thread.fork(parent, side, { sideChat: true })),
+      Story.when(Thread.send(side, "What is the parent doing?")),
+      Story.call(sideEnsure, { threadId: side }),
+      Story.succeed(sideEnsure),
+      ...Story.turnStarts(side, /NEW_PROMPT[\s\S]*What is the parent doing\?$/),
+      Story.succeed(Provider.ensureThread),
+      ...Story.turnStarts(parent, "NEW_PROMPT"),
+    );
+  });
+
   it.effect.each([true, false])(
     "uses the last kept fork boundary while the parent is busy (native capability = %s)",
     (canForkWhileSourceRunning) => {
