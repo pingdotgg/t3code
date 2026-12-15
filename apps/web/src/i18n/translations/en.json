@@ -8245,7 +8245,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8254,7 +8258,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13383,7 +13391,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15056,7 +15074,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15088,10 +15113,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15778,7 +15817,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -22159,20 +22207,32 @@
   "a599c85188be9c7f": "Sample data",
   "ca535aa699875284": "This reading is out of date",
   "b7c86647d5f79f12": "Showing the last reading",
-  "0c6810486fdc44ef": ["Written ", { "i": 1, "v": "v" }],
+  "0c6810486fdc44ef": [
+    "Written ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b4dc6aceef5bb190": "Read again",
   "770cfe9185ecc3a7": "Waiting for this Mac to answer.",
   "61a6c4fcc0d6791f": "The Factory status workflow is not running yet. Turn on Labs > Workflows.",
   "ce7fe0a54034b4a9": "Check that this Mac is awake and connected. This page tries again every minute while it is in view.",
   "bb8db9c961c74adf": [
     "The workflow and the app may come from different versions. Update both. The first mismatch is at ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "."
   ],
   "39c1ab170036bcb5": "This reading is made up for testing. Nothing in it is real.",
   "894a2f320dc19265": [
     "It was written ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     ", and a new one is due every two minutes. The factory-status workflow has likely stopped."
   ],
   "51456ac01eadfe0b": "This Mac did not answer just now. This page tries again every minute.",
@@ -22564,6 +22624,19 @@
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",
+  "e32992b0361beef7": "Bake-offs",
+  "4d9e66bf6904cc95": "Not collected yet",
+  "57c55df5477ea0c4": "Crews",
+  "2deae43bb5852a72": "Foreman",
+  "8baff2a105d62ce4": "Reviews and gates",
+  "ddd088819f44be6f": "Jobs",
+  "97fe12ee749c43d6": "Macs",
+  "1b7c524fccf06537": "Needs you",
+  "3a16e63273d7d383": "Projects",
+  "6fa5532fe70c8d54": "PRs and merges",
+  "6af67a8df6c5e3e2": "Routing",
+  "d6013a8a226b1a9b": "Spec chat",
+  "aeb3e97bdc42aa73": "Team",
   "79183ccad52902e4": "Terminal input",
   "44d5235a44eca3e1": "Terminal scrollback",
   "b10c32722fb81062": ["Slide ", ["number"]],

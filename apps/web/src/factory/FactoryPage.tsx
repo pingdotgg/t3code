@@ -9,6 +9,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { formatDateTimeTimestamp, formatRelativeTimeLabel } from "../timestampFormat";
+import { PanelGrid } from "./almanac/PanelGrid";
 import { type FactoryReading, useFactoryReading } from "./state";
 import type { FactoryStatus, SourceHealth } from "./types";
 
@@ -115,7 +116,12 @@ export function FactoryPage() {
                     <ReadAgain refresh={refresh} />
                   </div>
                 ) : (
-                  <SourceLedger status={status} now={now} />
+                  <>
+                    <PanelGrid status={status} now={now} />
+                    <div className="mt-12">
+                      <SourceLedger status={status} now={now} />
+                    </div>
+                  </>
                 )}
               </div>
             </div>
