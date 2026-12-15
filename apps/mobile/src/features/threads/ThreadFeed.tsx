@@ -219,7 +219,7 @@ import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
-import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
+import { hasWideMarkdownBlock } from "@t3tools/client-runtime/wide-markdown-blocks";
 import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
@@ -2461,8 +2461,15 @@ function renderFeedEntry(
         )
       : presentation.text;
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
+    const template =
+      !isUser && renderedText.includes("::artifact-template")
+        ? splitCodexArtifactTemplateMarkdown(renderedText).find(
+            (segment) => segment.kind === "artifact-template",
+          )?.template
+        : undefined;
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock =
+      template !== undefined || hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
     const assistantTurnStillInProgress =
       message.role === "assistant" &&
       props.unsettledTurnId !== null &&
@@ -2484,7 +2491,7 @@ function renderFeedEntry(
     const actionToggle = canToggleActions ? (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${m(msg("More actions"))}, ${renderedText.trim().slice(0, 48) || props.formatMessageTime(message.createdAt)}`}
+        accessibilityLabel={`${m(msg("More actions"))}, ${(template?.displayName ?? renderedText).trim().slice(0, 48) || props.formatMessageTime(message.createdAt)}`}
         accessibilityState={{ expanded: actionsExpanded }}
         className="size-[44px] items-center justify-center"
         onPress={() => props.onToggleWorkRow(actionRowId, entry.id)}
@@ -2920,6 +2927,7 @@ function renderFeedEntry(
 
     const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
     const enterAnimated = isFreshTimestamp(message.createdAt);
+    const inlineActions = showAssistantMeta && !hasWideBlock && attachments.length === 0;
     return (
       <Animated.View
         className={cn(
@@ -2931,13 +2939,7 @@ function renderFeedEntry(
         )}
         {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
       >
-        <View
-          className={
-            showAssistantMeta && !hasWideBlock && attachments.length === 0
-              ? "max-w-full grow"
-              : "w-full"
-          }
-        >
+        <View className={inlineActions ? "max-w-full grow" : "w-full"}>
           {renderedText.trim().length > 0 ? (
             <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
               <AssistantMarkdownContent
@@ -2963,7 +2965,7 @@ function renderFeedEntry(
             onPlaybackStart={props.onPlaybackStart}
           />
         </View>
-        {actionToggle}
+        {inlineActions ? actionToggle : null}
         {showAssistantMeta ? (
           <View className="w-full flex-row flex-wrap items-center gap-x-1">
             {actionsExpanded ? (
@@ -3006,6 +3008,7 @@ function renderFeedEntry(
                 {props.formatMessageTime(message.updatedAt)}
               </Text>
             ) : null}
+            {!inlineActions ? <View className="ml-auto">{actionToggle}</View> : null}
           </View>
         ) : null}
       </Animated.View>

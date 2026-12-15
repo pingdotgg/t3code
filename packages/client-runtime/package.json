@@ -211,6 +211,10 @@
       "types": "./src/markdownImages.ts",
       "default": "./src/markdownImages.ts"
     },
+    "./wide-markdown-blocks": {
+      "types": "./src/wideMarkdownBlocks.ts",
+      "default": "./src/wideMarkdownBlocks.ts"
+    },
     "./media-reference": {
       "types": "./src/mediaReference.ts",
       "default": "./src/mediaReference.ts"

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { hasWideMarkdownBlock } from "@t3tools/client-runtime/wide-markdown-blocks";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -904,7 +905,10 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
-  const inlineActions = props.showMeta && attachments.length === 0;
+  const inlineActions =
+    props.showMeta &&
+    attachments.length === 0 &&
+    !hasWideMarkdownBlock(text, { includeOrderedLists: false });
   return (
     <View layout={ASSISTANT_OUTER_LAYOUT}>
       <View
