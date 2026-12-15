@@ -1,5 +1,6 @@
 import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -474,6 +475,25 @@ it.effect("a failed or stopped turn there includes its error reason and last rep
       detailReadFailed.layer,
     );
     assert.deepStrictEqual(fallbackResult, { ending: "failed", detail: "failed", reply: "" });
+  }),
+);
+
+it.effect("a failed turn there is reported at once when its activity cannot be read", () =>
+  Effect.gen(function* () {
+    const busy = new OrchestratorMcpFailure({ code: "orchestration_error", message: "busy" });
+    const there = peer({
+      t3_thread_wait: [{ ...waited, status: "failed", timedOut: false }],
+      t3_thread_read: [run("failed"), busy, busy, busy, busy, busy, busy],
+    });
+    const startedAt = yield* Clock.currentTimeMillis;
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      there.layer,
+    ).pipe(Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
+    assert.deepStrictEqual(result, { ending: "failed", detail: "failed", reply: "" });
+    assert.isAtMost((yield* Clock.currentTimeMillis) - startedAt, 3_000);
   }),
 );
 

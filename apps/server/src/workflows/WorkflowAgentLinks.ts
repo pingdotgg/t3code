@@ -37,6 +37,7 @@ const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as con
 
 // T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
+const DETAIL_DEADLINE = Duration.seconds(2);
 const MAX_REASON_CHARS = 500;
 const MAX_LAST_SAID_CHARS = 300;
 const MAX_LAST_SAID_LINES = 3;
@@ -384,7 +385,11 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
+        // The reason is a hint: reading it must not hold the failure past the step's deadline,
+        // which would turn it into a timeout and skip the step's second attempt.
         const detail = yield* endedDetail(turn.threadId, turnId, status, environment).pipe(
+          Effect.timeoutOption(DETAIL_DEADLINE),
+          Effect.map(Option.getOrElse(() => status)),
           Effect.orElseSucceed(() => status),
         );
         return { ending: status === "failed" ? "failed" : "stopped", detail, reply: "" };
