@@ -304,6 +304,43 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
   return threadId;
 });
 
+it.effect("stops reading side chat activity before discarded command payloads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-tail");
+    const source = yield* store.getThreadRecords(threadId, ["runs", "attempts", "turnItems"]);
+    const command = source.turnItems[0]!;
+    if (command.type !== "command_execution") return assert.fail("Expected a command");
+    for (let i = 0; i < 80; i++) {
+      yield* store.apply({
+        id: EventId.make(`event:side-tail:${i}`),
+        type: "turn-item.updated",
+        threadId,
+        driver,
+        occurredAt: command.updatedAt,
+        payload: {
+          ...command,
+          id: TurnItemId.make(`item:side-tail:${i}`),
+          runId: null,
+          ordinal: 2 + Math.floor(i / 2),
+          input: `command-${i} ${"x".repeat(180)}`,
+        },
+      });
+    }
+    const expected = (yield* store.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds: [null],
+    })).turnItems;
+    // A discarded row must never reach the decoder.
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+      WHERE turn_item_id = 'item:side-tail:0'`;
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [null]);
+    const render = (items: ReadonlyArray<string | OrchestrationV2TurnItem>) =>
+      ContextHandoffService.makeSideChatContext({ parentThreadId: threadId, digest: items });
+    assert.equal(render(digest.map((item) => item.line)), render(expected));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

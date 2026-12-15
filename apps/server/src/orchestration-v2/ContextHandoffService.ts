@@ -102,7 +102,7 @@ export interface ContextHandoffServiceV2Shape {
     readonly fromProviderInstanceId: ProviderInstanceId;
     readonly toProviderInstanceId: ProviderInstanceId;
     readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-    readonly parentItems: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly parentItems: ReadonlyArray<string | OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -270,6 +270,47 @@ function makeForkDeltaSummary(input: {
 }
 
 const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
+
+export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
+  function* (
+    store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+    source: ForkHistorySource,
+    runIds: ReadonlyArray<RunId | null>,
+  ) {
+    const lines: Array<{ runId: RunId | null; line: string }> = [];
+    let size = 0;
+    let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+    const limit = 32;
+    while (runIds.length > 0) {
+      const { turnItems } = yield* store.getThreadRecords(source.thread.id, ["turnItems"], {
+        turnItemRunIds: runIds,
+        turnItemTypes: [
+          "user_message",
+          "assistant_message",
+          "command_execution",
+          "file_change",
+          "checkpoint",
+          "handoff",
+        ],
+        turnItemTail: { limit, before },
+      });
+      const visible = visibleConversationItems(source, turnItems);
+      for (let i = visible.length - 1; i >= 0; i--) {
+        const item = visible[i]!;
+        const line = summarizeDeltaItem(item);
+        if (line === null) continue;
+        lines.push({ runId: item.runId, line });
+        size += line.length + 1;
+        // Keep the overflow line so the formatter emits its truncation notice.
+        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+      }
+      if (turnItems.length < limit) break;
+      const first = turnItems[0]!;
+      before = { ordinal: first.ordinal, id: first.id };
+    }
+    return lines.reverse();
+  },
+);
 
 /** Oldest first; raw parent items are summarized only until the context cap is reached. */
 export function makeSideChatContext(input: {

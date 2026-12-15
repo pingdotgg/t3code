@@ -510,6 +510,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "latestRunLimit",
   "turnItemRunId",
   "turnItemRunIds",
+  "turnItemTail",
   "turnItemNodeIds",
   "turnItemRequestIds",
   "turnItemStatuses",
@@ -534,6 +535,10 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
+  readonly turnItemTail?: {
+    readonly limit: number;
+    readonly before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+  };
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
@@ -5103,8 +5108,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ))
             ? []
             : window === undefined
-              ? filter?.firstUserMessageItemForMessageId !== undefined
+              ? filter?.turnItemTail !== undefined
                 ? yield* sql<PayloadRow>`
+                  SELECT payload_json FROM orchestration_v2_projection_turn_items
+                  WHERE rowid IN (
+                    SELECT rowid FROM orchestration_v2_projection_turn_items
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_ordinal_idx
+                    WHERE ${turnItemMatch(threadId, filter)}
+                    ${filter.turnItemTail.before === undefined ? sql`` : sql`AND (ordinal, turn_item_id) < (${filter.turnItemTail.before.ordinal}, ${filter.turnItemTail.before.id})`}
+                    ORDER BY ordinal DESC, turn_item_id DESC
+                    LIMIT ${filter.turnItemTail.limit}
+                  )
+                  ORDER BY ordinal ASC, turn_item_id ASC
+                `
+                : filter?.firstUserMessageItemForMessageId !== undefined
+                  ? yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                   INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
@@ -5117,7 +5135,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY ordinal ASC, turn_item_id ASC
                 LIMIT 1
               `
-                : yield* sql<PayloadRow>`
+                  : yield* sql<PayloadRow>`
                 SELECT payload_json
                 FROM orchestration_v2_projection_turn_items
                 ${
@@ -6231,6 +6249,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           filter?.turnItemRequestIds === undefined &&
           filter?.turnItemStatuses === undefined &&
           filter?.turnItemRunId === undefined &&
+          filter?.turnItemTail === undefined &&
           filter?.turnItemRunIds === undefined &&
           filter?.turnItemNodeIds === undefined &&
           filter?.firstUserMessageItemForMessageId === undefined &&
