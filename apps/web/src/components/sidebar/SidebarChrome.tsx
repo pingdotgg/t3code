@@ -1,5 +1,10 @@
 import { useUiTranslation } from "../../hooks/useUiTranslation";
-import { effectiveBotName, isMeituanServiceEnabled, type EnvironmentId } from "@t3tools/contracts";
+import {
+  DEFAULT_BOT_ICON,
+  effectiveBotName,
+  isMeituanServiceEnabled,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import {
   DndContext,
   PointerSensor,
@@ -45,13 +50,13 @@ import {
 } from "../../state/environments";
 import { useServerConfigs, useVisibleThreadShells } from "../../state/entities";
 import { resolveBotIndicatorState, resolveBotTarget, summarizeBotStatus } from "../../lib/bot";
-import { BotPetIcon } from "../bot/BotPetIcon";
+import { BOT_ICON_COMPONENTS } from "../bot/BotPetIcon";
 import { prefetchRequirementIssues } from "@t3tools/client-runtime/state/requirement-board";
 import { serverEnvironment } from "../../state/server";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { issueEnvironment } from "../../state/issues";
 import { sourceControlEnvironment } from "../../state/sourceControl";
-import { SidebarShortcut } from "./SidebarShortcut";
+import { SidebarShortcut, type SidebarShortcutIndicator } from "./SidebarShortcut";
 import { useSidebarPreferences } from "./sidebarPreferences";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { NavigationHistoryControls } from "../NavigationHistoryControls";
@@ -255,6 +260,24 @@ export function SidebarBrandWidthProbe({
   );
 }
 
+type SidebarShortcutId =
+  | "settings"
+  | "bot"
+  | "pullRequests"
+  | "requirements"
+  | "usage"
+  | "archived";
+
+interface SidebarShortcutItem {
+  readonly id: SidebarShortcutId;
+  readonly icon: ReactNode;
+  readonly label: string;
+  readonly current: boolean;
+  readonly indicator?: SidebarShortcutIndicator | undefined;
+  readonly onClick: () => void;
+  readonly onIntent?: (() => void) | undefined;
+}
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   archivedActive = false,
   onToggleArchived,
@@ -331,99 +354,87 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     void navigate({ to: "/usage" });
   };
 
-  const shortcuts = [
+  const BotShortcutIcon = BOT_ICON_COMPONENTS[botTarget?.settings.botIcon ?? DEFAULT_BOT_ICON];
+  const botShortcutIndicator: SidebarShortcutIndicator | undefined =
+    botIndicator === "attention" ? "warning" : botIndicator === "working" ? "primary" : undefined;
+  const shortcuts: SidebarShortcutItem[] = [
     {
       id: "settings",
-      icon: (
-        <span className="relative inline-flex">
-          <SettingsIcon />
-          {hasMcpFailures ? (
-            <span
-              aria-hidden
-              className="absolute right-0 top-0 size-2 rounded-full bg-warning ring-2 ring-sidebar"
-            />
-          ) : null}
-        </span>
-      ),
+      icon: <SettingsIcon />,
       label: t("Settings"),
       current: pathname.startsWith("/settings"),
+      indicator: hasMcpFailures ? "warning" : undefined,
       onClick: handleSettingsClick,
     },
-    ...(botTarget !== null &&
+  ];
+  if (
+    botTarget !== null &&
     botTarget.settings.botEntryPlacement === "sidebar_footer" &&
     !hiddenEntries.includes("bot")
-      ? [
-          {
-            id: "bot" as const,
-            icon: <BotPetIcon icon={botTarget.settings.botIcon} status={botIndicator} />,
-            label: effectiveBotName(botTarget.settings.botName),
-            current: pathname === "/bot",
-            onClick: handleBotClick,
-          },
-        ]
-      : []),
-    ...(pullRequestsSupported && !hiddenEntries.includes("pullRequests")
-      ? [
-          {
-            id: "pullRequests" as const,
-            icon: <PullRequestGlyph.pullRequest />,
-            label: t("Pull requests"),
-            current: pathname === "/pull-requests",
-            onClick: handlePullRequestsClick,
-          },
-        ]
-      : []),
-    ...(!hiddenEntries.includes("issues") && botTarget === null
-      ? [
-          {
-            id: "requirements" as const,
-            icon: <ClipboardListIcon />,
-            label: t("Requirements board"),
-            current: pathname === "/requirements" || pathname === "/issues",
-            onClick: () => {
-              closeMobileSidebar();
-              void navigate({ to: "/requirements" });
-            },
-            onIntent: () => {
-              void prefetchRequirementIssues(
-                appAtomRegistry,
-                sourceControlEnvironment.issues,
-                environmentIds,
-                undefined,
-                (id) =>
-                  isMeituanServiceEnabled(
-                    appAtomRegistry.get(serverEnvironment.settingsValueAtom(id)),
-                    "requirements",
-                  ),
-                (id) =>
-                  appAtomRegistry.get(serverEnvironment.configValueAtom(id))
-                    ?.requirementIssueTrackers
-                    ? issueEnvironment.list
-                    : undefined,
-              );
-            },
-          },
-        ]
-      : []),
-    ...(!hiddenEntries.includes("usage")
-      ? [
-          {
-            id: "usage" as const,
-            icon: <ChartNoAxesColumnIcon />,
-            label: t("Usage"),
-            current: pathname === "/usage",
-            onClick: handleUsageClick,
-          },
-        ]
-      : []),
-    {
-      id: "archived",
-      icon: <ArchiveIcon />,
-      label: t("Archived"),
-      current: archivedActive,
-      onClick: () => onToggleArchived?.(),
-    },
-  ] as const;
+  ) {
+    shortcuts.push({
+      id: "bot",
+      icon: <BotShortcutIcon />,
+      label: effectiveBotName(botTarget.settings.botName),
+      current: pathname === "/bot",
+      indicator: botShortcutIndicator,
+      onClick: handleBotClick,
+    });
+  }
+  if (pullRequestsSupported && !hiddenEntries.includes("pullRequests")) {
+    shortcuts.push({
+      id: "pullRequests",
+      icon: <PullRequestGlyph.pullRequest />,
+      label: t("Pull requests"),
+      current: pathname === "/pull-requests",
+      onClick: handlePullRequestsClick,
+    });
+  }
+  if (!hiddenEntries.includes("issues") && botTarget === null) {
+    shortcuts.push({
+      id: "requirements",
+      icon: <ClipboardListIcon />,
+      label: t("Requirements board"),
+      current: pathname === "/requirements" || pathname === "/issues",
+      onClick: () => {
+        closeMobileSidebar();
+        void navigate({ to: "/requirements" });
+      },
+      onIntent: () => {
+        void prefetchRequirementIssues(
+          appAtomRegistry,
+          sourceControlEnvironment.issues,
+          environmentIds,
+          undefined,
+          (id) =>
+            isMeituanServiceEnabled(
+              appAtomRegistry.get(serverEnvironment.settingsValueAtom(id)),
+              "requirements",
+            ),
+          (id) =>
+            appAtomRegistry.get(serverEnvironment.configValueAtom(id))?.requirementIssueTrackers
+              ? issueEnvironment.list
+              : undefined,
+        );
+      },
+    });
+  }
+  if (!hiddenEntries.includes("usage")) {
+    shortcuts.push({
+      id: "usage",
+      icon: <ChartNoAxesColumnIcon />,
+      label: t("Usage"),
+      current: pathname === "/usage",
+      onClick: handleUsageClick,
+    });
+  }
+  shortcuts.push({
+    id: "archived",
+    icon: <ArchiveIcon />,
+    label: t("Archived"),
+    current: archivedActive,
+    onClick: () => onToggleArchived?.(),
+  });
   const pinnedShortcuts = preferences.shortcuts.flatMap(
     (id) => shortcuts.find((item) => item.id === id) ?? [],
   );
@@ -477,7 +488,15 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             className="w-auto min-w-0 flex-auto flex-row flex-wrap items-center"
           >
             {pinnedShortcuts.map((item) => (
-              <SidebarShortcut key={item.id} {...item}>
+              <SidebarShortcut
+                key={item.id}
+                id={item.id}
+                label={item.label}
+                current={item.current}
+                indicator={item.indicator}
+                onClick={item.onClick}
+                onIntent={item.onIntent}
+              >
                 {item.icon}
               </SidebarShortcut>
             ))}
@@ -537,8 +556,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 >
                   {item.icon}
                   <span className="truncate">{item.label}</span>
+                  {item.indicator ? (
+                    <span
+                      aria-hidden="true"
+                      data-shortcut-indicator={item.indicator}
+                      className={cn(
+                        "ms-auto size-2 shrink-0 rounded-full",
+                        item.indicator === "warning" ? "bg-warning" : "bg-primary",
+                      )}
+                    />
+                  ) : null}
                   {item.id === "archived" && item.current ? (
-                    <CheckIcon aria-hidden className="ml-auto shrink-0" />
+                    <CheckIcon aria-hidden className="ms-auto shrink-0" />
                   ) : null}
                 </MenuItem>
                 <SharedTooltipTrigger

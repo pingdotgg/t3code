@@ -35,13 +35,13 @@ import {
   XIcon,
 } from "lucide-react";
 import { resolveEventKeys } from "@t3tools/shared/keybindings";
-import { effectiveBotName } from "@t3tools/contracts";
+import { DEFAULT_BOT_ICON, effectiveBotName } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, part, plural } from "gt-react";
 
 import { useUiTranslation } from "../../hooks/useUiTranslation";
-import { BotPetIcon } from "../bot/BotPetIcon";
+import { BOT_ICON_COMPONENTS } from "../bot/BotPetIcon";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { mcpFailuresByEnvironmentAtom } from "../../state/presentation";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -537,7 +537,10 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
                         <SidebarMenu>
                           {group.paths.map((to) => {
-                            const Icon = SETTINGS_SECTION_ICONS[to];
+                            const Icon: ComponentType<{ className?: string }> =
+                              to === "/settings/bot"
+                                ? BOT_ICON_COMPONENTS[botSettings?.botIcon ?? DEFAULT_BOT_ICON]
+                                : SETTINGS_SECTION_ICONS[to];
                             const navLabel =
                               to === "/settings/bot"
                                 ? (botDisplayName ?? SETTINGS_NAV_LABELS[to])
@@ -555,14 +558,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                                   onFocus={() => preloadSection(to)}
                                   onClick={() => handleSectionClick(to)}
                                 >
-                                  {to === "/settings/bot" ? (
-                                    <BotPetIcon
-                                      icon={botSettings?.botIcon}
-                                      iconClassName="size-4 shrink-0 text-(--sidebar-icon-color)"
-                                    />
-                                  ) : (
-                                    <Icon />
-                                  )}
+                                  <Icon />
                                   <span
                                     className={cn(
                                       "truncate",
