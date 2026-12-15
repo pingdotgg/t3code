@@ -71,12 +71,6 @@ function lengthPenalty(value: string, query: string): number {
 
 const DEFAULT_BOUNDARY_MARKERS = [" ", "-", "_", "/"] as const;
 
-let cachedTieBreakerCollator: Intl.Collator | undefined;
-function compareTieBreakers(left: string, right: string): number {
-  cachedTieBreakerCollator ??= new Intl.Collator();
-  return cachedTieBreakerCollator.compare(left, right);
-}
-
 function findBoundaryMatchIndex(
   value: string,
   query: string,
@@ -161,7 +155,7 @@ function compareRankedSearchResults<T>(
 ): number {
   const scoreDelta = left.score - right.score;
   if (scoreDelta !== 0) return scoreDelta;
-  return compareTieBreakers(left.tieBreaker, right.tieBreaker);
+  return left.tieBreaker.localeCompare(right.tieBreaker);
 }
 
 function findInsertionIndex<T>(

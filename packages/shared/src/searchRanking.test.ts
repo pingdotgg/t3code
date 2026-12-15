@@ -31,6 +31,19 @@ describe("scoreQueryMatch", () => {
     expect(containsScore).not.toBeNull();
     expect(boundaryScore!).toBeLessThan(containsScore!);
   });
+
+  it("finds a boundary match after an earlier mid-word occurrence", () => {
+    const score = scoreQueryMatch({
+      value: "probe-be",
+      query: "be",
+      exactBase: 0,
+      boundaryBase: 20,
+      includesBase: 30,
+    });
+
+    // boundaryBase + index 6 * 2 + length penalty 6
+    expect(score).toBe(38);
+  });
 });
 
 describe("scoreSubsequenceMatch", () => {
