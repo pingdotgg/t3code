@@ -1227,6 +1227,77 @@ describe("DesktopUpdates under a managed policy", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect("stops quiet attempts for a version whose quiet install failed", () => {
+    let backendStops = 0;
+    const harness = makeHarness({
+      stopBackend: Effect.sync(() => {
+        backendStops += 1;
+      }),
+      prepareInstall: Effect.fail(
+        new ElectronUpdater.ElectronUpdaterQuitAndInstallError({
+          channel: "latest",
+          isSilent: true,
+          isForceRunAfter: true,
+          cause: new Error("staging failed"),
+        }),
+      ),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.setAutomationMode("install-when-idle");
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* flushCallbacks;
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Effect.succeed(true),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(false),
+          getAutomationMode: updates.getAutomationMode,
+          getDownloadedVersion: updates.quietInstallVersion,
+          isManualArmed: updates.isQuietRelaunchArmed,
+          probeServer: () => Effect.succeedNone,
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (expectedVersion) =>
+            updates
+              .installQuiet({ expectedVersion, isStillOccluded: Effect.succeed(true) })
+              .pipe(Effect.map((result) => result.accepted && !result.failed)),
+          publishStatus: updates.setQuietRelaunchStatus,
+        });
+        yield* scheduleChecksOnUpdateChanges(updates, controller.scheduleCheck).pipe(
+          Effect.forkScoped,
+        );
+        yield* flushCallbacks;
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("10 minutes");
+        yield* flushCallbacks;
+        assert.equal(backendStops, 1);
+        assert.isFalse((yield* updates.getState).quietRelaunch?.armed);
+
+        // Arming again is an explicit retry: one more attempt.
+        yield* updates.armQuietRelaunch;
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("10 minutes");
+        yield* flushCallbacks;
+        assert.equal(backendStops, 2);
+
+        // A newly downloaded version is armed again by the automation mode.
+        harness.emit("update-available", { version: "1.2.5" });
+        harness.emit("update-downloaded", { version: "1.2.5" });
+        yield* flushCallbacks;
+        assert.equal(yield* updates.quietInstallVersion, "1.2.5");
+        yield* TestClock.adjust("10 minutes");
+        yield* flushCallbacks;
+        assert.equal(backendStops, 3);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect(
     "defers a full quiet install without closing tunnels or writing markers when a tunnel opens after the observer re-read",
     () => {

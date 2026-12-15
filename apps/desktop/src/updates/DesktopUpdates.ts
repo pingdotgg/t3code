@@ -238,6 +238,8 @@ export class DesktopUpdates extends Context.Service<
     readonly armQuietRelaunch: Effect.Effect<DesktopUpdateState>;
     readonly cancelQuietRelaunch: Effect.Effect<DesktopUpdateState>;
     readonly isQuietRelaunchArmed: Effect.Effect<boolean>;
+    /** The downloaded version a quiet install may try; null after its quiet install failed. */
+    readonly quietInstallVersion: Effect.Effect<string | null>;
     readonly setQuietRelaunchStatus: (
       status: Omit<DesktopQuietRelaunchStatus, "supported">,
     ) => Effect.Effect<void>;
@@ -447,6 +449,9 @@ export const make = Effect.gen(function* () {
   // The downloaded version a one-time "Relaunch when idle" was requested for; a later download
   // does not inherit it.
   const manualQuietRelaunchVersionRef = yield* Ref.make(Option.none<string>());
+  // A failed install already stopped and restarted the server, so its version is not retried
+  // quietly until the user asks again or another version downloads.
+  const quietInstallFailedVersionRef = yield* Ref.make(Option.none<string>());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
   >([]);
@@ -576,8 +581,25 @@ export const make = Effect.gen(function* () {
 
   // Reads the saved setting, not quietRelaunchStatusRef: the observer rewrites that copy and it
   // holds defaults until configure runs.
-  const isQuietInstallWanted = Effect.all([getAutomationMode, isManualQuietRelaunchArmed]).pipe(
-    Effect.map(([automation, manual]) => automation === "install-when-idle" || manual),
+  const quietInstallVersion = Effect.all([
+    Ref.get(updateStateRef),
+    Ref.get(quietInstallFailedVersionRef),
+  ]).pipe(
+    Effect.map(([state, failed]) =>
+      state.status === "downloaded" && !Option.contains(failed, state.downloadedVersion)
+        ? state.downloadedVersion
+        : null,
+    ),
+  );
+  const isQuietInstallWanted = Effect.all([
+    getAutomationMode,
+    isManualQuietRelaunchArmed,
+    quietInstallVersion,
+  ]).pipe(
+    Effect.map(
+      ([automation, manual, version]) =>
+        version !== null && (automation === "install-when-idle" || manual),
+    ),
   );
 
   const refreshQuietRelaunchStatus = Effect.fn("desktop.updates.refreshQuietRelaunchStatus")(
@@ -586,12 +608,12 @@ export const make = Effect.gen(function* () {
       const nextAutomation =
         automation === undefined ? currentStatus.automation : effectiveAutomationMode(automation);
       const manual = yield* isManualQuietRelaunchArmed;
-      const { status } = yield* Ref.get(updateStateRef);
+      const version = yield* quietInstallVersion;
       const nextStatus: DesktopQuietRelaunchStatus = {
         ...currentStatus,
         automation: nextAutomation,
         manual,
-        armed: status === "downloaded" && (nextAutomation === "install-when-idle" || manual),
+        armed: version !== null && (nextAutomation === "install-when-idle" || manual),
       };
       yield* Ref.set(quietRelaunchStatusRef, nextStatus);
       return yield* updateState((current) => ({ ...current, quietRelaunch: nextStatus }));
@@ -1071,6 +1093,13 @@ export const make = Effect.gen(function* () {
     );
     if (!ownsRecovery) return;
 
+    // Only a quiet install holds the fence. Native errors can arrive after quitAndInstall returned,
+    // so every failure path of a quiet install ends here.
+    if (yield* Ref.get(sshQuietInstallFenceHeldRef)) {
+      const { downloadedVersion } = yield* Ref.get(updateStateRef);
+      yield* Ref.set(quietInstallFailedVersionRef, Option.fromNullishOr(downloadedVersion));
+      yield* Ref.set(manualQuietRelaunchVersionRef, Option.none());
+    }
     yield* releaseSshQuietInstallFence;
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
@@ -1309,6 +1338,17 @@ export const make = Effect.gen(function* () {
         state: yield* Ref.get(updateStateRef),
       };
     }
+    const notAccepted = Effect.map(Ref.get(updateStateRef), (state) => ({
+      accepted: false,
+      completed: false,
+      failed: false,
+      state,
+    }));
+    // A quiet install holds the server's restart lease, which refuses new work, so it never waits
+    // on or competes with another updater action.
+    if (quietOptions !== undefined && Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
+      return yield* notAccepted;
+    }
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
     const retainsExpectedDownload =
@@ -1316,21 +1356,22 @@ export const make = Effect.gen(function* () {
       (expectedVersion === undefined || retainedVersion === expectedVersion);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
     if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+      if (quietOptions !== undefined) {
+        // A newer download can finish during the file check; it must not be marked lost. The
+        // finished recovery download re-arms the observer, which tries again.
+        if ((yield* Ref.get(updateStateRef)).downloadedVersion === retainedVersion) {
+          yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
+            version: retainedVersion,
+          });
+          yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
+          yield* Effect.forkDetach(downloadAvailableUpdate(true, retainedVersion));
+        }
+        return yield* notAccepted;
+      }
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
-      // A quiet install holds the server's restart lease, which refuses new work, so it never waits
-      // on a download. The finished download re-arms the observer, which tries again.
-      if (quietOptions !== undefined) {
-        yield* Effect.forkDetach(downloadAvailableUpdate(true, retainedVersion));
-        return {
-          accepted: false,
-          completed: false,
-          failed: false,
-          state: yield* Ref.get(updateStateRef),
-        };
-      }
       const download = yield* downloadAvailableUpdate(true, retainedVersion);
       if (!download.completed) {
         return {
@@ -1822,6 +1863,7 @@ export const make = Effect.gen(function* () {
       const { status, downloadedVersion } = yield* Ref.get(updateStateRef);
       if (quietInstallSupported && status === "downloaded" && downloadedVersion !== null) {
         yield* Ref.set(manualQuietRelaunchVersionRef, Option.some(downloadedVersion));
+        yield* Ref.set(quietInstallFailedVersionRef, Option.none());
       }
       return yield* refreshQuietRelaunchStatus();
     }).pipe(Effect.withSpan("desktop.updates.armQuietRelaunch")),
@@ -1831,6 +1873,7 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("desktop.updates.cancelQuietRelaunch"),
     ),
     isQuietRelaunchArmed: isManualQuietRelaunchArmed,
+    quietInstallVersion,
     setQuietRelaunchStatus: Effect.fn("desktop.updates.setQuietRelaunchStatus")(function* (
       published: Omit<DesktopQuietRelaunchStatus, "supported">,
     ) {

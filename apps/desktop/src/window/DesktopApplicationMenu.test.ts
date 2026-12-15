@@ -98,6 +98,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     armQuietRelaunch: Effect.die("unexpected armQuietRelaunch"),
     cancelQuietRelaunch: Effect.die("unexpected cancelQuietRelaunch"),
     isQuietRelaunchArmed: Effect.succeed(false),
+    quietInstallVersion: Effect.succeed(null),
     setQuietRelaunchStatus: () => Effect.void,
     check: () => (checkResult ? Effect.succeed(checkResult) : Effect.die("unexpected check")),
     download: Effect.die("unexpected download"),

@@ -467,9 +467,7 @@ export const listen: Effect.Effect<
       Effect.map((instances) => instances.length),
     ),
     getAutomationMode: updates.getAutomationMode,
-    getDownloadedVersion: updates.getState.pipe(
-      Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
-    ),
+    getDownloadedVersion: updates.quietInstallVersion,
     isManualArmed: updates.isQuietRelaunchArmed,
     probeServer,
     releaseServerLease: (requestId) =>
