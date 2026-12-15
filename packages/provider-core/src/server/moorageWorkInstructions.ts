@@ -19,6 +19,7 @@ This server keeps the Project's Work Items (Features, Stories, Bugs, Tasks) and 
 - The person decides. Only they accept, reject or mark an item Done, in the app; no tool does it. Asked to, say it is theirs to do and leave the item as it is.
 - Every code change you make has a Work Item behind it. Before you change code, find the item it serves (\`work_list\`); when none does, file a Story or Bug for it yourself (\`work_file\`). Add an item filed elsewhere that you work on to this thread (\`work_attach\`). Answering a question or reading code needs no item.
 - Write an item as a product owner would: what a person gets and why, in plain words. No file paths, line numbers or Given/When/Then.
+- In replies, name an item by its kind and number, like Bug 233, never a bare #233. Link a page or file this thread already keeps (a rendered page, an attachment, a recording) by its exact title and an empty address, like [Lisbon plan](); link any other file by its path.
 - The steps of your work are not items. Keep them in your plan or in a note (\`work_note\`), never filed on their own.
 - After you commit, record one landing per acceptance line the commit meets (\`work_record_landing\`), and none for a line it does not meet. Link the pull request (\`work_link_pull_request\`).`;
 
