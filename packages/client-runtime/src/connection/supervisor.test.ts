@@ -1079,6 +1079,36 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each(["idle", "pending"] as const)(
+    "monitors work during a foreground probe (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const request = yield* Deferred.make<void>();
+        const probes = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          prepare: (_, target) => Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          awaitRequest: Deferred.await(request),
+          awaitingReply: (attempt) => Effect.succeed(attempt === 1),
+          probe: () => Ref.update(probes, (n) => n + 1).pipe(Effect.andThen(Effect.never)),
+          checkHost: () => Effect.never,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("1 second");
+        expect(yield* Ref.get(probes)).toBe(1);
+        if (scenario === "pending") yield* Deferred.succeed(request, undefined);
+        yield* TestClock.adjust(scenario === "pending" ? "1600 millis" : "15 seconds");
+        expect(yield* Ref.get(probes)).toBe(scenario === "pending" ? 1 : 2);
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+          scenario === "pending" ? RELAY_TARGET : LAN_TARGET,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("keeps the live session visible when HTTP recovers during backup sync", () =>
     Effect.gen(function* () {
       const checks = yield* Ref.make(0);
@@ -1150,7 +1180,7 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["early", "late", "down"] as const)(
+  it.effect.each(["early", "late", "down", "discovery"] as const)(
     "briefly rechecks only the failed primary after handover (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -1158,17 +1188,28 @@ describe("EnvironmentSupervisor", () => {
         const harness = yield* makeHarness({
           prepare: (_, target) => Effect.succeed(preparedFor(target)),
           initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          configEvents: Stream.succeed({
+            version: 1 as const,
+            type: "discoveryUpdated" as const,
+            payload: { directEndpoints: [] },
+          }),
           probe: () => Effect.never,
           checkHost: () => Effect.never,
           preflight: () =>
             Ref.updateAndGet(checks, (n) => n + 1).pipe(
               Effect.map((n): ConnectionDriver.RoutePreflight =>
-                scenario === "early" || (scenario === "late" && n >= 3) ? "ready" : "silent",
+                scenario === "early" ||
+                ((scenario === "late" || scenario === "discovery") && n >= 3)
+                  ? "ready"
+                  : "silent",
               ),
             ),
         });
         const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
           initiallyDesired: true,
+          ...(scenario === "discovery"
+            ? { learnRoutes: () => Effect.succeedSome(LAN_THEN_RELAY_ENTRY) }
+            : {}),
         }).pipe(Effect.provide(harness.dependencies));
         yield* awaitState(supervisor.state, (state) => state.phase === "connected");
         yield* harness.wake("network-changed");
@@ -1176,8 +1217,9 @@ describe("EnvironmentSupervisor", () => {
         expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
           RELAY_TARGET,
         );
+        if (scenario === "discovery") expect(yield* Ref.get(checks)).toBe(1);
         yield* TestClock.adjust("8 seconds");
-        expect(yield* Ref.get(checks)).toBe(1);
+        expect(yield* Ref.get(checks)).toBe(scenario === "discovery" ? 2 : 1);
         yield* TestClock.adjust("16 seconds");
         expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
           scenario === "down" ? RELAY_TARGET : LAN_TARGET,
@@ -1314,8 +1356,14 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("discards a backup removed during synchronization", () =>
+  it.effect.each([
+    "removed",
+    "removed after resume",
+    "frame after resume",
+    "valid after resume",
+  ] as const)("revalidates a synchronizing backup (%s)", (scenario) =>
     Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
       const remove = yield* Deferred.make<void>();
       const removed = yield* Deferred.make<void>();
       const synced = yield* Deferred.make<void>();
@@ -1331,6 +1379,7 @@ describe("EnvironmentSupervisor", () => {
             }),
           ),
         ).pipe(Stream.ensuring(Deferred.succeed(removed, undefined))),
+        inboundFrames: Ref.get(frames),
         probe: () => Effect.never,
         awaitRequest: Effect.void,
         ready: (attempt) => (attempt === 2 ? Deferred.await(synced) : Effect.void),
@@ -1344,12 +1393,26 @@ describe("EnvironmentSupervisor", () => {
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       yield* TestClock.adjust("1300 millis");
       expect(yield* Ref.get(harness.sessionCount)).toBe(2);
-      yield* Deferred.succeed(remove, undefined);
-      yield* Deferred.await(removed);
+      if (scenario !== "removed") yield* harness.wake("application-active-long");
+      if (scenario.startsWith("removed")) {
+        yield* Deferred.succeed(remove, undefined);
+        yield* Deferred.await(removed);
+      }
+      if (scenario !== "removed") {
+        yield* TestClock.adjust("1600 millis");
+        expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connecting");
+      }
+      if (scenario === "frame after resume") yield* Ref.update(frames, (n) => n + 1);
       yield* Deferred.succeed(synced, undefined);
       yield* TestClock.adjust("100 millis");
-      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
-      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      const valid = scenario === "valid after resume";
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+        valid ? RELAY_TARGET : LAN_TARGET,
+      );
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(
+        scenario === "removed" ? 1 : 2,
+      );
+      expect(yield* Ref.get(harness.releaseCount)).toBe(scenario === "removed" || valid ? 1 : 2);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
