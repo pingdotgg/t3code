@@ -342,10 +342,21 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy does not expand ~, so a ~/ entry loads nothing.
-        yield* writeSkill(
+        const tildePath = yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
+        );
+        const homePath = yield* writeSkill(
+          path.join(input.userHome, "home-root"),
+          "---\nname: home-root\n---\n",
+        );
+        yield* writeSkill(
+          path.join(input.userHome, "otheruser", "skills", "other-user"),
+          "---\nname: other-user\n---\n",
+        );
+        const backslashPath = yield* writeSkill(
+          path.join(input.userHome, "backslash-skills", "backslash"),
+          "---\nname: backslash\n---\n",
         );
 
         const globalConfigDir = path.join(input.userHome, ".gemini", "config");
@@ -362,10 +373,13 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* fileSystem.writeFileString(
           path.join(globalConfigDir, "skills.json"),
           JSON.stringify({
-            inherits: [{ path: inheritedConfigPath, include_only: ["linter", "lint-.*"] }],
+            inherits: [{ path: "~/shared-skills.json", include_only: ["linter", "lint-.*"] }],
             entries: [
               { path: sharedSkills, exclude: ["experimental-.*"] },
+              { path: "~", include_only: ["home-root"] },
               { path: "~/tilde-skills" },
+              { path: "~otheruser/skills" },
+              { path: "~\\backslash-skills" },
             ],
           }),
         );
@@ -392,6 +406,9 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         );
 
         assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          ...(path.sep === "\\"
+            ? [{ name: "backslash", path: backslashPath, scope: "user", enabled: true }]
+            : []),
           { name: "deploy", path: projectPath, scope: "project", enabled: true },
           {
             name: "experimental-draft",
@@ -399,8 +416,10 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             scope: "user",
             enabled: true,
           },
+          { name: "home-root", path: homePath, scope: "user", enabled: true },
           { name: "linter", path: inheritedPath, scope: "user", enabled: true },
           { name: "release", path: releasePath, scope: "project", enabled: true },
+          { name: "tilde", path: tildePath, scope: "user", enabled: true },
           {
             name: "yagni",
             description: "Keep it simple.",
@@ -409,6 +428,12 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             enabled: true,
           },
         ]);
+
+        const legacy = yield* discoverAntigravitySkills({ ...input, expandConfigTilde: false });
+        assert.deepEqual(
+          legacy.map((skill) => skill.name),
+          ["deploy", "experimental-draft", "release", "yagni"],
+        );
       }),
   );
 });

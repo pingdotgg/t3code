@@ -66,6 +66,7 @@ import {
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
+  antigravityExpandsSkillsConfigTilde,
   antigravityModelOptions,
   antigravityServesT3Code,
   antigravitySessionMode,
@@ -1284,7 +1285,15 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({ cwd, userHome, profileDirectory }).pipe(
+          : provider.snapshot.getSnapshot.pipe(
+              Effect.flatMap((snapshot) =>
+                discoverAntigravitySkills({
+                  cwd,
+                  userHome,
+                  profileDirectory,
+                  expandConfigTilde: antigravityExpandsSkillsConfigTilde(snapshot.version),
+                }),
+              ),
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

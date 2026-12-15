@@ -86,6 +86,13 @@ export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands leading `~`, `~/`, and (on Windows) `~\` in customization JSON configs.
+const SKILLS_CONFIG_TILDE_RELEASE = [1, 5, 30] as const;
+
+export const antigravityExpandsSkillsConfigTilde = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, SKILLS_CONFIG_TILDE_RELEASE) >= 0;
+};
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,

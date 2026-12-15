@@ -14,6 +14,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
+  antigravityExpandsSkillsConfigTilde,
   antigravityPermissionDisposition,
   antigravityServesT3Code,
   antigravitySessionMeta,
@@ -68,6 +69,17 @@ describe("antigravityServesT3Code", () => {
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
   });
+});
+
+it("expands skills.json tilde paths from agy 1.5.30 or when the version is unknown", () => {
+  expect(antigravityExpandsSkillsConfigTilde("1.5.13")).toBe(false);
+  expect(antigravityExpandsSkillsConfigTilde("1.5.29")).toBe(false);
+  expect(antigravityExpandsSkillsConfigTilde("1.5.30")).toBe(true);
+  expect(antigravityExpandsSkillsConfigTilde("v1.5.31")).toBe(true);
+  expect(antigravityExpandsSkillsConfigTilde("agy_acp_server_1.5.30")).toBe(true);
+  expect(antigravityExpandsSkillsConfigTilde(null)).toBe(true);
+  expect(antigravityExpandsSkillsConfigTilde(undefined)).toBe(true);
+  expect(antigravityExpandsSkillsConfigTilde("unknown")).toBe(true);
 });
 
 describe("Antigravity session _meta", () => {

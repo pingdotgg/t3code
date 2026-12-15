@@ -1,4 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -258,9 +259,19 @@ function narrowSkillFilter(
   return { includeGroups, excludeNames };
 }
 
-// agy does not expand ~, so a ~/ path stays relative to the config file.
-function resolveSkillsConfigPath(path: Path.Path, rawPath: string, baseDir: string): string {
-  return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
+// agy 1.5.30+ expands ~ and ~/ (also ~\ on Windows). Older runtimes leave them relative.
+function resolveSkillsConfigPath(
+  path: Path.Path,
+  rawPath: string,
+  baseDir: string,
+  userHome: string,
+  expandConfigTilde: boolean,
+): string {
+  const target =
+    expandConfigTilde && userHome.length > 0 && (path.sep === "\\" || !rawPath.startsWith("~\\"))
+      ? expandHomePath(rawPath, userHome)
+      : rawPath;
+  return path.isAbsolute(target) ? path.resolve(target) : path.resolve(baseDir, target);
 }
 
 /** Keep read errors typed so workspace snapshots cannot cache partial results. */
@@ -269,6 +280,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
+  readonly expandConfigTilde?: boolean;
 }): Effect.fn.Return<
   ReadonlyArray<ServerProviderSkill>,
   AntigravitySkillsProbeError,
@@ -276,6 +288,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const expandConfigTilde = input.expandConfigTilde ?? true;
   const [configSkills, cliSkills] = antigravityUserSkillDirectories(
     path,
     path.join(input.userHome, ".gemini"),
@@ -422,7 +435,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
     for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir);
+      const inheritedPath = resolveSkillsConfigPath(
+        path,
+        inherited.path,
+        baseDir,
+        input.userHome,
+        expandConfigTilde,
+      );
       yield* scanSkillsConfig(
         inheritedPath,
         path.dirname(inheritedPath),
@@ -433,7 +452,13 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       );
     }
     for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir);
+      const entryDirectory = resolveSkillsConfigPath(
+        path,
+        entry.path,
+        baseDir,
+        input.userHome,
+        expandConfigTilde,
+      );
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });
