@@ -5,6 +5,7 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
 export function supportsSharedSettingsSync(environment: {
@@ -23,18 +24,35 @@ export function projectToolApprovals(
     readonly projectId: ProjectId | null;
     readonly settings: ServerSettings;
   }[],
+  groups: readonly ProjectGroup[],
 ) {
   return targets.flatMap(({ environment, projectId, settings }) =>
     settings.codexMcpToolApprovals
       .filter((approval) => projectId === null || approval.projectId === projectId)
-      .map((approval) => ({
-        approval,
-        environmentId: environment.environmentId,
-        environmentLabel: environment.label,
-        provider:
+      .map((approval) => {
+        const group = groups.find(({ members }) =>
+          members.some(
+            ({ project }) =>
+              project.environmentId === environment.environmentId &&
+              project.id === approval.projectId,
+          ),
+        );
+        const local = group?.members.filter(
+          ({ project }) => project.environmentId === environment.environmentId,
+        );
+        const checkout =
+          local && local.length > 1
+            ? local.find(({ project }) => project.id === approval.projectId)?.project.workspaceRoot
+            : group?.label;
+        const provider =
           settings.providerInstances[approval.instanceId]?.displayName ??
-          (approval.instanceId === "codex" ? "Codex" : approval.instanceId),
-      })),
+          (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+        return {
+          approval,
+          environmentId: environment.environmentId,
+          detail: [checkout ?? approval.projectId, provider, environment.label].join(" · "),
+        };
+      }),
   );
 }
 

@@ -469,7 +469,8 @@ export function ServerSettingsScreen() {
     );
   const pending = pendingWrites > 0;
   const [approvalsOpen, setApprovalsOpen] = useState(false);
-  const rememberedApprovals = page === "threads" ? projectToolApprovals(targets) : [];
+  const rememberedApprovals =
+    page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const executeWrites = (
     writes: ReadonlyArray<{
       readonly environmentId: EnvironmentId;
@@ -827,23 +828,12 @@ export function ServerSettingsScreen() {
             />
             {approvalsOpen
               ? rememberedApprovals.map((entry) => {
-                  const { approval, environmentId, provider, environmentLabel } = entry;
-                  const project = projectGroups.find((group) =>
-                    group.members.some(
-                      ({ project }) =>
-                        project.environmentId === environmentId &&
-                        project.id === approval.projectId,
-                    ),
-                  );
+                  const { approval, environmentId, detail } = entry;
                   return (
                     <GroupedRow
                       key={JSON.stringify([environmentId, codexMcpToolApprovalKey(approval)])}
                       title={approval.tool}
-                      subtitle={[
-                        project?.label ?? approval.projectId,
-                        provider,
-                        environmentLabel,
-                      ].join(" · ")}
+                      subtitle={detail}
                       accessory={
                         <Button
                           label={m(msg("Revoke"))}

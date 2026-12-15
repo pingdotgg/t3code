@@ -122,8 +122,16 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
             (member) => member.environmentId === environmentId && member.id === projectId,
           ),
       ) ?? [];
+  const rememberedApprovals =
+    settings?.codexMcpToolApprovals.filter(
+      ({ projectId }) =>
+        !projectScoped ||
+        scope.members.some(
+          (member) => member.environmentId === environmentId && member.id === projectId,
+        ),
+    ) ?? [];
   const checkouts = new Map<ProjectId, { label: string; workspaceRoot: string }>();
-  if (failures.length) {
+  if (failures.length || rememberedApprovals.length) {
     for (const group of groups) {
       const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
       for (const { id, workspaceRoot } of local) {
@@ -147,14 +155,6 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
-  const rememberedApprovals =
-    settings?.codexMcpToolApprovals.filter(
-      ({ projectId }) =>
-        !projectScoped ||
-        scope.members.some(
-          (member) => member.environmentId === environmentId && member.id === projectId,
-        ),
-    ) ?? [];
   // Environment servers can only be edited under All projects.
   const canEdit = canManage && canWriteSettings && settings !== null && !projectScoped;
   const editDisabledReason = !canManage
@@ -317,26 +317,22 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           summary={m(alwaysAllowedCount(rememberedApprovals.length))}
         >
           {rememberedApprovals.map((approval) => {
-            const project = groups.find((group) =>
-              group.memberProjects.some(
-                (member) =>
-                  member.environmentId === environmentId && member.id === approval.projectId,
-              ),
-            );
+            const checkout = checkouts.get(approval.projectId)?.label ?? approval.projectId;
             const provider =
               settings?.providerInstances[approval.instanceId]?.displayName ??
               (approval.instanceId === "codex" ? "Codex" : approval.instanceId);
+            const detail = [checkout, provider].join(" · ");
             return (
               <SettingsRow
                 key={codexMcpToolApprovalKey(approval)}
                 title={approval.tool}
-                description={[project?.displayName ?? approval.projectId, provider].join(" · ")}
+                description={detail}
                 control={
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={!canWriteSettings}
-                    aria-label={gt`Revoke approval for ${{ tool: approval.tool }}`}
+                    aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
                     onClick={() =>
                       void updateSettings({
                         environmentId,

@@ -139,9 +139,11 @@ vi.mock("./settings-environment-filter", () => ({
       {
         key: "project",
         label: "Project",
-        members: mocks.targets.map((target) => ({
-          project: { environmentId: target.environmentId, id: "project" },
-        })),
+        members: mocks.targets.flatMap(({ environmentId }) =>
+          ["project", "second-checkout"].map((id) => ({
+            project: { environmentId, id, workspaceRoot: `/work/${id}` },
+          })),
+        ),
       },
     ],
     selectedProjectKey: mocks.projectSelected ? "project" : null,
@@ -225,7 +227,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(autoSettle.disabled).toBe(true);
   });
 
-  it("revokes the remembered approval on the environment that owns it", async () => {
+  it("distinguishes approvals for the same tool in two checkouts on one environment", async () => {
     const remote = environment("remote", "Remote");
     const approval = {
       projectId: ProjectId.make("project"),
@@ -233,23 +235,24 @@ describe("SettingsServerControlsRouteScreen", () => {
       server: "t3-code-direct",
       tool: "delegate_task",
     } as const;
-    remote.serverConfig.settings.codexMcpToolApprovals = [approval];
+    const second = { ...approval, projectId: ProjectId.make("second-checkout") };
+    remote.serverConfig.settings.codexMcpToolApprovals = [approval, second];
     mocks.targets = [environment("local", "Local"), remote];
     act(() => root.render(<SettingsThreadsRouteScreen />));
 
     const header = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="T3 Code tools, 1 always allowed"]',
+      'button[aria-label="T3 Code tools, 2 always allowed"]',
     )!;
     expect(container.textContent).not.toContain("delegate_task");
     act(() => header.click());
     const revoke = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Revoke approval for delegate_task"]',
+      'button[aria-label="Revoke approval for delegate_task · /work/second-checkout · Codex · Remote"]',
     )!;
     await act(async () => revoke.click());
 
     expect(mocks.updateSettings).toHaveBeenCalledExactlyOnceWith({
       environmentId: "remote",
-      input: { patch: { revokeCodexMcpToolApprovals: [approval] } },
+      input: { patch: { revokeCodexMcpToolApprovals: [second] } },
     });
   });
 

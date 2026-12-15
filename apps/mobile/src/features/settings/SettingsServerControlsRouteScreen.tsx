@@ -228,7 +228,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const writeSettings = useSettingsWriter();
   const [approvalsOpen, setApprovalsOpen] = useState(false);
-  const rememberedApprovals = props.page === "threads" ? projectToolApprovals(targets) : [];
+  const rememberedApprovals =
+    props.page === "threads" ? projectToolApprovals(targets, projectGroups) : [];
   const write = (patch: ServerSettingsPatch) => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
@@ -452,19 +453,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     {approvalsOpen ? (
                       <>
                         {rememberedApprovals.map((entry) => {
-                          const { approval, environmentId, provider, environmentLabel } = entry;
-                          const project = projectGroups.find((group) =>
-                            group.members.some(
-                              ({ project }) =>
-                                project.environmentId === environmentId &&
-                                project.id === approval.projectId,
-                            ),
-                          );
-                          const detail = [
-                            project?.label ?? approval.projectId,
-                            provider,
-                            environmentLabel,
-                          ].join(" · ");
+                          const { approval, environmentId, detail } = entry;
                           const disabled = !writableEnvironments.has(environmentId);
                           return (
                             <View
@@ -484,8 +473,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                               </View>
                               <Pressable
                                 accessibilityRole="button"
-                                accessibilityLabel={gt`Revoke approval for ${{ tool: approval.tool }}`}
-                                accessibilityHint={detail}
+                                accessibilityLabel={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
                                 className="min-h-[48px] justify-center px-3 active:opacity-60 disabled:opacity-45"
                                 disabled={disabled}
                                 onPress={() =>
