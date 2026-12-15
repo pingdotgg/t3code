@@ -74,6 +74,11 @@ export interface ExecuteGitInput {
   readonly writesSharedConfig?: boolean;
   /** A push: the one command `RepositoryHooks` "approved-push" lets run the repository's hooks. */
   readonly pushes?: boolean;
+  /**
+   * Run inside an agent scope so background maintenance (such as a repack) does not
+   * inherit a protected server's OOM score or memory reservation.
+   */
+  readonly scopeName?: string;
 }
 
 export interface ExecuteGitResult {
