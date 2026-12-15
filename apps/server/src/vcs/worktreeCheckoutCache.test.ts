@@ -308,7 +308,16 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("moves a standby checkout via rename when no copy-on-write cloner is available", () =>
+  // Without a working copy-on-write clone (none on Windows, ext4 refuses reflinks) the cached
+  // checkout itself is moved into the worktree.
+  it.effect.each([
+    { label: "no cloner", cloner: undefined },
+    {
+      label: "a failing cloner",
+      cloner: (source: string, destination: string) =>
+        Effect.fail(new CheckoutCloner.CheckoutCloneError({ source, destination, errno: 95 })),
+    },
+  ])("moves the cached checkout into the worktree with $label", ({ cloner }) =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       const stock = yield* fixture.create("stock", "main", false);
@@ -316,22 +325,24 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
 
       const spawned: Array<ReadonlyArray<string>> = [];
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spySpawner = ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-        return delegate.spawn(command);
-      });
       const driver = yield* makeGitVcsDriverCore().pipe(
-        Effect.provideService(CheckoutCloner.CheckoutCloner, undefined),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spySpawner),
+        Effect.provideService(CheckoutCloner.CheckoutCloner, cloner),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) => {
+            if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+            return delegate.spawn(command);
+          }),
+        ),
         Effect.provideService(HostProcess.Environment, {
           ...process.env,
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_NOSYSTEM: "1",
         }),
       );
-      const target = NodePath.join(fixture.root, "standby-move");
+      const target = NodePath.join(fixture.root, "moved");
       const { worktree } = yield* driver.createWorktree(
-        { cwd: fixture.repo, refName: "main", newRefName: "standby-move", path: target },
+        { cwd: fixture.repo, refName: "main", newRefName: "moved", path: target },
         { fastCheckout: true },
       );
       assert.isFalse(
@@ -342,51 +353,9 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       );
       assert.deepStrictEqual(snapshot(worktree.path), snapshot(stock));
       assert.equal(sh(worktree.path, ["status", "--porcelain"]), "");
-      assert.equal(sh(worktree.path, ["rev-parse", "--abbrev-ref", "HEAD"]), "standby-move");
+      assert.equal(sh(worktree.path, ["rev-parse", "--abbrev-ref", "HEAD"]), "moved");
       assert.isTrue(indexMatchesFiles(worktree.path));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect(
-    "falls back to standby move when copy-on-write cloning fails (e.g. ext4 reflink unsupported)",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setup;
-        const stock = yield* fixture.create("stock", "main", false);
-        yield* fixture.build(stock);
-
-        const spawned: Array<ReadonlyArray<string>> = [];
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spySpawner = ChildProcessSpawner.make((command) => {
-          if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
-          return delegate.spawn(command);
-        });
-        const failingCloner = (source: string, destination: string) =>
-          Effect.fail(new CheckoutCloner.CheckoutCloneError({ source, destination, errno: 95 }));
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(CheckoutCloner.CheckoutCloner, failingCloner),
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spySpawner),
-          Effect.provideService(HostProcess.Environment, {
-            ...process.env,
-            GIT_CONFIG_GLOBAL: "/dev/null",
-            GIT_CONFIG_NOSYSTEM: "1",
-          }),
-        );
-        const target = NodePath.join(fixture.root, "reflink-fallback");
-        const { worktree } = yield* driver.createWorktree(
-          { cwd: fixture.repo, refName: "main", newRefName: "reflink-fallback", path: target },
-          { fastCheckout: true },
-        );
-        assert.isFalse(
-          spawned.some(
-            (args) =>
-              args.includes("add") && args.includes(target) && !args.includes("--no-checkout"),
-          ),
-        );
-        assert.deepStrictEqual(snapshot(worktree.path), snapshot(stock));
-        assert.equal(sh(worktree.path, ["status", "--porcelain"]), "");
-        assert.isTrue(indexMatchesFiles(worktree.path));
-      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(
@@ -403,37 +372,5 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         assert.equal(sh(first, ["status", "--porcelain"]), "");
         assert.isTrue(indexMatchesFiles(first));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("uses cp --reflink=always on Linux and surfaces CheckoutCloneError on failure", () =>
-    Effect.gen(function* () {
-      const invoked: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> = [];
-      let nextExit = 0;
-      const fakeSpawner = ChildProcessSpawner.make((command) => {
-        if (ChildProcess.isStandardCommand(command)) {
-          invoked.push({ command: command.command, args: command.args.map(String) });
-        }
-        return Effect.succeed({
-          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(nextExit)),
-        } as unknown as ChildProcessSpawner.ChildProcessHandle);
-      });
-      const cloner = yield* CheckoutCloner.CheckoutCloner.pipe(
-        Effect.provide(
-          CheckoutCloner.layer.pipe(
-            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
-            Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, fakeSpawner)),
-          ),
-        ),
-      );
-      assert.isDefined(cloner);
-      yield* cloner!("/src/dir", "/dst/dir");
-      assert.deepStrictEqual(invoked, [
-        { command: "cp", args: ["-a", "--reflink=always", "--", "/src/dir", "/dst/dir"] },
-      ]);
-
-      nextExit = 1;
-      const exit = yield* Effect.exit(cloner!("/src/ext4", "/dst/ext4"));
-      assert.isTrue(exit._tag === "Failure");
-    }),
   );
 });

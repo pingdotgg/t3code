@@ -882,12 +882,15 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
   const schedule = (worktreePath: string, generationAtStart: number) =>
     Effect.suspend(() => {
-      if (pendingBuilds.has(worktreePath)) return Effect.void;
-      pendingBuilds.add(worktreePath);
+      // Keyed by generation: a build pending from before a `clear` will not publish, so it must
+      // not stop a newer one for the same path.
+      const key = `${generationAtStart}\0${worktreePath}`;
+      if (pendingBuilds.has(key)) return Effect.void;
+      pendingBuilds.add(key);
       return build(worktreePath, generationAtStart).pipe(
         builds.withPermits(1),
         Effect.ignoreCause({ log: true }),
-        Effect.ensuring(Effect.sync(() => pendingBuilds.delete(worktreePath))),
+        Effect.ensuring(Effect.sync(() => pendingBuilds.delete(key))),
         Effect.forkIn(scope),
         Effect.asVoid,
       );

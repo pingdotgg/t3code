@@ -1154,7 +1154,10 @@ export const make = Effect.gen(function* () {
     function* (cwd: string) {
       if (seenStatusRepos.size >= 32 && !seenStatusRepos.has(cwd)) {
         const oldest = seenStatusRepos.values().next().value;
-        if (oldest !== undefined) seenStatusRepos.delete(oldest);
+        if (oldest !== undefined) {
+          seenStatusRepos.delete(oldest);
+          warmedRepos.delete(oldest);
+        }
       }
       seenStatusRepos.add(cwd);
       if (warmedRepos.has(cwd)) return;
