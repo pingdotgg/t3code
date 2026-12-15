@@ -106,6 +106,9 @@ export declare class T3Platform extends HybridObject {
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 
+  /** Hard-link a cache file for a preview and return its file URL. Remove the link on dismissal. */
+  linkCacheFile(path: string, linkPath: string): Promise<string>;
+
   /**
    * POSTs the cache file at `path` as the body to `url` with `contentType`, reporting the sent
    * fraction; resolves the HTTP status. {@linkcode cancelUpload} with the same `id` aborts it.

@@ -54,8 +54,10 @@ import {
   type ScopedThreadRef,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -303,21 +305,24 @@ const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 /** A new thread's first message as its feed row, until the server lists the real one. */
 function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
   const recordings = pending.attachments.filter((file) => voiceMessageDuration(file) !== null);
+  const files = pending.text.trim()
+    ? []
+    : pending.attachments.filter((file) => voiceMessageDuration(file) === null);
+  const names = files.map((file) => file.name).join(", ");
+  const mediaAboveVoice =
+    recordings.length > 0 &&
+    files.length > 0 &&
+    files.every((file) => imageMimeType(file) !== null || videoMimeType(file) !== null);
   return {
     type: "message",
     id: pending.messageId,
     createdAt: pending.createdAt,
     pendingRecordings: recordings.filter((file) => "path" in file),
+    pendingMediaLabel: mediaAboveVoice ? names : "",
     message: {
       id: pending.messageId,
       role: "user",
-      text:
-        pending.text.trim().length > 0
-          ? pending.text
-          : pending.attachments
-              .filter((file) => voiceMessageDuration(file) === null)
-              .map((file) => file.name)
-              .join(", "),
+      text: mediaAboveVoice ? "" : names || pending.text,
       attachments: recordings.filter((file) => "type" in file),
       runId: null,
       streaming: false,

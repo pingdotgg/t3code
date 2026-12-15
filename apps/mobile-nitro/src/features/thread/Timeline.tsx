@@ -155,7 +155,10 @@ function useActions(): TimelineActions {
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
 export interface TimelineRow {
-  readonly entry: ThreadFeedEntry & { readonly pendingRecordings?: ReadonlyArray<DraftAttachment> };
+  readonly entry: ThreadFeedEntry & {
+    readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
+    readonly pendingMediaLabel?: string;
+  };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
@@ -770,6 +773,11 @@ const UserMessage = memo(function UserMessage(props: {
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+        ) : null}
+        {props.entry.pendingMediaLabel ? (
+          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+            {props.entry.pendingMediaLabel}
+          </Text>
         ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
