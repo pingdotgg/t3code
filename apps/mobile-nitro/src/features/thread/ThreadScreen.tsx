@@ -41,6 +41,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
+  type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   isContextCompactionActivityGroup,
@@ -64,11 +65,11 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural } from "gt-i18n";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -229,6 +230,7 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
       return entry.type;
     case "viewed-images":
     case "html-render":
+    case "home-widget":
     case "mcp-app":
       return "embed";
     default:
@@ -299,11 +301,32 @@ const renderers = {
   ),
 } satisfies ListRenderers<Rows>;
 
+const MAX_RETAINED_FEED_CACHES = 8;
+const threadFeedCaches = new Map<string, ThreadFeedCache>();
+
+/** Reuses a thread's feed cache across reopens, so a recently viewed thread rebuilds incrementally. */
+function acquireThreadFeedCache(threadRef: ScopedThreadRef): ThreadFeedCache {
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const existing = threadFeedCaches.get(key);
+  if (existing !== undefined) {
+    threadFeedCaches.delete(key);
+    threadFeedCaches.set(key, existing);
+    return existing;
+  }
+  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
+    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
+  }
+  const created = createThreadFeedCache();
+  threadFeedCaches.set(key, created);
+  return created;
+}
+
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
+const NO_APPROVALS: ReadonlyArray<never> = [];
 
 /** A new thread's first message as its feed row, until the server lists the real one. */
 function pendingMessageEntry(pending: PendingThreadMessage): TimelineRow["entry"] {
@@ -442,6 +465,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
+  const guestShare = useThreadGuestShare(threadRef);
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
   const confirmedStopRunIds = useRef(new Set<RunId>());
@@ -689,7 +713,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   ) {
     setAccessory(null);
   }
-  const hideAccessory = () => setAccessory(null);
+  const hideAccessory = useCallback(() => setAccessory(null), []);
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -815,7 +839,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         : previewTarget.type === "linkedThread"
           ? `linked:${previewTarget.viaEnvironmentId}:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`
           : `thread:${previewTarget.environmentId}:${previewTarget.threadId}:${previewTarget.fromAgents ? "agents" : ""}`;
-  const inspectorConfig: SplitInspectorConfig | null = !canUseInspector
+  const shouldMountInspector =
+    canUseInspector &&
+    (canUseInspectorColumn || chosenInspectorMode !== null || split?.isInspectorVisible === true);
+  const inspectorConfig: SplitInspectorConfig | null = !shouldMountInspector
     ? null
     : {
         active: activeInspectorMode,
@@ -1162,11 +1189,110 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         )
       : { title, subtitle };
 
+  const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
+  const openThreadReview = useCallback(
+    () =>
+      canUseInspectorColumn
+        ? openInspectorMode("review")
+        : navigation.push("ThreadReview", { environmentId, threadId }),
+    [canUseInspectorColumn, environmentId, navigation, openInspectorMode, threadId],
+  );
+  const runHandlersRef = useRef({ stop, resume });
+  useLayoutEffect(() => {
+    runHandlersRef.current = { stop, resume };
+  });
+  const stableStop = useCallback(() => runHandlersRef.current.stop(), []);
+  const stableResume = useCallback(() => runHandlersRef.current.resume(), []);
+  const composerApprovals =
+    userInput === null ? (requests?.approvals ?? NO_APPROVALS) : NO_APPROVALS;
+  const composerRun = useMemo(
+    () => ({
+      controls: runControls,
+      userInput: approval === null ? userInput : null,
+      approvals: composerApprovals,
+      promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
+      onStop: stableStop,
+      onResume: stableResume,
+    }),
+    [
+      approval,
+      composerApprovals,
+      promptSuggestion,
+      runControls,
+      stableResume,
+      stableStop,
+      userInput,
+    ],
+  );
+  const composerAccessory = useMemo(
+    () => (
+      <>
+        {shell && missingWorkspace ? (
+          <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
+        ) : null}
+        {shell ? <ThreadHandoffCard thread={shell} /> : null}
+        {shell ? (
+          <UsageLimitRecoveryCard
+            key={shell.latestRun?.runId}
+            thread={shell}
+            environmentId={environmentId}
+          />
+        ) : null}
+        <ChildThreadApprovals threadRef={threadRef} />
+        {guestShare !== null ? (
+          <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+        ) : null}
+        {sideChatsShown.length > 0 ? (
+          <ThreadSideChatsRow
+            sideChats={sideChatsShown}
+            onClose={accessory === "side-chats" ? hideAccessory : null}
+          />
+        ) : null}
+        {backgroundTasks.length > 0 ? (
+          <BackgroundWorkLines
+            threadRef={threadRef}
+            canOperate={canOperate}
+            showBackground={accessory === "background"}
+            onClose={accessory === "background" ? hideAccessory : null}
+          />
+        ) : null}
+        <ThreadInlineWorkflowCards threadRef={threadRef} />
+        {runControls.queuedCount > 0 ? (
+          <QueuedPill target={threadRef} count={runControls.queuedCount} />
+        ) : null}
+        <PendingReviewComments threadRef={threadRef} onOpenReview={openThreadReview} />
+        {approval ? (
+          <PendingApprovalCard
+            key={approval.requestId}
+            threadRef={threadRef}
+            approval={approval}
+            canOperate={canOperate}
+          />
+        ) : null}
+      </>
+    ),
+    [
+      accessory,
+      approval,
+      backgroundTasks.length,
+      canOperate,
+      environmentId,
+      guestShare,
+      hideAccessory,
+      missingWorkspace,
+      openThreadReview,
+      runControls.queuedCount,
+      shell,
+      sideChatsShown,
+      threadRef,
+    ],
+  );
+
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
     >
-      {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+      {shouldMountInspector ? <SplitInspector config={inspectorConfig} /> : null}
       {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
       <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
         <NavigationBar
@@ -1233,6 +1359,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <ThreadTimelinePane
           threadRef={threadRef}
           projection={projection}
+          guestShare={guestShare}
           shellPreparing={shell?.runtime?.status === "preparing"}
           hasWorktree={shell?.worktreePath != null}
           syncingMessages={syncingMessages}
@@ -1246,7 +1373,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           contentSidesLeft={contentSides.left}
           contentSidesRight={contentSides.right}
         />
-        {inspectorPreview === undefined ? (
+        {inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
             environmentId={environmentId}
             threadId={threadId}
@@ -1316,59 +1443,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             threadRef={threadRef}
             bottomInset={insets.bottom}
             workspaceMissing={missingWorkspace !== null}
-            run={{
-              controls: runControls,
-              userInput: approval === null ? userInput : null,
-              approvals: userInput === null ? (requests?.approvals ?? []) : [],
-              promptSuggestion: approval === null && userInput === null ? promptSuggestion : null,
-              onStop: stop,
-              onResume: resume,
-            }}
-            accessory={
-              <>
-                {shell && missingWorkspace ? (
-                  <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
-                ) : null}
-                {shell ? <ThreadHandoffCard thread={shell} /> : null}
-                {shell ? (
-                  <UsageLimitRecoveryCard
-                    key={shell.latestRun?.runId}
-                    thread={shell}
-                    environmentId={environmentId}
-                  />
-                ) : null}
-                <ChildThreadApprovals threadRef={threadRef} />
-                <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
-                <ThreadSideChatsRow
-                  sideChats={accessory === "side-chats" ? sideChats : pendingSideChats}
-                  onClose={accessory === "side-chats" ? hideAccessory : null}
-                />
-                <BackgroundWorkLines
-                  threadRef={threadRef}
-                  canOperate={canOperate}
-                  showBackground={accessory === "background"}
-                  onClose={accessory === "background" ? hideAccessory : null}
-                />
-                <ThreadInlineWorkflowCards threadRef={threadRef} />
-                <QueuedPill target={threadRef} count={runControls.queuedCount} />
-                <PendingReviewComments
-                  threadRef={threadRef}
-                  onOpenReview={() =>
-                    canUseInspectorColumn
-                      ? openInspectorMode("review")
-                      : navigation.push("ThreadReview", { environmentId, threadId })
-                  }
-                />
-                {approval ? (
-                  <PendingApprovalCard
-                    key={approval.requestId}
-                    threadRef={threadRef}
-                    approval={approval}
-                    canOperate={canOperate}
-                  />
-                ) : null}
-              </>
-            }
+            run={composerRun}
+            accessory={composerAccessory}
           />
         )}
       </KeyboardInset>
@@ -1379,6 +1455,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
 interface ThreadTimelinePaneProps {
   readonly threadRef: ScopedThreadRef;
   readonly projection: ThreadStructure | null;
+  readonly guestShare: ReturnType<typeof useThreadGuestShare>;
   readonly shellPreparing: boolean;
   readonly hasWorktree: boolean;
   readonly syncingMessages: boolean;
@@ -1401,6 +1478,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const {
     threadRef,
     projection,
+    guestShare,
     shellPreparing,
     hasWorktree,
     syncingMessages,
@@ -1440,12 +1518,11 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     (p) => p.openThreadsAtLastUserMessage,
   );
   const childThreadInputs = useAtomValue(environmentThreadShells.childThreadInputsAtom(threadRef));
-  const guestShare = useThreadGuestShare(threadRef);
   const pendingGuestMessages = useMemo(
     () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
     [guestShare],
   );
-  const [feedCache] = useState(createThreadFeedCache);
+  const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
     createRunFoldExpansionController({
@@ -1472,19 +1549,22 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
   // Latched from the first rows: the user message the thread opens at, or null for its end.
-  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>();
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
-          EntryCellType,
-          typeof sameEntryRow
-        >),
-        history: sameHistoryRow,
-        worktreeSetup: sameWorktreeSetupRow,
-        pendingGuest: samePendingGuestRow,
-      },
-    }),
+  const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
+    openAtLastUserMessage ? undefined : null,
+  );
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+            EntryCellType,
+            typeof sameEntryRow
+          >),
+          history: sameHistoryRow,
+          worktreeSetup: sameWorktreeSetupRow,
+          pendingGuest: samePendingGuestRow,
+        },
+      }),
   );
 
   const pendingMessage = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
@@ -1715,6 +1795,61 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       setOpenAnchorKey(lastUserMessage.key);
     }
     // Retaining row versions alone still queues a UIKit snapshot.
+    let cancelled = false;
+    let prewarmTimer: ReturnType<typeof setTimeout> | undefined;
+    const schedulePrewarm = () => {
+      if (embedWidth <= 0) return;
+      // Defer markdown prewarm past the push animation so JS link scans don't compete with open.
+      prewarmTimer = setTimeout(() => {
+        if (cancelled) return;
+        const typographyKey = appAtomRegistry.get(appearanceTypographyAtom).key;
+        const previous = prewarmedEntriesRef.current;
+        const previousEntries =
+          previous !== null &&
+          previous.environmentId === environmentId &&
+          previous.threadId === threadId &&
+          previous.embedWidth === embedWidth &&
+          previous.theme === theme &&
+          previous.m === m &&
+          previous.typographyKey === typographyKey &&
+          previous.windowsDrivePaths === windowsDrivePaths
+            ? previous.entries
+            : null;
+        const nextEntries = new Map<string, string>();
+        let prewarmed = 0;
+        for (let index = presented.length - 1; index >= 0 && prewarmed < 80; index -= 1) {
+          const entry = presented[index]!;
+          const text =
+            entry.type === "message" &&
+            entry.message.role === "assistant" &&
+            !entry.message.streaming
+              ? entry.message.text
+              : entry.type === "sent-message"
+                ? entry.text
+                : null;
+          if (text === null || text.trim().length === 0) continue;
+          nextEntries.set(entry.id, text);
+          prewarmed += 1;
+          if (previousEntries?.get(entry.id) !== text) {
+            prewarmMarkdown(text, theme, m, {
+              splitImages: true,
+              width: embedWidth,
+              windowsDrivePaths,
+            });
+          }
+        }
+        prewarmedEntriesRef.current = {
+          environmentId,
+          threadId,
+          embedWidth,
+          theme,
+          m,
+          typographyKey,
+          windowsDrivePaths,
+          entries: nextEntries,
+        };
+      }, 250);
+    };
     if (
       rows.itemCount !== listed.length ||
       listed.some((item, index) => {
@@ -1745,63 +1880,24 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       })
     ) {
       if (rows.itemCount > 0 && isListScrolling()) {
-        let cancelled = false;
         void waitForScrollIdle().then(() => {
-          if (!cancelled) rows.replaceData(listed);
+          if (!cancelled) {
+            rows.replaceData(listed);
+            schedulePrewarm();
+          }
         });
         return () => {
           cancelled = true;
+          if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
         };
       }
       rows.replaceData(listed);
     }
-    // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
-    if (embedWidth > 0) {
-      const typographyKey = appAtomRegistry.get(appearanceTypographyAtom).key;
-      const previous = prewarmedEntriesRef.current;
-      const previousEntries =
-        previous !== null &&
-        previous.environmentId === environmentId &&
-        previous.threadId === threadId &&
-        previous.embedWidth === embedWidth &&
-        previous.theme === theme &&
-        previous.m === m &&
-        previous.typographyKey === typographyKey &&
-        previous.windowsDrivePaths === windowsDrivePaths
-          ? previous.entries
-          : null;
-      const nextEntries = new Map<string, string>();
-      let prewarmed = 0;
-      for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
-        const entry = presented[index]!;
-        const text =
-          entry.type === "message" && entry.message.role === "assistant" && !entry.message.streaming
-            ? entry.message.text
-            : entry.type === "sent-message"
-              ? entry.text
-              : null;
-        if (text === null || text.trim().length === 0) continue;
-        nextEntries.set(entry.id, text);
-        prewarmed += 1;
-        if (previousEntries?.get(entry.id) !== text) {
-          prewarmMarkdown(text, theme, m, {
-            splitImages: true,
-            width: embedWidth,
-            windowsDrivePaths,
-          });
-        }
-      }
-      prewarmedEntriesRef.current = {
-        environmentId,
-        threadId,
-        embedWidth,
-        theme,
-        m,
-        typographyKey,
-        windowsDrivePaths,
-        entries: nextEntries,
-      };
-    }
+    schedulePrewarm();
+    return () => {
+      cancelled = true;
+      if (prewarmTimer !== undefined) clearTimeout(prewarmTimer);
+    };
   }, [
     activeWorkStartedAt,
     embedWidth,
