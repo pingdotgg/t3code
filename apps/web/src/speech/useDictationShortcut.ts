@@ -3,6 +3,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { ESCAPE_LAYER_SELECTOR } from "../components/chat/composerFocusRedirect";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
@@ -72,7 +73,8 @@ const targetScope = (field: HTMLElement | null | undefined) =>
 const relayedFrom = new WeakMap<Event, symbol>();
 
 // Escape inside another shown dictation editor, or the dialog hosting it, belongs to that editor;
-// Escape inside any other dialog belongs to that dialog, so it closes before dictation cancels.
+// Escape inside any other dialog, or while another layer (menu, drawer, find bar) is open,
+// belongs to that layer, so it closes before dictation cancels.
 // The editor itself is checked before dialogs, since one dialog can host several editors.
 function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Event) {
   const source = relayedFrom.get(event);
@@ -89,7 +91,10 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
   const dialog = target.closest('[role="dialog"]');
-  return !!dialog && !dialog.contains(own ?? null);
+  if (dialog && !dialog.contains(own ?? null)) return true;
+  return [
+    ...target.ownerDocument.querySelectorAll(`${ESCAPE_LAYER_SELECTOR},[data-thread-find-bar]`),
+  ].some((layer) => !layer.contains(own ?? null));
 }
 
 type HoldPress = {
