@@ -123,10 +123,11 @@ const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(HomeWidgetE
 let syncing = false;
 let syncAgain = false;
 /**
- * Per key, the oldest widget version that can show its last send: the version the server
- * returned, or, when the send failed and may still have landed, any newer than the one sent.
+ * Per key, the oldest widget version that shows its last send, as the server returned it. `null`
+ * after a failed send, which may still have landed at a version we never learned; the resend
+ * reports one, since the server counts every tap whose element still matches.
  */
-const confirmFrom = new Map<string, { readonly version: string; readonly inclusive: boolean }>();
+const confirmFrom = new Map<string, string | null>();
 
 /**
  * Sends the phone's toggles and counters to their servers, which skip taps on elements an agent
@@ -175,10 +176,7 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
     // element to that older value look landed, so until then every tap is sent. Versions are
     // ISO timestamps that the server keeps increasing, so they compare as strings.
     const from = confirmFrom.get(key);
-    const caughtUp =
-      from === undefined ||
-      entry.updatedAt > from.version ||
-      (from.inclusive && entry.updatedAt === from.version);
+    const caughtUp = from === undefined || (from !== null && entry.updatedAt >= from);
     if (caughtUp) confirmFrom.delete(key);
     const fresh = caughtUp && entry.environmentId !== undefined && live.has(entry.environmentId);
     const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit, fresh);
@@ -196,13 +194,10 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       { environmentId: entry.environmentId, input: { id: entry.widgetId, ...unsynced } },
       { label: serverEnvironment.applyHomeWidgetEdits.label, reportFailure: false },
     );
-    // A failed send may still have been applied (a lost response), so it counts too. Only a
-    // success that applied nothing leaves the snapshot current, since nothing moved the version.
-    if (outcome._tag === "Failure") {
-      confirmFrom.set(key, { version: entry.updatedAt, inclusive: false });
-    } else if (outcome.value.updatedAt !== undefined) {
-      confirmFrom.set(key, { version: outcome.value.updatedAt, inclusive: true });
-    }
+    // A success that applied nothing found every element moved, so those taps are moot.
+    if (outcome._tag === "Failure") confirmFrom.set(key, null);
+    else if (outcome.value.updatedAt !== undefined) confirmFrom.set(key, outcome.value.updatedAt);
+    else confirmFrom.delete(key);
   }
   if (done.size > 0) t3Platform().removeHomeWidgetEdits([...done.keys()], [...done.values()]);
 }
