@@ -542,6 +542,11 @@ describe("pull request toolkit handlers", () => {
         number: 5,
         wasLinked: true,
       });
+      expect(
+        yield* harness
+          .call("unlink_pull_request", { host: "gitlab.com", number: 5 })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
     }),
   );
 
