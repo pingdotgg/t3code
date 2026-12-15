@@ -76,4 +76,33 @@ describe("sidebar list motion", () => {
     motion.update(false, remounted);
     expect(viewport.scrollTop).toBe(0);
   });
+
+  it("judges a moved row's old visibility from where the list was before the commit", async () => {
+    await using screen = await render(null);
+    const viewport = document.createElement("div");
+    viewport.dataset.slot = "scroll-area-viewport";
+    viewport.style.cssText = "height: 200px; overflow-y: auto; overflow-anchor: none";
+    const emptyState = document.createElement("div");
+    emptyState.style.height = "300px";
+    const list = document.createElement("ul");
+    list.style.cssText = "position: relative; margin: 0; padding: 0; list-style: none";
+    const rows = Array.from({ length: 10 }, (_, key) => {
+      const item = document.createElement("li");
+      item.dataset.threadItem = String(key);
+      item.style.height = "64px";
+      return list.appendChild(item);
+    });
+    viewport.append(emptyState, list);
+    screen.container.append(viewport);
+    const motion = createSidebarListMotion(list);
+    using _motion = { [Symbol.dispose]: () => motion.dispose() };
+    motion.update(false);
+    viewport.scrollTop = 700;
+    viewport.dispatchEvent(new Event("scroll"));
+
+    emptyState.remove();
+    list.prepend(rows[8]!);
+    motion.update(false, rows[8]);
+    expect(viewport.scrollTop).toBe(0);
+  });
 });

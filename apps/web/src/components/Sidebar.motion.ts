@@ -161,18 +161,22 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
     for (const [old, position] of positions) if (old.dataset.threadItem === key) return position;
     return undefined;
   };
-  const followRow = (node: HTMLElement, from: RowPosition, next: Map<HTMLElement, RowPosition>) => {
-    const to = next.get(node);
-    if (scroller === null || to === undefined) return;
-    const origin =
-      parent.getBoundingClientRect().top -
-      scroller.getBoundingClientRect().top +
-      scroller.scrollTop;
+  // The list's top in scroll content coordinates; content above it, such as the empty state, can
+  // appear or go away in the same commit that moves a row.
+  const listOrigin = () =>
+    scroller === null
+      ? 0
+      : parent.getBoundingClientRect().top -
+        scroller.getBoundingClientRect().top +
+        scroller.scrollTop;
+  let origin = 0;
+  const followRow = (from: RowPosition, to: RowPosition, nextOrigin: number) => {
+    if (scroller === null) return;
     const viewHeight = scroller.clientHeight;
     const fromTop = origin + from.top;
     // `scrollTop` is still the pre-commit position; a removal may have clamped the live one.
     if (fromTop >= scrollTop + viewHeight || fromTop + from.height <= scrollTop) return;
-    const top = origin + to.top;
+    const top = nextOrigin + to.top;
     if (top < scroller.scrollTop) scroller.scrollTop = top;
     else if (top + to.height > scroller.scrollTop + viewHeight) {
       scroller.scrollTop = top + to.height - viewHeight;
@@ -331,8 +335,13 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
         }
         released = null;
       }
-      if (follow && followFrom !== undefined) followRow(follow, followFrom, next);
+      const nextOrigin = listOrigin();
+      const followTo = follow ? next.get(follow) : undefined;
+      if (followFrom !== undefined && followTo !== undefined) {
+        followRow(followFrom, followTo, nextOrigin);
+      }
       positions = next;
+      origin = nextOrigin;
       if (scroller !== null) scrollTop = scroller.scrollTop;
     },
     release(labelHeight: number) {
