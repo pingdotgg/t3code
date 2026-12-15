@@ -466,14 +466,15 @@ export function filterKeybindingRows(
 ): ReadonlyArray<KeybindingRow> {
   const textQuery = foldSearchText(query.trim());
   if (textQuery.length === 0) return rows;
+  if (textQuery === "+") return rows.filter((row) => row.binding?.shortcut.key === "+");
   const matches = (text: string) => foldSearchText(text).includes(textQuery);
   const shortcutTokens = textQuery
     .replace(/[⌘⌃⌥⇧]/g, " $& ")
     .split(/[+\s]+/)
     .filter(Boolean)
     .map(shortcutSearchToken);
-  // A trailing double plus includes the + key, as in cmd++.
-  if (textQuery === "+" || /\+\s*\+$/.test(textQuery)) shortcutTokens.push("+");
+  // The plus key is written as cmd++ in the config and ⌘+ on macOS.
+  if (/[+⌘⌃⌥⇧]\s*\+$/.test(textQuery)) shortcutTokens.push("+");
   return rows.filter((row) => {
     return (
       matches(row.command) ||
