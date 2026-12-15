@@ -1487,6 +1487,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
+      windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1536,6 +1537,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Link>
       );
     }
+    // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
+    // file on another machine, so it stays text instead of a chip that opens nothing.
+    if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??

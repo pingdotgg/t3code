@@ -570,6 +570,18 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("unlinks a PR named by number alone in the project's repository", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ thread: makeThread([makeLink(5)]) });
+        expect(yield* harness.call("unlink_pull_request", { number: 5 })).toEqual({
+          host: "github.com",
+          repository: "t3tools/t3code",
+          number: 5,
+          wasLinked: true,
+        });
+      }),
+    );
+
     it.effect("links several pull requests in one call", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
