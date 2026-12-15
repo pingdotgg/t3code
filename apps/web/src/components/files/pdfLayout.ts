@@ -97,10 +97,14 @@ function foldPdfFindCharacters(text: string) {
     .replace(/[\u201c-\u201f]/g, '"');
 }
 
+// A line wrap between ideographs or kana doesn't add a word space. Only drop the
+// synthetic newline, never a space in the document itself.
+const CJK = /[\p{Ideographic}\u3040-\u30ff]/u;
+const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
+
 /**
- * Lowercased search text with each whitespace run, line ends included, read as one space, and a
- * hyphen that ends a line between letters dropped, as pdf.js's own find does. `owner` maps each
- * character back to the run it came from.
+ * Lowercased search text with line wraps and end-of-line hyphens folded as in
+ * pdfFindIncludes. Each entry in owner maps a UTF-16 code unit back to its run.
  */
 function pdfFindText(runs: readonly string[]) {
   const chars = runs.flatMap((run, index) =>
@@ -111,6 +115,7 @@ function pdfFindText(runs: readonly string[]) {
   const owner: number[] = [];
   for (let index = 0; index < chars.length; index++) {
     const { char, run } = chars[index]!;
+    if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
     if (/\s/.test(char)) {
       if (!text.endsWith(" ")) {
         text += " ";
@@ -143,6 +148,7 @@ export function pdfFindIncludes(text: string, query: string) {
   if (!needle.trim()) return false;
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+    .replace(CJK_WRAP, "$1")
     .replace(/\s+/g, " ")
     .includes(needle);
 }
