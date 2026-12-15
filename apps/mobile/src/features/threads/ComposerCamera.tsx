@@ -272,7 +272,8 @@ function ComposerCamera({ request }: { request: Capture }) {
       preview={
         <CameraView
           ref={camera}
-          key={facing + (video ? "-video" : "-photo")}
+          // Android unbinds all cameras when a view is destroyed. iOS only signals ready on mount.
+          key={Platform.OS === "ios" && video ? "video" : facing}
           mode={video ? "video" : "picture"}
           mute={false}
           videoQuality="720p"
