@@ -90,6 +90,25 @@ fork's file.
   `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
   `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
   and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- Products and Projects, a part of their own. Ours alone: `apps/server/src/moorage/products/`,
+  `packages/contracts/src/moorageProducts.ts`, `packages/client-runtime/src/moorageProducts.ts`,
+  `packages/client-runtime/src/state/moorageProducts.ts`, `apps/web/src/moorage/products/` and
+  `apps/mobile/src/moorage/`. Nothing else reads its tables, so it can move to a program of its own.
+  T3 Code's files hold a line or two each: `server.ts` (its layer, beside the artifacts' one and
+  apart from it), `ws.ts`, `auth/RpcAuthorization.ts`, `environment/ServerEnvironment.ts` (the
+  capabilities `moorageProducts` and `moorageExampleWork`), and in `packages/contracts/src` `rpc.ts`,
+  `environment.ts`, `clientRpcPermissions.ts` and `index.ts`; `rpc/client.ts` and `package.json`
+  in `packages/client-runtime`.
+- Where Products live. Every app shows the list of one server, its home: the app's primary server
+  when that one keeps Products, else the one it used before while that is still in the app, else
+  the first that keeps them. A server keeps them when it runs on Linux on its own, not inside a
+  desktop app; `T3CODE_MOORAGE_PRODUCTS=true` or `false` overrides that. So the web app the Linux
+  server serves, the phone connected to it and a Windows desktop app that also connects to it show
+  the same list. While the home is away, the last list read stays on screen and changes are
+  refused; an app never takes another server's list instead. Settings > Products names the home.
+- Made-up Work, Milestones and Goals (`packages/client-runtime/src/moorageSample*.ts`) show only
+  on a dev version (`moorageExampleWork`, a server run by the dev runner), joined to its Projects
+  by repository. The real app shows their empty states.
 - `knip.jsonc`: the script that fills the dev version.
 - `apps/server/scripts/dev-replay-agent.ts`: our example conversations, turns that stay at work or
   fail, and real calls of T3 Code's own tools.
@@ -103,6 +122,9 @@ service runs `t3 serve`), `T3CODE_*` environment variables and ids.
 
 Moorage Next keeps its own data beside T3 Code's, in the same state folder (`userdata`):
 
+- `moorage-products.sqlite`, the Products and Projects, with numbered steps of its own in
+  `apps/server/src/moorage/products/migrations`. Only a server that keeps Products has it.
+
 - `moorage.sqlite`, with numbered steps of its own in `apps/server/src/moorage/migrations`. T3 Code
   skips its migrator once its own newest step is reached, so a step of ours in its list would not run
   after a merge. Never change a step that was released; add the next one to `MoorageDatabase.ts`.
@@ -110,9 +132,10 @@ Moorage Next keeps its own data beside T3 Code's, in the same state folder (`use
   folders, so a record never points there. A file goes only when the bin is emptied and nothing else
   uses it.
 
-Back up both together, with the server stopped. The backup an update makes and the dev seed
+Back up all three together, with the server stopped. The backup an update makes and the dev seed
 (`vp run migrate-dev-db`) copy only `statev2.sqlite`. If `moorage.sqlite` is lost, the files in
-`moorage/artifacts` stay but nothing names them.
+`moorage/artifacts` stay but nothing names them. If `moorage-products.sqlite` is lost, the
+Products and Projects have to be added again; nothing else is lost with them.
 
 An older release that finds steps it does not know leaves the storage alone: the server runs, the
 artifact calls answer that the storage did not open, and the log says why. The next release that knows
@@ -218,8 +241,9 @@ plays them from `apps/server/scripts/dev-replay/moorageConversations.ts`, so the
 carry the names the example Work Items use, so links between them open. The example artifacts are in
 `example-artifacts.ts` and `example-files/` beside the script, which adds them the way the app does.
 
-`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts it
-made itself, which it lists in `examples/made.json`. The server can only empty the whole bin, so the
+`examples` deletes only projects inside the dev version's own `examples` folder and the artifacts
+and Products it made itself, which it lists in `examples/made.json`. It makes the example Products
+through the server's own calls, and leaves out one whose name or repository a person already has. The server can only empty the whole bin, so the
 script takes those out of `moorage.sqlite` directly; this is for the dev version's data alone. A
 restart ends the thread that is at work; `examples` brings it back.
 
