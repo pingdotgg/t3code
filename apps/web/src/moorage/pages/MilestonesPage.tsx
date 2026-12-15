@@ -6,6 +6,7 @@ import { PageEmptyState } from "~/components/PageEmptyState";
 import { MilestoneView } from "../panel/MilestoneView";
 import type { WorkScope } from "../products/data";
 import type { MilestoneView as MilestoneEntry } from "../products/model";
+import type { WorkSort, WorkSortKey } from "../shared/workSort";
 import { PageSidebarChoices } from "../sidebar/PageSidebar";
 
 export function MilestonesSidebar({
@@ -42,12 +43,17 @@ export function MilestonesMain({
   milestone,
   panelRef,
   selected,
+  sort,
+  onSort,
   onRun,
 }: {
   readonly milestone: MilestoneEntry | null;
   readonly panelRef: ScopedThreadRef;
   /** The open item beside it, as `project:number`. */
   readonly selected: string | null;
+  /** The items' order, which the page's address keeps. */
+  readonly sort: WorkSort;
+  readonly onSort: (key: WorkSortKey) => void;
   readonly onRun: (milestone: MilestoneEntry) => void;
 }) {
   if (!milestone)
@@ -67,6 +73,7 @@ export function MilestonesMain({
       milestoneKey={milestone.key}
       threadRef={panelRef}
       selected={selected}
+      sort={{ sort, onSort }}
       onRun={() => onRun(milestone)}
     />
   );

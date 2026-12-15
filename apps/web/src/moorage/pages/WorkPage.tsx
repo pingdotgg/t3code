@@ -13,8 +13,11 @@ import {
   WorkFilterIcon,
   WorkFilterSelect,
   type WorkFilter,
+  type WorkKind,
 } from "../shared/workFilter";
+import { WorkFiltersMenu } from "../shared/WorkFiltersMenu";
 import { WorkItemHead, WorkItemRow } from "../shared/WorkItemRow";
+import type { WorkSort, WorkSortKey } from "../shared/workSort";
 import { PageSidebarChoices, PageSidebarSection } from "../sidebar/PageSidebar";
 
 interface ListChoices {
@@ -22,11 +25,24 @@ interface ListChoices {
   readonly rows: ReadonlyArray<WorkRowView>;
   readonly filter: WorkFilter;
   readonly query: string;
+  /** The kinds shown; none shows every kind. */
+  readonly kinds: ReadonlyArray<WorkKind>;
+  readonly sort: WorkSort;
   readonly onFilter: (filter: WorkFilter) => void;
   readonly onQuery: (query: string) => void;
+  readonly onKinds: (kinds: ReadonlyArray<WorkKind>) => void;
+  readonly onSort: (key: WorkSortKey) => void;
 }
 
-export function WorkSidebar({ rows, filter, query, onFilter, onQuery }: ListChoices) {
+export function WorkSidebar({
+  rows,
+  filter,
+  query,
+  kinds,
+  onFilter,
+  onQuery,
+  onKinds,
+}: ListChoices) {
   return (
     <>
       <PageSidebarSection>
@@ -44,21 +60,27 @@ export function WorkSidebar({ rows, filter, query, onFilter, onQuery }: ListChoi
           value: key,
           label,
           icon: <WorkFilterIcon filter={key} />,
-          count: filterWork(rows, key).length,
+          count: filterWork(rows, key, "", kinds).length,
         }))}
         onChange={onFilter}
       />
+      <PageSidebarSection>
+        <div className="flex flex-wrap items-center gap-2 px-2 pt-1">
+          <WorkFiltersMenu kinds={kinds} onKinds={onKinds} />
+        </div>
+      </PageSidebarSection>
     </>
   );
 }
 
 /** What the closed left side would say: which filter is on, and what was searched for. */
-function ListBar({ rows, filter, query, onFilter, onQuery }: ListChoices) {
+function ListBar({ rows, filter, query, kinds, onFilter, onQuery, onKinds }: ListChoices) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
       <div className="w-44">
-        <WorkFilterSelect rows={rows} value={filter} onChange={onFilter} />
+        <WorkFilterSelect rows={rows} kinds={kinds} value={filter} onChange={onFilter} />
       </div>
+      <WorkFiltersMenu kinds={kinds} onKinds={onKinds} size="sm" />
       {query.trim() ? (
         <Button
           size="sm"
@@ -93,7 +115,7 @@ export function WorkMain({
   readonly selected: string | null;
   readonly onOpen: (row: WorkRowView) => void;
 }) {
-  const { rows, query } = choices;
+  const { rows, query, sort, onSort } = choices;
   const sidebarShown = useSidebarVisibility();
   const severalProjects = new Set(rows.map((row) => row.project.slug)).size > 1;
   return (
@@ -101,7 +123,9 @@ export function WorkMain({
       {sidebarShown ? null : <ListBar {...choices} />}
       <ScrollArea className="min-h-0 flex-1">
         <div>
-          {shown.length > 0 ? <WorkItemHead showProject={severalProjects} /> : null}
+          {shown.length > 0 ? (
+            <WorkItemHead showProject={severalProjects} sort={sort} onSort={onSort} />
+          ) : null}
           {shown.map((row) => (
             <WorkItemRow
               key={itemKey(row)}

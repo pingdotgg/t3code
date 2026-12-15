@@ -22656,6 +22656,15 @@
   "eeb1387135b7fac1": "Tidsgränsen överskreds i väntan på en autentiserad session efter uppstart.",
   "aee0d3fc14ca731a": "Ange en parkopplingstoken för att fortsätta.",
   "819c3ca502415a0b": "Den lokala miljön är inaktiverad.",
+  "f21f0d856c6d8ad3": "Funktioner",
+  "d2fad6e405349acf": "Stories",
+  "55e03b0bb0635bec": "Buggar",
+  "87887ca0721a55ff": "Typ",
+  "d912dcb32fa08ba6": [
+    ["count", "plural", { "one": [["count"], " typ"], "other": [["count"], " typer"] }]
+  ],
+  "be2cf7354c77a8dd": "sorterat fallande",
+  "5263a898435f5cc2": "sorterat stigande",
   "79183ccad52902e4": "Terminalinmatning",
   "44d5235a44eca3e1": "Terminalens rullningshistorik",
   "b10c32722fb81062": ["Bild ", ["number"]],

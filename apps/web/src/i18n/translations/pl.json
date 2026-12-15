@@ -24485,6 +24485,24 @@
   "eeb1387135b7fac1": "Przekroczono limit czasu oczekiwania na uwierzytelnioną sesję po bootstrapie.",
   "aee0d3fc14ca731a": "Podaj token parowania, aby kontynuować.",
   "819c3ca502415a0b": "Lokalne środowisko jest wyłączone.",
+  "f21f0d856c6d8ad3": "Funkcje",
+  "d2fad6e405349acf": "Historie",
+  "55e03b0bb0635bec": "Błędy",
+  "87887ca0721a55ff": "Rodzaj",
+  "d912dcb32fa08ba6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " rodzaje"],
+        "many": [["count"], " rodzajów"],
+        "one": [["count"], " rodzaj"],
+        "other": [["count"], " rodzaju"]
+      }
+    ]
+  ],
+  "be2cf7354c77a8dd": "posortowano malejąco",
+  "5263a898435f5cc2": "posortowano rosnąco",
   "79183ccad52902e4": "Wejście terminala",
   "44d5235a44eca3e1": "Historia przewijania terminala",
   "b10c32722fb81062": ["Slajd ", ["number"]],

@@ -22800,6 +22800,15 @@
   "eeb1387135b7fac1": "Se agotó el tiempo de espera de la sesión autenticada tras el arranque.",
   "aee0d3fc14ca731a": "Introduce un token de emparejamiento para continuar.",
   "819c3ca502415a0b": "El entorno local está desactivado.",
+  "f21f0d856c6d8ad3": "Funcionalidades",
+  "d2fad6e405349acf": "Historias",
+  "55e03b0bb0635bec": "Errores",
+  "87887ca0721a55ff": "Tipo",
+  "d912dcb32fa08ba6": [
+    ["count", "plural", { "one": [["count"], " tipo"], "other": [["count"], " tipos"] }]
+  ],
+  "be2cf7354c77a8dd": "orden descendente",
+  "5263a898435f5cc2": "orden ascendente",
   "79183ccad52902e4": "Entrada de la terminal",
   "44d5235a44eca3e1": "Historial de desplazamiento de la terminal",
   "b10c32722fb81062": ["Diapositiva ", ["number"]],

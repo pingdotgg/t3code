@@ -22887,6 +22887,15 @@
   "eeb1387135b7fac1": "Zeitüberschreitung beim Warten auf eine authentifizierte Sitzung nach dem Bootstrap.",
   "aee0d3fc14ca731a": "Gib ein Kopplungstoken ein, um fortzufahren.",
   "819c3ca502415a0b": "Die lokale Umgebung ist deaktiviert.",
+  "f21f0d856c6d8ad3": "Features",
+  "d2fad6e405349acf": "Storys",
+  "55e03b0bb0635bec": "Bugs",
+  "87887ca0721a55ff": "Art",
+  "d912dcb32fa08ba6": [
+    ["count", "plural", { "one": [["count"], " Art"], "other": [["count"], " Arten"] }]
+  ],
+  "be2cf7354c77a8dd": "absteigend sortiert",
+  "5263a898435f5cc2": "aufsteigend sortiert",
   "79183ccad52902e4": "Terminal-Eingabe",
   "44d5235a44eca3e1": "Terminal-Verlauf",
   "b10c32722fb81062": ["Folie ", ["number"]],

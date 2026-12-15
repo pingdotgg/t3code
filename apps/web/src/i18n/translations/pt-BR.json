@@ -22823,6 +22823,15 @@
   "eeb1387135b7fac1": "Tempo esgotado aguardando a sessão autenticada após a inicialização.",
   "aee0d3fc14ca731a": "Informe um token de pareamento para continuar.",
   "819c3ca502415a0b": "O ambiente local está desativado.",
+  "f21f0d856c6d8ad3": "Funcionalidades",
+  "d2fad6e405349acf": "Histórias",
+  "55e03b0bb0635bec": "Bugs",
+  "87887ca0721a55ff": "Tipo",
+  "d912dcb32fa08ba6": [
+    ["count", "plural", { "one": [["count"], " tipo"], "other": [["count"], " tipos"] }]
+  ],
+  "be2cf7354c77a8dd": "ordem decrescente",
+  "5263a898435f5cc2": "ordem crescente",
   "79183ccad52902e4": "Entrada do terminal",
   "44d5235a44eca3e1": "Histórico de rolagem do terminal",
   "b10c32722fb81062": ["Slide ", ["number"]],

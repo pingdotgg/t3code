@@ -22918,6 +22918,15 @@
   "eeb1387135b7fac1": "Délai dépassé en attendant la session authentifiée après l’amorçage.",
   "aee0d3fc14ca731a": "Saisissez un jeton d’appairage pour continuer.",
   "819c3ca502415a0b": "L’environnement local est désactivé.",
+  "f21f0d856c6d8ad3": "Fonctionnalités",
+  "d2fad6e405349acf": "Stories",
+  "55e03b0bb0635bec": "Bugs",
+  "87887ca0721a55ff": "Type",
+  "d912dcb32fa08ba6": [
+    ["count", "plural", { "one": [["count"], " type"], "other": [["count"], " types"] }]
+  ],
+  "be2cf7354c77a8dd": "tri décroissant",
+  "5263a898435f5cc2": "tri croissant",
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
   "b10c32722fb81062": ["Diapositive ", ["number"]],
