@@ -2479,6 +2479,34 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
+    it.effect("starts a fresh prompt when steering after a settled textless usage_update", () =>
+      Effect.gen(function* () {
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          { agentVersion: "1.5.11", skipInitialReply: true },
+        );
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.nativeItemRef?.nativeId === agy.command.toolCallId,
+        );
+        yield* Queue.take(agy.promptCallbacks);
+
+        const steerId = MessageId.make("message-antigravity-settled-textless-steer");
+        yield* turn.steer("Check progress", { messageId: steerId });
+        yield* agy.send(u.msg("Still running."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.send(u.cmdDone(agy.command));
+        yield* agy.releaseSteer;
+        yield* turn.awaitTerminal();
+
+        assert.deepEqual(
+          steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
+          [],
+        );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
     it.effect.each([
       { label: "settles an absorbed steer in place", stop: false },
       {
