@@ -503,7 +503,20 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
+  if (error.reason === "missing-tool") return requirement.missing;
+  return requirement.unauthenticated ?? error.detail;
+}
+
+function repositoryReadError(
+  repository: string,
+  error: PullRequestProviderError | null | undefined,
+): string {
+  if (error?.reason === "rate-limited" && error.retryAt !== undefined) {
+    return `Reads of ${repository} are paused due to a rate limit. ${SourceControlRateLimit.retryHint(error.retryAt)}`;
+  }
+  return error?.accessHint === undefined
+    ? `${repository} could not be read.`
+    : `${repository} could not be read. ${error.accessHint}`;
 }
 
 function providerDetail(
@@ -1508,10 +1521,11 @@ const make = Effect.gen(function* () {
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, roots] = JSON.parse(key) as [
+      const [host, kind, roots, allowPaused] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
         ReadonlyArray<string>,
+        boolean,
       ];
       return registry.get(kind).pipe(
         Effect.flatMap((registered) => {
@@ -1519,7 +1533,7 @@ const make = Effect.gen(function* () {
             return Effect.die(new Error(`Missing pull request provider: ${kind}`));
           }
           const api = withRateLimitBackoff(registered, host, rateLimits, {
-            viewerAllowsPause: true,
+            viewerAllowsPause: allowPaused,
           });
           return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
             Effect.map((viewer) => ({
@@ -1569,8 +1583,9 @@ const make = Effect.gen(function* () {
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
-          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort()]);
-          if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
+          const allowPaused = options?.allowPaused === true;
+          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), allowPaused]);
+          if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
             Effect.flatMap(() => Cache.get(viewerFlights, key)),
@@ -1722,10 +1737,13 @@ const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
+      .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message: `${repository} could not be read.`,
+        message: repositoryReadError(
+          repository,
+          viewerResults.find((result) => result.host === host)?.error,
+        ),
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1826,10 +1844,7 @@ const make = Effect.gen(function* () {
                   {
                     projectId: project.project.id,
                     projectTitle: project.project.title,
-                    message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
+                    message: repositoryReadError(project.repository, error),
                     ...(error.reason === "failed" ? {} : { reason: error.reason }),
                   },
                 ],

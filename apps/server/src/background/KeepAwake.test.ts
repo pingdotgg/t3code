@@ -142,6 +142,8 @@ it.effect(
 
       yield* insertThread("checks-running", { checksPending: true });
       expect(yield* KeepAwake.hasActiveWork).toBe(true);
+      // A watched pull request runs no provider CLI, so it does not hold back provider updates.
+      expect(yield* KeepAwake.hasProviderWork).toBe(false);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -195,6 +197,7 @@ it.effect("a provider thread with background tasks still running keeps the machi
       },
     ]);
     expect(yield* KeepAwake.hasActiveWork).toBe(true);
+    expect(yield* KeepAwake.hasProviderWork).toBe(true);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
