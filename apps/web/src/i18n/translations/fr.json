@@ -10390,6 +10390,9 @@
   "cca1b18e73991009": ["Sous-agent ", ["model"], " : ", ["status"]],
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
+  "5334795807ac90a7": [["label"], ": ", ["percent"], "% utilisé"],
+  "50f11ab6570cf200": [["label"], ": ", ["percent"], "% restant"],
+  "4220637fbb1e1c11": [["reading"], " · réinitialisation ", ["resetsAt"]],
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "c2d2854c41d42826": [
     [

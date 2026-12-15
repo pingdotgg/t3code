@@ -26,6 +26,7 @@ import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPick
 import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { ProviderUsageBarsMeter, useProviderUsageBars } from "./ProviderUsageBars";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
@@ -190,6 +191,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const triggerLabel = selectedModel
     ? withUnavailable(getDisplayModelName(selectedModel), selectedModel.isUnavailable)
     : triggerTitle;
+  const activeUsageBars = useProviderUsageBars(activeEntry?.snapshot);
   const showInstanceBadge =
     activeEntry !== null && shouldShowInstanceBadge(activeEntry, props.instanceEntries);
 
@@ -467,6 +469,9 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
             >
               {triggerText}
             </SharedTooltipTrigger>
+          )}
+          {selectedEntries ? null : (
+            <ProviderUsageBarsMeter bars={activeUsageBars} className="w-7.5" />
           )}
           {props.triggerSuffix}
           {selectedModel?.isUnavailable && !selectedEntries && props.triggerLabel === undefined ? (
