@@ -23,7 +23,7 @@ import {
   reconcileSnoozeDraft,
   sortSnoozeRows,
 } from "./SnoozePresetsSettings.logic";
-import { formatShortTimestamp } from "../../timestampFormat";
+import { formatShortTimestamp, formatTimeOfDay } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import {
@@ -155,6 +155,7 @@ export function SnoozePresetsRow() {
   const saved = settings.snoozePresets;
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const nowMinute = useNowMinute();
   const now = new Date(`${nowMinute}Z`);
   // Edits build on a local draft, so a second edit before the first save echoes back
@@ -216,8 +217,10 @@ export function SnoozePresetsRow() {
       settingPreview={({ snoozePresets }) =>
         snoozePresets
           .map((preset) => {
-            if (preset.kind === "at")
-              return `${whenLabel(preset.day, messages, locale)} ${preset.time}`;
+            if (preset.kind === "at") {
+              const time = formatTimeOfDay(preset.time, settings.timestampFormat, formattingLocale);
+              return `${whenLabel(preset.day, messages, locale)} ${time}`;
+            }
             const { amount, unit } = splitMinutes(preset.minutes);
             return `${amount} ${messages(UNIT_LABELS[unit]({ count: amount }))}`;
           })
