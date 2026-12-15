@@ -7,6 +7,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
+import { textDirection } from "~/textDirection";
 
 import {
   Select,
@@ -232,6 +233,7 @@ export default function BinaryViewer(props: {
         modified: item.modified,
       });
   }
+  const heading = selectedPath ?? (folder || gt("Archive contents"));
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
@@ -248,8 +250,8 @@ export default function BinaryViewer(props: {
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
-          <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || gt("Archive contents"))}
+          <span className="min-w-0 flex-1 truncate" dir={textDirection(heading)}>
+            {heading}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt, numberFormat)}
@@ -391,7 +393,12 @@ export default function BinaryViewer(props: {
                       ) : (
                         <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className="truncate">{item.path.slice(folder.length)}</span>
+                      <span
+                        className="truncate"
+                        dir={textDirection(item.path.slice(folder.length))}
+                      >
+                        {item.path.slice(folder.length)}
+                      </span>
                     </button>
                   </td>
                   <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
