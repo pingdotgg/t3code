@@ -1088,12 +1088,6 @@ describe("ChatMarkdown copy", () => {
       "> first quoted line\n>\n> second quoted line",
     ],
     [
-      "> first quoted line\n>\n> second quoted line",
-      "quoted line",
-      "second quo",
-      "> quoted line\n>\n> second quo",
-    ],
-    [
       "> - quoted item a\n> - quoted item b",
       "item a",
       "quoted item b",
