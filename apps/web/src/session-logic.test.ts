@@ -16,6 +16,7 @@ import {
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -30,13 +31,14 @@ import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
-  findRevertCheckpoint,
+  findLatestTaskList,
   isLatestRunSettled,
   selectMessageImageResources,
   type TimelineEntry,
   workEntryDisplayIndicatesToolFailure,
   workEntryIndicatesToolSuccess,
 } from "./session-logic";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   makeStreamingTimelineFixture,
   makeStreamingWorkTimelineFixture,
@@ -359,7 +361,12 @@ describe("V2 session presentation", () => {
             checkpoints: [checkpoint(1), checkpoint(99), checkpoint(100)],
             historyGaps: hasGap ? [{ seamItemId: "prompt-100", ordinal: 100 }] : undefined,
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1, 99, 100]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+              [runId(99), 99],
+              [runId(100), 100],
+            ]),
           }),
         );
       expect(rewindTargets([1, 100, 101], true)).toEqual({ "user-1": 0, "user-101": 100 });
@@ -373,7 +380,10 @@ describe("V2 session presentation", () => {
             timelineEntries: [1, 2, 3].flatMap(turn),
             checkpoints: [checkpoint(1), checkpoint(2), checkpoint(3)],
             threadStartCheckpointAvailable: true,
-            availableRevertTurnCounts: new Set([0, 1]),
+            availableRevertTurnCounts: new Map([
+              [null, 0],
+              [runId(1), 1],
+            ]),
           }),
         ),
       ).toEqual({ "user-1": 0, "user-2": 1 });
@@ -1640,4 +1650,82 @@ it("renders automatic completion as a work entry instead of a user bubble", () =
       ],
     })[0]?.kind,
   ).toBe("message");
+});
+
+describe("findLatestTaskList", () => {
+  const projection = makeThreadProjectionFixture();
+  const runId = RunId.make("todo-run");
+  const at = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+  const withRun = (status: OrchestrationV2Run["status"]) => ({
+    ...projection,
+    runs: [
+      {
+        id: runId,
+        threadId: projection.thread.id,
+        ordinal: 1,
+        providerInstanceId: projection.thread.providerInstanceId,
+        modelSelection: projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make("todo-user"),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: at,
+        startedAt: at,
+        completedAt: status === "running" ? null : at,
+        checkpointId: null,
+        contextHandoffId: null,
+      } satisfies OrchestrationV2Run,
+    ],
+    plans: [
+      {
+        id: PlanId.make("todo-plan"),
+        threadId: projection.thread.id,
+        runId,
+        nodeId: NodeId.make("todo-node"),
+        kind: "todo_list",
+        status: "active",
+        steps: [
+          { id: "1", text: "Say hello", status: "completed" },
+          { id: "2", text: "Count to three", status: "running" },
+          { id: "3", text: "Name a color", status: "pending" },
+        ],
+      } satisfies OrchestrationV2PlanArtifact,
+    ],
+  });
+  const statuses = (status: OrchestrationV2Run["status"]) =>
+    findLatestTaskList(withRun(status))?.steps.map((step) => step.status);
+
+  it("keeps the running step while its run is active", () => {
+    expect(statuses("running")).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("stops showing a step as running once its run has ended", () => {
+    expect(statuses("completed")).toEqual(["completed", "pending", "pending"]);
+    expect(statuses("interrupted")).toEqual(["completed", "pending", "pending"]);
+  });
+
+  const withLaterRun = (reportedByRunId: RunId | undefined) => {
+    const ended = withRun("completed");
+    const laterRunId = RunId.make("todo-later-run");
+    const [plan] = ended.plans;
+    const projectionWithLaterRun: Parameters<typeof findLatestTaskList>[0] = {
+      ...ended,
+      runs: [...ended.runs, { ...ended.runs[0]!, id: laterRunId, ordinal: 2, status: "running" }],
+      plans: [reportedByRunId === undefined ? plan! : { ...plan!, reportedByRunId }],
+    };
+    return findLatestTaskList(projectionWithLaterRun)?.steps.map((step) => step.status);
+  };
+
+  it("follows the run that reported the list, not the run that first wrote it", () => {
+    expect(withLaterRun(RunId.make("todo-later-run"))).toEqual(["completed", "running", "pending"]);
+  });
+
+  it("stops a list its own ended run reported while an unrelated run works", () => {
+    expect(withLaterRun(runId)).toEqual(["completed", "pending", "pending"]);
+  });
+
+  it("keeps a list from an older server live while any run is active", () => {
+    expect(withLaterRun(undefined)).toEqual(["completed", "running", "pending"]);
+  });
 });

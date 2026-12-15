@@ -243,7 +243,7 @@ const TerminalSessionInput = Schema.Struct({
   ...TerminalThreadInput.fields,
   terminalId: TerminalIdSchema,
 });
-export type TerminalSessionInput = Schema.Codec.Encoded<typeof TerminalSessionInput>;
+export type TerminalSessionInput = typeof TerminalSessionInput.Encoded;
 
 export const TerminalOpenInput = Schema.Struct({
   ...TerminalSessionInput.fields,
@@ -263,8 +263,11 @@ export const TerminalObserveInput = Schema.Struct({
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
   // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
   maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Incremental attach cursor; older servers ignore these and return a full snapshot.
+  afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
 });
-export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
+export type TerminalObserveInput = typeof TerminalObserveInput.Encoded;
 
 export const TerminalAttachInput = Schema.Struct({
   ...TerminalObserveInput.fields,
@@ -303,7 +306,7 @@ export const TerminalWriteInput = Schema.Struct({
 }).check(
   Schema.makeFilter(({ data, plainWrite }) => (plainWrite === "abort") === (data.length === 0)),
 );
-export type TerminalWriteInput = Schema.Codec.Encoded<typeof TerminalWriteInput>;
+export type TerminalWriteInput = typeof TerminalWriteInput.Encoded;
 
 /** Splits input into writes that fit `TerminalWriteInput`, never between a surrogate pair. */
 export function chunkTerminalWrite(data: string): ReadonlyArray<string> {
@@ -331,10 +334,10 @@ export const TerminalResizeInput = Schema.Struct({
   cols: TerminalColsSchema,
   rows: TerminalRowsSchema,
 });
-export type TerminalResizeInput = Schema.Codec.Encoded<typeof TerminalResizeInput>;
+export type TerminalResizeInput = typeof TerminalResizeInput.Encoded;
 
 export const TerminalClearInput = TerminalSessionInput;
-export type TerminalClearInput = Schema.Codec.Encoded<typeof TerminalClearInput>;
+export type TerminalClearInput = typeof TerminalClearInput.Encoded;
 
 export const TerminalCloseInput = Schema.Struct({
   ...TerminalThreadInput.fields,
@@ -364,6 +367,10 @@ export const TerminalSessionSnapshot = Schema.Struct({
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
   sequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Rotates on restart or clear so stale incremental attach cursors fall back to a full snapshot.
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
+  // True when `history` holds only output after the caller's `afterSequence`.
+  incremental: Schema.optional(Schema.Boolean),
   // The PTY grid every renderer of this terminal should draw; absent from older servers.
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),

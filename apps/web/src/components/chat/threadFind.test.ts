@@ -1,5 +1,10 @@
+import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { nextThreadFindAnnouncement, type ThreadFindAnnouncement } from "./threadFind";
+import {
+  buildThreadFindInput,
+  nextThreadFindAnnouncement,
+  type ThreadFindAnnouncement,
+} from "./threadFind";
 
 type Step = Omit<ThreadFindAnnouncement, "provisional"> & { readonly provisional?: boolean };
 
@@ -28,5 +33,53 @@ describe("nextThreadFindAnnouncement", () => {
         { navigationId: 2, text: "2/5", settled: true },
       ]),
     ).toEqual(["Searching…", "1/3", "2/4"]);
+  });
+});
+
+describe("buildThreadFindInput", () => {
+  const threadId = ThreadId.make("thread-find-input");
+  const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+  const skills = [{ name: "file-pr", displayName: "File PR" }];
+
+  it("omits skills when the server resolves them from its catalog", () => {
+    const input = buildThreadFindInput({
+      threadId,
+      query: "File PR",
+      theme: "dark",
+      start: undefined,
+      offset: 0,
+      skills,
+      serverSkills: true,
+      providerInstanceId,
+    });
+    expect(input).toEqual({
+      threadId,
+      query: "File PR",
+      theme: "dark",
+      providerInstanceId,
+    });
+    expect("skills" in input).toBe(false);
+  });
+
+  it("retains legacy skills upload for older servers", () => {
+    const input = buildThreadFindInput({
+      threadId,
+      query: "File PR",
+      theme: "light",
+      start: { entryId: "entry-1", occurrence: 2 },
+      offset: 1,
+      skills,
+      serverSkills: false,
+      providerInstanceId,
+    });
+    expect(input).toEqual({
+      threadId,
+      query: "File PR",
+      theme: "light",
+      start: { entryId: "entry-1", occurrence: 2 },
+      offset: 1,
+      skills,
+    });
+    expect("providerInstanceId" in input).toBe(false);
   });
 });

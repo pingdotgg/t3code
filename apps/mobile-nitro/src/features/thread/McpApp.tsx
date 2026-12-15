@@ -19,6 +19,7 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
@@ -43,6 +44,7 @@ import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
+import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -357,6 +359,16 @@ export function McpAppFrame(props: {
           throw declined();
         }
         requireCurrentDocument();
+        const { environmentId, conversationThreadId } = latest.current.props;
+        const link = parseThreadLinkHref(url);
+        if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
+          openThreadLink(
+            latest.current.navigation,
+            { environmentId, threadId: conversationThreadId },
+            link,
+          );
+          return;
+        }
         if (!(await t3Platform().openURL(url))) {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }

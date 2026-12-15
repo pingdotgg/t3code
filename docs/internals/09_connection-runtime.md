@@ -13,11 +13,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
-  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins. On mobile, a passed probe also keeps
-  shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
-  update.
+  one exception: a socket that died during suspension can give no close event. On mobile resume
+  or desktop system wake, a slow probe races a replacement connection. A successful probe keeps
+  the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
+  Electron's resume event because the window can stay visible across sleep. Ordinary visibility
+  changes still give a busy host time to answer.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
@@ -25,6 +25,11 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
   only to relay registrations and must never discard directly paired environments.
+- The [connection layer](../../packages/client-runtime/src/connection/layer.ts) saves every
+  compatible environment the T3 Connect account lists, so clients connect to all of them without
+  a manual step. It never adds a T3 Connect route to an environment saved over another route. The
+  catalog records each removal so a removed environment is not saved again; registering it by hand
+  or the sign-out cleanup forgets the record.
 
 ## HTTP authorization vs. socket lifetime
 

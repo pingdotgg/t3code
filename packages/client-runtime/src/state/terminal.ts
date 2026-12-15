@@ -1,16 +1,21 @@
 import {
+  chunkTerminalWrite,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   type EnvironmentId,
   type TerminalAttachInput,
+  type TerminalAttachStreamEvent,
   type TerminalCloseInput,
   type TerminalOpenInput,
   type TerminalResizeInput,
   type TerminalSummary,
   type TerminalWriteInput,
+  terminalWritePhase,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
@@ -23,7 +28,8 @@ import {
   runAtomCommand,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { subscribe, subscribeDynamic, type EnvironmentRpcInput } from "../rpc/client.ts";
+import type * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { subscribe, subscribeDynamicWithInput, type EnvironmentRpcInput } from "../rpc/client.ts";
 import {
   applyTerminalAttachStreamEvent,
   applyTerminalMetadataStreamEvent,
@@ -36,6 +42,11 @@ import { terminalOutputText } from "./terminalOutput.ts";
 interface TerminalMetadataFeed {
   readonly terminals: ReadonlyArray<TerminalSummary>;
   readonly snapshotId: string | symbol;
+}
+
+interface CachedTerminalBuffer {
+  readonly buffer: TerminalBufferState;
+  readonly attachSignature: string | undefined;
 }
 
 export function createTerminalEnvironmentAtoms<R, E>(
@@ -58,6 +69,131 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
+  const MAX_CACHED_TERMINAL_BUFFERS = 64;
+  const cachedBuffers = new Map<string, CachedTerminalBuffer>();
+  const attachLaunchSignature = (
+    input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
+  ): string => {
+    const envEntries =
+      input.env === undefined
+        ? undefined
+        : Object.entries(input.env).sort(([left], [right]) =>
+            left < right ? -1 : left > right ? 1 : 0,
+          );
+    return JSON.stringify({
+      cwd: input.cwd,
+      worktreePath: input.worktreePath,
+      env: envEntries && envEntries.length > 0 ? envEntries : undefined,
+      providerInstanceId: input.providerInstanceId,
+      stopOnSettle: input.stopOnSettle,
+      restartIfNotRunning: input.restartIfNotRunning,
+    });
+  };
+  const readCachedBuffer = (key: string): CachedTerminalBuffer | undefined => {
+    const cached = cachedBuffers.get(key);
+    if (!cached) return undefined;
+    cachedBuffers.delete(key);
+    cachedBuffers.set(key, cached);
+    return cached;
+  };
+  const writeCachedBuffer = (
+    key: string,
+    buffer: TerminalBufferState,
+    attachSignature?: string,
+  ) => {
+    const existingSignature = cachedBuffers.get(key)?.attachSignature;
+    cachedBuffers.delete(key);
+    if (buffer.version === 0 || buffer.status === "closed") return;
+    cachedBuffers.set(key, {
+      buffer,
+      attachSignature: attachSignature ?? existingSignature,
+    });
+    if (cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS) {
+      const oldest = cachedBuffers.keys().next().value;
+      if (oldest !== undefined) cachedBuffers.delete(oldest);
+    }
+  };
+  const incrementalCursor = (buffer: TerminalBufferState) =>
+    buffer.sessionGeneration !== null && buffer.lastSequence !== null
+      ? {
+          sessionGeneration: buffer.sessionGeneration,
+          afterSequence: buffer.lastSequence,
+        }
+      : {};
+  // An attach that reaches the server before a pending open is answered from the session that
+  // open replaces. An ended one reads as a shell that just exited, and the viewer closes the launch.
+  const pendingOpens = new Map<string, Set<Deferred.Deferred<void>>>();
+  const awaitPendingOpens = (key: string) =>
+    Effect.suspend(() =>
+      Effect.forEach(pendingOpens.get(key) ?? [], (opened) => Deferred.await(opened), {
+        discard: true,
+      }),
+    );
+  const openCommand = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:terminal:open",
+    tag: WS_METHODS.terminalOpen,
+    scheduler: lifecycleScheduler,
+    concurrency: lifecycleConcurrency,
+  });
+  const open: typeof openCommand = {
+    ...openCommand,
+    run: (registry, target) =>
+      Effect.suspend(() => {
+        const key = terminalSessionKey(target);
+        const opened = Deferred.makeUnsafe<void>();
+        const pending = pendingOpens.get(key) ?? new Set();
+        pendingOpens.set(key, pending.add(opened));
+        return openCommand.run(registry, target).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pending.delete(opened);
+              if (pending.size === 0) pendingOpens.delete(key);
+              Deferred.doneUnsafe(opened, Effect.void);
+            }),
+          ),
+        );
+      }),
+  };
+  const subscribeTerminalBuffer = <Input, StreamError>(
+    cacheKey: string,
+    resumable: TerminalBufferState | undefined,
+    buildInput: (latest: TerminalBufferState) => Input,
+    subscribeAttempts: (
+      makeInput: () => Effect.Effect<Input>,
+    ) => Stream.Stream<
+      readonly [attempt: unknown, event: TerminalAttachStreamEvent],
+      StreamError,
+      EnvironmentSupervisor.EnvironmentSupervisor
+    >,
+    options?: {
+      readonly attachSignature?: string;
+      readonly onReply?: () => void;
+    },
+  ) => {
+    let latest = resumable ?? nextTerminalAttachSeedState();
+    // Drop queued events from replaced attempts so a reconnect cannot apply them after sampling `latest`.
+    let activeAttempt: unknown;
+    const updates = subscribeAttempts(() =>
+      Effect.sync(() => {
+        const attempt = buildInput(latest);
+        activeAttempt = attempt;
+        return attempt;
+      }),
+    ).pipe(
+      Stream.filterMap(([attempt, event]) => {
+        if (attempt !== activeAttempt) return Result.failVoid;
+        options?.onReply?.();
+        const next = applyTerminalAttachStreamEvent(latest, event);
+        latest = next;
+        writeCachedBuffer(cacheKey, next, options?.attachSignature);
+        return Result.succeed(next);
+      }),
+    );
+    // Do not emit a cached pre-detach buffer as authoritative before the server responds.
+    return resumable === undefined
+      ? Stream.concat(Stream.fromEffect(Effect.sync(() => latest)), updates)
+      : updates;
+  };
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
@@ -79,48 +215,84 @@ export function createTerminalEnvironmentAtoms<R, E>(
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:observe",
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalObserve>) =>
-        Stream.suspend(() =>
-          subscribe(WS_METHODS.terminalObserve, {
+      idleTtlMs: 0,
+      subscribe: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.terminalObserve>,
+        environmentId: EnvironmentId,
+      ) => {
+        const cacheKey = terminalSessionKey({ environmentId, input });
+        const cached = readCachedBuffer(cacheKey)?.buffer;
+        const resumable =
+          cached !== undefined && cached.version > 0 && cached.status !== "closed"
+            ? cached
+            : undefined;
+        return subscribeTerminalBuffer(
+          cacheKey,
+          resumable,
+          (latest) => ({
             ...input,
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+            ...incrementalCursor(latest),
             supportsSnapshotSequenceState: true,
-          }).pipe(Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent)),
-        ),
+          }),
+          (makeInput) => subscribeDynamicWithInput(WS_METHODS.terminalObserve, makeInput),
+        );
+      },
     }),
     attach: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:attach",
       // The server sizes the PTY to every attached viewer, so a closed view must detach now.
       idleTtlMs: 0,
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>) => {
-        // Retry an unanswered first attach unchanged so it can still open the shell.
-        let replied = false;
-        return subscribeDynamic(WS_METHODS.terminalAttach, () =>
-          Effect.sync(() => ({
+      subscribe: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
+        environmentId: EnvironmentId,
+      ) => {
+        const cacheKey = terminalSessionKey({ environmentId, input });
+        const launchSignature = attachLaunchSignature(input);
+        const cached = readCachedBuffer(cacheKey);
+        const resumable =
+          cached !== undefined && cached.buffer.version > 0 && cached.buffer.status !== "closed"
+            ? cached.buffer
+            : undefined;
+        // Retry an unanswered first attach unchanged so it can still open or configure the shell;
+        // only resume a prior matching attachment so fresh launches keep restartIfNotRunning and stopOnSettle.
+        let replied =
+          resumable !== undefined &&
+          cached !== undefined &&
+          cached.attachSignature !== undefined &&
+          cached.attachSignature === launchSignature &&
+          !(
+            input.restartIfNotRunning === true &&
+            resumable.status !== "running" &&
+            resumable.status !== "starting"
+          );
+        return subscribeTerminalBuffer(
+          cacheKey,
+          resumable,
+          (latest) => ({
             ...input,
             ...(replied ? { resume: true } : {}),
+            ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
-          })),
-        ).pipe(
-          Stream.onFirst(() =>
-            Effect.sync(() => {
+          }),
+          (makeInput) =>
+            subscribeDynamicWithInput(WS_METHODS.terminalAttach, () =>
+              Effect.andThen(awaitPendingOpens(cacheKey), makeInput()),
+            ),
+          {
+            attachSignature: launchSignature,
+            onReply: () => {
               replied = true;
-            }),
-          ),
-          Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent),
+            },
+          },
         );
       },
     }),
     metadataFeed,
     metadata: (target: { readonly environmentId: EnvironmentId; readonly input: null }) =>
       terminalMetadataSummaries(metadataFeed(target)),
-    open: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:terminal:open",
-      tag: WS_METHODS.terminalOpen,
-      scheduler: lifecycleScheduler,
-      concurrency: lifecycleConcurrency,
-    }),
+    open,
     write: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:terminal:write",
       tag: WS_METHODS.terminalWrite,
@@ -286,7 +458,7 @@ export function createTerminalSession(
   let gridSize = options.gridSize;
   // The seeded grid is a cache or default guess; launch input waits for the surface's own measurement.
   let gridMeasured = false;
-  let generation: number | null = null;
+  let generation: string | null = null;
   let liveLifecycleVersion: number | null = null;
   let initialInputPending = Boolean(options.initialInput);
   let lastStatus: TerminalBufferState["status"] | null = null;
@@ -294,6 +466,26 @@ export function createTerminalSession(
   let commandRegistry: AtomRegistry.AtomRegistry | null = null;
   // Only a successful resize of the current measured grid may release initial input.
   let shellResized: ReturnType<typeof runAtomCommand> | null = null;
+
+  const writeInitialInput = async (registry: AtomRegistry.AtomRegistry, data: string) => {
+    const chunks = chunkTerminalWrite(data);
+    for (const [index, chunk] of chunks.entries()) {
+      const phase = terminalWritePhase(index, chunks.length);
+      const result = await runAtomCommand(registry, atoms.write, {
+        environmentId,
+        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+      });
+      if (result._tag === "Success") continue;
+      // A split write the server may have started must be closed, or later input waits behind it.
+      if (phase) {
+        void runAtomCommand(registry, atoms.write, {
+          environmentId,
+          input: { threadId, terminalId, data: "", plainWrite: "abort" },
+        });
+      }
+      return;
+    }
+  };
 
   const sendResize = (retry = false) => {
     const registry = commandRegistry;
@@ -327,10 +519,7 @@ export function createTerminalSession(
       )
         return;
       initialInputPending = false;
-      void runAtomCommand(registry, atoms.write, {
-        environmentId,
-        input: { threadId, terminalId, data },
-      });
+      void writeInitialInput(registry, data);
     });
   };
 
@@ -369,6 +558,10 @@ export function createTerminalSession(
           cols: input.cols,
           rows: input.rows,
           ...(input.env ? { env: input.env } : {}),
+          ...(input.providerInstanceId !== undefined
+            ? { providerInstanceId: input.providerInstanceId }
+            : {}),
+          ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
         },
       });
       return result._tag === "Success";
@@ -412,7 +605,9 @@ export function createTerminalSession(
 
     // Resize before the initial input so a launched command starts at the measured grid.
     const nextGeneration =
-      buffer.version > 0 && status === "running" ? buffer.output.generation : null;
+      buffer.version > 0 && status === "running"
+        ? `${buffer.output.generation}:${buffer.attachGeneration}`
+        : null;
     if (nextGeneration !== generation) {
       generation = nextGeneration;
       shellResized = null;

@@ -6,10 +6,16 @@
 # does not have.
 set -euo pipefail
 module="$(cd "$(dirname "$0")/.." && pwd)"
-tarball="$module/../../../mobile/deps/react-native-enriched-markdown-1.2.0-t3.20-f770272a.tgz"
+mobile="$module/../../../mobile"
+archive="$(node -p 'require(process.argv[1]).dependencies["react-native-enriched-markdown"]' "$mobile/package.json")"
+tarball="$mobile/${archive#file:}"
+if [[ ! -f "$tarball" ]]; then
+  echo "Missing enriched-markdown archive: $tarball" >&2
+  exit 1
+fi
 destination="$module/vendor/enrm"
 stamp="$destination/.tarball"
-icons="$module/../../../mobile/assets"
+icons="$mobile/assets"
 fingerprint="$(basename "$tarball") highlight math icons chips"
 if [[ -f "$stamp" && -d "$module/vendor/icons/link-icons" && -d "$module/vendor/icons/file-icons" && -d "$module/vendor/icons/context-chip-icons" && "$(cat "$stamp")" == "$fingerprint" ]]; then
   exit 0

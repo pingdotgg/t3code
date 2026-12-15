@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
+  type ScheduledTaskId,
   type ScopedThreadRef,
   ThreadId,
   TurnItemId,
@@ -25,7 +26,7 @@ import {
 import { t3Platform } from "../platform/native.ts";
 import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
-import { environmentPresentations } from "../state/environments.ts";
+import { environmentCatalog, environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
@@ -113,9 +114,10 @@ export function attachRootNavigation(ref: Container | null): void {
 export function flushRootNavigation(): void {
   const link = queued;
   queued = null;
-  if (link !== null) openAppLink(link);
   syncComposeTabVisibility();
+  // Before the link: its thread is not on a stack yet, so recording would drop its pending prompt.
   recordRootNavigationState();
+  if (link !== null) openAppLink(link);
 }
 
 function tabsState(): NavState | undefined {
@@ -238,6 +240,20 @@ export function openNewChatWithDraft(): void {
   showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
+/** Opens a scheduled task in Settings, with the ScheduledTasks list underneath it. */
+export function openScheduledTask(environmentId: EnvironmentId, taskId: ScheduledTaskId): void {
+  if (container === null || !container.isReady()) return;
+  showDetailInTab(
+    "SettingsTab",
+    { name: "ScheduledTasks" },
+    [{ name: "ScheduledTask", params: { environmentId, taskId } }],
+    (route) =>
+      route.name === "ScheduledTask" &&
+      routeParams(route).environmentId === environmentId &&
+      routeParams(route).taskId === taskId,
+  );
+}
+
 /** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
@@ -334,7 +350,7 @@ const routeParams = (route: { readonly params?: object }) =>
   (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
-  const chats = stackOf("Chats");
+  const chats = stackOf(hasTab("Chats") ? "Chats" : "SettingsTab");
   if (!chats) return false;
   return chats.routes.some(
     (route) =>
@@ -361,20 +377,25 @@ const promptLinkNav = {
 };
 
 function resolveScheduledTaskEnvironmentId(preferred?: string): EnvironmentId | null {
-  const presentations = [
-    ...appAtomRegistry.get(environmentPresentations.presentationsAtom).values(),
-  ];
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
   if (preferred) {
-    const match = presentations.find((entry) => entry.entry.target.environmentId === preferred);
-    if (match) return match.entry.target.environmentId;
+    for (const entry of presentations.values()) {
+      if (entry.entry.target.environmentId === preferred) {
+        return entry.entry.target.environmentId;
+      }
+    }
     return EnvironmentId.make(preferred);
   }
-  const connected = presentations.find(
+  const ordered = [
+    ...appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys(),
+  ].flatMap((environmentId) => {
+    const presentation = presentations.get(environmentId);
+    return presentation !== undefined ? [presentation] : [];
+  });
+  const connected = ordered.find(
     (entry) => entry.connection.phase === "connected" && entry.serverConfig !== null,
   );
-  return (
-    connected?.entry.target.environmentId ?? presentations[0]?.entry.target.environmentId ?? null
-  );
+  return connected?.entry.target.environmentId ?? ordered[0]?.entry.target.environmentId ?? null;
 }
 
 /** Opens the screen `link` names, after the navigation tree mounts if it has not yet. */
@@ -488,8 +509,11 @@ export function openAppLink(link: AppLink): void {
       const isThread = (route: NavRoute) =>
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
+      // An unmounted tab gets its stack on a later state change, which resolves the prompt then.
+      const tab = hasTab("Chats") ? "Chats" : "SettingsTab";
+      const tabMounted = stackOf(tab) !== undefined;
       showDetailInTab(
-        hasTab("Chats") ? "Chats" : "SettingsTab",
+        tab,
         { name: "Thread", params: thread },
         detail === null ? [] : [detail],
         (route) =>
@@ -498,7 +522,7 @@ export function openAppLink(link: AppLink): void {
           (link.kind !== "thread-file" || routeParams(route).path === link.path) &&
           (link.kind !== "thread-mcp-app" || routeParams(route).itemId === link.itemId),
       );
-      if (link.kind === "thread" && link.promptSearch) {
+      if (link.kind === "thread" && link.promptSearch && tabMounted) {
         resolvePendingThreadPromptLink(isThreadOnActiveStack);
       }
       return;
