@@ -8806,6 +8806,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* client
                 .request("thread/goal/set", { threadId: goalThreadId, status: "paused" })
                 .pipe(
+                  // Leave time to interrupt the turn even if Codex never confirms the pause.
+                  Effect.timeout("1 second"),
                   Effect.tap(({ goal }) =>
                     Effect.sync(() =>
                       goalsByNativeThread.set(goalThreadId, providerGoalFromCodex(goal)),
@@ -10459,6 +10461,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return true;
               });
 
+              const waitingForStart =
+                pendingRetry !== undefined || activeTurn?.nativeStartReady !== undefined;
               const unconfirmed = yield* Effect.gen(function* () {
                 // A delayed root must not keep already running children or their commands alive.
                 const targets: Array<Effect.Effect<(typeof interruptTargets)[number] | undefined>> =
@@ -10478,8 +10482,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                   );
                 }
-                const waitingForStart =
-                  pendingRetry !== undefined || activeTurn?.nativeStartReady !== undefined;
                 const deliver = Effect.forEach(
                   targets,
                   (resolveTarget) =>
@@ -10550,9 +10552,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   const abandon = finalizeRemainingInterruptLineage.pipe(
                     Effect.ensuring(cleanupInterruptState),
                   );
-                  // Neither a caller's deadline nor a failed retry of a pending Stop confirms
-                  // that the turn ended.
-                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop
+                  // A rejected delayed interrupt can outlive its caller. The native turn
+                  // still needs to confirm completion, just as for a repeated Stop.
+                  return Cause.hasInterruptsOnly(exit.cause) || joinedPendingStop || waitingForStart
                     ? Effect.flatMap(deferToActiveRoots, (deferred) =>
                         deferred ? Effect.void : abandon,
                       )

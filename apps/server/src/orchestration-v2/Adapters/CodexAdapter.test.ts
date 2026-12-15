@@ -1611,10 +1611,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     Effect.gen(function* () {
       let interruptSent = false;
       let interruptReleased = false;
-      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+      const { harness, thread, controller, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "early-stop-await-native-start",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/goal/set") return Effect.never;
             if (method === "turn/start") {
               const threadId = (params as { readonly threadId: string }).threadId;
               return ctrl
@@ -1666,6 +1667,14 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Run a command.");
       const providerTurnId = yield* deriveCodexTurnId("early-stop-turn");
+      yield* controller.emitGoalUpdated({
+        threadId: thread.currentProviderThread().nativeThreadRef!.nativeId!,
+        status: "active",
+      });
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.goal?.status === "active",
+      );
       const interrupt = yield* turn
         .interrupt({ providerTurnId })
         .pipe(Effect.flip, Effect.forkScoped);
@@ -1673,7 +1682,10 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.isEmpty(harness.terminals());
       assert.isFalse(interruptSent, "Stop must not reach Codex before native turn/started");
       assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
-      yield* TestClock.adjust("60 seconds");
+      assert.isTrue(controller.requests().some((r) => r.method === "thread/goal/set"));
+      yield* TestClock.adjust(59_999);
+      assert.isFalse(interruptSent);
+      yield* TestClock.adjust(1);
       assert.isTrue(interruptSent);
       yield* TestClock.adjust("10 seconds");
       assert.isTrue(interruptReleased);
@@ -2941,7 +2953,25 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `retry-${mode}`,
           client: {
-            onRequest: (method, _params, _ctrl, fallback) => {
+            onRequest: (method, params, ctrl, fallback) => {
+              if (mode === "stop-starting" && method === "turn/interrupt") {
+                const { threadId, turnId } = params as {
+                  readonly threadId: string;
+                  readonly turnId: string;
+                };
+                if (threadId !== "retry-child") {
+                  return ctrl
+                    .schedule(
+                      Effect.delay(
+                        ctrl.completeTurn({ threadId, turnId, status: "interrupted" }),
+                        "1 second",
+                      ),
+                    )
+                    .pipe(
+                      Effect.andThen(Effect.fail(codexRpcError(method, -32_000, "Stop failed"))),
+                    );
+                }
+              }
               if (mode === "stop-unloaded" && attempts === 2 && method === "turn/start") {
                 attempts++;
                 return Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never));
@@ -3128,6 +3158,8 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
               controller.requests().filter((r) => r.method === "turn/interrupt"),
               2,
             );
+            assert.isEmpty(harness.terminals());
+            yield* TestClock.adjust("1 second");
           } else {
             assert.equal(result._tag, "Success");
           }
