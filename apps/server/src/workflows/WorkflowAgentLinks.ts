@@ -38,6 +38,21 @@ const LIMITS = { runtimeMode: "full-access", interactionMode: "default" } as con
 // T3 Connect's edge drops a request that is idle for about 100 s, and t3_thread_wait caps at 45 s.
 const WAIT_PIECE = Duration.seconds(45);
 
+// What an ended turn last said is a hint. Reading the rest of a long reply must not hold up the
+// ending, which the step's own time limit would turn into a timeout.
+const LAST_SAID_WAIT = Duration.seconds(2);
+const LAST_SAID_LINES = 3;
+const LAST_SAID_CHARS = 300;
+
+const lastSaid = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .slice(-LAST_SAID_LINES)
+    .join("\n")
+    .slice(-LAST_SAID_CHARS);
+
 /** The link is gone or the thread is: asking again cannot help. */
 const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "capability_denied" ||
@@ -134,6 +149,30 @@ export const make = Effect.gen(function* () {
     return (yield* listed(environment, path)) ?? (yield* created.failure);
   });
 
+  /** An item's text, with the parts a read cut off. */
+  const wholeText = Effect.fn("WorkflowAgentLinks.wholeText")(function* (
+    threadId: string,
+    item: OrchestratorMcpThreadReadResult["items"][number],
+    environment: string,
+  ) {
+    let text = item.text ?? "";
+    let textOffset = item.textTruncated ? (item.nextTextOffset ?? null) : null;
+    while (textOffset !== null) {
+      const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
+        threadId,
+        itemId: item.itemId,
+        textOffset,
+        maxCharsPerItem: 50_000,
+        runLimit: 1,
+      });
+      const part = rest.items[0];
+      if (part === undefined) break;
+      text += part.text ?? "";
+      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
+    }
+    return text;
+  });
+
   /** The whole text of the run's last assistant message. */
   const reply = Effect.fn("WorkflowAgentLinks.reply")(function* (
     turn: AgentTurn,
@@ -168,23 +207,7 @@ export const make = Effect.gen(function* () {
         break;
       cursor = { afterPosition: nextPosition };
     }
-    if (last === undefined) return "";
-    let text = last.text ?? "";
-    let textOffset = last.textTruncated ? (last.nextTextOffset ?? null) : null;
-    while (textOffset !== null) {
-      const rest = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
-        threadId: turn.threadId,
-        itemId: last.itemId,
-        textOffset,
-        maxCharsPerItem: 50_000,
-        runLimit: 1,
-      });
-      const part = rest.items[0];
-      if (part === undefined) break;
-      text += part.text ?? "";
-      textOffset = part.textTruncated ? (part.nextTextOffset ?? null) : null;
-    }
-    return text;
+    return last === undefined ? "" : yield* wholeText(turn.threadId, last, environment);
   });
 
   const start = Effect.fn("WorkflowAgentLinks.start")(function* (
@@ -297,7 +320,7 @@ export const make = Effect.gen(function* () {
       if (waited.timedOut) continue;
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
-      // The newest activity carries a turn's error, so a failed turn needs no second read.
+      // The newest activity carries why a turn ended, so an ended turn needs no second read.
       const read = yield* call(environment, "t3_thread_read", OrchestratorMcpThreadReadResult, {
         threadId: turn.threadId,
         view: "activity",
@@ -324,12 +347,27 @@ export const make = Effect.gen(function* () {
         status === "cancelled" ||
         status === "rolled_back"
       ) {
-        const error = read.items.findLast(
-          (item) => item.type === "error" && item.runId === turnId,
-        )?.text;
+        const last = (type: string) =>
+          read.items.findLast((item) => item.type === type && item.runId === turnId);
+        const error = last("error")?.text;
+        // The request says who stopped it and why; the result only that the provider did.
+        const stop = (last("run_interrupt_request") ?? last("run_interrupt_result"))?.text;
+        const reason = status === "failed" ? error || stop : stop || error;
+        const known = reason ? `${status}: ${reason}` : status;
+        const message = last("assistant_message");
+        // Only a reply the read cut off costs more calls. When they fail or are slow, what is
+        // already known is the detail.
+        const text =
+          message === undefined || !message.textTruncated
+            ? Option.some(message?.text ?? "")
+            : yield* wholeText(turn.threadId, message, environment).pipe(
+                Effect.timeoutOption(LAST_SAID_WAIT),
+                Effect.orElseSucceed(() => Option.none<string>()),
+              );
+        const said = lastSaid(Option.getOrElse(text, () => ""));
         return {
           ending: status === "failed" ? "failed" : "stopped",
-          detail: error ? `${status}: ${error}` : status,
+          detail: said.length > 0 ? `${known} (last said: ${said})` : known,
           reply: "",
         };
       }

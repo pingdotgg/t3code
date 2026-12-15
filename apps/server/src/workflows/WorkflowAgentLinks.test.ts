@@ -44,6 +44,12 @@ const peerLinksLayer = (disabled?: string) =>
 const decodeAnswer = <S extends Schema.Decoder<unknown>>(schema: S, value: unknown) =>
   Schema.decodeUnknownEffect(schema)(value).pipe(Effect.orDie);
 
+const LATE = Symbol("late");
+/** An answer that arrives after `ms`. */
+const late = (ms: number, answer: unknown) => ({ [LATE]: { ms, answer } });
+const isLate = (value: unknown): value is ReturnType<typeof late> =>
+  typeof value === "object" && value !== null && LATE in value;
+
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string) => {
   const calls: Array<Call> = [];
@@ -60,8 +66,12 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabled?: string
               arguments: input.arguments,
               runtimeMode: input.limits.runtimeMode,
             });
-            const answer = left.get(input.tool)?.shift();
-            return isFailure(answer) ? Effect.fail(answer) : decodeAnswer(input.success, answer);
+            const next = left.get(input.tool)?.shift();
+            const { ms, answer } = isLate(next) ? next[LATE] : { ms: 0, answer: next };
+            const reply = isFailure(answer)
+              ? Effect.fail(answer)
+              : decodeAnswer(input.success, answer);
+            return ms === 0 ? reply : Effect.delay(reply, Duration.millis(ms));
           }),
       }),
     ),
@@ -155,9 +165,10 @@ const readPage = (overrides: {
 const run = (status: string) => readPage({ recentRuns: [threadRun("turn-1", status)] });
 const waited = { threadId: "thread-1", runId: "turn-1", status: "idle" };
 
-const assistant = (
+const timelineItem = (
   position: number,
   runId: string,
+  type: string,
   text: string,
   overrides: {
     readonly itemId?: string;
@@ -173,7 +184,7 @@ const assistant = (
   messageId: null,
   createdBy: "agent",
   creationSource: "provider",
-  type: "assistant_message",
+  type,
   status: "completed",
   title: null,
   text,
@@ -181,6 +192,13 @@ const assistant = (
   ...(overrides.nextTextOffset === undefined ? {} : { nextTextOffset: overrides.nextTextOffset }),
   updatedAt: TIMESTAMP,
 });
+
+const assistant = (
+  position: number,
+  runId: string,
+  text: string,
+  overrides: Parameters<typeof timelineItem>[4] = {},
+) => timelineItem(position, runId, "assistant_message", text, overrides);
 
 it.effect("starts a thread there by the project's folder, with the step's key as the request", () =>
   Effect.gen(function* () {
@@ -363,7 +381,15 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   Effect.gen(function* () {
     const stopped = peer({
       t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [run("interrupted")],
+      t3_thread_read: [
+        readPage({
+          recentRuns: [threadRun("turn-1", "interrupted")],
+          items: [
+            timelineItem(1, "turn-1", "run_interrupt_request", "Stopped by user"),
+            timelineItem(2, "turn-1", "run_interrupt_result", "Stopped by the provider"),
+          ],
+        }),
+      ],
       t3_thread_interrupt: [{ threadId: "thread-1", runId: "turn-1", status: "interrupted" }],
     });
     const result = yield* Effect.provide(
@@ -372,7 +398,11 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       ),
       stopped.layer,
     );
-    assert.deepStrictEqual(result, { ending: "stopped", detail: "interrupted", reply: "" });
+    assert.deepStrictEqual(result, {
+      ending: "stopped",
+      detail: "interrupted: Stopped by user",
+      reply: "",
+    });
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -398,31 +428,59 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
-it.effect("a turn that failed there reports the turn's error, not only its status", () =>
+it.effect("a turn that failed there reports its error and what it last said", () =>
   Effect.gen(function* () {
-    const failure = {
-      ...assistant(2, "turn-1", "Codex exited with code 1: connection reset"),
-      itemId: "item-error",
-      creationSource: "server",
-      type: "error",
-      status: "failed",
-    };
-    const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [failure] });
-    const there = peer({
-      t3_thread_wait: [{ ...waited, timedOut: false }],
-      t3_thread_read: [page, page, page],
-    });
-    const result = yield* Effect.provide(
-      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
-        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
-      ),
-      there.layer,
+    const failure = timelineItem(
+      3,
+      "turn-1",
+      "error",
+      "Codex exited with code 1: connection reset",
     );
-    assert.equal(result.ending, "failed");
-    assert.match(result.detail, /^failed: .*Codex exited with code 1: connection reset/);
+    const ended = (
+      items: ReadonlyArray<ReturnType<typeof timelineItem>>,
+      ...rest: ReadonlyArray<unknown>
+    ) => {
+      const there = peer({
+        t3_thread_wait: [{ ...waited, timedOut: false }],
+        t3_thread_read: [
+          readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [...items, failure] }),
+          ...rest,
+        ],
+      });
+      return Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        there.layer,
+      ).pipe(
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
+        Effect.map((result) => ({
+          result,
+          reads: there.calls.filter((call) => call.tool === "t3_thread_read"),
+        })),
+      );
+    };
+    const failed = (detail: string) => ({ ending: "failed", detail, reply: "" });
+    const known = "failed: Codex exited with code 1: connection reset";
 
-    // The error comes with the status read: ending the step costs no extra call.
-    assert.equal(there.calls.filter((call) => call.tool === "t3_thread_read").length, 1);
+    const whole = yield* ended([
+      assistant(1, "turn-0", "An earlier turn"),
+      assistant(2, "turn-1", "One\nTwo\n\nThree\nFour\n"),
+    ]);
+    assert.deepStrictEqual(whole.result, failed(`${known} (last said: Two\nThree\nFour)`));
+    // The error and the reply come with the status read: ending the step costs no extra call.
+    assert.equal(whole.reads.length, 1);
+
+    const cut = assistant(2, "turn-1", "One\nTwo", { textTruncated: true, nextTextOffset: 7 });
+    const continued = yield* ended([cut], readPage({ items: [assistant(2, "turn-1", "\nThree")] }));
+    assert.deepStrictEqual(continued.result, failed(`${known} (last said: One\nTwo\nThree)`));
+    assert.deepInclude(continued.reads.at(-1)?.arguments, { itemId: "item-2", textOffset: 7 });
+
+    // The rest of the reply is a hint: a peer that stalls or refuses it costs only the hint.
+    const stalled = yield* ended([cut], late(60_000, readPage({})));
+    assert.deepStrictEqual(stalled.result, failed(known));
+    const gone = new OrchestratorMcpFailure({ code: "thread_not_found", message: "gone" });
+    assert.deepStrictEqual((yield* ended([cut], gone)).result, failed(known));
   }),
 );
 
