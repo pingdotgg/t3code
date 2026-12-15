@@ -1,7 +1,7 @@
 import { isListedThreadLineage } from "@t3tools/contracts";
 
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export function planProjectRemoval<
@@ -22,7 +22,7 @@ export function planProjectRemoval<
       member: Pick<EnvironmentProject, "id" | "environmentId">,
     ) => number;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
