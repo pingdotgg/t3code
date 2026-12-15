@@ -125,7 +125,7 @@ export function ScheduledTasksScreen() {
     return () => clearInterval(timer);
   }, []);
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {targets.length === 0 ? (
         <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
       ) : null}
@@ -289,7 +289,7 @@ export function ScheduledTaskScreen() {
   const data = AsyncResult.getOrElse(result, () => null);
   if (data === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note>
           {result._tag === "Failure"
             ? m(msg("Could not load scheduled tasks."))
@@ -301,7 +301,7 @@ export function ScheduledTaskScreen() {
   const task = taskId === null ? null : (data.tasks.find((entry) => entry.id === taskId) ?? null);
   if (taskId !== null && task === null) {
     return (
-      <SettingsPage>
+      <SettingsPage lazy>
         <Note tone="danger">{m(msg("This task no longer exists."))}</Note>
       </SettingsPage>
     );
@@ -752,7 +752,7 @@ function ScheduledTaskEditor(props: {
             );
 
   return (
-    <SettingsPage>
+    <SettingsPage lazy>
       {canOperate ? null : (
         <Note>{m(msg("This connection can view scheduled tasks but can't change them."))}</Note>
       )}

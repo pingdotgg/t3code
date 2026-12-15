@@ -27,7 +27,8 @@ import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
-import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
+import { rem } from "../../ui/typography.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -109,6 +110,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "HomeWidgets":
+      return "home-widgets";
     case "Projects":
     case "Project":
       return "projects";
@@ -408,6 +411,13 @@ function settingsSections(input: {
           ],
           open: openPage("ScheduledTasks"),
         },
+        {
+          id: "home-widgets",
+          icon: "square.grid.2x2",
+          title: m(msg("Home Screen widgets")),
+          terms: [msg({ context: "settings search keyword" })`widget`],
+          open: openPage("HomeWidgets"),
+        },
       ],
     },
     {
@@ -523,6 +533,9 @@ function settingsSections(input: {
   ];
 }
 
+const SECTION_LAYOUT = { paddingLeft: 16, paddingRight: 16 } as const;
+const SIDEBAR_SECTION_LAYOUT = { paddingLeft: rem(1.25), paddingRight: rem(1.25) } as const;
+
 export function SettingsScreen() {
   const theme = useTheme();
   const insets = useSafeArea("bottom");
@@ -562,7 +575,7 @@ export function SettingsScreen() {
     m,
   );
 
-  return (
+  const page = (
     <View layout={{ flex: 1 }}>
       <NavigationBar
         title={showsBrandHeader ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
@@ -571,8 +584,9 @@ export function SettingsScreen() {
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <ScrollPage
-        gap={28}
-        paddingTop={8}
+        // The RN app's sidebar list sits tighter: plain sections, 16 apart, 20 from the edges.
+        gap={inSidebar ? rem(1) : 28}
+        paddingTop={inSidebar ? rem(1) : 8}
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
         background={inSidebar ? theme.drawer : theme.screen}
       >
@@ -591,7 +605,7 @@ export function SettingsScreen() {
           sections.map((section, index) => (
             <View
               key={section.title ?? `untitled-${index}`}
-              layout={{ paddingLeft: 16, paddingRight: 16 }}
+              layout={inSidebar ? SIDEBAR_SECTION_LAYOUT : SECTION_LAYOUT}
             >
               <GroupedSection {...(section.title === undefined ? {} : { title: section.title })}>
                 {section.rows.map((row) => {
@@ -629,4 +643,5 @@ export function SettingsScreen() {
       </ScrollPage>
     </View>
   );
+  return inSidebar ? <SidebarList>{page}</SidebarList> : page;
 }

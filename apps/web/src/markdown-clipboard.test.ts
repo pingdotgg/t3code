@@ -565,6 +565,26 @@ describe("copying a table as CSV", () => {
     );
   });
 
+  it("keeps repeated spaces inside inline code distinct in copied CSV", () => {
+    const code = (value: string) => new FakeElement("CODE").append(new FakeText(value));
+    const table = renderedTable(
+      [new FakeText("Case"), new FakeText("Value")],
+      [new FakeText("A"), code('"a b"')],
+      [new FakeText("B"), code('"a  b"')],
+      [new FakeText("C"), code('"a,b"')],
+      [new FakeText("D"), new FakeText("a  b")],
+      [new FakeText("E"), code(" a ")],
+    ) as unknown as Element;
+
+    // Inline code is verbatim, so B's two spaces survive; prose in D still collapses.
+    // E's edge spaces are quoted so a CSV reader keeps them.
+    expect(serializeTableElementToCsv(table)).toBe(
+      'Case,Value\nA,"""a b"""\nB,"""a  b"""\nC,"""a,b"""\nD,a b\nE," a "',
+    );
+    expect(serializeTableElementForChat(table).text).toMatch(/"a {2}b"/);
+    expect(serializeTableElementToHtml(table)).toMatch(/a&nbsp;&nbsp;b/);
+  });
+
   it("keeps each column's left, centre and right alignment in copied Markdown", () => {
     // The chat renders a GFM column alignment as the cell's text-align style.
     const th = (value: string, textAlign: string) =>

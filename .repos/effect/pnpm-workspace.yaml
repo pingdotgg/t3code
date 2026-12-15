@@ -9,6 +9,7 @@ packages:
   - packages/platform/*
   - packages/sql/*
   - packages/tools/*
+  - packages/ui/*
   - examples/*
 
 verifyDepsBeforeRun: error
@@ -32,8 +33,7 @@ allowBuilds:
   workerd: false
 
 patchedDependencies:
-  '@changesets/cli@3.0.3': patches/@changesets__cli@3.0.3.patch
-  '@changesets/get-github-info@1.0.1': patches/@changesets__get-github-info@1.0.1.patch
+  '@changesets/cli@3.1.0': patches/@changesets__cli@3.1.0.patch
 
 overrides:
   # jsdom 30.1.0 and 31.0.1 fail under Bun when Vitest installs its window error handler.
