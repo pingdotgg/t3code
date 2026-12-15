@@ -452,6 +452,8 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await userEvent.click(page.getByRole("switch", { name: "Automatically update provider CLIs" }));
 
     expect(state.updateSettings).toHaveBeenCalledWith({ autoUpdateProviders: true });
+    // Older servers accept the switch but silently discard a delay patch.
+    expect(page.getByRole("combobox", { name: "Automatic update delay" }).query()).toBeNull();
   });
 
   it("records the latest server checkedAt on refresh completion after a concurrent provider push", async () => {

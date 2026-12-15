@@ -366,31 +366,30 @@ function ProviderSettingsPanelContent(target: ProviderSettingsTarget) {
       : resolveSelectedProviderEnvironmentId(options, selectedEnvironmentId, primaryEnvironmentId);
   const selectedEnvironment =
     options.find((environment) => environment.environmentId === effectiveEnvironmentId) ?? null;
-  const selectedEnvironmentCanRenderSettings =
-    selectedEnvironment !== null &&
-    isProviderSettingsEnvironmentAvailable({
-      connectionPhase: selectedEnvironment.connection.phase,
-      hasServerConfig: selectedEnvironment.serverConfig !== null,
-    });
-  const searchableEnvironmentId = options
-    .filter((environment) =>
+  const searchingForDelay = searchTargetId === searchableSetting("provider-update-delay").id;
+  const searchableEnvironments = options.filter(
+    (environment) =>
       isProviderSettingsEnvironmentAvailable({
         connectionPhase: environment.connection.phase,
         hasServerConfig: environment.serverConfig !== null,
-      }),
-    )
-    .toSorted((left, right) =>
-      compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
-    )[0]?.environmentId;
+      }) &&
+      (!searchingForDelay ||
+        environment.serverConfig?.environment.capabilities.providerUpdateDelay === true),
+  );
+  const searchableEnvironmentId = searchableEnvironments.toSorted((left, right) =>
+    compareProviderEnvironmentBaseOrder(left, right, primaryEnvironmentId),
+  )[0]?.environmentId;
   let searchRedirectEnvironmentId: EnvironmentId | undefined;
   {
     if (
       !target.scoped &&
       (searchTargetId === searchableSetting("provider-health-check-interval").id ||
         searchTargetId === searchableSetting("provider-auto-update").id ||
-        searchTargetId === searchableSetting("provider-update-delay").id ||
+        searchingForDelay ||
         searchTargetId === searchableSetting("usage-providers").id) &&
-      !selectedEnvironmentCanRenderSettings &&
+      !searchableEnvironments.some(
+        (environment) => environment.environmentId === effectiveEnvironmentId,
+      ) &&
       searchableEnvironmentId !== undefined
     ) {
       searchRedirectEnvironmentId = searchableEnvironmentId;
@@ -591,6 +590,10 @@ export function EnvironmentProviderSettings({
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const supportsUpdateDelay = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.providerUpdateDelay === true,
+  );
   const updateDelays = [
     { value: 0, label: gt`Immediately` },
     { value: 12, label: gt`12 hours` },
@@ -1204,36 +1207,38 @@ export function EnvironmentProviderSettings({
             />
           }
         />
-        <SettingsRow
-          {...searchableSetting("provider-update-delay")}
-          settingKeys={["providerUpdateDelayHours"]}
-          description={gt`Wait this long after T3 Code first detects a new version. The wait continues across restarts.`}
-          control={
-            <Select
-              items={updateDelays}
-              value={settings.providerUpdateDelayHours}
-              disabled={readOnly || !canManageProviders}
-              onValueChange={(value) => {
-                if (value !== null) updateSettings({ providerUpdateDelayHours: value });
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-full sm:w-56"
-                aria-label={gt`Automatic update delay`}
+        {supportsUpdateDelay ? (
+          <SettingsRow
+            {...searchableSetting("provider-update-delay")}
+            settingKeys={["providerUpdateDelayHours"]}
+            description={gt`Wait this long after T3 Code first detects a new version. The wait continues across restarts.`}
+            control={
+              <Select
+                items={updateDelays}
+                value={settings.providerUpdateDelayHours}
+                disabled={readOnly || !canManageProviders}
+                onValueChange={(value) => {
+                  if (value !== null) updateSettings({ providerUpdateDelayHours: value });
+                }}
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                {updateDelays.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
-          }
-        />
+                <SelectTrigger
+                  size="sm"
+                  className="w-full sm:w-56"
+                  aria-label={gt`Automatic update delay`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {updateDelays.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            }
+          />
+        ) : null}
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={
