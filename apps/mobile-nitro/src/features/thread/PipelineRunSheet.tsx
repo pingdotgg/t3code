@@ -81,7 +81,13 @@ export function PipelineStatusPill(props: {
       layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 2, paddingBottom: 2 }}
       style={{ background: colors.background, cornerRadius: 10 }}
     >
-      <Text fontSize={11} fontWeight="medium" color={colors.text} numberOfLines={1}>
+      <Text
+        fontSize={11}
+        fontWeight="medium"
+        color={colors.text}
+        numberOfLines={1}
+        iosRenderer="core-text"
+      >
         {props.label}
       </Text>
     </View>
@@ -420,7 +426,7 @@ function PipelineRunDetails(props: {
                 layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 4, paddingBottom: 4 }}
                 style={{ background: theme.subtle, cornerRadius: 12 }}
               >
-                <Text fontSize={12} color={theme.muted} numberOfLines={1}>
+                <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
                   {chip.label}
                 </Text>
               </View>
@@ -488,7 +494,7 @@ function PipelineStepRow(props: {
   ].filter((detail): detail is string => detail !== null);
 
   const header = (
-    <View layout={{ gap: 4, flex: 1, minWidth: 0 }}>
+    <View layout={{ gap: 4, flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Text
           fontSize={15}
@@ -502,7 +508,7 @@ function PipelineStepRow(props: {
         <PipelineStatusPill label={statusLabel} tone={tone} />
       </View>
       {details.length > 0 ? (
-        <Text fontSize={13} color={theme.muted} numberOfLines={1}>
+        <Text fontSize={13} color={theme.muted} numberOfLines={1} iosRenderer="core-text">
           {details.join(" · ")}
         </Text>
       ) : null}

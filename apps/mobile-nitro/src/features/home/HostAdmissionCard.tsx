@@ -124,7 +124,7 @@ function HostAdmissionThreadRow(props: {
         })
       }
     >
-      <Text fontSize={13} color={theme.foreground} numberOfLines={1}>
+      <Text fontSize={13} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
         {thread?.title ?? m(msg("Thread"))}
       </Text>
     </Pressable>

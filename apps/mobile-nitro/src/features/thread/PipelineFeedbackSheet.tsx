@@ -364,7 +364,13 @@ function RouteRow(props: {
         ) : null}
       </View>
       <View layout={{ flex: 1, minWidth: 0 }}>
-        <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={14}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.label}
         </Text>
         {props.hint ? (

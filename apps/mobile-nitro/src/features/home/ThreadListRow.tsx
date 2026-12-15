@@ -1023,6 +1023,7 @@ function attentionStepLabel(attention: RowAttention | null, tone: ThreadRowTone)
       fontSize={13}
       color={tone.status ?? tone.muted}
       numberOfLines={1}
+      iosRenderer="core-text"
       layout={ATTENTION_LABEL_LAYOUT}
     >
       {`· ${attention.label}`}
@@ -2118,7 +2119,7 @@ function EarlierAttemptsRow(props: {
           size={10}
           color={tone.tertiary}
         />
-        <Text fontSize={14} color={tone.tertiary} numberOfLines={1}>
+        <Text fontSize={14} color={tone.tertiary} numberOfLines={1} iosRenderer="core-text">
           {m(
             msg`${plural({ count }, { one: part`${{ count }} earlier attempt`, other: part`${{ count }} earlier attempts` })}`,
           )}

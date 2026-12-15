@@ -45,7 +45,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { ActionRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
@@ -362,6 +362,7 @@ function PipelineEditor(props: {
   };
 
   const save = async () => {
+    dismissKeyboard();
     if (!canOperate || submissionPending.current || saving || environmentUnavailable) return;
     const input = issues.length === 0 ? draftToUpsertInput(draft) : null;
     if (!input) {
@@ -474,15 +475,16 @@ function PipelineEditor(props: {
               : m(msg("Add step"))
           }
           disabled={disabled || draft.steps.length >= PIPELINE_MAX_STEPS}
-          onPress={() =>
+          onPress={() => {
+            dismissKeyboard();
             setDraft((current) => ({
               ...current,
               steps: [
                 ...current.steps,
                 newStepDraft(current.steps, pipelineStepDefaults(config), newId),
               ],
-            }))
-          }
+            }));
+          }}
         />
       </GroupedSection>
       {issues.slice(0, 4).map((issue) => (
@@ -550,7 +552,8 @@ function StepSection(props: {
         value={props.modelLabel}
         chevron="right"
         disabled={props.disabled}
-        onPress={() =>
+        onPress={() => {
+          dismissKeyboard();
           openModelPickerForDraft({
             environmentId: props.environmentId,
             projectId: null,
@@ -558,8 +561,8 @@ function StepSection(props: {
             runtimeMode: step.runtimeMode,
             onSelectModel: (modelSelection) => props.onChange({ modelSelection }),
             onUpdateRuntimeMode: (runtimeMode) => props.onChange({ runtimeMode }),
-          })
-        }
+          });
+        }}
       />
       <ValueRow
         key="permissions"
