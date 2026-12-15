@@ -8859,6 +8859,7 @@
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "209af684ae725118": "Okänt markörfel i IndexedDB",
   "3d972ff4e82a7a4a": "Skrivbordsappens säkra lagring är inte tillgänglig i den här systemkontexten.",
+  "062c228d9bce8744": "Den här sidan är inte tillgänglig här.",
   "fc37d0dc21caa8aa": [
     "Markerade ",
     [
@@ -9066,6 +9067,7 @@
   "9c5be209075e94fd": "Sidofältet visar Kod",
   "3d242ef978ae0d0d": "Sidofältet visar Meddelanden",
   "0417f74ae6ce9969": "Sidofältet visar Botar",
+  "a0fca8859fd720f6": "Sidofältet visar tillägget",
   "1160ffbcc8f44cbc": ["Öppnade ", ["title"], " i ruta ", ["paneNumber"], " av ", ["totalPanes"]],
   "dc0994a7bd349a7a": ["Fokuserade ruta ", ["paneNumber"], ": ", ["title"]],
   "b4dd277fb4fce7e9": [

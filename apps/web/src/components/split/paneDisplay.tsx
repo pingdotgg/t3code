@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useGT } from "gt-react";
 import {
+  PuzzleIcon,
   BotIcon,
   BuildingIcon,
   ChartNoAxesColumnIcon,
@@ -23,6 +24,7 @@ import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailabilit
 import { channelTitle, displayName, parseConversationKey } from "../teamRelay/teamRelayChat.logic";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { extensionPaneTitle, WEB_EXTENSION } from "../../extensions/webExtension";
 import type { PaneTarget } from "./paneTargets";
 
 export function PaneTargetIcon({
@@ -67,6 +69,10 @@ export function PaneTargetIcon({
         return <ChartNoAxesColumnIcon aria-hidden className={className} />;
       }
       return <WorkflowIcon aria-hidden className={className} />;
+    case "extension": {
+      const ExtensionIcon = WEB_EXTENSION?.mode?.icon ?? PuzzleIcon;
+      return <ExtensionIcon className={className} />;
+    }
   }
 }
 
@@ -130,5 +136,7 @@ export function usePaneTargetTitle(target: PaneTarget): string {
       if (target.page === "issues") return gt`Issues`;
       if (target.page === "usage") return gt`Usage`;
       return gt`Workflows`;
+    case "extension":
+      return extensionPaneTitle(target.path);
   }
 }

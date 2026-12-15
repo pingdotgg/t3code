@@ -312,6 +312,7 @@ import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
+import { ExtensionSidebar } from "../extensions/ExtensionSidebar";
 import { moveWorkspaceFocus } from "../lib/workspaceFocus";
 import {
   activateSidebarMode,
@@ -3777,7 +3778,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onNewBot={handleNewBot}
                 onSearchEnter={handleBotSearchEnter}
               />
-            ) : sidebarMode === "messaging" ? (
+            ) : sidebarMode === "extension" ? null : sidebarMode === "messaging" ? (
               <SidebarMessagingHeader
                 searchQuery={messagingSearchQuery}
                 onSearchQueryChange={setMessagingSearchQuery}
@@ -3844,6 +3845,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchQuery={botSearchQuery}
               onNewBot={handleNewBot}
             />
+          </SidebarGroup>
+        ) : sidebarMode === "extension" ? (
+          <SidebarGroup className="flex-1" role="presentation">
+            <ExtensionSidebar />
           </SidebarGroup>
         ) : sidebarMode === "messaging" ? (
           <SidebarGroup className="flex-1" role="presentation">

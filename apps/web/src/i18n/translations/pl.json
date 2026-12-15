@@ -9827,6 +9827,7 @@
   "95f022c48452dc26": "Nieznany błąd usuwania IndexedDB",
   "209af684ae725118": "Nieznany błąd kursora IndexedDB",
   "3d972ff4e82a7a4a": "Bezpieczny magazyn desktopa jest niedostępny w tym kontekście systemowym.",
+  "062c228d9bce8744": "Ta strona nie jest tu dostępna.",
   "fc37d0dc21caa8aa": [
     "Dokończono ",
     [
@@ -10057,6 +10058,7 @@
   "9c5be209075e94fd": "Panel boczny pokazuje Kod",
   "3d242ef978ae0d0d": "Panel boczny pokazuje Wiadomości",
   "0417f74ae6ce9969": "Panel boczny pokazuje Boty",
+  "a0fca8859fd720f6": "Pasek boczny pokazuje rozszerzenie",
   "1160ffbcc8f44cbc": ["Otwarto ", ["title"], " w panelu ", ["paneNumber"], " z ", ["totalPanes"]],
   "dc0994a7bd349a7a": ["Aktywny panel ", ["paneNumber"], ": ", ["title"]],
   "b4dd277fb4fce7e9": [
