@@ -53,6 +53,7 @@ import {
   isTriggerAtPromptStart,
   parseSideChatCommand,
   replaceTextRange,
+  sideChatCommandIn,
 } from "@t3tools/shared/composerTrigger";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -631,6 +632,7 @@ export function Composer(props: {
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
+  const [startingSplit, setStartingSplit] = useState(false);
   const { followUpBehavior, composerEnterBehavior, rawAudioEnabled, dictationEnabled } =
     useAtomValue(preferencesAtom);
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
@@ -787,7 +789,7 @@ export function Composer(props: {
       : picks.current;
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
-  const canEdit = !uploading && !savingEdit && !handingOff;
+  const canEdit = !uploading && !savingEdit && !handingOff && !startingSplit;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -878,7 +880,8 @@ export function Composer(props: {
     !modelUnavailable &&
     !savingEdit &&
     !uploading &&
-    !handingOff;
+    !handingOff &&
+    !startingSplit;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
@@ -969,6 +972,8 @@ export function Composer(props: {
       // The side chat starts with the lines from `/side`; the text above it then sends here.
       if (sideChat.mainText !== "") {
         startingSplitSideChat.current = true;
+        // The send keeps the attachments it read above, so none may be removed meanwhile.
+        setStartingSplit(true);
         const started = await startSideChat({
           source: props.threadRef,
           prompt: sideChat.prompt,
@@ -978,6 +983,7 @@ export function Composer(props: {
           runtimeMode: picks.runtimeMode,
         }).finally(() => {
           startingSplitSideChat.current = false;
+          setStartingSplit(false);
         });
         if (started._tag === "Failed") {
           setError(started.message ?? m(msg("Could not start a side chat.")));
@@ -986,11 +992,11 @@ export function Composer(props: {
         armLiveActivityForThread(started.ref);
         // Edits made while the side chat started stay in the draft for the user to send.
         if (trimMessageText(draftRef.current) !== text) {
-          setError(
+          const command = sideChatCommandIn(draftRef.current) ?? sideChatCommandIn(text);
+          void showAlert(
+            m(msg("Side chat started")),
             m(
-              msg(
-                "Side chat started. Your draft changed meanwhile, so it was not sent. Remove the /side part and send it again.",
-              ),
+              msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command }} part and send it again.`,
             ),
           );
           return;

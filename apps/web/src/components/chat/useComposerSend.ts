@@ -883,6 +883,7 @@ export function useComposerSend(input: ComposerSendInput) {
         composerRef.current?.resetCursorState({ prompt });
       };
       showPrompt(mainText);
+      const draftAtStart = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       sendInFlightRef.current = true;
       const started = await settlePromise(() =>
         onSideChat(
@@ -907,12 +908,20 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         // Puts the question back after whatever the draft holds now, so no edit is lost.
         const livePrompt = readPrompt();
+        const sidePart = promptAtSend.slice(
+          promptAtSend.search(/^[^\S\n]*\/(?:side|btw)(?=\s|$)/im),
+        );
         if (livePrompt === mainText) showPrompt(promptAtSend);
-        else showPrompt(`${livePrompt.trimEnd()}\n\n/side ${sidePrompt}`.trim());
+        else showPrompt(`${livePrompt.trimEnd()}\n\n${sidePart.trimStart()}`.trim());
         return;
       }
-      // Edits made while the side chat started stay in the draft for the user to send.
-      if (readPrompt() !== mainText) {
+      // Edits made while the side chat started, the reply included, stay for the user to send.
+      if (
+        composerDraftContentChanged(
+          draftAtStart,
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
         setThreadError(
           activeThread.id,
           m(msg("Draft changed while preparing this message. Review it and send again.")),

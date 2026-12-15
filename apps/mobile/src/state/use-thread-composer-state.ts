@@ -113,7 +113,11 @@ import {
   useComposerDraft,
   useComposerDraftSettings,
 } from "./use-composer-drafts";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  parseSideChatCommand,
+  sideChatCommandIn,
+} from "@t3tools/shared/composerTrigger";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
@@ -784,11 +788,13 @@ export function useThreadComposerState(input: {
         startingSideChatRef.current = false;
         if (AsyncResult.isSuccess(started) && started.value) {
           // Edits made while the side chat started stay in the draft for the user to send.
-          if (getComposerDraftSnapshot(threadKey).text !== draft.text) {
+          const liveText = getComposerDraftSnapshot(threadKey).text;
+          if (liveText !== draft.text) {
+            const command = sideChatCommandIn(liveText) ?? sideChatCommandIn(draft.text);
             Dialog.alert(
               resolve(msg("Side chat started")),
               resolve(
-                msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command: "/side" }} part and send it again.`,
+                msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command }} part and send it again.`,
               ),
             );
             return null;

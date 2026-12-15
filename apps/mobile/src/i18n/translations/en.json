@@ -3953,7 +3953,6 @@
   "dccf14facc5fd5a5": ["Update this environment's ", ["product"], " server to use side chats."],
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
   "d55b31cfbd775004": "Could not start a side chat.",
-  "b709e8234d6ea3fc": "Side chat started. Your draft changed meanwhile, so it was not sent. Remove the /side part and send it again.",
   "5763c826957910cf": "The side chat was created, but it did not reach this device.",
   "e83195b8efce45d6": "The side chat is no longer available.",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",

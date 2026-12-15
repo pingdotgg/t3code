@@ -226,6 +226,11 @@ export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
 }
 
+/** The first `/side` or `/btw` that starts a line of `text`, as the user wrote it. */
+export function sideChatCommandIn(text: string): string | null {
+  return /^[^\S\n]*(\/(?:side|btw))(?=\s|$)/im.exec(text)?.[1] ?? null;
+}
+
 /**
  * `/side [prompt]`, or its alias `/btw [prompt]`, at the start of a line. The command and the text
  * after it are the side chat's; `mainText`, the lines before it, still goes to the thread.

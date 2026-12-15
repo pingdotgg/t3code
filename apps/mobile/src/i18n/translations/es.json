@@ -4025,7 +4025,6 @@
   ],
   "48b6684ebd5e0190": "Disponible cuando el worktree del hilo esté configurado.",
   "d55b31cfbd775004": "No se pudo iniciar un chat lateral.",
-  "b709e8234d6ea3fc": "Chat lateral iniciado. Tu borrador cambió mientras tanto, así que no se envió. Quita la parte de /side y vuelve a enviarlo.",
   "5763c826957910cf": "Se creó el chat lateral, pero no llegó a este dispositivo.",
   "e83195b8efce45d6": "El chat lateral ya no está disponible.",
   "9f2c6d51d49ab51c": "No se pudo definir el modo de permisos del chat lateral.",
