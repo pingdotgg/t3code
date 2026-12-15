@@ -281,7 +281,6 @@ const applyOfflinePragmas = Effect.fnUntraced(function* (
   if (options.journalOff) yield* sql`PRAGMA main.journal_mode = OFF`;
   yield* sql.unsafe(`PRAGMA synchronous = ${options.synchronous}`);
   yield* sql.unsafe(`PRAGMA cache_size = -${offlineCacheKiB()}`);
-  yield* sql`PRAGMA temp_store = MEMORY`;
   yield* sql.unsafe(`PRAGMA threads = ${offlineThreads()}`);
   const arch = yield* HostProcess.Architecture;
   if (options.mmap && arch !== "ia32" && arch !== "arm") {
@@ -479,6 +478,8 @@ const make = Effect.gen(function* () {
                       mmap: false,
                       journalOff: true,
                     });
+                    // Only here: in-place VACUUM would build its whole temp copy in memory.
+                    yield* stagedSql`PRAGMA temp_store = MEMORY`;
                     if (storage.autoVacuum === 1) {
                       yield* stagedSql`PRAGMA auto_vacuum = INCREMENTAL`;
                     }

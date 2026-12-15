@@ -40,18 +40,22 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
 // SQLITE_CORRUPT and SQLITE_NOTADB; node:sqlite reports extended codes whose low byte is the primary code.
 const DAMAGED_SQLITE_CODES = new Set([11, 26]);
 
-const isDamagedDatabase = (error: SqlError.SqlError): boolean => {
+// SQLITE_READONLY_DBMOVED: doctor's compaction renamed a new file over the one this connection opened.
+const SQLITE_READONLY_DBMOVED = 1032;
+
+const hasSqliteCode = (error: SqlError.SqlError, matches: (errcode: number) => boolean) => {
   const seen = new Set<unknown>();
   let cause: unknown = error.cause;
   while (Predicate.isObject(cause) && !seen.has(cause)) {
     seen.add(cause);
-    if (typeof cause.errcode === "number" && DAMAGED_SQLITE_CODES.has(cause.errcode & 0xff)) {
-      return true;
-    }
+    if (typeof cause.errcode === "number" && matches(cause.errcode)) return true;
     cause = cause.cause;
   }
   return false;
 };
+
+const isDamagedDatabase = (error: SqlError.SqlError) =>
+  hasSqliteCode(error, (errcode) => DAMAGED_SQLITE_CODES.has(errcode & 0xff));
 
 // Keeps the SqlError type so callers' error channels do not change; the original stays as the cause.
 const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
@@ -141,7 +145,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         Effect.mapError(openError),
       );
     }
-    return Layer.provideMerge(
+    const open = Layer.provideMerge(
       makeSetup(dbPath),
       sqliteClientLayer({
         filename: dbPath,
@@ -153,7 +157,15 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
           "service.name": "t3code-server",
         },
       }),
-    ).pipe(
+    );
+    return open.pipe(
+      // An open that waited out compaction's lock holds the replaced file; open the new one.
+      Layer.catchTag("SqlError", (error) =>
+        SqlError.isSqlError(error) &&
+        hasSqliteCode(error, (errcode) => errcode === SQLITE_READONLY_DBMOVED)
+          ? Layer.fresh(open)
+          : Layer.effect(SqlClient.SqlClient, Effect.fail(error)),
+      ),
       Layer.catchTag("SqlError", (error) =>
         Layer.effect(SqlClient.SqlClient, Effect.fail(openError(error))),
       ),
