@@ -32,16 +32,16 @@ let cachedQuery: CompiledThreadSearchQuery | null = null;
 function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
   if (cachedQuery !== null && cachedQuery.query === query) return cachedQuery;
   // An accent stored as its own mark after the letter (NFD) looks the same, so match both forms.
-  const forms = [...new Set([query, query.normalize("NFC"), query.normalize("NFD")])];
-  const [folded, ...others] = forms.map(foldThreadSearchCase) as [string, ...string[]];
+  const forms = [
+    ...new Set([query, query.normalize("NFC"), query.normalize("NFD")].map(foldThreadSearchCase)),
+  ];
+  const folded = forms[0]!;
   const words = folded.split(/\s+/);
   let pattern: RegExp | null = null;
-  if (words.length > 1 || others.length > 0) {
+  if (words.length > 1 || forms.length > 1) {
     // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
     const anchor = words[0] === "" ? "(?<!\\s)" : "";
-    const alternatives = [folded, ...others].map((form) =>
-      form.split(/\s+/).map(escapeRegExp).join("\\s+"),
-    );
+    const alternatives = forms.map((form) => form.split(/\s+/).map(escapeRegExp).join("\\s+"));
     pattern = new RegExp(`${anchor}(?:${alternatives.join("|")})`, "g");
   }
   cachedQuery = { query, folded, pattern };
