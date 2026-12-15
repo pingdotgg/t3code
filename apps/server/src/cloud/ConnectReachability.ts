@@ -391,9 +391,9 @@ const make = Effect.gen(function* () {
     (effect, hostname) =>
       effect.pipe(
         Effect.catch((error) => {
-          const code = dnsLookupErrorCode(error);
-          if (code === "ENETUNREACH" || networkUnreachable(error))
+          if (networkUnreachable(error))
             return Effect.succeed<EndpointProbe>({ kind: "network_unreachable" });
+          const code = dnsLookupErrorCode(error);
           if (code === null) return Effect.succeed<EndpointProbe>({ kind: "network_error" });
           if (!NOT_FOUND_CODES.has(code))
             return Effect.succeed<EndpointProbe>({ kind: "dns_failed" });
