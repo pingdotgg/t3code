@@ -165,6 +165,7 @@ import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as MoorageLayer from "./moorage/layer.ts";
 import * as MoorageProductsLayer from "./moorage/products/layer.ts";
+import * as MoorageWorkLayer from "./moorage/work/layer.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -869,7 +870,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
         Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
       ),
-      MoorageProductsLayer.layer,
+      MoorageWorkLayer.layer.pipe(Layer.provideMerge(MoorageProductsLayer.layer)),
     ),
   ),
   // Settlement registers queued settle scripts in PendingSettleScripts; storage cleanup reads them.

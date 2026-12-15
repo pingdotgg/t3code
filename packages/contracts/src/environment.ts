@@ -269,6 +269,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   moorageArtifacts: Schema.optionalKey(Schema.Boolean),
   /** Moorage Next: keeps the Products and Projects every app shows, at `moorage.products.*`. */
   moorageProducts: Schema.optionalKey(Schema.Boolean),
+  /** Moorage Next: keeps the Work Items, Milestones and Goals every app shows, at `moorage.work.*`. */
+  moorageWork: Schema.optionalKey(Schema.Boolean),
   /** Moorage Next: a dev version, whose example Projects show made-up Work. */
   moorageExampleWork: Schema.optionalKey(Schema.Boolean),
   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
