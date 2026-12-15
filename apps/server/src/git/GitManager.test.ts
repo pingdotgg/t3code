@@ -8008,6 +8008,64 @@ console.log(JSON.stringify([\`daten/sql/\${branch}.sql\`, \`notes/\${process.env
       }),
   );
 
+  it.effect.each(["include", "keep", "ahead", "wrong-target"] as const)(
+    "Update stack deletes a squash-merged branch only with the latest base: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const cwd = yield* createStackedBranches();
+        const branches = ["stack/first", "stack/second", "stack/feature"];
+        const mergedHead = (yield* runGit(cwd, ["rev-parse", branches[0]!])).stdout.trim();
+        const { manager, providerCalls } = yield* makeManager({
+          providerScenario: {
+            prListByHeadSelector: {
+              "stack/first": [
+                {
+                  number: 1,
+                  title: "Merged",
+                  url: "https://github.com/example/repo/pull/1",
+                  headRefName: "stack/first",
+                  baseRefName: mode === "wrong-target" ? "another" : "main",
+                  state: "merged",
+                  headSha: mergedHead,
+                },
+              ],
+            },
+          },
+        });
+        yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
+        yield* runGit(cwd, ["checkout", "main"]);
+        yield* runGit(cwd, ["merge", "--squash", "stack/first"]);
+        yield* runGit(cwd, ["commit", "-m", "Squash merged first"]);
+        yield* runGit(cwd, ["push", "origin", "main"]);
+        if (mode === "ahead") {
+          yield* runGit(cwd, ["checkout", "stack/first"]);
+          NodeFS.writeFileSync(NodePath.join(cwd, "unmerged.txt"), "keep\n");
+          yield* runGit(cwd, ["add", "unmerged.txt"]);
+          yield* runGit(cwd, ["commit", "-m", "Unmerged follow-up"]);
+        }
+        yield* runGit(cwd, ["checkout", "stack/second"]);
+        providerCalls.length = 0;
+        const result = yield* manager.manageStack({
+          cwd,
+          action: "update",
+          includeLatestBase: mode !== "keep",
+        });
+        const refs = (yield* runGit(cwd, [
+          "for-each-ref",
+          "--format=%(refname:strip=2)",
+          "refs/heads",
+        ])).stdout.split("\n");
+        expect(refs.includes("stack/first")).toBe(mode !== "include");
+        expect(result.layers.map((layer) => layer.branch)).toEqual(
+          mode === "include" ? branches.slice(1) : branches,
+        );
+        if (mode === "keep") expect(providerCalls).toEqual([]);
+        if (mode === "ahead")
+          expect((yield* runGit(cwd, ["show", "stack/first:unmerged.txt"])).stdout.trim()).toBe(
+            "keep",
+          );
+      }),
+  );
   it.effect("drops a merged lower layer before publishing the next layer against main", () =>
     Effect.gen(function* () {
       const cwd = yield* createStackedBranches();

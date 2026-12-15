@@ -335,7 +335,10 @@ selecting a range cannot include commits from lower layers.
 
 **Update stack** rebases descendant branches onto their local parents without fetching or publishing them.
 It leaves the first branch unchanged unless **Include latest base** is enabled, which fetches the
-base and rebases the first branch onto it. An aligned stack needs no changes; a single layer without
+base and rebases the first branch onto it. With this option enabled, merged bottom layers are
+removed from the stack and their local branches are deleted after the remaining layers update
+successfully. If Git cannot delete a branch, it stays locally outside the stack. New commits added
+after an MR was merged keep their branch in the stack. Without the option, merged layers are kept. An aligned stack needs no changes; a single layer without
 a base update is a no-op. Updating does not push, run post-push hooks, or create reviews.
 Deleting a local layer branch removes it from tracking on the next update or push. Commits already
 included in surviving descendants are retained and can be split into new layers through **Edit layers**.

@@ -490,10 +490,13 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         const oldB = yield* f.git(["rev-parse", "b"]);
         const oldC = yield* f.git(["rev-parse", "c"]);
         const remoteHeads = yield* f.git(["ls-remote", "fork"]);
+        yield* f.git(["checkout", "main"]);
+        yield* f.git(["merge", "--no-ff", "a", "-m", "Merge a"]);
+        yield* f.git(["push", "origin", "main"]);
         yield* f.git(["checkout", "a"]);
         const update = f.stacks.update(f.cwd, {
           mergedBranches: ["a"],
-          ...(action === "push" ? { publishThrough: "c" } : {}),
+          ...(action === "push" ? { publishThrough: "c" } : { includeLatestBase: true }),
           onProgress: (progress) =>
             Effect.gen(function* () {
               if (progress.label !== "Restacked c") return;
@@ -510,8 +513,10 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         } else {
           yield* update;
         }
-        expect(yield* f.git(["branch", "--list", "a"])).toBe("");
-        expect(yield* f.git(["branch", "--show-current"])).toBe("c");
+        expect((yield* f.git(["branch", "--list", "a"])) !== "").toBe(action === "abort");
+        expect(yield* f.git(["branch", "--show-current"])).toBe(
+          action === "abort" ? "a" : action === "push" ? "c" : "b",
+        );
         expect((yield* f.stacks.inspect(f.cwd)).operation).toBeNull();
         if (action === "abort") {
           expect(yield* f.git(["rev-parse", "b"])).toBe(oldB);
@@ -1466,6 +1471,73 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    "keep",
+    "merge",
+    "squash",
+    "current",
+    "all",
+    "worktree",
+    "locked",
+    "abort",
+  ] as const)("cleans merged branches only when including the latest base: %s", (mode) =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.adopt;
+      const originalA = yield* f.git(["rev-parse", "a"]);
+      yield* f.git(["checkout", "main"]);
+      const merged = mode === "all" ? "c" : "a";
+      if (mode === "squash") {
+        yield* f.git(["merge", "--squash", merged]);
+        yield* f.git(["commit", "-m", "Squash merged"]);
+      } else yield* f.git(["merge", "--no-ff", merged, "-m", "Merged"]);
+      if (mode === "abort") yield* f.commit("b.txt", "base version\n");
+      yield* f.git(["push", "origin", "main"]);
+      yield* f.git(["checkout", mode === "current" || mode === "all" ? "a" : "b"]);
+      if (mode === "worktree") yield* f.git(["worktree", "add", f.path.join(f.root, "other"), "a"]);
+      if (mode === "locked")
+        yield* f.fs.writeFileString(
+          f.path.join(f.cwd, ".git/refs/heads/a.lock"),
+          "test-owned lock\n",
+        );
+      const update = f.stacks.update(f.cwd, {
+        includeLatestBase: mode !== "keep",
+        ...(mode === "squash" ? { mergedBranches: ["a"] } : {}),
+      });
+      if (mode === "abort") {
+        yield* update.pipe(Effect.flip);
+        yield* f.stacks.manage({ cwd: f.cwd, action: "abort" });
+        expect(yield* f.git(["rev-parse", "a"])).toBe(originalA);
+        expect((yield* f.stacks.inspect(f.cwd)).layers.map((layer) => layer.branch)).toEqual([
+          "a",
+          "b",
+          "c",
+        ]);
+        return;
+      }
+      const result = yield* update;
+      const names = (yield* f.git([
+        "for-each-ref",
+        "--format=%(refname:strip=2)",
+        "refs/heads",
+      ])).split("\n");
+      expect(names.includes("a")).toBe(mode === "keep" || mode === "worktree" || mode === "locked");
+      if (mode === "keep")
+        expect(result.layers.map((layer) => layer.branch)).toEqual(["a", "b", "c"]);
+      else if (mode === "all") {
+        expect(result.managed).toBe(false);
+        expect(names).toEqual(["main"]);
+        expect(yield* f.git(["branch", "--show-current"])).toBe("main");
+      } else {
+        expect(result.layers.map((layer) => layer.branch)).toEqual(["b", "c"]);
+        expect(yield* f.git(["log", "--format=%s", "origin/main..c"])).toBe(
+          "Change c.txt\nChange b.txt",
+        );
+        expect(yield* f.git(["branch", "--show-current"])).toBe("b");
+        expect(yield* f.remoteHead("fork", "a")).toBe(originalA);
+      }
+    }).pipe(Effect.scoped),
+  );
   it.effect("handles a squash-merged layer whose remote branch was deleted", () =>
     Effect.gen(function* () {
       const f = yield* fixture;
@@ -1575,36 +1647,38 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         ).toBe('{"sha":"2","branch":"b","prev":"1","next":"3"}');
     }).pipe(Effect.scoped),
   );
-  it.effect(
-    "only includes newer main when requested and removes merged prefix layers without deleting their branches",
-    () =>
-      Effect.gen(function* () {
-        const f = yield* fixture;
-        yield* f.adopt;
-        yield* f.git(["checkout", "main"]);
-        yield* f.commit("main-extra.txt", "upstream\n");
-        yield* f.git(["push", "origin", "main"]);
-        yield* f.git(["checkout", "b"]);
-        yield* f.stacks.update(f.cwd);
-        expect((yield* f.git(["ls-tree", "--name-only", "c"])).includes("main-extra.txt")).toBe(
-          false,
-        );
-        expect((yield* f.stacks.inspect(f.cwd)).layers[0]).toMatchObject({
-          needsRestack: true,
-          behindCount: 1,
-        });
-        yield* f.stacks.update(f.cwd, { includeLatestBase: true });
-        expect((yield* f.stacks.inspect(f.cwd)).layers[0]).toMatchObject({
-          needsRestack: false,
-          behindCount: 0,
-        });
-        expect(yield* f.git(["show", "c:main-extra.txt"])).toBe("upstream");
-        const result = yield* f.stacks.update(f.cwd, { mergedBranches: ["a"] });
-        expect(result.layers.map((layer) => layer.branch)).toEqual(["b", "c"]);
-        expect(result.layers[0]?.parent).toBe("main");
-        expect(yield* f.git(["rev-parse", "a"])).not.toBe("");
-        yield* f.stacks.manage({ cwd: f.cwd, action: "untrack" });
-        expect((yield* f.stacks.inspect(f.cwd)).managed).toBe(false);
-      }).pipe(Effect.scoped),
+  it.effect("only includes newer main and deletes merged prefix layers when requested", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture;
+      yield* f.adopt;
+      yield* f.git(["checkout", "main"]);
+      yield* f.commit("main-extra.txt", "upstream\n");
+      yield* f.git(["push", "origin", "main"]);
+      yield* f.git(["checkout", "b"]);
+      yield* f.stacks.update(f.cwd);
+      expect((yield* f.git(["ls-tree", "--name-only", "c"])).includes("main-extra.txt")).toBe(
+        false,
+      );
+      expect((yield* f.stacks.inspect(f.cwd)).layers[0]).toMatchObject({
+        needsRestack: true,
+        behindCount: 1,
+      });
+      yield* f.stacks.update(f.cwd, { includeLatestBase: true });
+      expect((yield* f.stacks.inspect(f.cwd)).layers[0]).toMatchObject({
+        needsRestack: false,
+        behindCount: 0,
+      });
+      expect(yield* f.git(["show", "c:main-extra.txt"])).toBe("upstream");
+      yield* f.git(["checkout", "main"]);
+      yield* f.git(["merge", "--no-ff", "a", "-m", "Merge a"]);
+      yield* f.git(["push", "origin", "main"]);
+      yield* f.git(["checkout", "b"]);
+      const result = yield* f.stacks.update(f.cwd, { includeLatestBase: true });
+      expect(result.layers.map((layer) => layer.branch)).toEqual(["b", "c"]);
+      expect(result.layers[0]?.parent).toBe("main");
+      expect(yield* f.git(["branch", "--list", "a"])).toBe("");
+      yield* f.stacks.manage({ cwd: f.cwd, action: "untrack" });
+      expect((yield* f.stacks.inspect(f.cwd)).managed).toBe(false);
+    }).pipe(Effect.scoped),
   );
 });

@@ -36,6 +36,7 @@ const Journal = Schema.Struct({
   pushedBranches: Schema.optional(Schema.Array(Schema.String)),
   hookIndex: Schema.optional(Schema.Number),
   hookCwd: Schema.optional(Schema.String),
+  deletedBranches: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   originalHeads: Schema.Record(Schema.String, Schema.String),
   installedHeads: Schema.Record(Schema.String, Schema.String),
   expectedRemoteHeads: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
@@ -47,7 +48,13 @@ type Stack = typeof StackState.Type;
 type Operation = typeof Journal.Type;
 type NameLayer = (base: string, tip: string) => Effect.Effect<string, GitManagerError>;
 type AfterPush = (cwd: string, branch: string) => Effect.Effect<void, GitManagerError>;
+type IsMerged = (
+  branch: string,
+  headSha: string,
+  base: string,
+) => Effect.Effect<boolean, GitManagerError>;
 interface UpdateOptions {
+  readonly isMerged?: IsMerged;
   readonly stack?: Stack;
   readonly publishThrough?: string;
   readonly includeLatestBase?: boolean | undefined;
@@ -793,7 +800,7 @@ export const make = Effect.gen(function* () {
           ...saved.filter(
             (item) => !item.layers.some((layer) => oldBranches.includes(layer.branch)),
           ),
-          stack,
+          ...(stack.layers.length > 0 ? [stack] : []),
         ]);
       }),
     );
@@ -983,6 +990,46 @@ export const make = Effect.gen(function* () {
         ),
       ),
   );
+  const deleteMergedBranches = Effect.fn("BranchStack.deleteMergedBranches")(function* (
+    cwd: string,
+    journal: Operation,
+  ) {
+    const removed = Object.entries(journal.deletedBranches ?? {});
+    if (removed.length === 0) return;
+    const owners = yield* worktrees(cwd);
+    const deletions: string[] = [];
+    const eligible: string[] = [];
+    for (const [branch, sha] of removed) {
+      if (owners.has(branch)) continue;
+      const actual = (yield* git(
+        cwd,
+        ["rev-parse", "--verify", `refs/heads/${branch}`],
+        true,
+      )).stdout.trim();
+      if (actual !== sha) continue;
+      deletions.push(`delete refs/heads/${branch} ${sha}`);
+      eligible.push(branch);
+    }
+    const deleted =
+      deletions.length > 0 &&
+      (yield* process
+        .run({
+          operation: "BranchStack.deleteMergedBranches",
+          command: "git",
+          cwd,
+          args: ["update-ref", "--stdin"],
+          stdin: ["start", ...deletions, "prepare", "commit", ""].join("\n"),
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
+    for (const [branch] of removed) {
+      if (deleted && eligible.includes(branch))
+        yield* git(cwd, ["config", "--remove-section", `branch.${branch}`], true);
+      else yield* git(cwd, ["config", `branch.${branch}.t3-stack-disabled`, "true"], true);
+    }
+  });
   const run = Effect.fn("BranchStack.run")(function* (
     cwd: string,
     operation: Operation,
@@ -1063,7 +1110,12 @@ export const make = Effect.gen(function* () {
       );
     }
     if (journal.publishBranches?.length === 0) {
-      yield* restoreCheckout(cwd, journal.originalBranch);
+      const returnBranch = Object.hasOwn(journal.deletedBranches ?? {}, journal.originalBranch)
+        ? (journal.stack.layers[0]?.branch ?? journal.stack.base)
+        : journal.originalBranch;
+      const returnOwner = (yield* worktrees(cwd)).get(returnBranch);
+      if (!returnOwner || returnOwner === journal.cwd) yield* restoreCheckout(cwd, returnBranch);
+      yield* deleteMergedBranches(cwd, journal).pipe(Effect.ignore({ log: true }));
       yield* saveStack(
         cwd,
         {
@@ -1196,11 +1248,48 @@ export const make = Effect.gen(function* () {
         options.stack ?? all.find((stack) => stack.layers.some((layer) => layer.branch === branch));
       if (!saved) return yield* failure(cwd, "Adopt this branch stack before updating it.");
       const publishing = options.publishThrough !== undefined;
+      if (options.includeLatestBase && options.onProgress)
+        yield* options.onProgress({
+          label: "Fetching latest stack base...",
+          steps: stackProgress({ stack: saved, index: 0, phase: "rebase", publishBranches: [] }),
+        });
+      if (options.includeLatestBase && saved.baseRef.startsWith("refs/remotes/")) {
+        const ref = saved.baseRef.slice(13);
+        const slash = ref.indexOf("/");
+        yield* git(cwd, [
+          "fetch",
+          "--no-tags",
+          ref.slice(0, slash),
+          `+refs/heads/${ref.slice(slash + 1)}:${saved.baseRef}`,
+        ]);
+      }
+      const mergedBranches = [
+        ...(publishing || options.includeLatestBase ? (options.mergedBranches ?? []) : []),
+      ];
+      const deletedBranches: Record<string, string> = {};
+      if (!publishing && options.includeLatestBase) {
+        for (const layer of saved.layers) {
+          const ref = yield* git(
+            cwd,
+            ["rev-parse", "--verify", `refs/heads/${layer.branch}`],
+            true,
+          );
+          if (ref.exitCode !== 0) break;
+          const sha = ref.stdout.trim();
+          const merged =
+            mergedBranches.includes(layer.branch) ||
+            (yield* isAncestor(cwd, sha, saved.baseRef)) ||
+            (options.isMerged ? yield* options.isMerged(layer.branch, sha, saved.base) : false);
+          if (!merged) break;
+          mergedBranches.push(layer.branch);
+          deletedBranches[layer.branch] = sha;
+        }
+      }
       if (
         !publishing &&
         !options.includeLatestBase &&
         saved.layers.length === 1 &&
-        !options.mergedBranches?.includes(saved.layers[0]!.branch)
+        !mergedBranches.includes(saved.layers[0]!.branch)
       )
         return yield* inspect(cwd, false);
       if (options.onProgress)
@@ -1214,12 +1303,9 @@ export const make = Effect.gen(function* () {
           }),
         });
       let first = 0;
-      while (
-        first < saved.layers.length &&
-        options.mergedBranches?.includes(saved.layers[first]!.branch)
-      )
+      while (first < saved.layers.length && mergedBranches.includes(saved.layers[first]!.branch))
         first++;
-      if (first === saved.layers.length)
+      if (first === saved.layers.length && publishing)
         return yield* failure(
           cwd,
           "Every layer has merged. Untrack this completed stack from the sidebar.",
@@ -1271,7 +1357,8 @@ export const make = Effect.gen(function* () {
         options.publishThrough === undefined
           ? layers.length - 1
           : layers.findIndex((layer) => layer.branch === options.publishThrough);
-      if (publishIndex < 0) return yield* failure(cwd, "The publish branch is not in this stack.");
+      if (publishing && publishIndex < 0)
+        return yield* failure(cwd, "The publish branch is not in this stack.");
       const publishLayers = publishing ? layers.slice(0, publishIndex + 1) : [];
       const remote: Record<string, string | null> = publishing
         ? yield* remoteHeads(
@@ -1312,7 +1399,7 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (options.includeLatestBase || first > 0) {
+      if (!options.includeLatestBase && first > 0) {
         if (saved.baseRef.startsWith("refs/remotes/")) {
           const ref = saved.baseRef.slice(13);
           const slash = ref.indexOf("/");
@@ -1328,7 +1415,7 @@ export const make = Effect.gen(function* () {
         options.includeLatestBase || first > 0
           ? yield* text(cwd, ["rev-parse", "--verify", `${saved.baseRef}^{commit}`])
           : layers[0]!.parentHead;
-      const originalHeads: Record<string, string> = {};
+      const originalHeads: Record<string, string> = { ...deletedBranches };
       for (const layer of layers) originalHeads[layer.branch] = localHeads.get(layer.branch)!;
       layers = yield* Effect.forEach(layers, (layer, index) => {
         const parent = index === 0 ? baseHead : originalHeads[layers[index - 1]!.branch]!;
@@ -1403,6 +1490,7 @@ export const make = Effect.gen(function* () {
       const journal: Operation = {
         cwd: root,
         originalBranch: branch,
+        ...(Object.keys(deletedBranches).length > 0 ? { deletedBranches } : {}),
         stack: { ...saved, layers },
         index: 0,
         phase: "rebase",
@@ -1449,6 +1537,7 @@ export const make = Effect.gen(function* () {
       afterPush?: AfterPush,
       onProgress?: ProgressReporter,
       nameLayer?: NameLayer,
+      isMerged?: IsMerged,
     ) {
       const { cwd } = input;
       if (input.splitPoints && input.action !== "adopt" && input.action !== "edit")
@@ -1474,7 +1563,12 @@ export const make = Effect.gen(function* () {
           yield* assertClean(cwd);
           const current = yield* text(cwd, ["symbolic-ref", "--short", "HEAD"]);
           for (const [branch, sha] of Object.entries(pending.originalHeads)) {
-            const actual = yield* head(cwd, branch);
+            const actual = (yield* git(
+              cwd,
+              ["rev-parse", "--verify", `refs/heads/${branch}`],
+              true,
+            )).stdout.trim();
+            if (!actual && Object.hasOwn(pending.deletedBranches ?? {}, branch)) continue;
             if (actual !== sha && actual !== pending.installedHeads[branch])
               return yield* failure(
                 cwd,
@@ -1482,7 +1576,15 @@ export const make = Effect.gen(function* () {
               );
           }
           for (const [branch, sha] of Object.entries(pending.originalHeads)) {
-            const actual = yield* head(cwd, branch);
+            const actual = (yield* git(
+              cwd,
+              ["rev-parse", "--verify", `refs/heads/${branch}`],
+              true,
+            )).stdout.trim();
+            if (!actual && Object.hasOwn(pending.deletedBranches ?? {}, branch)) {
+              yield* git(cwd, ["update-ref", `refs/heads/${branch}`, sha, ""]);
+              continue;
+            }
             if (actual !== sha && actual !== pending.installedHeads[branch])
               return yield* failure(
                 cwd,
@@ -1566,6 +1668,7 @@ export const make = Effect.gen(function* () {
         return yield* update(cwd, {
           includeLatestBase: input.includeLatestBase,
           mergedBranches,
+          ...(isMerged ? { isMerged } : {}),
           ...(afterPush ? { afterPush } : {}),
           ...(onProgress ? { onProgress } : {}),
         });
@@ -1863,6 +1966,7 @@ export const make = Effect.gen(function* () {
       _afterPush?: AfterPush,
       _onProgress?: ProgressReporter,
       _nameLayer?: NameLayer,
+      _isMerged?: IsMerged,
     ) =>
       effect.pipe(
         Effect.mapError((cause) =>

@@ -6361,6 +6361,39 @@ export const make = Effect.gen(function* () {
                   }),
             ),
           ),
+        (branch, headSha, base) =>
+          Effect.gen(function* () {
+            yield* trackReport({
+              label: `Checking merge status of ${branch}...`,
+              steps: stackSteps,
+            });
+            const pr = yield* branchPullRequest({ cwd: input.cwd, branch }, { refresh: true });
+            if (pr?.state !== "merged" || pr.baseRef !== base) return false;
+            if (!pr.headSha) {
+              const provider = yield* sourceControlProvider(input.cwd);
+              const detail = yield* provider.getChangeRequest({
+                cwd: input.cwd,
+                reference: pr.url,
+              });
+              return (
+                detail.state === "merged" &&
+                detail.baseRefName === base &&
+                detail.headSha === headSha
+              );
+            }
+            return pr.state === "merged" && pr.baseRef === base && pr.headSha === headSha;
+          }).pipe(
+            Effect.mapError((cause) =>
+              isGitManagerError(cause)
+                ? cause
+                : new GitManagerError({
+                    cwd: input.cwd,
+                    operation: "manageStack",
+                    detail: "Could not verify a merged stack branch. No branches were deleted.",
+                    cause,
+                  }),
+            ),
+          ),
       );
       if (updated.managed) {
         for (const layer of updated.layers) {
