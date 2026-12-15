@@ -203,6 +203,8 @@ function AboutVersionSection() {
   const checkProviderUpdates = useCheckProviderUpdates();
 
   const hasDesktopBridge = typeof window !== "undefined" && Boolean(window.desktopBridge);
+  // A custom frontend can be built from a different release than the desktop it updates.
+  const currentVersion = updateState?.currentVersion ?? APP_VERSION;
   const selectedUpdateChannel = updateState?.channel ?? "latest";
   // The desktop updates this machine, whose policy the primary environment reports.
   const primaryPolicy = usePrimaryManagedPolicy();
@@ -217,7 +219,7 @@ function AboutVersionSection() {
   // A switch that failed part way leaves this app or a server on the other track.
   // With its updater off, a switch cannot move this app, so it is not counted.
   const appOffTrack =
-    updateState?.enabled !== false && desktopUpdateChannelOf(APP_VERSION) !== selectedUpdateChannel;
+    updateState?.enabled && desktopUpdateChannelOf(currentVersion) !== selectedUpdateChannel;
   const unswitchedMachines =
     (appOffTrack ? 1 : 0) +
     environments.filter(
@@ -384,7 +386,7 @@ function AboutVersionSection() {
     <>
       <SettingsRow
         id={setting("app-version").id}
-        title={<AboutVersionTitle />}
+        title={<AboutVersionTitle version={currentVersion} />}
         description={description}
         managed={updatesDenial}
         control={
@@ -2694,7 +2696,7 @@ export function AboutSettingsPanel() {
           <>
             <SettingsRow
               id={setting("app-version").id}
-              title={<AboutVersionTitle />}
+              title={<AboutVersionTitle version={APP_VERSION} />}
               description={gt`Current version of the application.`}
             />
           </>
