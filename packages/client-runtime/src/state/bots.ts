@@ -119,6 +119,8 @@ export function createBotsEnvironmentAtoms<R, E>(
   const secretRequests = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:secret-requests",
     tag: WS_METHODS.botsSecretRequestList,
+    // Every mount refetches: Settings has no chat activity to refresh it.
+    staleTimeMs: 0,
   });
   const refreshSecretRequests = (
     { environmentId }: { readonly environmentId: EnvironmentId },

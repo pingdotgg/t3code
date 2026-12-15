@@ -197,7 +197,7 @@ function BotSecretRequestCard({
           id={inputId}
           // A CSS-masked text field still exposes its value to screen readers.
           type="password"
-          autoComplete="new-password"
+          autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
@@ -206,7 +206,6 @@ function BotSecretRequestCard({
           data-bwignore
           className="min-w-0 flex-1"
           placeholder={gt`Paste the secret`}
-          maxLength={MAX_SECRET_LENGTH}
           value={value}
           disabled={busy || !canAnswer}
           aria-invalid={error !== null || undefined}
