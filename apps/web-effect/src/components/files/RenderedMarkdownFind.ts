@@ -151,22 +151,23 @@ function firstMatchBelow(matches: RowMatches, top: number): number {
   return firstShown(low, count)[0];
 }
 
-let fileHighlights: { readonly all: Highlight; readonly active: Highlight } | null = null;
-
-// Every file find adds and removes only its own ranges here. The registrations stay, and the
-// names differ from thread find's, so closing one search never clears another.
-function fileFindHighlights() {
-  if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
-    return null;
-  }
-  if (fileHighlights === null) {
-    fileHighlights = { all: new Highlight(), active: new Highlight() };
-    // The active match is in both, and must show as active.
-    fileHighlights.active.priority = 1;
-    CSS.highlights.set("t3-file-find", fileHighlights.all);
-    CSS.highlights.set("t3-file-find-active", fileHighlights.active);
-  }
-  return fileHighlights;
+// File searches in the same window share registrations but remove only their own ranges. The
+// names differ from thread find's, so closing one search never clears another. A popped-out chat
+// paints its own window's highlights.
+function fileFindHighlights(doc: Document) {
+  const view = doc.defaultView;
+  const highlights = view?.CSS.highlights;
+  if (!highlights || !view?.Highlight) return null;
+  const register = (name: string, priority: number) => {
+    const existing = highlights.get(name);
+    if (existing) return existing;
+    const highlight = new view.Highlight();
+    highlight.priority = priority;
+    highlights.set(name, highlight);
+    return highlight;
+  };
+  // The active match is in both, and must show as active.
+  return { all: register("t3-file-find", 0), active: register("t3-file-find-active", 1) };
 }
 
 /** Scrolls every scroller around a match, such as the file and a wide code block, to show it. */
@@ -224,7 +225,7 @@ const FindRenderedMarkdown = Mount.makeStream(
   (surface: HTMLElement, initial, changes) =>
     Stream.callback<Measured>((queue) =>
       Effect.gen(function* () {
-        const highlights = fileFindHighlights();
+        const highlights = fileFindHighlights(surface.ownerDocument);
         let args = initial;
         const rows = new Map<HTMLElement, RowMatches>();
         const reported = new Map<number, number>();
