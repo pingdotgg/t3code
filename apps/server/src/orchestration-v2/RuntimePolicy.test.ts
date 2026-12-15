@@ -206,11 +206,16 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
   return Effect.gen(function* () {
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
-    const checkpoint = yield* policy.resolve({ thread, modelSelection, includeWorkspace: false });
+    const checkpoint = yield* policy.resolve({
+      thread,
+      messageId: null,
+      modelSelection,
+      includeWorkspace: false,
+    });
     assert.equal(lookups, 0);
     assert.equal(checkpoint.cwd, "/project-root");
     assert.isUndefined(checkpoint.workspace);
-    const turn = yield* policy.resolve({ thread, modelSelection });
+    const turn = yield* policy.resolve({ thread, messageId: null, modelSelection });
     assert.equal(lookups, 1);
     assert.equal(turn.cwd, checkpoint.cwd);
     assert.deepEqual(turn.workspace, trackedWorkspace);

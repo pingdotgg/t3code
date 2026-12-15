@@ -85,7 +85,10 @@ function makeExecutorLayer(input: {
           ProviderTurnControlService.ProviderTurnControlServiceV2,
           Effect.gen(function* () {
             const control = yield* ProviderTurnControlService.ProviderTurnControlServiceV2;
-            return ProviderTurnControlService.ProviderTurnControlServiceV2.of({ ...control, steer });
+            return ProviderTurnControlService.ProviderTurnControlServiceV2.of({
+              ...control,
+              steer,
+            });
           }),
         ).pipe(Layer.provide(layerRealTurnControl));
   const overrides = Layer.mergeAll(

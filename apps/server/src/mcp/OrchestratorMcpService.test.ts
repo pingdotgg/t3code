@@ -95,6 +95,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
@@ -108,6 +109,26 @@ import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+
+// Fork bot cases build the service over per-case fakes and their own in-memory database. They
+// provide it with Layer.fresh so the suite's shared memo map never hands one case another case's
+// bot fencing rows.
+const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
+  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
+  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+);
+
+// The fork bot capability cases expect no workspace-scoped provider snapshot.
+const layerForkProviderRegistry = (providers: ReadonlyArray<ServerProvider>) =>
+  Layer.effect(
+    ProviderRegistry.ProviderRegistry,
+    Effect.map(ProviderRegistry.ProviderRegistry, (real) => ({
+      ...real,
+      refreshWorkspaceSnapshot: () => Effect.succeed([]),
+    })),
+  ).pipe(Layer.provide(ProviderRegistryMock.layer(providers)));
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -2893,7 +2914,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       const nested = "nested" in rest && rest.nested;
       const team = "team" in rest && rest.team;
       const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
-      const task = {
+      const task = makeSubagent({
         id: taskId,
         threadId: parentThreadId,
         runId: parentRunId,
@@ -2912,7 +2933,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         result: null,
         startedAt: null,
         completedAt: null,
-      };
+      });
       let delegated = false;
       const botParent = () => {
         const projection = parentProjection(delegated ? [task] : []);
@@ -2932,6 +2953,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         NodeServices.layer,
         NodeCrypto.layer,
         SqlitePersistence.layerMemory,
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
@@ -2953,6 +2975,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               } as never),
             ),
         }),
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(BotThreads.BotThreads)({
           forThread: (threadId) =>
             Effect.succeed(
@@ -2977,7 +3000,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 : { channel: "slack", id: "U1", displayName: "Someone" },
             ),
         }),
-        providerRegistryLayer([
+        ProviderRegistryMock.layer([
           providerSnapshot({
             instanceId: codexInstanceId,
             driver: ProviderDriverKind.make("codex"),
@@ -2993,9 +3016,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 instanceId,
                 getCapabilities: () =>
                   Effect.succeed({ toolPolicy: { enforcement: native ? "native" : "none" } }),
-              } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+              } as unknown as ProviderAdapter.ProviderAdapter["Service"]),
           }),
         ),
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(ProjectService.ProjectService)({
           getById: (id) =>
             id === otherProjectId
@@ -3009,8 +3033,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   } as Project)
                 : Effect.succeedNone,
         }),
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(SecretRequests.SecretRequests)({}),
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         ServerSettings.layerTest(),
       );
@@ -3055,7 +3082,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.deepEqual(turns, [
           { message_id: IdAllocator.derive.delegatedTaskMessage({ commandId: commandId! }) },
         ]);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(layerDependencies))));
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(layerOrchestratorService.pipe(Layer.provideMerge(layerDependencies))),
+        ),
+      );
     }),
   );
 
@@ -3159,7 +3190,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             Effect.gen(function* () {
               const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
               const remoteCalls = yield* Ref.make(0);
-              const task = {
+              const task = makeSubagent({
                 id: taskId,
                 threadId: parentThreadId,
                 runId: parentRunId,
@@ -3178,7 +3209,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 result: null,
                 startedAt: null,
                 completedAt: null,
-              };
+              });
               let delegated = false;
               const botParent = () => {
                 const projection = parentProjection(delegated ? [task] : []);
@@ -3199,6 +3230,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 NodeCrypto.layer,
                 SqlitePersistence.layerMemory,
                 Layer.succeedContext(configCtx),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ThreadManagementService.ThreadManagementService)({
                   hasReceipt: () => Effect.succeed(false),
                   getThreadRecords: (threadId) =>
@@ -3220,6 +3252,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       } as never),
                     ),
                 }),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(BotThreads.BotThreads)({
                   forThread: (threadId) =>
                     Effect.succeed(
@@ -3245,7 +3278,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     ),
                   askerForMessage: () => Effect.succeed(options.asker),
                 }),
-                providerRegistryLayer([
+                ProviderRegistryMock.layer([
                   providerSnapshot({
                     instanceId: codexInstanceId,
                     driver: ProviderDriverKind.make("codex"),
@@ -3265,17 +3298,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                               enforcement: (options.native ?? true) ? "native" : "none",
                             },
                           }),
-                      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+                      } as unknown as ProviderAdapter.ProviderAdapter["Service"]),
                   }),
                 ),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ProjectService.ProjectService)({
                   getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
                 }),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(SecretRequests.SecretRequests)({}),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(RemoteDelegation.RemoteDelegation)({
                   delegate: () =>
                     Ref.update(remoteCalls, (count) => count + 1).pipe(Effect.as({ taskId })),
                 }),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
                 ServerSettings.layerTest(),
               );
@@ -3294,7 +3331,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   commands: yield* Ref.get(dispatched),
                   remoteCalls: yield* Ref.get(remoteCalls),
                 };
-              }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(deps))));
+              }).pipe(
+                Effect.provide(
+                  Layer.fresh(layerOrchestratorService.pipe(Layer.provideMerge(deps))),
+                ),
+              );
             });
 
           // Even an owner-rooted sibling bot cannot cross-project, go remote, or run unfenced.
@@ -3483,9 +3524,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.succeedContext(configCtx),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadRecords: () => Effect.succeed(parentState()),
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(BotThreads.BotThreads)({
               forThread: () =>
                 Effect.succeed({
@@ -3512,21 +3555,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 }),
               askerForMessage: () => Effect.succeed(options.asker),
             }),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.succeed([
-                providerSnapshot({
-                  instanceId: claudeInstanceId,
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  model: "claude-sonnet-4-6",
-                }),
-                providerSnapshot({
-                  instanceId: codexInstanceId,
-                  driver: ProviderDriverKind.make("codex"),
-                  model: "gpt-5.4",
-                }),
-              ]),
-              refreshWorkspaceSnapshot: () => Effect.succeed([]),
-            }),
+            layerForkProviderRegistry([
+              providerSnapshot({
+                instanceId: claudeInstanceId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                model: "claude-sonnet-4-6",
+              }),
+              providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+            ]),
             Layer.succeed(
               ProviderAdapterRegistry.ProviderAdapterRegistryV2,
               ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
@@ -3540,15 +3580,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                           enforcement: instanceId === claudeInstanceId ? "native" : "none",
                         },
                       }),
-                  } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+                  } as unknown as ProviderAdapter.ProviderAdapter["Service"]),
               }),
             ),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ProjectService.ProjectService)({
               getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
               workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(SecretRequests.SecretRequests)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
             ServerSettings.layerTest({
               providerInstances: {
@@ -3581,7 +3625,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 options.targetProjectId === undefined ? {} : { projectId: options.targetProjectId },
               )
               .pipe(Effect.result);
-          }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provideMerge(deps))));
+          }).pipe(
+            Effect.provide(Layer.fresh(layerOrchestratorService.pipe(Layer.provideMerge(deps)))),
+          );
         };
 
         // Owner of a personal bot can run both fenced and unfenced providers, at bot.runtimeMode.
@@ -3906,7 +3952,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           }) =>
             Effect.gen(function* () {
               const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
-              const task = {
+              const task = makeSubagent({
                 id: taskId,
                 threadId: parentThreadId,
                 runId: parentRunId,
@@ -3925,7 +3971,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 result: null,
                 startedAt: null,
                 completedAt: null,
-              };
+              });
               let delegated = false;
               const makeParent = () => {
                 const base = parentProjection(delegated ? [task] : [], {
@@ -3962,6 +4008,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 NodeCrypto.layer,
                 SqlitePersistence.layerMemory,
                 Layer.succeedContext(configCtx),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ThreadManagementService.ThreadManagementService)({
                   hasReceipt: () => Effect.succeed(false),
                   getThreadRecords: (threadId) =>
@@ -3983,6 +4030,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                       } as never),
                     ),
                 }),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(BotThreads.BotThreads)({
                   forThread: (threadId) =>
                     Effect.succeed(
@@ -4008,21 +4056,18 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     ),
                   askerForMessage: () => Effect.succeed(options.asker ?? BotThreads.T3_OWNER_ASKER),
                 }),
-                Layer.mock(ProviderRegistry.ProviderRegistry)({
-                  getProviders: Effect.succeed([
-                    providerSnapshot({
-                      instanceId: claudeInstanceId,
-                      driver: ProviderDriverKind.make("claudeAgent"),
-                      model: "claude-sonnet-4-6",
-                    }),
-                    providerSnapshot({
-                      instanceId: codexInstanceId,
-                      driver: ProviderDriverKind.make("codex"),
-                      model: "gpt-5.4",
-                    }),
-                  ]),
-                  refreshWorkspaceSnapshot: () => Effect.succeed([]),
-                }),
+                layerForkProviderRegistry([
+                  providerSnapshot({
+                    instanceId: claudeInstanceId,
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    model: "claude-sonnet-4-6",
+                  }),
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                ]),
                 Layer.succeed(
                   ProviderAdapterRegistry.ProviderAdapterRegistryV2,
                   ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
@@ -4036,21 +4081,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                               enforcement: instanceId === claudeInstanceId ? "native" : "none",
                             },
                           }),
-                      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"]),
+                      } as unknown as ProviderAdapter.ProviderAdapter["Service"]),
                   }),
                 ),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ProjectService.ProjectService)({
                   getById: (id) => Effect.succeed(Option.fromNullishOr(projectMap.get(id))),
                   workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
                 }),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(SecretRequests.SecretRequests)({}),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+                // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                 Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
                 ServerSettings.layerTest(),
               );
               const serviceLayer = options.provideOnly
-                ? layerOrchestratorService.pipe(Layer.provide(deps))
-                : layerOrchestratorService.pipe(Layer.provideMerge(deps));
+                ? Layer.fresh(layerOrchestratorService.pipe(Layer.provide(deps)))
+                : Layer.fresh(layerOrchestratorService.pipe(Layer.provideMerge(deps)));
               return {
                 dispatched,
                 delegate: (target?: {

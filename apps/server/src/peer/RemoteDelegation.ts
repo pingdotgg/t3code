@@ -480,38 +480,40 @@ const make = Effect.gen(function* () {
       const task = taskPrompt(input);
       const title = input.title ?? parent.thread.title;
       const launched = yield* provideFallbackPolicyDeps(
-        forwarding.call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
-          projectId,
-          title,
-          modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
-          ...(runtimeMode === undefined ? {} : { runtimeMode }),
-          ...(interactionMode === undefined ? {} : { interactionMode }),
-          // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
-          ...(input.isolation === "worktree"
-            ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
-            : {}),
-          message: task,
-          clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
-          // The thread there shows it is this thread's subagent, with a way back.
-          delegatedFrom: {
-            environmentId: hereId,
-            threadId: parent.thread.id,
-            title: parent.thread.title,
-          },
-        }).pipe(
-          Effect.catchIf(
-            (error) =>
-              input.isolation === "worktree" &&
-              error.code === "invalid_request" &&
-              error.message.includes("baseRef"),
-            () =>
-              new OrchestratorMcpFailure({
-                code: "invalid_request",
-                message:
-                  'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
-              }),
+        forwarding
+          .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
+            projectId,
+            title,
+            modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            ...(interactionMode === undefined ? {} : { interactionMode }),
+            // A remote worktree branches from the peer project's default branch, fetching only its configured remote.
+            ...(input.isolation === "worktree"
+              ? { workspaceStrategy: { type: "worktree" as const, startFromOrigin: true } }
+              : {}),
+            message: task,
+            clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
+            // The thread there shows it is this thread's subagent, with a way back.
+            delegatedFrom: {
+              environmentId: hereId,
+              threadId: parent.thread.id,
+              title: parent.thread.title,
+            },
+          })
+          .pipe(
+            Effect.catchIf(
+              (error) =>
+                input.isolation === "worktree" &&
+                error.code === "invalid_request" &&
+                error.message.includes("baseRef"),
+              () =>
+                new OrchestratorMcpFailure({
+                  code: "invalid_request",
+                  message:
+                    'This linked environment does not yet support isolation "worktree" on delegate_task. Update the peer, omit isolation, or use t3_thread_launch with environmentId and an explicit workspaceStrategy.baseRef.',
+                }),
+            ),
           ),
-        ),
       );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),

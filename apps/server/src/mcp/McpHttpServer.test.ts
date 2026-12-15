@@ -2211,6 +2211,7 @@ it.effect(
         ).pipe(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: (tid) =>
                 Effect.succeed({
@@ -2230,6 +2231,7 @@ it.effect(
             }),
           ),
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(BotThreads.BotThreads)({
               forThread: (tid) =>
                 Effect.succeed({
@@ -2247,6 +2249,7 @@ it.effect(
             }),
           ),
           Layer.provide(
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(McpSessionRegistry.McpSessionRegistry)({
               resolve: (token) => Effect.succeed(scopes.get(token)),
             }),
@@ -2491,6 +2494,7 @@ it.effect(
             },
             client: undefined,
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: () => Effect.succeed(shell),
             getThreadRecords: () =>
@@ -2498,6 +2502,7 @@ it.effect(
                 runs: [{ id: activeRunId, providerInstanceId, userMessageId }],
               } as never),
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(BotThreads.BotThreads)({
             forThread: () =>
               Effect.succeed({
@@ -2520,6 +2525,7 @@ it.effect(
               : { limits: { maxRuntimeMode: options.maxRuntimeMode } }),
             privateBotEnvironment: { environmentId: privateEnv, ownerPersonId: "owner-1" },
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(TeamRelay.TeamRelay)({
             call: () =>
               Effect.gen(function* () {
@@ -2545,6 +2551,7 @@ it.effect(
                 };
               }),
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(PeerLinks.PeerLinks)({
             disabled: undefined,
             list: Effect.succeed([
@@ -2620,6 +2627,7 @@ it.effect(
                     : Option.none(),
               ),
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(PeerMcpClient.PeerMcpClient)({
             call: (input) =>
               Effect.gen(function* () {
@@ -2629,10 +2637,15 @@ it.effect(
                 return remoteCaps as never;
               }),
           }),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+          // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
           Layer.mock(ThreadMetadataMcpService.ThreadMetadataMcpService)({}),
         );
         return PeerForwarding.layer.pipe(Layer.provideMerge(baseServices));

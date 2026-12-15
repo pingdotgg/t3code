@@ -11,9 +11,9 @@ export const teamRelayShareDialogThreadAtom = Atom.make<ScopedThreadRef | null>(
   Atom.withLabel("team-relay:share-dialog-thread"),
 );
 
-registerThreadOverlay((threadKey) => {
+registerThreadOverlay((shown) => {
   const current = appAtomRegistry.get(teamRelayShareDialogThreadAtom);
-  if (current !== null && scopedThreadKey(current) !== threadKey) {
+  if (current !== null && !shown(scopedThreadKey(current))) {
     appAtomRegistry.set(teamRelayShareDialogThreadAtom, null);
   }
 });

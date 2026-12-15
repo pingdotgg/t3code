@@ -315,6 +315,7 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 // TruCode bot and Team Relay tools: registration only stores tool definitions, so the
 // handlers' services are never called.
+/* oxlint-disable t3code/no-mock-soup-in-tests -- TruCode bot fixtures: tool registration never calls these services. */
 const layerForkToolHandlerServices = Layer.mergeAll(
   Layer.mock(BotRoutines.BotRoutines)({ hooks: noRoutineHooks }),
   Layer.mock(BotSafety.BotSafety)({}),
@@ -326,6 +327,7 @@ const layerForkToolHandlerServices = Layer.mergeAll(
   Layer.mock(BotThreads.BotThreads)({}),
   Layer.mock(TeamRelayChat.TeamRelayChat)({}),
 );
+/* oxlint-enable t3code/no-mock-soup-in-tests */
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

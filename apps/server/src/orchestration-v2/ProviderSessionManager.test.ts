@@ -2897,6 +2897,7 @@ it.effect(
               Layer.mergeAll(
                 Layer.succeed(
                   BotThreads.BotThreads,
+                  // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
                   BotThreads.BotThreads.of({
                     forThread: (id) =>
                       Effect.succeed(

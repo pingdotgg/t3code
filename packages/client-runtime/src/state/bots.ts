@@ -17,7 +17,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import {
   createAtomCommandScheduler,
@@ -431,7 +431,7 @@ const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError)
  * (a transport or encoding failure, which may carry the input) gets generic copy, so the typed
  * value never reaches the screen.
  */
-export function botSecretRequestFailure(failure: unknown, resolve: M = mFallback): string {
+export function botSecretRequestFailure(failure: unknown, resolve: M = mSource): string {
   if (isBotSecretRequestError(failure)) return resolve(SECRET_REQUEST_REFUSALS[failure.reason]);
   if (isEnvironmentAuthorizationError(failure)) {
     return errorDisplayMessage(failure, resolve) ?? failure.message;

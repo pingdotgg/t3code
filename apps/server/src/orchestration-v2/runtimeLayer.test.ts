@@ -5680,7 +5680,7 @@ it.effect("the runtime fences a bot thread's answers with the server's shared gr
         status: "ready",
         cwd: "/repo",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,

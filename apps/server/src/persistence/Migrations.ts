@@ -18,6 +18,7 @@ import {
 import {
   adoptLegacyForkMigrations,
   hasPendingForkMigrations,
+  isLegacyForkMigrationRow,
   runForkMigrations,
 } from "./ForkMigrations.ts";
 
@@ -393,7 +394,11 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   const recorded = yield* sql<MigrationRow>`
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
-  const result = checkMigrationHistory(recorded, throughId);
+  // Read-only callers run before runMigrations adopts old fork rows; they are not upstream history.
+  const result = checkMigrationHistory(
+    recorded.filter((row) => !isLegacyForkMigrationRow(row)),
+    throughId,
+  );
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
   }
@@ -448,11 +453,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   const forkPending = toMigrationInclusive === undefined && (yield* hasPendingForkMigrations());
   // The desktop waits past its readiness budget until the finished line follows this one.
-  if (
-    preview ||
-    forkPending ||
-    latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)
-  ) {
+  if (preview || forkPending || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];

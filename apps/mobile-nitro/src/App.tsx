@@ -22,6 +22,7 @@ import pierrePullRequestFillIcon from "./ui/icons/pierre/pull-request-fill.svg";
 import pierrePullRequestIcon from "./ui/icons/pierre/pull-request.svg";
 import squircleDotFillIcon from "./ui/icons/pierre/squircle-dot-fill.svg";
 import squircleDotIcon from "./ui/icons/pierre/squircle-dot.svg";
+import { pierreSymbolIcons } from "./ui/icons/pierreSymbols.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { WelcomeCoordinator } from "./features/connection/WelcomeCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
@@ -349,7 +350,7 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.messaging),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "bubble.left.and.bubble.right" },
-                      android: androidSymbolIcons["bubble.left.and.bubble.right"],
+                      android: pierreSymbolIcons["bubble.left.and.bubble.right"],
                     }),
                   }}
                 />
@@ -364,7 +365,7 @@ function TabsScreen() {
                     title: m(NAVIGATION_TAB_LABELS.bots),
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "bolt.circle" },
-                      android: androidSymbolIcons["bolt.circle"],
+                      android: pierreSymbolIcons["bolt.circle"],
                     }),
                   }}
                 />

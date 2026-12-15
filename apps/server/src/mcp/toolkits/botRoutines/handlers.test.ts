@@ -64,6 +64,7 @@ const SAMPLE_TASK: ScheduledTask = {
   modelSelection: { instanceId: PROVIDER_INSTANCE, model: "gpt-5" },
   runtimeMode: "full-access",
   interactionMode: "default",
+  sendMode: "queue",
   createdBy: "agent",
   creationSource: "mcp",
   createdAt: NOW,

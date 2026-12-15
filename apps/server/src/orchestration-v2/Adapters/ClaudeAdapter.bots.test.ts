@@ -14,12 +14,12 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 
 const defaultClaudeSettings = Schema.decodeSync(ClaudeSettings)({});
 
 const modelSelection = {
-  instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  instanceId: ProviderInstanceId.make(ClaudeAdapter.CLAUDE_PROVIDER),
   model: "claude-haiku-4-5",
 } satisfies ModelSelection;
 
@@ -33,7 +33,7 @@ const bot = {
 };
 
 const botRuntimePolicy = (runtimeMode: "approval-required" | "full-access") =>
-  ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode,
     interactionMode: "default",
     cwd: "/workspace",
@@ -52,7 +52,7 @@ const mcpSession: McpProviderSession.McpProviderSessionConfig = {
 
 describe("Claude turns for a bot", () => {
   it("asks before writes and offers only the built-in tools the policy allows", () => {
-    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+    const policy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
       botRuntimePolicy("full-access"),
     );
     assert.strictEqual(policy.permissionMode, "default");
@@ -63,7 +63,7 @@ describe("Claude turns for a bot", () => {
   });
 
   it("never pre-approves T3 tools a bot calls, and drops denied MCP tools from context", () => {
-    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
       bot: bot.toolPolicy,
@@ -85,7 +85,7 @@ describe("Claude turns for a bot", () => {
   });
 
   it("ignores the user's launch arguments and settings files, and adds the bot's instructions", () => {
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection,
       nativeThreadId: "bot-thread",
       resume: false,
@@ -109,15 +109,13 @@ describe("Claude turns for a bot", () => {
   });
 
   it("opens a new query when the bot's rules change", () => {
-    const before = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
-      ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-        botRuntimePolicy("approval-required"),
-      ),
+    const before = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+      ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(botRuntimePolicy("approval-required")),
       {},
     );
-    const after = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(
-      ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-        ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    const after = ClaudeAdapter.claudeEffectiveQueryPolicyKey(
+      ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+        ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...botRuntimePolicy("approval-required"),
           bot: { ...bot, instructions: "Answer in French." },
         }),
@@ -128,13 +126,13 @@ describe("Claude turns for a bot", () => {
   });
 
   it("offers no built-in tools at all when the policy allows none", () => {
-    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    const policy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         ...botRuntimePolicy("approval-required"),
         bot: { ...bot, toolPolicy: { mcpServers: [], allow: [], deny: [] } },
       }),
     );
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection,
       nativeThreadId: "bot-thread-empty",
       resume: false,
@@ -147,18 +145,18 @@ describe("Claude turns for a bot", () => {
   });
 
   it("loads the bot's accepted skills as a plugin and offers the Skill tool only then", () => {
-    const withSkills = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    const withSkills = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         ...botRuntimePolicy("approval-required"),
         bot: { ...bot, skills: { pluginDir: "/state/bot-skills/abc", names: ["weekly-report"] } },
       }),
     );
     assert.include([...(withSkills.tools as ReadonlyArray<string>)], "Skill");
-    const without = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+    const without = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
       botRuntimePolicy("approval-required"),
     );
     assert.notInclude([...(without.tools as ReadonlyArray<string>)], "Skill");
-    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
       modelSelection,
       nativeThreadId: "bot-thread-skills",
       resume: false,
@@ -171,7 +169,7 @@ describe("Claude turns for a bot", () => {
   });
 
   it("pre-approves a bot's skill proposal, which only waits for the owner", () => {
-    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
       bot: { mcpServers: [], allow: [], deny: [] },
@@ -180,13 +178,13 @@ describe("Claude turns for a bot", () => {
   });
 
   it("pre-approves messaging the owner unless the bot's policy denies it", () => {
-    const open = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const open = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
       bot: { mcpServers: [], allow: [], deny: [] },
     });
     assert.include(open.allowedTools ?? [], "mcp__t3-code__t3_bot_message_owner");
-    const denied = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const denied = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
       bot: { mcpServers: [], allow: [], deny: ["mcp__t3-code__t3_bot_message_owner"] },
@@ -208,7 +206,7 @@ describe("a bot's own brain writes", () => {
       yield* fileSystem.makeDirectory(outside);
       yield* fileSystem.symlink(outside, path.join(brainPath, "notes", "escape"));
       const allowed = (toolName: string, input: Record<string, unknown>, brain = brainPath) =>
-        ClaudeAdapterV2.claudeBotBrainWriteAllowed(brain, toolName, input);
+        ClaudeAdapter.claudeBotBrainWriteAllowed(brain, toolName, input);
 
       assert.isTrue(yield* allowed("Write", { file_path: path.join(brainPath, "MEMORY.md") }));
       assert.isTrue(yield* allowed("Edit", { file_path: "notes/new/topic.md" }));
@@ -223,7 +221,7 @@ describe("a bot's own brain writes", () => {
       assert.isFalse(yield* allowed("Bash", { file_path: path.join(brainPath, "MEMORY.md") }));
       assert.isFalse(yield* allowed("Write", { content: "no path" }));
       assert.isFalse(
-        yield* ClaudeAdapterV2.claudeBotBrainWriteAllowed(undefined, "Write", {
+        yield* ClaudeAdapter.claudeBotBrainWriteAllowed(undefined, "Write", {
           file_path: path.join(brainPath, "MEMORY.md"),
         }),
       );
@@ -233,25 +231,25 @@ describe("a bot's own brain writes", () => {
 
 describe("bot runtimeMode auto-approval after fencing", () => {
   it("auto-allows policy-permitted tools in full-access and file writes in auto-accept-edits, never user questions", () => {
-    assert.isTrue(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "Bash"));
+    assert.isTrue(ClaudeAdapter.claudeBotToolAutoAllowed("full-access", "Bash"));
     assert.isTrue(
-      ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "mcp__t3-code__delegate_task"),
+      ClaudeAdapter.claudeBotToolAutoAllowed("full-access", "mcp__t3-code__delegate_task"),
     );
-    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "AskUserQuestion"));
-    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("full-access", "ExitPlanMode"));
+    assert.isFalse(ClaudeAdapter.claudeBotToolAutoAllowed("full-access", "AskUserQuestion"));
+    assert.isFalse(ClaudeAdapter.claudeBotToolAutoAllowed("full-access", "ExitPlanMode"));
 
-    assert.isTrue(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto-accept-edits", "Edit"));
-    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto-accept-edits", "Bash"));
+    assert.isTrue(ClaudeAdapter.claudeBotToolAutoAllowed("auto-accept-edits", "Edit"));
+    assert.isFalse(ClaudeAdapter.claudeBotToolAutoAllowed("auto-accept-edits", "Bash"));
 
-    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("approval-required", "Edit"));
-    assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto", "Bash"));
+    assert.isFalse(ClaudeAdapter.claudeBotToolAutoAllowed("approval-required", "Edit"));
+    assert.isFalse(ClaudeAdapter.claudeBotToolAutoAllowed("auto", "Bash"));
   });
 });
 
 describe("a team bot operator's turn", () => {
   it("still never offers the tools no bot may use, whatever the policy allows", () => {
-    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+    const policy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: "/workspace",
@@ -268,7 +266,7 @@ describe("a team bot operator's turn", () => {
     for (const never of ["Agent", "Task", "Workflow", "CronCreate", "SendMessage"]) {
       assert.notInclude(tools, never);
     }
-    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+    const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
       mcpSession,
       readOnlySandbox: false,
       bot: { mcpServers: [], allow: ["*"], deny: [] },
@@ -291,7 +289,7 @@ describe("a team bot operator's turn", () => {
           readonly mode?: "full-access" | "approval-required";
         } = {},
       ) =>
-        ClaudeAdapterV2.claudeBotCallRunsUnasked(
+        ClaudeAdapter.claudeBotCallRunsUnasked(
           { brainPath, toolPolicy, askEveryWrite: options.askEveryWrite ?? true },
           options.mode ?? "full-access",
           toolName,

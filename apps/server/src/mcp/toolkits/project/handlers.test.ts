@@ -1150,6 +1150,7 @@ it.effect(
               },
               client: undefined,
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(shell),
               getThreadRecords: () =>
@@ -1157,6 +1158,7 @@ it.effect(
                   runs: [{ id: activeRunId, providerInstanceId, userMessageId }],
                 } as never),
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(BotThreads.BotThreads)({
               forThread: () =>
                 Effect.succeed({
@@ -1171,22 +1173,33 @@ it.effect(
                 }),
               askerForMessage: () => Effect.succeed(options.asker),
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(Project.ProjectService)({
               listPage: () => Effect.succeed({ projects: [...allProjects], nextCursor: null }),
               getById: (id) =>
                 Effect.succeed(Option.fromNullishOr(allProjects.find((p) => p.id === id))),
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
               namedProjectsRoot: "/projects",
             }),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ThreadImportService.ThreadImportService)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ThreadLaunch.ThreadLaunchService)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(HandoffImport.HandoffImport)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(PeerForwarding.PeerForwarding)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
             Layer.mock(DocumentText.DocumentText)({}),
           );
           return Effect.gen(function* () {
@@ -1345,6 +1358,7 @@ it.effect(
                 Layer.provide(NodeServices.layer),
               ),
               ServerSettings.layerTest({ botsEnabled: false }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ProviderRegistry.ProviderRegistry)({
                 getProviders: Effect.succeed([]),
                 refreshWorkspaceSnapshot: () => Effect.succeed([]),
@@ -1363,9 +1377,11 @@ it.effect(
                 bots: false,
                 capabilities: new Set(["orchestration" as const]),
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ThreadManagement.ThreadManagementService)({
                 getThreadShell: () => Effect.succeed(null),
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ThreadLaunch.ThreadLaunchService)({
                 checkWorktreeBase: () => Effect.void,
                 launch: (launch) => {
@@ -1385,6 +1401,7 @@ it.effect(
                   } as unknown as ThreadLaunch.ThreadLaunchResult);
                 },
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(Project.ProjectService)({
                 getById: (id) =>
                   Effect.succeed(
@@ -1392,16 +1409,24 @@ it.effect(
                   ),
                 workspaceScanDirectory: Effect.succeed,
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(PeerForwarding.PeerForwarding)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/projects",
                 isScratchProject: () => Effect.succeed(false),
               }),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(ThreadImportService.ThreadImportService)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(HandoffImport.HandoffImport)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+              // oxlint-disable-next-line t3code/no-mock-soup-in-tests -- fork bot case inside an upstream suite; it needs that suite's private helpers.
               Layer.mock(DocumentText.DocumentText)({}),
             );
             const toolkit = yield* ProjectToolkit.pipe(

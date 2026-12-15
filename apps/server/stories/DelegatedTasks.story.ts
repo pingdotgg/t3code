@@ -837,7 +837,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     );
   });
 
-
   it.effect(
     "delivers an already-terminal settled_only child failure to a parent cut by a server restart",
     () => {

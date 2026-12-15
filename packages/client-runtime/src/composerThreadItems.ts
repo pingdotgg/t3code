@@ -68,7 +68,7 @@ export function matchComposerBotItems(
     excludeThreadId: ThreadId | null;
     query: string;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ComposerBotItem[] {
   const query = foldSearchQuery(input.query);
   const ranked: Array<{ bot: ComposerBotCandidate; rank: number }> = [];

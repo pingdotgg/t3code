@@ -2453,7 +2453,9 @@ describe("ClaudeAdapter bot gateway tokens", () => {
                 transport: {
                   type: "http",
                   url: "https://gateway.example.test/mcp",
-                  headers: [{ name: "Authorization", value: "Bearer asker-token", sensitive: true }],
+                  headers: [
+                    { name: "Authorization", value: "Bearer asker-token", sensitive: true },
+                  ],
                 },
               },
             ],

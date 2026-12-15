@@ -8,7 +8,7 @@ import {
   type TeamRelayReaction,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   useRef,
   useState,
@@ -34,7 +34,6 @@ import {
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { m } from "~/i18n/messages";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -741,6 +740,7 @@ function MessageMenuItems({
 
 /** Copy and save for the image the row's menu opened on, through the app's media actions. */
 function ImageMenuItems({ image }: { readonly image: NonNullable<RowMenu["image"]> }) {
+  const m = useMessages();
   const { save, copyImage } = useMediaActions({ kind: "image", name: image.name, src: image.src });
   const run = (action: () => Promise<void>, failure: Msg | string) =>
     void action().catch((error: unknown) =>

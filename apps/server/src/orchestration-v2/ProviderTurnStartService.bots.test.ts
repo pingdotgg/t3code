@@ -40,26 +40,24 @@ import * as BotSecretUse from "../bots/BotSecretUse.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
 import * as ServerConfig from "../config.ts";
-import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { encodeWakeProof, TEAM_RELAY_BOT_CHANNEL } from "../teamRelay/wakeProof.ts";
 import { KIND, signEvent } from "../teamRelay/nostr.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+import * as ProviderTurnStartFixtures from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -67,8 +65,8 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 const capabilities = new Map<ProviderInstanceId, OrchestrationV2ProviderCapabilities>([
-  [claude, ClaudeProviderCapabilitiesV2],
-  [codex, CodexProviderCapabilitiesV2],
+  [claude, ClaudeProviderCapabilities],
+  [codex, CodexProviderCapabilities],
 ]);
 
 const GATEWAY_JSON = JSON.stringify({
@@ -92,7 +90,7 @@ const stubSession = (
   instanceId: ProviderInstanceId,
   providerSessionId: ProviderSessionId,
   now: DateTime.Utc,
-): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
+): ProviderAdapter.ProviderAdapterSessionRuntime => {
   const driver = ProviderDriverKind.make(instanceId === claude ? "claudeAgent" : "codex");
   return {
     instanceId,
@@ -326,7 +324,7 @@ it.effect(
     Effect.gen(function* () {
       const tokenRequests: Array<{ readonly subjectToken: string | null }> = [];
       let issuedTokens = 0;
-      const openedPolicies = new Map<ThreadId, ProviderAdapter.ProviderAdapterV2RuntimePolicy>();
+      const openedPolicies = new Map<ThreadId, ProviderAdapter.ProviderAdapterRuntimePolicy>();
       const secrets = new Map<string, Uint8Array>();
 
       const httpLayer = Layer.succeed(
@@ -392,7 +390,7 @@ it.effect(
         RuntimePolicy.RuntimePolicyV2.of({
           resolve: ({ thread }) =>
             Effect.succeed(
-              ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                 runtimeMode: thread.runtimeMode,
                 interactionMode: "default",
                 cwd: "/repo",
@@ -470,6 +468,7 @@ it.effect(
             releaseUnlessBusy: () => Effect.succeed(false),
             otherWorkingThreads: () => Effect.succeed([]),
             forgetLoadedProviderThread: () => Effect.void,
+            holdForTurnStart: (_input, effect) => effect,
             subscribePromptSuggestion: () => Stream.empty,
           });
         }),
@@ -485,37 +484,13 @@ it.effect(
         sessionManagerLayer,
         IdAllocator.layer,
         TurnItemPositionStore.layer,
+        ProjectStore.layer,
+        ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+        // Real BackgroundCompactions, GitWorkflow, ProjectService, setup scripts and TaskFolders
+        // over an isolated empty store: no project tracks folders or setup scripts here.
+        ProviderTurnStartFixtures.layer,
         serverSettingsLayer,
         ServerConfig.layerTest(process.cwd(), { prefix: "t3-bot-turn-start-" }),
-        Layer.succeed(
-          ContextHandoffService.ContextHandoffServiceV2,
-          ContextHandoffService.ContextHandoffServiceV2.of({
-            prepareLegacyImport: () => Effect.die("unused"),
-            prepareForkDelta: () => Effect.die("unused"),
-            prepareProviderHandoff: () => Effect.die("unused"),
-            prepareSideChatContext: () => Effect.die("unused"),
-          }),
-        ),
-        Layer.succeed(
-          GitWorkflowService.GitWorkflowService,
-          GitWorkflowService.GitWorkflowService.of({
-            createWorktree: () => Effect.die("unused"),
-            removeWorktree: () => Effect.void,
-            pruneWorktrees: () => Effect.void,
-          } as never),
-        ),
-        Layer.succeed(
-          ProjectService.ProjectService,
-          ProjectService.ProjectService.of({
-            getById: () => Effect.succeedNone,
-          } as never),
-        ),
-        Layer.succeed(
-          ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-          ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
-            runForThread: () => Effect.succeed({ status: "no-script" }),
-          }),
-        ),
         Layer.succeed(
           ProviderAuthService.ProviderAuthService,
           ProviderAuthService.ProviderAuthService.of({
@@ -528,13 +503,6 @@ it.effect(
             forkBaseline: () => Effect.succeed(Effect.void),
             startRootRun: () => Effect.void,
           }),
-        ),
-        Layer.succeed(
-          TaskFolders.TaskFolders,
-          TaskFolders.TaskFolders.of({
-            plan: () => Effect.succeed(null),
-            find: () => Effect.succeed(null),
-          } as never),
         ),
         Layer.succeed(
           WorktreeRestore.ThreadWorktreeRestore,
@@ -551,7 +519,7 @@ it.effect(
 
       const testLayer = ProviderTurnStartService.layer.pipe(
         Layer.provideMerge(turnStartDeps),
-        Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer)),
+        Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer, NodeCrypto.layer)),
       );
 
       yield* Effect.gen(function* () {
@@ -685,7 +653,7 @@ it.effect(
         const fs = yield* FileSystem.FileSystem;
         const brainPath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-owner-dm-brain-" });
         const tokenRequests: Array<{ readonly subjectToken: string | null }> = [];
-        const openedPolicies = new Map<ThreadId, ProviderAdapter.ProviderAdapterV2RuntimePolicy>();
+        const openedPolicies = new Map<ThreadId, ProviderAdapter.ProviderAdapterRuntimePolicy>();
         const secrets = new Map<string, Uint8Array>();
         let whoamiCalls = 0;
         let relayMode: "match" | "mismatch" | "signed-out" | "blank-id" = "match";
@@ -778,7 +746,7 @@ it.effect(
           RuntimePolicy.RuntimePolicyV2.of({
             resolve: ({ thread }) =>
               Effect.succeed(
-                ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                ProviderAdapter.ProviderAdapterRuntimePolicy.make({
                   runtimeMode: thread.runtimeMode,
                   interactionMode: "default",
                   cwd: brainPath,
@@ -855,6 +823,7 @@ it.effect(
               releaseUnlessBusy: () => Effect.succeed(false),
               otherWorkingThreads: () => Effect.succeed([]),
               forgetLoadedProviderThread: () => Effect.void,
+              holdForTurnStart: (_input, effect) => effect,
               subscribePromptSuggestion: () => Stream.empty,
             });
           }),
@@ -875,37 +844,13 @@ it.effect(
           teamRelayLayer,
           IdAllocator.layer,
           TurnItemPositionStore.layer,
+          ProjectStore.layer,
+          ContextHandoffService.layer.pipe(Layer.provide(IdAllocator.layer)),
+          // Real BackgroundCompactions, GitWorkflow, ProjectService, setup scripts and TaskFolders
+          // over an isolated empty store: no project tracks folders or setup scripts here.
+          ProviderTurnStartFixtures.layer,
           serverSettingsLayer,
           ServerConfig.layerTest(brainPath, { prefix: "t3-owner-dm-start-" }),
-          Layer.succeed(
-            ContextHandoffService.ContextHandoffServiceV2,
-            ContextHandoffService.ContextHandoffServiceV2.of({
-              prepareLegacyImport: () => Effect.die("unused"),
-              prepareForkDelta: () => Effect.die("unused"),
-              prepareProviderHandoff: () => Effect.die("unused"),
-              prepareSideChatContext: () => Effect.die("unused"),
-            }),
-          ),
-          Layer.succeed(
-            GitWorkflowService.GitWorkflowService,
-            GitWorkflowService.GitWorkflowService.of({
-              createWorktree: () => Effect.die("unused"),
-              removeWorktree: () => Effect.void,
-              pruneWorktrees: () => Effect.void,
-            } as never),
-          ),
-          Layer.succeed(
-            ProjectService.ProjectService,
-            ProjectService.ProjectService.of({
-              getById: () => Effect.succeedNone,
-            } as never),
-          ),
-          Layer.succeed(
-            ProjectSetupScriptRunner.ProjectSetupScriptRunner,
-            ProjectSetupScriptRunner.ProjectSetupScriptRunner.of({
-              runForThread: () => Effect.succeed({ status: "no-script" }),
-            }),
-          ),
           Layer.succeed(
             ProviderAuthService.ProviderAuthService,
             ProviderAuthService.ProviderAuthService.of({
@@ -918,13 +863,6 @@ it.effect(
               forkBaseline: () => Effect.succeed(Effect.void),
               startRootRun: () => Effect.void,
             }),
-          ),
-          Layer.succeed(
-            TaskFolders.TaskFolders,
-            TaskFolders.TaskFolders.of({
-              plan: () => Effect.succeed(null),
-              find: () => Effect.succeed(null),
-            } as never),
           ),
           Layer.succeed(
             WorktreeRestore.ThreadWorktreeRestore,
@@ -941,7 +879,7 @@ it.effect(
 
         const testLayer = ProviderTurnStartService.layer.pipe(
           Layer.provideMerge(turnStartDeps),
-          Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer)),
+          Layer.provideMerge(Layer.mergeAll(dbLayer, NodeServices.layer, NodeCrypto.layer)),
         );
 
         yield* Effect.gen(function* () {

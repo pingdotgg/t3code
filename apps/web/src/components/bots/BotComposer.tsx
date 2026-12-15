@@ -258,32 +258,28 @@ export function BotComposer({
                       onPreviousPendingQuestion={() => {}}
                       onInterrupt={() => {}}
                       hideCompactToggle={dictationTakesFooter}
-                      speechNotice={
-                        <ComposerSpeechNotice
+                    >
+                      <ComposerSpeechNotice
+                        state={speechInput.state}
+                        download={null}
+                        disabled={disabled || sending}
+                        onStart={() => void speechInput.start()}
+                        onCancel={() => speechInput.cancel()}
+                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                        onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                      />
+                      {speechInput.available ? (
+                        <ComposerSpeechControls
+                          floatingStatus
                           state={speechInput.state}
-                          download={null}
+                          shortcutLabel={dictationShortcutLabel}
                           disabled={disabled || sending}
                           onStart={() => void speechInput.start()}
+                          onStop={() => void speechInput.stop()}
                           onCancel={() => speechInput.cancel()}
-                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
                           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
                         />
-                      }
-                      speechAction={
-                        speechInput.available ? (
-                          <ComposerSpeechControls
-                            floatingStatus
-                            state={speechInput.state}
-                            shortcutLabel={dictationShortcutLabel}
-                            disabled={disabled || sending}
-                            onStart={() => void speechInput.start()}
-                            onStop={() => void speechInput.stop()}
-                            onCancel={() => speechInput.cancel()}
-                            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                          />
-                        ) : null
-                      }
-                    >
+                      ) : null}
                       <VoiceInputSetup
                         environmentId={speechInput.transcriptionEnvironmentId}
                         open={speechInput.setup.open}

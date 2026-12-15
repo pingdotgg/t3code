@@ -4410,7 +4410,7 @@ function permissionModeForClaudeRuntimePolicy(
 
 export interface ClaudeRuntimeQueryPolicy {
   readonly permissionMode: PermissionMode;
-  readonly bot?: NonNullable<ProviderAdapter.ProviderAdapterV2RuntimePolicy["bot"]>;
+  readonly bot?: NonNullable<ProviderAdapter.ProviderAdapterRuntimePolicy["bot"]>;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly allowDangerouslySkipPermissions?: true;
@@ -4722,7 +4722,7 @@ const CLAUDE_FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "Notebook
 
 /** Whether a bot's already-fenced tool call runs without prompting under its runtime mode. */
 export function claudeBotToolAutoAllowed(
-  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  runtimeMode: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
   toolName: string,
 ): boolean {
   if (toolName === "AskUserQuestion" || toolName === "ExitPlanMode") return false;
@@ -4758,7 +4758,7 @@ export const claudeBotCallRunsUnasked = Effect.fnUntraced(function* (
     readonly askEveryWrite?: boolean | undefined;
     readonly toolPolicy: BotToolPolicy;
   },
-  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  runtimeMode: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
   toolName: string,
   toolInput: Readonly<Record<string, unknown>>,
   coveredByWindow: () => Effect.Effect<boolean> = () => Effect.succeed(false),

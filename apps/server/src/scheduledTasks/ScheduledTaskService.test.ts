@@ -1771,7 +1771,7 @@ it.effect("a completed routine run posts its final answer to the routine's outpu
       assert.deepEqual([post.groupId, post.text], ["g1", "Shipped."]);
     }).pipe(
       Effect.provide(layer),
-      Effect.provide(Layer.succeed(RoutineOutputs.RoutineOutputTargets, targets)),
+      Effect.provideService(RoutineOutputs.RoutineOutputTargets, targets),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
