@@ -88,12 +88,19 @@ function forEachMentionMatch(
 }
 
 // Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
-function collectModelTokens(text: string, inlineTokens: ReadonlyArray<ComposerInlineToken>) {
+function collectModelTokens(
+  text: string,
+  inlineTokens: ReadonlyArray<ComposerInlineToken>,
+  references: ReadonlyArray<ComposerContextReferenceOccurrence>,
+) {
   const mentions = collectComposerModelMentions(text).filter((mention) =>
     /\s/.test(text[mention.end] ?? ""),
   );
   if (mentions.length === 0) return [];
-  const taken = [...inlineTokens, ...composerMathRanges(text, markdownMathRanges)];
+  const taken = [
+    ...inlineTokens,
+    ...composerMathRanges(text, markdownMathRanges, undefined, references),
+  ];
   return mentions
     .filter(
       (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
@@ -107,8 +114,11 @@ export function collectComposerPromptInlineTokens(
     text,
   ),
 ) {
-  const inlineTokens = collectComposerInlineTokens(text, { findMath: markdownMathRanges });
-  const models = collectModelTokens(text, inlineTokens);
+  const inlineTokens = collectComposerInlineTokens(text, {
+    findMath: markdownMathRanges,
+    references,
+  });
+  const models = collectModelTokens(text, inlineTokens, references);
   const tokens =
     models.length === 0
       ? inlineTokens
