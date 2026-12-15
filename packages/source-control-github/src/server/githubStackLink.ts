@@ -95,13 +95,6 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
       // Top first; reversed into the host's bottom-to-top order when sent.
       const above = [input.number];
       while (current.base.ref !== current.base.repo.default_branch) {
-        // Stacking only the top of a longer chain would leave its bottom out of every merge.
-        if (above.length === MAX_LAYERS)
-          return yield* new GitHubStackTooTallError({
-            repository: input.repository,
-            number: input.number,
-            limit: MAX_LAYERS,
-          });
         const head = encodeURIComponent(`${owner}:${current.base.ref}`);
         const [below] = yield* rest(`${endpoint}/pulls?state=open&head=${head}&per_page=1`).pipe(
           Effect.flatMap((response) =>
@@ -124,6 +117,13 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
           });
           return yield* stackFrom(added.body);
         }
+        // Stacking only the top of a longer chain would leave its bottom out of every merge.
+        if (above.length === MAX_LAYERS)
+          return yield* new GitHubStackTooTallError({
+            repository: input.repository,
+            number: input.number,
+            limit: MAX_LAYERS,
+          });
         above.push(below.number);
         current = below;
       }
