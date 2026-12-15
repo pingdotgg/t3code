@@ -19,6 +19,7 @@ import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightP
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
+  shouldTypeFromComposerHint,
   shouldTypeToFocusComposer,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
@@ -294,7 +295,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       isElementOfAnyWindow(event.target) &&
       event.target.closest("[data-type-to-composer]") !== null &&
       composerElement?.contains(event.target) &&
-      shouldTypeToFocusComposer(event) &&
+      shouldTypeFromComposerHint(event) &&
       input.composerRef.current?.insertTextAtEnd(event.key) === true
     ) {
       event.preventDefault();

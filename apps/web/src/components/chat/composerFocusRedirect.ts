@@ -133,6 +133,22 @@ export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   return true;
 }
 
+// For a focused `data-type-to-composer` hint whose owning composer the caller has found. The
+// document-wide checks above would block it in a right-panel sheet or maximized panel, so only
+// layers that do not contain the hint (and so are not where the user is typing) count here.
+export function shouldTypeFromComposerHint(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented || event.isComposing) return false;
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  if (event.key.length !== 1 || event.key === " ") return false;
+  const target = event.target;
+  if (!isElementOfAnyWindow(target)) return false;
+  const layers = eventDocument(event).querySelectorAll(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR);
+  if ([...layers].some((layer) => !layer.contains(target))) return false;
+  if (isSurfaceLauncherKey(event)) return false;
+  if (isPendingUserInputOptionKey(event)) return false;
+  return !isKeyClaimedInPath(event);
+}
+
 export function pasteTextToFocusComposer(event: ClipboardEvent): string | null {
   if (!event.clipboardData || event.clipboardData.files.length > 0) return null;
   if (!shouldRedirectInputToComposer(event)) return null;
