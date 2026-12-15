@@ -1,9 +1,11 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { EllipsisIcon } from "lucide-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import { toastManager } from "~/components/ui/toast";
 import type { WorkRowView } from "../products/model";
 import { useProducts } from "../products/store";
 import { StatusBadge } from "../shared/WorkItemRow";
@@ -13,22 +15,37 @@ import { itemKey, itemName } from "./workItem";
 import { isBare, NothingWritten, WorkItemFolds, WorkItemMain } from "./WorkItemOverview";
 import { WorkItemStrip } from "./WorkItemStrip";
 import { confirmDone, DecideDialog, EditDialog, MilestoneDialog } from "./WorkDialogs";
-import { useMayChangeWork, useWholeRow } from "./workActions";
+import { tiedTo } from "./threadTies";
+import { tieThread, untieThread, useMayChangeWork, useWholeRow } from "./workActions";
 import { usePlaces, WorkItemWhere, type WhereActions } from "./WorkItemWhere";
 
 const PRIORITY = { p0: "Urgent", p1: "High priority", p2: "Medium priority", p3: "Low priority" };
 
 type Opened = "edit" | "milestone" | "reject" | null;
 
+/** Adds the item to the thread it is shown in, or takes it off. */
+async function changeTie(row: WorkRowView, thread: ScopedThreadRef, tied: boolean) {
+  const problem = tied ? await untieThread(row, thread) : await tieThread(row, thread, "worked_on");
+  if (problem)
+    toastManager.add({
+      type: "error",
+      title: `${itemName(row)} was not ${tied ? "taken off" : "added to"} this thread`,
+      description: problem.problem,
+    });
+}
+
 /** What changes the item beyond the next step the strip names. */
 function ItemMenu({
   row,
+  threadRef,
   onOpen,
 }: {
   readonly row: WorkRowView;
+  readonly threadRef: ScopedThreadRef | undefined;
   readonly onOpen: (opened: Exclude<Opened, null>) => void;
 }) {
   const finished = row.state === "done" || row.state === "rejected";
+  const tied = threadRef !== undefined && row.threads?.some(tiedTo(threadRef)) === true;
   // A Proposed item's Reject is beside Accept.
   const rejects = row.state === "accepted" || row.state === "in_progress";
   return (
@@ -48,6 +65,11 @@ function ItemMenu({
         {row.state === "landed" || row.state === "on_dev" ? (
           <MenuItem onClick={() => void confirmDone(row)}>Mark done</MenuItem>
         ) : null}
+        {threadRef ? (
+          <MenuItem onClick={() => void changeTie(row, threadRef, tied)}>
+            {tied ? "Take off this thread" : "Add to this thread"}
+          </MenuItem>
+        ) : null}
       </MenuPopup>
     </Menu>
   );
@@ -62,12 +84,15 @@ export function WorkItemView({
   list,
   mode,
   covers = false,
+  threadRef,
   onMode,
   onMove,
   onClose,
   ...where
 }: WhereActions & {
   readonly row: WorkRowView;
+  /** The thread whose right panel shows it. */
+  readonly threadRef?: ScopedThreadRef;
   /** The list it was opened from, as the person sees it: the arrows walk this. */
   readonly list: ReadonlyArray<WorkRowView>;
   /** Null where there is no room for another size. */
@@ -103,7 +128,9 @@ export function WorkItemView({
           covers={covers}
           onMode={onMode}
           onClose={onClose}
-          actions={mayChange ? <ItemMenu row={row} onOpen={setOpened} /> : null}
+          actions={
+            mayChange ? <ItemMenu row={row} threadRef={threadRef} onOpen={setOpened} /> : null
+          }
         />
         <EditDialog
           row={row}

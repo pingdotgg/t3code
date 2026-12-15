@@ -4,7 +4,7 @@
  * examples put on its server (scripts/moorage-next/example-work.ts). The pages read the server's
  * own items, turned into these shapes by moorageWork.ts.
  */
-import type { MoorageWorkItem } from "@t3tools/contracts";
+import type { MoorageWorkItem, MoorageWorkThreadTie } from "@t3tools/contracts";
 
 import {
   MOORAGE_NEXT_GOALS,
@@ -61,6 +61,8 @@ export interface WorkRow {
   readonly touched?: number;
   /** The whole item as the server keeps it, once it was read. */
   readonly item?: MoorageWorkItem;
+  /** The threads it is tied to, oldest first. */
+  readonly threads?: ReadonlyArray<MoorageWorkThreadTie>;
 }
 
 export interface Milestone {

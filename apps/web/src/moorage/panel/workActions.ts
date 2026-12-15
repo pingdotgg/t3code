@@ -4,7 +4,9 @@ import type {
   EnvironmentId,
   MoorageWorkCreateInput,
   MoorageWorkItem,
+  MoorageWorkThreadHow,
   MoorageWorkUpdateInput,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -12,6 +14,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { ProductEntry } from "../products/data";
 import type { WorkRowView } from "../products/model";
 import { send, untilShown, useProductsState, workEnvironment } from "../products/store";
+import { tiedTo } from "./threadTies";
 
 // Keyed by text, so one item on one server is one atom.
 const wholeAtom = Atom.family((key: string) =>
@@ -20,12 +23,12 @@ const wholeAtom = Atom.family((key: string) =>
     if (environmentId === "") return null;
     const list = get(workEnvironment.list({ environmentId, input: {} }));
     const read = get(workEnvironment.item({ environmentId, input: { number: Number(number) } }));
-    const summaries = Option.getOrNull(AsyncResult.value(list))?.items;
+    const listed = Option.getOrNull(AsyncResult.value(list));
     const whole = Option.getOrNull(AsyncResult.value(read));
     // The time is read here, not while drawing, so the same answer gives the same row.
-    return summaries === undefined || whole === null
+    return listed === null || whole === null
       ? null
-      : wholeWorkRow(whole, summaries, Date.now());
+      : wholeWorkRow(whole, listed.items, Date.now(), listed.threads);
   }),
 );
 
@@ -97,10 +100,12 @@ export async function updateItem(
   );
 }
 
+/** `workOnIt` records the accept as made by Work on it. */
 export async function decide(
   row: WorkRowView,
   decision: "accept" | "reject",
   words: string,
+  workOnIt = false,
 ): Promise<Kept> {
   return kept(
     await change(
@@ -110,6 +115,7 @@ export async function decide(
         expectedRevision: row.revision ?? 1,
         decision,
         ...(words.trim() === "" ? {} : { words: words.trim() }),
+        ...(workOnIt ? { way: "work_on_it" as const } : {}),
       },
       showsItem,
     ),
@@ -167,6 +173,35 @@ export async function setMilestone(
       workEnvironment.setMilestone,
       { number: row.number, milestone: number },
       (_milestone, products) => holds(products) === (number === null ? null : String(number)),
+    ),
+  );
+}
+
+const isTied = (products: ReadonlyArray<ProductEntry>, number: number, thread: ScopedThreadRef) =>
+  itemOf(products, number)?.threads?.some(tiedTo(thread)) === true;
+
+const idsOf = ({ environmentId, threadId }: ScopedThreadRef) => ({ environmentId, threadId });
+
+export async function tieThread(
+  row: WorkRowView,
+  thread: ScopedThreadRef,
+  how: MoorageWorkThreadHow,
+): Promise<Kept> {
+  return kept(
+    await change(
+      workEnvironment.tie,
+      { number: row.number, ...idsOf(thread), how },
+      (_tie, products) => isTied(products, row.number, thread),
+    ),
+  );
+}
+
+export async function untieThread(row: WorkRowView, thread: ScopedThreadRef): Promise<Kept> {
+  return kept(
+    await change(
+      workEnvironment.untie,
+      { number: row.number, ...idsOf(thread) },
+      (_nothing, products) => !isTied(products, row.number, thread),
     ),
   );
 }

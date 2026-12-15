@@ -87,5 +87,13 @@ export function createMoorageWorkEnvironmentAtoms<R, E>(
       label: "environment-command:moorage-work:save-milestone",
       tag: WS_METHODS.moorageWorkSaveMilestone,
     }),
+    tie: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-work:tie",
+      tag: WS_METHODS.moorageWorkTie,
+    }),
+    untie: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:moorage-work:untie",
+      tag: WS_METHODS.moorageWorkUntie,
+    }),
   };
 }

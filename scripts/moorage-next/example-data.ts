@@ -15,6 +15,7 @@ import {
   type ChatAttachment,
   ChatAttachmentId,
   CommandId,
+  EnvironmentId,
   MessageId,
   type MoorageNoteNode,
   ORCHESTRATION_V2_WS_METHODS,
@@ -26,7 +27,7 @@ import * as Effect from "effect/Effect";
 
 import type { MOORAGE_CONVERSATIONS } from "../../apps/server/scripts/dev-replay/moorageConversations.ts";
 import { run } from "../scenarios/shell.ts";
-import { rpcClient, runPromise } from "../scenarios/t3.ts";
+import { environmentId as environmentIdOf, rpcClient, runPromise } from "../scenarios/t3.ts";
 import { repositoryKey } from "../../packages/client-runtime/src/moorageRepositories.ts";
 
 import { EXAMPLE_ARTIFACTS } from "./example-artifacts.ts";
@@ -444,7 +445,7 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
     ...held.milestones.map(({ number }) => number),
     ...held.goals.map(({ number }) => number),
   ]);
-  const made = exampleWork(places, taken, Date.now());
+  const { work: made, threads: workedOn } = exampleWork(places, taken, Date.now());
   yield* client["moorage.work.put"](made);
   work.push(
     ...(made.items ?? []).map(({ number }) => number),
@@ -455,6 +456,7 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
   console.log(
     `✓ ${made.items?.length ?? 0} Work Items, ${made.milestones?.length ?? 0} Milestones and ${made.goals?.length ?? 0} Goals`,
   );
+  const environmentId = EnvironmentId.make(yield* environmentIdOf(origin));
 
   const projectIds = new Map<string, ProjectId>();
   for (const [name, project] of Object.entries(PROJECTS)) {
@@ -581,6 +583,9 @@ const fill = Effect.fn("moorage.exampleData")(function* (home: string) {
       branch: null,
       worktreePath: null,
     });
+    // The items made up for this thread are tied to it the way the app ties them.
+    for (const { number } of workedOn.filter(({ title }) => title === example.title))
+      yield* client["moorage.work.tie"]({ number, environmentId, threadId, how: "worked_on" });
     const send = (
       text: string,
       type: "start_immediately" | "queue_after_active",
