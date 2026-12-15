@@ -246,6 +246,12 @@ const canOpenTcp = (host: string, port: number) =>
     return Effect.sync(() => socket.destroy());
   });
 
+export const TcpConnector = Context.Reference<
+  (host: string, port: number) => Effect.Effect<boolean>
+>("t3/cloud/ConnectReachability/TcpConnector", {
+  defaultValue: () => canOpenTcp,
+});
+
 /** Turning T3 Connect off and on stores the same config again but starts a new connector. */
 export interface CheckedTunnel {
   readonly configured: boolean;
@@ -268,6 +274,7 @@ const make = Effect.gen(function* () {
   const runtime = yield* ManagedEndpointRuntime.CloudManagedEndpointRuntime;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
+  const openTcp = yield* TcpConnector;
   // `order` ranks checks by start, so a slow older one cannot replace a newer result.
   const latestRef = yield* Ref.make(
     Option.none<{
@@ -405,11 +412,9 @@ const make = Effect.gen(function* () {
       endpoint?.kind === "timeout" ||
       endpoint?.kind === "network_error" ||
       (endpoint?.kind === "dns_failed" && endpoint.existsPublicly !== false);
-    const probeEdge = Effect.forEach(
-      TUNNEL_EDGE_HOSTS,
-      (host) => canOpenTcp(host, TUNNEL_EDGE_PORT),
-      { concurrency: "unbounded" },
-    ).pipe(Effect.map((results) => results.some(Boolean)));
+    const probeEdge = Effect.forEach(TUNNEL_EDGE_HOSTS, (host) => openTcp(host, TUNNEL_EDGE_PORT), {
+      concurrency: "unbounded",
+    }).pipe(Effect.map((results) => results.some(Boolean)));
     const [edgeReachable, exitNode] = yield* Effect.all(
       [
         needsEdgeProbe ? probeEdge : Effect.succeed(null),

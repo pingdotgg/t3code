@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -111,7 +112,10 @@ export function ThreadAttachmentScreen() {
       ) : (
         <>
           <NavigationBar
-            title={{ text: attachment.name, subtitle }}
+            title={{
+              text: voiceMessageDuration(attachment) === null ? attachment.name : m(msg("Audio")),
+              subtitle,
+            }}
             menu={{
               title: m(msg("File actions")),
               items: urlMenuItems(url, m, {

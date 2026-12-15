@@ -226,6 +226,10 @@ private enum AttachmentPicker {
       throw RuntimeError("Failed to read \(name).")
     }
     let size = orientedSize(source)
+    // An image source opens lazily, so a file that only claims to be an image gets this far.
+    guard size.width > 0, size.height > 0 else {
+      throw RuntimeError("Failed to read \(name).")
+    }
     let longest = max(size.width, size.height)
     let maxEdge = options.maxImageEdge
     let fitsBytes = keepsFormat && Double(fileSize(file)) <= options.maxImageBytes

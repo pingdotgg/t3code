@@ -36,10 +36,10 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
-import * as Calls from "./story/Calls.ts";
-import { Provider, Story, Thread } from "./story/Story.ts";
-import * as StubAdapter from "./story/StubAdapter.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as Calls from "../../testkit/story/Calls.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
+import * as StubAdapter from "../../testkit/story/StubAdapter.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 describe("Regressions: Settling a Thread With an Open Question or Approval", () => {
   const story = Story.make({ name: "thread-settle-open-question" });
@@ -609,10 +609,7 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
 
   const runningProviderTurnEvent = (
     turn: StubAdapter.StubTurn,
-  ): Extract<
-    ProviderAdapter.ProviderAdapterV2Event,
-    { readonly type: "provider_turn.updated" }
-  > => ({
+  ): Extract<ProviderAdapter.ProviderAdapterEvent, { readonly type: "provider_turn.updated" }> => ({
     type: "provider_turn.updated",
     driver: turn.driver,
     providerTurn: {
@@ -635,7 +632,7 @@ describe("Regressions: Settling a Thread With an Open Question or Approval", () 
   const emitProviderEventsAndAwait = (
     eventSink: EventSink.EventSinkV2["Service"],
     turn: StubAdapter.StubTurn,
-    events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+    events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
     until: (event: OrchestrationV2DomainEvent) => boolean,
   ) =>
     Effect.gen(function* () {
