@@ -16,6 +16,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
+  setBareLinkMeasure,
 } from "@t3tools/shared/markdownClipboard";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
@@ -221,6 +222,30 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
   }
   return ranges;
 }
+
+// Copy and paste ask Words where a bare URL ends: a trailing "?" stays outside, but "?q" joins it.
+setBareLinkMeasure((text) => {
+  if (!ensureWordsInitialized()) return undefined;
+  let html: string;
+  try {
+    html = decoder.decode(
+      wordsRenderToHtml(text, {
+        sourcePositions: true,
+        windowsPaths: true,
+        autolinkBoundaries: true,
+        cjk: true,
+      }),
+    );
+  } catch {
+    return undefined;
+  }
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const link = template.content.firstElementChild?.firstChild;
+  if (!(link instanceof HTMLAnchorElement)) return undefined;
+  const end = link.getAttribute("data-sourcepos")?.split("-")[1];
+  return end === undefined ? undefined : utf16Offsets(text)(Number(end));
+});
 
 const speechMathCache = new Map<string, ReadonlyArray<{ start: number; end: number }>>();
 

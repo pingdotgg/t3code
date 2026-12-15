@@ -9,6 +9,8 @@ import { cdp, page } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
+import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
+
 import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
 
@@ -304,3 +306,12 @@ it.live("keeps a relative workflow run link in the app, as apps/web (#54101)", (
     });
   }),
 );
+
+it("a pasted link keeps query-like text that follows it outside the URL, as apps/web", () => {
+  expect(
+    restorePastedMarkdownLinks(
+      "See https://example.com/api/?view=full",
+      '<p>See <a href="https://example.com/api/">https://example.com/api/</a>?view=full</p>',
+    ),
+  ).toBe("See [https://example.com/api/](https://example.com/api/)?view=full");
+});
