@@ -2719,6 +2719,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reads commit subjects as UTF-8 whatever the log output encoding", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "feature/latin1-log"]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "café"]);
+        yield* git(cwd, ["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+
+        const result = yield* driver.getReviewBranchCommits({ cwd, baseRef: initialBranch });
+        assert.strictEqual(result.commits[0]?.subject, "café");
+      }),
+    );
+
     it.effect("previews one selected commit, a merge against its first parent", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -4633,6 +4647,71 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    // A driver whose Git runs `afterListing` as soon as `ls-files --others` has listed the
+    // untracked files, like a build changing its own output while the review reads it.
+    const makeDriverChangingAfterListing = (
+      afterListing: Effect.Effect<void, PlatformError.PlatformError>,
+    ) =>
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+            if (!args.includes("ls-files") || !args.includes("--others")) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => afterListing),
+                Effect.orDie,
+              ),
+            });
+          }),
+        );
+        return yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+      });
+
+    it.effect("keeps the review working when an untracked file vanishes after it is listed", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+        yield* writeTextFile(cwd, "screenshot.png", "short-lived\n");
+        const driver = yield* makeDriverChangingAfterListing(
+          fileSystem.remove(NodePath.join(cwd, "screenshot.png"), { force: true }),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+
+        assert.include(source?.diff ?? "", "+# tracked change");
+        assert.isFalse(source?.truncated);
+      }),
+    );
+
+    it.effect("marks the review incomplete when a listed untracked file becomes ignored", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "# tracked change\n");
+        yield* writeTextFile(cwd, "build.log", "output\n");
+        const fileSystem = yield* FileSystem.FileSystem;
+        const driver = yield* makeDriverChangingAfterListing(
+          fileSystem.writeFileString(NodePath.join(cwd, ".gitignore"), "build.log\n"),
+        );
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+
+        assert.include(source?.diff ?? "", "+# tracked change");
+        assert.isTrue(source?.truncated);
+      }),
+    );
+
     it.effect("counts no lines in a PDF whose first 8 KB has no NUL byte", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -5924,7 +6003,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reports renamed and non-ASCII files by paths that can be committed", () =>
+    it.effect("commits renamed and non-ASCII paths with the original message", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -5944,9 +6023,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           { path: "src/new.ts", insertions: 1, deletions: 0 },
           { path: "src/old.ts", insertions: 0, deletions: 0 },
         ]);
-        yield* driver.commit(cwd, "Commit selection", "", {
+        yield* git(cwd, ["config", "i18n.commitEncoding", "ISO-8859-1"]);
+        yield* driver.commit(cwd, "Update café notes", "Résumé", {
           stage: { filePaths: status.workingTree.files.map((file) => file.path) },
         });
+        assert.equal(
+          yield* git(cwd, ["log", "-1", "--encoding=UTF-8", "--format=%B"]),
+          "Update café notes\n\nRésumé",
+        );
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }),
     );
@@ -10215,6 +10299,8 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       const path = yield* Path.Path;
       const cwd = yield* makeTmpDir("git-untracked-totals-");
       yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["branch", "-M", "main"]);
+      yield* git(cwd, ["checkout", "-b", "topic"]);
       const many = path.join(cwd, "many");
       yield* fs.makeDirectory(many);
       yield* Effect.forEach(
@@ -10223,10 +10309,13 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
         { concurrency: 64, discard: true },
       );
 
+      let mergeBases = 0;
       let listings = 0;
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawner = ChildProcessSpawner.make((command) =>
         Effect.suspend(() => {
+          if (ChildProcess.isStandardCommand(command) && command.args.includes("merge-base"))
+            mergeBases++;
           if (
             ChildProcess.isStandardCommand(command) &&
             command.args.includes("ls-files") &&
@@ -10244,9 +10333,12 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
 
       assert.strictEqual((yield* read).branchChanges, undefined, "too many files to count");
       assert.strictEqual(listings, 1);
+      assert.strictEqual(mergeBases, 1);
       yield* read;
+      yield* writeTextFile(cwd, "notes.txt", "one\n");
       yield* read;
       assert.strictEqual(listings, 1, "the failed listing is not repeated within the backoff");
+      assert.strictEqual(mergeBases, 1, "the retry delay also skips merge-base resolution");
 
       yield* TestClock.adjust("1 minute");
       yield* read;
@@ -10260,7 +10352,11 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* writeTextFile(cwd, "notes.txt", "one\ntwo\n");
       const status = yield* read;
       assert.strictEqual(listings, 3);
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+      assert.deepStrictEqual(status.branchChanges, {
+        baseRef: "main",
+        insertions: 2,
+        deletions: 0,
+      });
     }),
   );
 
@@ -10357,14 +10453,79 @@ it.layer(layerTest)("branch change totals after a failed read", (it) => {
       yield* fs.remove(many, { recursive: true });
       const refreshed = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       assert.strictEqual(refreshed.hasWorkingTreeChanges, false);
+      // The folder returns alongside another root before the old listing fails.
+      yield* fs.makeDirectory(many);
+      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
+      yield* writeTextFile(cwd, "other.txt", "one\n");
+      yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: false });
       yield* Deferred.succeed(releaseListing, undefined);
       assert.strictEqual((yield* Fiber.join(first)).branchChanges, undefined);
 
-      yield* fs.makeDirectory(many);
-      yield* writeTextFile(cwd, "many/notes.txt", "one\ntwo\n");
       const status = yield* read;
       assert.strictEqual(listings, 2, "the returning folder is listed again");
-      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 2, deletions: 0 });
+      assert.deepStrictEqual(status.branchChanges, { baseRef: null, insertions: 3, deletions: 0 });
     }),
   );
 });
+
+it.effect("reads the current default branch for remote status in the upstream lookup", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command)) {
+          spawnedArgs.push(command.args.map(String));
+        }
+        return delegate.spawn(command);
+      });
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(layerServerConfig),
+      );
+      const remoteDir = yield* makeTmpDir();
+      yield* git(remoteDir, ["init", "--bare", "--initial-branch=main"]);
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["remote", "add", "origin", remoteDir]);
+      yield* git(cwd, ["push", "-u", "origin", "HEAD:main"]);
+      yield* git(cwd, ["push", "origin", "HEAD:next"]);
+      yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+      const readRemote = driver.statusDetailsRemote(cwd, { refreshUpstream: false });
+      const originHeadSpawns = () =>
+        spawnedArgs
+          .filter((args) => args.includes("refs/remotes/origin/HEAD"))
+          .map((args) => args.some((arg) => arg.endsWith("@{upstream}")));
+
+      yield* driver.statusDetailsLocal(cwd);
+      spawnedArgs.length = 0;
+      const first = yield* readRemote;
+      assert.strictEqual(first.defaultBranch, "main");
+      assert.strictEqual(first.upstreamRef, "origin/main");
+      assert.deepStrictEqual(originHeadSpawns(), [true], "read with the upstream, not alone");
+
+      // Local status still holds `main`; a remote read must not.
+      yield* git(cwd, ["remote", "set-head", "origin", "next"]);
+      assert.strictEqual((yield* readRemote).defaultBranch, "next");
+
+      yield* git(cwd, ["remote", "set-head", "origin", "--delete"]);
+      spawnedArgs.length = 0;
+      const withoutRemoteHead = yield* readRemote;
+      assert.strictEqual(withoutRemoteHead.defaultBranch, null);
+      assert.strictEqual(withoutRemoteHead.upstreamRef, "origin/main");
+      assert.deepStrictEqual(originHeadSpawns(), [true]);
+
+      yield* git(cwd, ["remote", "set-head", "origin", "next"]);
+      yield* git(cwd, ["checkout", "-b", "no-upstream"]);
+      const withoutUpstream = yield* readRemote;
+      assert.strictEqual(withoutUpstream.upstreamRef, null);
+      assert.strictEqual(withoutUpstream.defaultBranch, "next");
+
+      yield* git(cwd, ["remote", "rename", "origin", "upstream"]);
+      yield* git(cwd, ["checkout", "-"]);
+      const renamed = yield* readRemote;
+      assert.strictEqual(renamed.upstreamRef, "upstream/main");
+      assert.strictEqual(renamed.defaultBranch, "next");
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);

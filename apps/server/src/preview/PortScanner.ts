@@ -36,6 +36,12 @@ import * as ProcessRunner from "../processRunner.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { probeTlsListener } from "./tlsProbe.ts";
 
+export const ProcessGroupSignaler = Context.Reference<
+  (pgid: number, signal: "SIGTERM" | "SIGKILL") => void
+>("t3/preview/PortScanner/ProcessGroupSignaler", {
+  defaultValue: () => signalProcessGroup,
+});
+
 export class PortDiscovery extends Context.Service<
   PortDiscovery,
   {
@@ -1502,11 +1508,12 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       yield* processLauncher.currentPid,
     );
     if (group === null) return yield* new PreviewStopLocalServerError({ reason: "shared-group" });
+    const signalGroupFn = yield* ProcessGroupSignaler;
     // False when the whole group already exited.
     const signalGroup = (signal: "SIGTERM" | "SIGKILL") =>
       Effect.suspend(() => {
         try {
-          signalProcessGroup(group, signal);
+          signalGroupFn(group, signal);
           return Effect.succeed(true);
         } catch (cause) {
           return isNoSuchProcess(cause)

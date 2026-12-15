@@ -1,2 +1,2 @@
 export { CursorDriver, type CursorDriverEnv } from "./server/driver.ts";
-export { type CursorAdapterV2DriverEnv } from "./server/adapter.ts";
+export { type CursorAdapterDriverEnv } from "./server/adapter.ts";
