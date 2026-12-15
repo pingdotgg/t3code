@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -247,6 +248,50 @@ it.effect.each(storageCases)(
             AND json_extract(payload_json, '$.requestId') = ${requestId}
           ORDER BY ordinal ASC LIMIT 1`;
         assert.isTrue(queryPlan.some((row) => row.detail.includes("turn_items_node_ordinal_idx")));
+
+        const tracedStatements: Array<string> = [];
+        const sqlTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              const query = span.attributes.get("db.query.text");
+              if (typeof query === "string") tracedStatements.push(query);
+            };
+            return span;
+          },
+        });
+        yield* store.getRunningTurnContext(threadId).pipe(Effect.withTracer(sqlTracer));
+        assert.deepEqual(
+          yield* store.getHeldQueuedRuns(threadId).pipe(Effect.withTracer(sqlTracer)),
+          [],
+        );
+        assert.deepEqual(
+          yield* store
+            .getInheritedBackgroundTurnItems({
+              threadId,
+              currentProviderThreadId: providerThreadId,
+              currentRunOrdinal: 2,
+            })
+            .pipe(Effect.withTracer(sqlTracer)),
+          [],
+        );
+        for (const [needle, index] of [
+          ["status = 'running'", "orchestration_v2_projection_runs_thread_status_idx"],
+          ["status = 'queued'", "orchestration_v2_projection_runs_thread_status_idx"],
+          [
+            "orchestration_v2_projection_turn_items AS item",
+            "orchestration_v2_projection_turn_items_active_ordinal_idx",
+          ],
+        ] as const) {
+          const statement = tracedStatements.find((query) => query.includes(needle));
+          assert.isDefined(statement);
+          const plan = yield* sql.unsafe<{ readonly detail: string }>(
+            `EXPLAIN QUERY PLAN ${statement}`,
+          );
+          assert.isTrue(plan.some((row) => row.detail.includes(index)));
+        }
       }
       const running = yield* store.getRunningTurnContext(threadId);
       assert.equal(running.run?.id, runId);
