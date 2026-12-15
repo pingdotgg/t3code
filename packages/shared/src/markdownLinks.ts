@@ -31,7 +31,7 @@ const ROOT_ONLY_PATH_PATTERN = /^(?:~\/|\.{1,2}\/|\/|[A-Za-z]:[\\/]|\\\\)$/;
 // here was percent-encoded in the link. The final segment is optional so an explicit
 // folder link may end in `/` (`patches/`, `docs/My Folder/`). A bare name with no slash still fails.
 const RELATIVE_FILE_PATH_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*\/)+(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
+  /^(?:(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+)*\/)+(?:(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
 
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_PATTERN =
@@ -150,9 +150,11 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
+const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})`;
+
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
     "u",
   );
 
