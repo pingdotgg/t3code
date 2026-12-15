@@ -279,8 +279,8 @@ function SubagentListPages<
         aria-label={props.label}
         className={cn("scroll-mt-7", props.className)}
         onFocusCapture={(event) => {
-          if (!paged) return;
-          // New work sorts to the front. Keep the focused row mounted across page boundaries.
+          // New work sorts to the front. Keep the focused row mounted across page boundaries,
+          // including when an unpaged list grows past one page while a row has focus.
           const index = Array.from(event.currentTarget.children).findIndex((child) =>
             child.contains(event.target),
           );
