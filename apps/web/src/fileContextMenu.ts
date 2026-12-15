@@ -26,7 +26,11 @@ import { useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
-import { useEditorsForWorkspace } from "./workspaceEditors";
+import {
+  editorsForTarget,
+  useEditorsForWorkspace,
+  workspaceEditorTarget,
+} from "./workspaceEditors";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, useMessages } from "gt-react";
 
@@ -151,6 +155,20 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     editorIds: availableEditors,
   };
   const editorIcons = useEditorMenuIcons(availableEditors);
+  const capabilitiesFor = (
+    target: FileContextMenuTarget,
+    absolutePath: string,
+  ): FileContextMenuCapabilities => ({
+    ...capabilities,
+    editorIds: editorsForTarget(
+      capabilities.editorIds,
+      workspaceEditorTarget({
+        path: absolutePath,
+        workspaceRoot,
+        isFile: target.isDirectory !== true,
+      }),
+    ),
+  });
 
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
@@ -169,7 +187,12 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
         : (action.slice("editor:".length) as EditorId);
     if (action === "open" && !capabilities.canOpenDefault) return;
     if (reveal && capabilities.revealLabel === undefined) return;
-    if (action !== "open" && !reveal && !capabilities.editorIds.includes(editor)) return;
+    if (
+      action !== "open" &&
+      !reveal &&
+      !capabilitiesFor(target, absolutePath).editorIds.includes(editor)
+    )
+      return;
 
     if (remoteHost !== null) {
       const url = buildRemoteOpenUrl({
@@ -204,18 +227,23 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
     });
   };
 
+  const buildItems = (target: FileContextMenuTarget) => {
+    const absolutePath = resolveFileContextMenuAbsolutePath(target);
+    return buildFileContextMenuItems({
+      hasAbsolutePath: absolutePath !== null,
+      capabilities: absolutePath === null ? capabilities : capabilitiesFor(target, absolutePath),
+      editorIcons,
+      resolve,
+    });
+  };
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -223,13 +251,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null, workspac
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

@@ -52,7 +52,11 @@ import {
 } from "./threadDetailsPanelStyles";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useComposerMenuState } from "./useComposerMenuState";
-import { useEditorsForWorkspace } from "../../workspaceEditors";
+import {
+  editorsForTarget,
+  useEditorsForWorkspace,
+  workspaceEditorTarget,
+} from "../../workspaceEditors";
 
 type OpenInOption = EditorIconOption & { label: string };
 
@@ -116,10 +120,14 @@ export const OpenInPicker = memo(function OpenInPicker({
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
   const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
-  const menuEditors = useEditorsForWorkspace(
+  const workspaceEditors = useEditorsForWorkspace(
     environmentId,
     effectiveEditors,
     remote.mode === "local-exec" ? workspaceRoot : null,
+  );
+  const menuEditors = editorsForTarget(
+    workspaceEditors,
+    workspaceEditorTarget({ path: openInCwd ?? "", workspaceRoot, isFile: openInCwdIsFile }),
   );
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";

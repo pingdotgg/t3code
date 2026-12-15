@@ -272,6 +272,7 @@ it.effect.skipIf(windowsHost)(
             layerTest({
               platform: "darwin",
               env: { PATH: bin, HOME: home },
+              path: withSystemBin(path, path.join(home, "system-bin")),
               onSpawn: (command) => spawned.push(command),
             }),
           ),
@@ -295,6 +296,42 @@ it.effect.skipIf(windowsHost)(
       assert.deepEqual(
         spawned.map((command) => [command.command, ...command.args]),
         [["open", "obsidian://open?path=%2FUsers%2Fserver%2Fvault%2FDaily%20note%20%231.md"]],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(windowsHost)(
+  "offers Obsidian on Linux only from a graphical non-WSL session with an obsidian handler",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-obsidian-linux-" });
+      for (const name of ["xdg-open", "xdg-mime"]) {
+        yield* fs.writeFileString(path.join(bin, name), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(bin, name), 0o755);
+      }
+      const offersObsidian = (env: Record<string, string>) =>
+        ExternalLauncher.ExternalLauncher.pipe(
+          Effect.flatMap((launcher) => launcher.resolveAvailableEditors()),
+          Effect.map((editors) => editors.includes("obsidian")),
+          Effect.provide(
+            layerTest({
+              platform: "linux",
+              env: { PATH: bin, ...env },
+              spawnResult: (command) =>
+                command.command === "xdg-mime" && command.args.includes("x-scheme-handler/obsidian")
+                  ? { stdout: "obsidian.desktop\n" }
+                  : undefined,
+            }),
+          ),
+          Effect.provideService(HostProcess.Environment, { PATH: bin, ...env }),
+        );
+
+      assert.isTrue(yield* offersObsidian({ WAYLAND_DISPLAY: "wayland-1" }));
+      assert.isFalse(yield* offersObsidian({}));
+      assert.isFalse(
+        yield* offersObsidian({ WAYLAND_DISPLAY: "wayland-1", WSL_DISTRO_NAME: "Ubuntu-24.04" }),
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

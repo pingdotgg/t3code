@@ -331,6 +331,22 @@ const hasDefaultLinuxMimeTypeHandler = Effect.fn("externalLauncher.hasDefaultLin
   },
 );
 
+// xdg-open only reaches an app from a graphical session with a default handler for the type.
+const canXdgOpen = Effect.fn("externalLauncher.canXdgOpen")(function* (
+  env: NodeJS.ProcessEnv,
+  mimeType: string,
+): Effect.fn.Return<
+  boolean,
+  never,
+  FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+> {
+  return (
+    hasGraphicalLinuxSession(env) &&
+    (yield* isCommandAvailable("xdg-open", { env })) &&
+    (yield* hasDefaultLinuxMimeTypeHandler(env, mimeType))
+  );
+});
+
 const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManagerCommand")(
   function* (
     command: string,
@@ -340,12 +356,8 @@ const isUsableFileManagerCommand = Effect.fn("externalLauncher.isUsableFileManag
     never,
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   > {
-    if (!(yield* isCommandAvailable(command, { env }))) {
-      return false;
-    }
-    return (
-      command !== "xdg-open" || (yield* hasDefaultLinuxMimeTypeHandler(env, "inode/directory"))
-    );
+    if (command === "xdg-open") return yield* canXdgOpen(env, "inode/directory");
+    return yield* isCommandAvailable(command, { env });
   },
 );
 
@@ -485,8 +497,9 @@ const hasUrlSchemeHandler = Effect.fn("externalLauncher.hasUrlSchemeHandler")(fu
   never,
   FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
 > {
-  if (platform === "linux")
-    return yield* hasDefaultLinuxMimeTypeHandler(env, `x-scheme-handler/${scheme}`);
+  // WSL opens URLs through Windows, which cannot reach a Linux vault path.
+  if (shouldUseWindowsHostFromWsl(platform, env)) return false;
+  if (platform === "linux") return yield* canXdgOpen(env, `x-scheme-handler/${scheme}`);
   if (platform === "win32") {
     const protocol = yield* queryWindowsRegistryValue(resolveWindowsRoot(env), `HKCR\\${scheme}`, [
       "/v",
