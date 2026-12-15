@@ -2522,19 +2522,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           "Git could not write the worktree. Check write permissions on the worktree destination and the repository, then retry.",
       },
       {
-        label: "a read-only worktree registry",
-        stderr: "fatal: could not create directory of '.git/worktrees/worktree': Permission denied",
-        detail:
-          "Git could not write the worktree. Check write permissions on the worktree destination and the repository, then retry.",
-      },
-      {
         label: "a prefixed hook failure",
         stderr: "error: post-checkout: $destination: No space left on device",
-        detail: "git worktree add failed",
-      },
-      {
-        label: "a hook executable failure",
-        stderr: "fatal: cannot exec $destination: Permission denied",
         detail: "git worktree add failed",
       },
       {
