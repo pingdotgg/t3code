@@ -137,6 +137,15 @@ it.layer(layerServer)("SnapTools", (it) => {
           fixed: null,
           picture: "The image below",
         });
+        expect(JSON.stringify(result.structuredContent)).not.toContain(
+          Buffer.from((image as { data: Uint8Array }).data).toString("base64"),
+        );
+
+        const picture = yield* keepContent("not-a-snap", pngOf(4, 4));
+        const notASnap = yield* call("snap_read", { number: picture }, threadAgent);
+        expect(JSON.stringify(notASnap.content)).toContain(
+          `Artifact ${picture} is not a Snap; snap_list lists Snaps.`,
+        );
 
         // Only agents in threads see Snaps.
         const outside = yield* Effect.flip(call("snap_read", { number }));

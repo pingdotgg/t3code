@@ -127,7 +127,7 @@ const SnapReadTool = Tool.make("snap_read", {
 
 const SnapTakeTool = Tool.make("snap_take", {
   description:
-    "Take a Snap of the page already open in your browser panel and keep it as proof that a fix works; it is kept as fixed. People see it on the Artifacts page.",
+    "Take a Snap of the page already open in your browser panel and keep it as proof that a fix works; the proof Snap itself is kept as fixed. People see it on the Artifacts page.",
   parameters: Schema.Struct({
     words: Words("What the Snap shows or proves; it becomes the Snap's title."),
     tabId: Schema.optional(

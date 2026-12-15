@@ -5,8 +5,14 @@ const MAX_WIDTH = 1280;
 const MAX_HEIGHT = 2000;
 /** Models refuse an image over 5 MB once it is in base64. */
 const MAX_BYTES = 3 * 1024 * 1024;
-/** A larger PNG is not decoded: its pixels alone would take hundreds of megabytes. */
-const MAX_DECODED_PIXELS = 40_000_000;
+/** About a 5K screen. A larger PNG is not decoded, which would hold the server's thread too long. */
+const MAX_DECODED_PIXELS = 15_000_000;
+/** Bytes of a stored picture worth reading at all. */
+export const MAX_SOURCE_BYTES = 50 * 1024 * 1024;
+
+/** A PNG is shrunk; a JPEG or WebP goes as it is when it already fits; nothing else goes. */
+export const isModelPictureType = (mimeType: string) =>
+  mimeType === "image/png" || mimeType === "image/jpeg" || mimeType === "image/webp";
 
 export interface ModelPicture {
   readonly mimeType: string;
@@ -35,6 +41,23 @@ const jpegSize = (bytes: Uint8Array) => {
     offset += 2 + length;
   }
   return null;
+};
+
+const webpSize = (bytes: Uint8Array) => {
+  const view = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.length < 30 || view.toString("latin1", 8, 12) !== "WEBP") return null;
+  switch (view.toString("latin1", 12, 16)) {
+    case "VP8X":
+      return { width: 1 + view.readUIntLE(24, 3), height: 1 + view.readUIntLE(27, 3) };
+    case "VP8 ":
+      return { width: view.readUInt16LE(26) & 0x3fff, height: view.readUInt16LE(28) & 0x3fff };
+    case "VP8L": {
+      const bits = view.readUInt32LE(21);
+      return { width: 1 + (bits & 0x3fff), height: 1 + ((bits >> 14) & 0x3fff) };
+    }
+    default:
+      return null;
+  }
 };
 
 const decode = (bytes: Uint8Array) =>
@@ -87,14 +110,11 @@ const shrunk = (source: PNG, width: number, height: number) => {
   return target;
 };
 
-/**
- * A copy of a picture small enough to hand to a model, as `preview_snapshot` would. A PNG is
- * shrunk; a JPEG goes as it is when it already fits. Null for anything else.
- */
+/** A copy of a picture small enough to hand to a model, as `preview_snapshot` would. */
 export async function modelPictureOf(picture: ModelPicture): Promise<ModelPicture | null> {
   const { mimeType, bytes } = picture;
-  if (mimeType === "image/jpeg") {
-    const size = jpegSize(bytes);
+  if (mimeType === "image/jpeg" || mimeType === "image/webp") {
+    const size = mimeType === "image/jpeg" ? jpegSize(bytes) : webpSize(bytes);
     return size && fits(size.width, size.height) && bytes.byteLength <= MAX_BYTES ? picture : null;
   }
   if (mimeType !== "image/png") return null;

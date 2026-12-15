@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 
 import * as ArtifactOrigin from "./ArtifactOrigin.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
-import { modelPictureOf } from "./modelPicture.ts";
+import { isModelPictureType, MAX_SOURCE_BYTES, modelPictureOf } from "./modelPicture.ts";
 
 type Facts = MoorageArtifact["facts"];
 type ReadError =
@@ -91,7 +91,13 @@ const make = Effect.gen(function* () {
     read: Effect.fn("Snaps.read")(function* (number) {
       const snap = yield* snapOf(number);
       const file = yield* store.fileOf(number).pipe(Effect.mapError(failed("read")));
-      if (file === null || !file.mimeType.startsWith("image/")) return { snap, picture: null };
+      if (
+        file === null ||
+        !isModelPictureType(file.mimeType) ||
+        file.sizeBytes > MAX_SOURCE_BYTES
+      ) {
+        return { snap, picture: null };
+      }
       const bytes = yield* fileSystem.readFile(file.path).pipe(
         Effect.map((data): Uint8Array | null => data),
         Effect.catchIf(

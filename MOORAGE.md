@@ -125,7 +125,9 @@ fork's file.
   listed in `evals/mcp-tool-use/run.ts` (cases in `cases/snaps.ndjson`). Only agents in threads get
   them, and any thread reads every Snap, since one a person takes has no thread; one in the bin is
   not found. `snap_read` hands the model a copy no wider than `preview_snapshot`'s picture
-  (`modelPicture.ts`); people keep the full one. A Snap an agent takes is proof, kept already fixed.
+  (`modelPicture.ts`): a PNG is shrunk, a JPEG or WebP goes only when it already fits, and the
+  model gets the words and facts alone otherwise. People keep the full picture. A Snap an agent
+  takes is proof, kept already fixed.
   Step 5 of `moorage.sqlite` (`5_SnapFixed`) keeps when a Snap was fixed and what fixed it.
 - Artifacts, the app's side. Ours alone: `apps/web/src/moorage/artifacts/`. It shows only what the
   server keeps, and nothing where a server lacks the capability `moorageArtifacts`. An artifact put on
