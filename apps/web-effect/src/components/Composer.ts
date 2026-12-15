@@ -2,6 +2,7 @@ import {
   composerRequiresModifier,
   composerShortcutEmpty,
 } from "@t3tools/client-runtime/composer-shortcut-context";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { StickyModelOptions, withStickyOptions } from "./composer/stickyModelOptions.ts";
 import { persistDraftContext, readDraftContext } from "./composer/draftContext.ts";
 import { PendingQuestionDrafts, withQuestionDraft } from "./composer/questionDrafts.ts";
@@ -3548,6 +3549,7 @@ function AttachmentRow(
           .class(
             "min-w-0 cursor-pointer truncate text-start hover:underline focus-visible:outline-2",
           )
+          .attr("dir", textDirection(name))
           .on("click", open)
           .children(name),
         h.span
