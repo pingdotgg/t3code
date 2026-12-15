@@ -1,4 +1,13 @@
 import {
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+  type ComposerContextId,
+  type ReviewCommentContextRecord,
+} from "@t3tools/contracts";
+
+import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
+import {
   diffChangeMarker,
   findDiffExcerpt,
   formatDiffExcerpt,
@@ -7,6 +16,41 @@ import {
 
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
+
+export const FILE_COMMENT_SECTION_TITLE = "File comment";
+const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
+
+// Matches ReviewCommentContextRecord schema limits in @t3tools/contracts.
+const REVIEW_COMMENT_SECTION_ID_MAX_CHARS = 255;
+const REVIEW_COMMENT_FENCE_LANGUAGE_MAX_CHARS = 64;
+const REVIEW_COMMENT_TRUNCATION_MARKER = "\n… truncated …";
+const DEFAULT_LEGACY_REVIEW_COMMENT_ID = "legacy_review-comment_1" as ComposerContextId;
+
+function sliceSurrogateSafe(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let end = Math.max(0, max);
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return value.slice(0, end);
+}
+
+export function clampReviewCommentText(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const prefixMax = Math.max(0, max - REVIEW_COMMENT_TRUNCATION_MARKER.length);
+  return `${sliceSurrogateSafe(value, prefixMax)}${REVIEW_COMMENT_TRUNCATION_MARKER}`;
+}
+
+export function clampReviewCommentSectionId(sectionId: string): string {
+  return sliceSurrogateSafe(sectionId, REVIEW_COMMENT_SECTION_ID_MAX_CHARS);
+}
+
+export function clampReviewCommentShortString(value: string): string {
+  return sliceSurrogateSafe(value, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS);
+}
+
+export function clampReviewCommentFenceLanguage(language: string): string {
+  return sliceSurrogateSafe(language, REVIEW_COMMENT_FENCE_LANGUAGE_MAX_CHARS);
+}
 
 /** A file's lines in a review section, and the range of them a comment covers. */
 export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewCommentLine> {
@@ -43,6 +87,47 @@ export function buildReviewCommentTarget<Line extends ReviewCommentLine>(
   };
 }
 
+export function isFileReviewSectionId(sectionId: string): boolean {
+  return sectionId.startsWith("file:");
+}
+
+export function isFileQuoteReviewComment(comment: {
+  readonly sectionId: string;
+  readonly text: string;
+}): boolean {
+  return isFileReviewSectionId(comment.sectionId) && comment.text.trim().length === 0;
+}
+
+export function resolveReviewCommentSectionTitle(comment: {
+  readonly sectionId: string;
+  readonly sectionTitle: string;
+  readonly text: string;
+}): string {
+  if (
+    isFileReviewSectionId(comment.sectionId) &&
+    comment.sectionTitle === FILE_COMMENT_SECTION_TITLE
+  ) {
+    return comment.text.trim().length > 0 ? FILE_COMMENT_SECTION_TITLE : FILE_EXCERPT_SECTION_TITLE;
+  }
+  return comment.sectionTitle;
+}
+
+export function inferReviewCommentFenceLanguage(filePath: string): string {
+  const normalizedPath = filePath.replaceAll("\\", "/");
+  const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1).toLowerCase();
+  const extensionIndex = fileName.lastIndexOf(".");
+  let rawLanguage = "text";
+  if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
+    rawLanguage = fileName.slice(extensionIndex + 1);
+  } else if (fileName.startsWith(".") && fileName.length > 1) {
+    rawLanguage = fileName.slice(1);
+  }
+  if (/[\s`]/.test(rawLanguage)) {
+    return "text";
+  }
+  return clampReviewCommentFenceLanguage(rawLanguage) || "text";
+}
+
 export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
   target: ReviewCommentTarget<Line>,
 ): string {
@@ -54,6 +139,10 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
 
   if (firstNumber === null || lastNumber === null || firstNumber > lastNumber) {
     return lines.length === 1 ? "line" : `${lines.length} lines`;
+  }
+
+  if (isFileReviewSectionId(target.sectionId)) {
+    return firstNumber === lastNumber ? `L${firstNumber}` : `L${firstNumber} to L${lastNumber}`;
   }
 
   const firstMarker = diffChangeMarker(firstLine.change).trim();
@@ -108,6 +197,72 @@ function escapeReviewCommentAttribute(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
+function buildReviewCommentFields<Line extends ReviewCommentLine>(
+  target: ReviewCommentTarget<Line>,
+  comment: string,
+) {
+  const isFile = isFileReviewSectionId(target.sectionId);
+  const text = clampReviewCommentText(comment.trim(), COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS);
+  const sectionId = clampReviewCommentSectionId(target.sectionId);
+  const sectionTitle = clampReviewCommentShortString(
+    resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: target.sectionTitle,
+      text,
+    }),
+  );
+  const filePath = clampReviewCommentShortString(target.filePath);
+  const rangeLabel = clampReviewCommentShortString(formatReviewSelectedRangeLabel(target));
+  const selectedLines = getSelectedReviewCommentLines(target);
+  const rawDiff = isFile
+    ? selectedLines.map((line) => line.content).join("\n")
+    : formatDiffExcerpt(selectedLines);
+  const diff = clampReviewCommentText(rawDiff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS);
+  const fenceLanguage = isFile
+    ? clampReviewCommentFenceLanguage(inferReviewCommentFenceLanguage(target.filePath))
+    : "diff";
+  const startIndex = Math.max(0, Math.trunc(Math.min(target.startIndex, target.endIndex)));
+  const endIndex = Math.max(startIndex, Math.trunc(Math.max(target.startIndex, target.endIndex)));
+  return {
+    sectionId,
+    sectionTitle,
+    filePath,
+    startIndex,
+    endIndex,
+    rangeLabel,
+    text,
+    diff,
+    fenceLanguage,
+  };
+}
+
+/** Builds a schema-bounded `ReviewCommentContextRecord` directly from `target` and `comment`. */
+export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
+  target: ReviewCommentTarget<Line>,
+  comment: string,
+  contextId: ComposerContextId = DEFAULT_LEGACY_REVIEW_COMMENT_ID,
+): ReviewCommentContextRecord {
+  const fields = buildReviewCommentFields(target, comment);
+  const basename = fields.filePath.split(/[\\/]/).at(-1) ?? fields.filePath;
+  const rangeLabel = fields.rangeLabel || "line";
+  const label = sanitizeComposerContextLabel(`${basename} ${rangeLabel}`, "review-comment");
+  return {
+    version: 1,
+    contextId,
+    kind: "review-comment",
+    label,
+    sectionId: fields.sectionId,
+    sectionTitle: fields.sectionTitle || "Review",
+    filePath: fields.filePath,
+    startIndex: fields.startIndex,
+    endIndex: fields.endIndex,
+    rangeLabel,
+    text: fields.text,
+    diff: fields.diff,
+    fenceLanguage: fields.fenceLanguage,
+  };
+}
+
 /**
  * The `<review_comment>` block for a comment on `target`. Clients upgrade it into a context
  * record with `upgradeLegacyContextMessage` before it reaches a draft.
@@ -116,27 +271,26 @@ export function formatReviewCommentContext<Line extends ReviewCommentLine>(
   target: ReviewCommentTarget<Line>,
   comment: string,
 ): string {
-  const rangeLabel = formatReviewSelectedRangeLabel(target);
-  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
+  const fields = buildReviewCommentFields(target, comment);
   const longestBacktickRun = Math.max(
     0,
-    ...Array.from(diff.matchAll(/`+/g), (match) => match[0].length),
+    ...Array.from(fields.diff.matchAll(/`+/g), (match) => match[0].length),
   );
   const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
   return [
     [
       "<review_comment",
-      ` sectionId="${escapeReviewCommentAttribute(target.sectionId)}"`,
-      ` sectionTitle="${escapeReviewCommentAttribute(target.sectionTitle)}"`,
-      ` filePath="${escapeReviewCommentAttribute(target.filePath)}"`,
-      ` startIndex="${target.startIndex}"`,
-      ` endIndex="${target.endIndex}"`,
-      ` rangeLabel="${escapeReviewCommentAttribute(rangeLabel)}"`,
+      ` sectionId="${escapeReviewCommentAttribute(fields.sectionId)}"`,
+      ` sectionTitle="${escapeReviewCommentAttribute(fields.sectionTitle)}"`,
+      ` filePath="${escapeReviewCommentAttribute(fields.filePath)}"`,
+      ` startIndex="${fields.startIndex}"`,
+      ` endIndex="${fields.endIndex}"`,
+      ` rangeLabel="${escapeReviewCommentAttribute(fields.rangeLabel)}"`,
       ">",
     ].join(""),
-    comment.trim(),
-    `${fence}diff`,
-    diff,
+    fields.text,
+    `${fence}${fields.fenceLanguage}`,
+    fields.diff,
     fence,
     "</review_comment>",
   ].join("\n");
