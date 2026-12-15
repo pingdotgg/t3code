@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { messagesFor } from "../../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../../i18n/messages.ts";
 import { desktopBridge } from "../../../lib/desktop.ts";
 import { Button, Dialog, LucideIcon, Spinner } from "../../../ui/index.ts";
 import {
@@ -97,7 +97,7 @@ const cookieCountLabel = (count: number | undefined, m: M) =>
     : count === 0
       ? m(msg("no cookies"))
       : m(
-          msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} cookie`, other: part`${{ formatted: count.toLocaleString() }} cookies` })}`,
+          msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString(localeOf(m)) }} cookie`, other: part`${{ formatted: count.toLocaleString(localeOf(m)) }} cookies` })}`,
         );
 
 function formatSkippedDomains(domains: ReadonlyArray<string>, m: M): string {
@@ -415,18 +415,18 @@ export const BrowserImportWizard = Html.component({
             const title =
               imported > 0
                 ? m(
-                    msg`${plural({ count: imported }, { one: part`Imported ${{ formatted: imported.toLocaleString() }} cookie`, other: part`Imported ${{ formatted: imported.toLocaleString() }} cookies` })}`,
+                    msg`${plural({ count: imported }, { one: part`Imported ${{ formatted: imported.toLocaleString(localeOf(m)) }} cookie`, other: part`Imported ${{ formatted: imported.toLocaleString(localeOf(m)) }} cookies` })}`,
                   )
                 : skipped > 0
                   ? m(
-                      msg`${plural({ count: skipped }, { one: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookie`, other: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookies` })}`,
+                      msg`${plural({ count: skipped }, { one: part`Skipped ${{ formatted: skipped.toLocaleString(localeOf(m)) }} cookie`, other: part`Skipped ${{ formatted: skipped.toLocaleString(localeOf(m)) }} cookies` })}`,
                     )
                   : m(msg("No cookies found"));
             const description =
               imported > 0
                 ? skipped > 0
                   ? m(
-                      msg`${plural({ count: skipped }, { one: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookie skipped.`, other: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookies skipped.` })}`,
+                      msg`${plural({ count: skipped }, { one: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString(localeOf(m)) }} cookie skipped.`, other: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString(localeOf(m)) }} cookies skipped.` })}`,
                     )
                   : m(msg`Added to ${{ target: step.targetName }} for ${{ environment }}.`)
                 : skipped > 0
