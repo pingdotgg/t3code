@@ -322,12 +322,19 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
             }),
           );
         assert.deepEqual(pauses, [], "offline doctor must not throttle compaction");
-        assert.deepEqual(steps, ["prune-events", "vacuum", "rebuild-search", "checkpoint"]);
+        assert.deepEqual(
+          steps,
+          (yield* HostProcess.Platform) === "win32"
+            ? ["prune-events", "vacuum", "rebuild-search", "checkpoint"]
+            : ["vacuum", "prune-events", "rebuild-search", "checkpoint"],
+        );
         assert.equal(result.deletedReceiptCount, 51);
         assert.isBelow(result.afterBytes, result.beforeBytes - 3 * 1024 * 1024);
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
+          assert.deepEqual(yield* sql`PRAGMA freelist_count`, [{ freelist_count: 0 }]);
+          assert.deepEqual(yield* sql`PRAGMA journal_mode`, [{ journal_mode: "wal" }]);
           assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [{ value: "keep" }]);
           assert.deepEqual(
             yield* sql`
@@ -360,6 +367,69 @@ it.layer(DatabaseMaintenance.layer.pipe(Layer.provideMerge(NodeServices.layer)))
         assert.strictEqual(shortfall._tag, "DatabaseInsufficientSpaceError");
         assert.include(shortfall.message, yield* fs.realPath(data));
       }),
+    );
+
+    it.effect(
+      "preserves symlinks via staged replacement and hard links via in-place fallback",
+      () =>
+        Effect.gen(function* () {
+          if ((yield* HostProcess.Platform) === "win32") return;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const maintenance = yield* DatabaseMaintenance.DatabaseMaintenance;
+          const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-home-" });
+          const data = yield* fs.makeTempDirectoryScoped({ prefix: "t3-link-data-" });
+          const realDb = path.join(data, "statev2.sqlite");
+          const symlinkDb = path.join(home, "statev2.sqlite");
+
+          yield* Effect.void.pipe(Effect.provide(Sqlite.layerFromPath(realDb)));
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`PRAGMA auto_vacuum = NONE`;
+            yield* sql`VACUUM`;
+            yield* sql`CREATE TABLE retained_data (value TEXT)`;
+            yield* sql`INSERT INTO retained_data VALUES ('via-symlink')`;
+          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: realDb })));
+          yield* fs.symlink(realDb, symlinkDb);
+
+          const symlinkSteps: string[] = [];
+          const symlinkTarget = yield* maintenance.inspect(symlinkDb);
+          yield* maintenance.compact(symlinkDb, symlinkTarget, (step) =>
+            Effect.sync(() => symlinkSteps.push(step)),
+          );
+          assert.deepEqual(symlinkSteps, [
+            "vacuum",
+            "prune-events",
+            "rebuild-search",
+            "checkpoint",
+          ]);
+          assert.equal(yield* fs.readLink(symlinkDb), realDb);
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            assert.deepEqual(yield* sql`PRAGMA auto_vacuum`, [{ auto_vacuum: 2 }]);
+            assert.deepEqual(yield* sql`SELECT value FROM retained_data`, [
+              { value: "via-symlink" },
+            ]);
+          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: symlinkDb, readonly: true })));
+
+          // Hard-linked database must fall back to in-place VACUUM so the other link stays intact.
+          const hardlinkDb = path.join(data, "statev2-hardlink.sqlite");
+          yield* fs.link(realDb, hardlinkDb);
+          const hardlinkSteps: string[] = [];
+          const hardlinkTarget = yield* maintenance.inspect(realDb);
+          yield* maintenance.compact(realDb, hardlinkTarget, (step) =>
+            Effect.sync(() => hardlinkSteps.push(step)),
+          );
+          assert.deepEqual(hardlinkSteps, [
+            "prune-events",
+            "vacuum",
+            "rebuild-search",
+            "checkpoint",
+          ]);
+          assert.isTrue(
+            DatabaseMaintenance.sameDatabase(yield* fs.stat(realDb), yield* fs.stat(hardlinkDb)),
+          );
+        }),
     );
   },
 );

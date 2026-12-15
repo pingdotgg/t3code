@@ -98,5 +98,5 @@ t3 doctor --dry-run
 t3 doctor --fix    # Non-interactive recommended repairs
 ```
 
-- Needs free disk space of ~2× active data size (in `TMPDIR`/`/var/tmp` and beside the database). Large databases can take over an hour.
+- Needs free disk space of ~1× active data size beside the database on macOS/Linux (or ~2× on Windows or for hard-linked files).
 - `t3 doctor` optionally offers to remove the legacy pre-0.1.0 `state.sqlite` backup only when all active projects and threads exist in the current database (`--fix` never deletes it automatically).
