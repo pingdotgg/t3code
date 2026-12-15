@@ -1396,6 +1396,7 @@ function ComposerPromptEditorTiptapInner(
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
+  const finishCompositionWait = useRef<(() => void) | null>(null);
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
@@ -2209,6 +2210,7 @@ function ComposerPromptEditorTiptapInner(
     // when returning to a thread.
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
+    if (draftChanged) finishCompositionWait.current?.();
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
@@ -2449,6 +2451,7 @@ function ComposerPromptEditorTiptapInner(
     return () => {
       // Capture focus before the keyed editor's DOM is removed.
       restoreFocusRef.current = editor.view.hasFocus();
+      finishCompositionWait.current?.();
     };
   }, [editor, restoreFocusRef]);
 
@@ -2486,10 +2489,6 @@ function ComposerPromptEditorTiptapInner(
       false,
     );
   };
-
-  const finishCompositionWait = useRef<(() => void) | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced editor or draft may never receive compositionend
-  useEffect(() => () => finishCompositionWait.current?.(), [draftKey, editor]);
 
   useImperativeHandle(
     editorRef,

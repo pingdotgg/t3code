@@ -58,7 +58,14 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -1101,13 +1108,20 @@ export function Composer(props: {
       queuedFollowUp.current = followUp;
     }
   };
-  // Leave the send queued until this render holds both the voice result and any late imports.
-  useEffect(() => {
-    if (!dictation.sendReady || importsPending || !attachmentsCurrent()) return;
-    if (!dictation.takeQueuedSend()) return;
+  const sendAfterDictation = useEffectEvent(() => {
+    if (!attachmentsCurrent() || !dictation.takeQueuedSend()) return;
     void send(queuedFollowUp.current);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- claim once when the draft and imports settle
-  }, [dictation.sendReady, importsPending, attachments]);
+  });
+  // Wait until the render includes both the voice result and any late imports.
+  useEffect(() => {
+    if (
+      dictation.sendReady &&
+      !importsPending &&
+      attachments === readDraftAttachments(composerKey)
+    ) {
+      sendAfterDictation();
+    }
+  }, [dictation.sendReady, importsPending, attachments, composerKey]);
 
   const resume = async () => {
     if (resuming || props.run === undefined) return;
