@@ -58,14 +58,15 @@ describe("socketFrameParts", () => {
     expect(rejoined).toBe(large);
   });
 
-  it("fills every part when a long ASCII run precedes multi-byte text", () => {
+  it("fills every part when long ASCII runs sit between multi-byte text", () => {
     const payload = SOCKET_FRAME_PART_BYTES - 1;
-    for (const asciiLength of [payload * 2 + 10, payload * 2]) {
-      const frame = "a".repeat(asciiLength) + "é€😀".repeat(20 * 1024);
+    const encoder = new TextEncoder();
+    for (const frame of [
+      "a".repeat(payload * 2 + 10) + "é€😀".repeat(20 * 1024),
+      "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024),
+      "é€😀" + "a".repeat(payload * 2) + "é€😀".repeat(20 * 1024) + "a".repeat(payload),
+    ]) {
       const parts = splitSocketFrame(frame);
-      const encoder = new TextEncoder();
-      expect(parts[0]).toBe(`\u001e${"a".repeat(payload)}`);
-      expect(parts[1]).toBe(`\u001e${"a".repeat(payload)}`);
       for (const part of parts.slice(0, -1)) {
         const size = encoder.encode(part).length;
         expect(size).toBeLessThanOrEqual(SOCKET_FRAME_PART_BYTES);

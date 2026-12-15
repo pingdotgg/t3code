@@ -32,13 +32,15 @@ function isSurrogatePairAt(text: string, index: number, code: number): boolean {
 
 // No JSON message starts with a record separator. It marks every part but the last.
 const PART_PREFIX = "\u001e";
-const NON_ASCII = /[^\0-\x7f]/;
 
 // The RPC client only counts frames that decode to messages as liveness, and
 // ignores pongs, so each held-back part reads to it as one.
 const PART_RECEIVED_FRAME = '{"_tag":"Pong"}';
 
-/** Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair. */
+/**
+ * Splits on the UTF-8 size the frame has on the wire, never inside a surrogate pair.
+ * `partBytes` must fit the part marker plus one 4-byte character.
+ */
 export function splitSocketFrame(
   frame: string,
   partBytes = SOCKET_FRAME_PART_BYTES,
@@ -46,23 +48,28 @@ export function splitSocketFrame(
   // UTF-8 spends at most 3 bytes on a UTF-16 code unit.
   if (frame.length * 3 <= partBytes) return [frame];
   const parts: Array<string> = [];
+  const nonAscii = /[^\0-\x7f]/g;
   let start = 0;
+  let bytes = PART_PREFIX.length;
   let index = 0;
-  // Each leading ASCII code unit is one byte. Resume byte counting at the first multibyte character.
-  if (Number.isInteger(partBytes) && partBytes > PART_PREFIX.length) {
-    const first = frame.search(NON_ASCII);
-    index = first === -1 ? frame.length : first;
-    const payload = partBytes - PART_PREFIX.length;
-    while (start + payload < index) {
-      parts.push(PART_PREFIX + frame.slice(start, start + payload));
-      start += payload;
-    }
-  }
-  let bytes = PART_PREFIX.length + (index - start);
   while (index < frame.length) {
     const code = frame.charCodeAt(index);
+    if (code < 0x80) {
+      // An ASCII run is one byte per code unit, so cut it at fixed offsets.
+      nonAscii.lastIndex = index;
+      const runEnd = nonAscii.exec(frame)?.index ?? frame.length;
+      while (bytes + (runEnd - index) > partBytes) {
+        index += partBytes - bytes;
+        parts.push(PART_PREFIX + frame.slice(start, index));
+        start = index;
+        bytes = PART_PREFIX.length;
+      }
+      bytes += runEnd - index;
+      index = runEnd;
+      continue;
+    }
     const pair = isSurrogatePairAt(frame, index, code);
-    const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+    const size = pair ? 4 : code < 0x800 ? 2 : 3;
     if (bytes + size > partBytes) {
       parts.push(PART_PREFIX + frame.slice(start, index));
       start = index;
