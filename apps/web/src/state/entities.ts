@@ -146,16 +146,6 @@ export function useDestinationThreadShells(
   return useAtomValue(enabled ? destinationThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
-// Only the composer's @ menu reads this, so it reseeds from live rows (current opens) on each open.
-const mentionThreadShellsAtom = quietThreadShellList(
-  environmentThreadShells.visibleThreadShellsAtom,
-);
-
-/** Visible thread shells held through streaming ticks and recorded opens while `enabled`. */
-export function useMentionThreadShells(enabled: boolean): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(enabled ? mentionThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
-}
-
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
