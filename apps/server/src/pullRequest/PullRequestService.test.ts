@@ -171,6 +171,69 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect.each(["notes", "web"] as const)(
+  "shows a description an agent of a project without a remote edited during its turn (%s ref)",
+  (refProject) =>
+    Effect.gen(function* () {
+      let body = "Old description";
+      const service = yield* makeService({
+        projects: [
+          project({ id: "notes", title: "notes", workspaceRoot: "/notes" }),
+          project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+          }),
+        ],
+      });
+      const ref = {
+        projectId: refProject as ProjectId,
+        host: "github.com",
+        repository: "acme/web",
+        number: 1,
+        allowStale: false,
+      };
+      assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+      // The agent rewrites the description with the host's CLI, then its turn ends.
+      body = "New description";
+      yield* service.refreshAfterTurn("notes" as ProjectId);
+      assert.strictEqual((yield* service.detail(ref)).body, "New description");
+    }),
+);
+
+it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
+  Effect.gen(function* () {
+    let body = "Old description";
+    let held: string | undefined;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.sync(() => hostedChangeRequest((held ??= body))),
+          forgetChangeRequestReads: () =>
+            Effect.sync(() => {
+              held = undefined;
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    assert.strictEqual((yield* service.detail(ref)).body, "Old description");
+    body = "New description";
+    yield* TestClock.adjust("61 seconds");
+    assert.strictEqual((yield* service.detail(ref)).body, "New description");
+  }),
+);
+
 it.effect("refuses maintainer edits on a host without the capability", () =>
   Effect.gen(function* () {
     let writes = 0;
@@ -1322,6 +1385,51 @@ it.effect("tells two hosts of one kind apart in the switcher and the filter", ()
   }),
 );
 
+it.effect("says when to retry a host whose viewer lookup is rate-limited", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "on github.com", workspaceRoot: "/a", repository: "ping/one" }),
+        project({
+          id: "p2",
+          title: "on the enterprise install",
+          workspaceRoot: "/b",
+          repository: "ping/two",
+          host: "ghe.example.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewer: ({ host }) =>
+            host === "ghe.example.com"
+              ? Effect.fail(
+                  new PullRequestProviderError({
+                    provider: SourceControlProviderKind.make("github"),
+                    operation: "getViewer",
+                    reason: "rate-limited",
+                    detail: "HTTP 429",
+                    retryAt: 120_000,
+                  }),
+                )
+              : Effect.succeed("octocat"),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(
+      result.errors.map(({ projectId, message }) => [projectId, message]),
+      [
+        [
+          "p2",
+          "Reads of ping/two are paused due to a rate limit. Retry at 1970-01-01T00:02:00.000Z.",
+        ],
+      ],
+    );
+  }),
+);
+
 it.effect("retains an unavailable host's summary when it is the only queried host", () =>
   Effect.gen(function* () {
     for (const reason of ["missing-tool", "unauthenticated"] as const) {
@@ -2205,7 +2313,7 @@ it.effect("keeps two hosts of one provider kind as two accounts", () =>
   }),
 );
 
-it.effect("stops new reads after a rate limit while leaving manual actions available", () =>
+it.effect("stops new reads only for shared rate limits and leaves manual actions available", () =>
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
@@ -2219,12 +2327,13 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
             Effect.sync(() => {
               listCalls += 1;
             }).pipe(
-              Effect.andThen(
+              Effect.andThen(() =>
                 Effect.fail(
                   new PullRequestProviderError({
                     provider: SourceControlProviderKind.make("github"),
                     operation: "listChangeRequests",
                     reason: "rate-limited",
+                    rateLimitResource: listCalls === 1 ? "graphql" : undefined,
                     detail: "GitHub API rate limit exceeded.",
                   }),
                 ),
@@ -2238,6 +2347,7 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       ],
     });
 
+    const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
     yield* service.runAction({
@@ -2247,10 +2357,14 @@ it.effect("stops new reads after a rate limit while leaving manual actions avail
       action: "close",
     });
 
-    assert.strictEqual(listCalls, 1);
+    assert.lengthOf(scoped.errors, 1);
+    assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
     assert.lengthOf(first.errors, 1);
-    assert.lengthOf(paused.errors, 1);
+    assert.deepStrictEqual(
+      paused.errors.map((error) => error.message),
+      ["Reads of acme/web are paused due to a rate limit. Retry at 1970-01-01T00:00:30.000Z."],
+    );
   }),
 );
 
@@ -4508,7 +4622,7 @@ it.effect("keeps reading a host's thinned-out slices until a filtered page is fu
   }),
 );
 
-it.effect("hands a host's own resume position back on the next read", () =>
+it.effect("hands a host's resume position back, even after a slice it emptied", () =>
   Effect.gen(function* () {
     const resumed: Array<string | undefined> = [];
     const service = yield* makeService({
@@ -4526,7 +4640,9 @@ it.effect("hands a host's own resume position back on the next read", () =>
           listChangeRequests: (input) => {
             resumed.push(input.cursor?.resumeAfter);
             return Effect.succeed({
-              items: [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
+              // The first slice is one the host's own filter emptied.
+              items:
+                resumed.length === 1 ? [] : [changeRequest(resumed.length, "2026-07-02T00:00:00Z")],
               truncated: true,
               continues: true,
               resumeAfter: `2026-07-01T00:00:00.000Z~${resumed.length}`,
@@ -4537,8 +4653,13 @@ it.effect("hands a host's own resume position back on the next read", () =>
     });
 
     const first = yield* service.list({ state: "open", limit: 1 });
-    yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
-    assert.deepStrictEqual(resumed, [undefined, "2026-07-01T00:00:00.000Z~1"]);
+    const second = yield* service.list({ state: "open", limit: 1, cursors: first.nextCursors });
+    yield* service.list({ state: "open", limit: 1, cursors: second.nextCursors });
+    assert.deepStrictEqual(resumed, [
+      undefined,
+      "2026-07-01T00:00:00.000Z~1",
+      "2026-07-01T00:00:00.000Z~2",
+    ]);
   }),
 );
 
@@ -4682,6 +4803,30 @@ it.effect("tracks environment viewed files by revision and refuses a baseline it
       (yield* service.filesViewed(reference)).files.find((file) => file.path === "beta.ts"),
       { path: "beta.ts", state: "viewed" },
     );
+  }),
+);
+
+it.effect("does not reuse an expired revision when the host omits a newly viewed file", () =>
+  Effect.gen(function* () {
+    const revisions = new Map([["alpha.ts", "old"]]);
+    const unreadable = new Set<string>();
+    const service = yield* environmentViewedService(revisions, [], unreadable);
+    const reference = GITLAB_REFERENCE;
+    const mark = (viewed: boolean) =>
+      service.setFilesViewed({ ...reference, files: [{ path: "alpha.ts", viewed }] });
+    yield* mark(true);
+    yield* mark(false);
+
+    yield* TestClock.adjust("61 seconds");
+    revisions.set("alpha.ts", "current");
+    unreadable.add("alpha.ts");
+    yield* mark(true);
+
+    unreadable.clear();
+    yield* service.invalidate({ reference });
+    assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
+      { path: "alpha.ts", state: "viewed" },
+    ]);
   }),
 );
 
@@ -5264,14 +5409,16 @@ it.effect("authorizes cold source reads with paginated paths without fetching pa
   }),
 );
 
-const activityListing = (...oids: ReadonlyArray<string>) => ({
-  getChangeRequestActivity: () =>
+const activityListing = (
+  ...oids: ReadonlyArray<string>
+): Pick<PullRequestProviderApi, "getChangeRequestActivity"> => ({
+  getChangeRequestActivity: (_, mode) =>
     Effect.succeed({
       comments: [],
       commentCount: 0,
       commentsTruncated: false,
       reviewThreads: [],
-      commits: oids.map((oid) => ({
+      commits: (mode === undefined ? oids : []).map((oid) => ({
         oid,
         messageHeadline: "Change",
         committedDate: "2026-01-01T00:00:00.000Z",
@@ -5308,6 +5455,8 @@ it.effect("reads a commit's diff only for a commit the change request lists", ()
     const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
     const file = { changeType: "change" as const, oldPath: "a.ts", newPath: "a.ts" };
 
+    // An agent read without commits must not replace the list used to authorize commit diffs.
+    assert.deepStrictEqual((yield* service.activity(ref, "conversation")).commits, []);
     for (const commit of ["c".repeat(40), "abcdef", "A".repeat(41), ""]) {
       const diff = yield* service.diff({ ...ref, commit }).pipe(Effect.flip);
       const contents = yield* service

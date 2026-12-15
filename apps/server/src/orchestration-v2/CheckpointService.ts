@@ -26,6 +26,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -33,12 +34,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import { isGitImport, parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import type { CheckpointStoreError } from "../checkpointing/Errors.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { CHECKPOINT_REFS_PREFIX } from "../vcs/VcsDriver.ts";
+import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
@@ -459,7 +462,39 @@ export const layer: Layer.Layer<
     ) {
       return yield* withWorkspaceLock(cwd, effect(capturesBeforeLock ?? capturesSoFar(cwd)));
     });
-    // Both callers hold the workspace lock; post-turn captures always probe for recovery.
+    // Leave slots for interactive Git. If both writers are busy, a later turn can try again.
+    const preparations = yield* FiberMap.make<string>();
+    const writers = yield* Semaphore.make(2);
+    // If even the long add fails, or hashing alone exceeds the deadline, repeating it
+    // just rewrites the same data. Only a real capture earns another attempt.
+    const preparationAttempts = yield* Cache.make<string, void>({
+      capacity: 128,
+      lookup: () => Effect.void,
+    });
+    const prepareObjects = Effect.fn("CheckpointService.prepareObjects")(function* (
+      cwd: string,
+      prepare: Effect.Effect<void, CheckpointStoreError>,
+    ) {
+      if (yield* Cache.has(preparationAttempts, cwd)) return;
+      yield* FiberMap.run(
+        preparations,
+        cwd,
+        Cache.set(preparationAttempts, cwd, undefined).pipe(
+          Effect.andThen(prepare),
+          // Also bound waits for process permits and publication after the five-minute add.
+          Effect.timeout("6 minutes"),
+          Effect.onInterrupt(() => Cache.invalidate(preparationAttempts, cwd)),
+          Effect.tap(() => Cache.invalidate(captureTimeouts, cwd)),
+          Effect.catch((error) =>
+            Effect.logWarning("Checkpoint object preparation failed", { errorTag: error._tag }),
+          ),
+          writers.withPermitsIfAvailable(1),
+        ),
+        { onlyIfMissing: true },
+      );
+    });
+
+    // Both callers hold the workspace lock; only a full post-turn staging timeout starts preparation.
     const captureWorkspaceCheckpoint = Effect.fn("CheckpointService.captureWorkspaceCheckpoint")(
       function* (
         input: CheckpointStore.CaptureCheckpointInput,
@@ -473,7 +508,17 @@ export const layer: Layer.Layer<
             Duration.toMillis(captureBudget),
           );
         }
-        const capture = checkpointStore.captureCheckpoint(input);
+        let prepare: Effect.Effect<void, CheckpointStoreError> | undefined;
+        const capture = checkpointStore.captureCheckpoint(
+          baseline
+            ? input
+            : {
+                ...input,
+                onStagingTimeout: (job) => {
+                  prepare = job;
+                },
+              },
+        );
         const bounded: Effect.Effect<
           CheckpointStore.CheckpointRange | null,
           CheckpointStoreError | Cause.TimeoutError
@@ -481,10 +526,11 @@ export const layer: Layer.Layer<
         return yield* bounded.pipe(
           Effect.tapError((error) => Effect.annotateCurrentSpan("checkpoint.failure", error._tag)),
           Effect.tap(() =>
-            Effect.andThen(
-              Cache.invalidate(captureTimeouts, input.cwd),
-              noteCapture(input.cwd, false),
-            ),
+            Effect.gen(function* () {
+              yield* Cache.invalidate(captureTimeouts, input.cwd);
+              yield* Cache.invalidate(preparationAttempts, input.cwd);
+              yield* noteCapture(input.cwd, false);
+            }),
           ),
           Effect.tapError((error) =>
             error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError"
@@ -492,6 +538,7 @@ export const layer: Layer.Layer<
                   const previous = yield* Cache.get(captureTimeouts, input.cwd);
                   yield* Cache.set(captureTimeouts, input.cwd, previous + 1);
                   yield* noteCapture(input.cwd, !baseline);
+                  if (prepare) yield* prepareObjects(input.cwd, prepare);
                 })
               : Effect.andThen(
                   Cache.invalidate(captureTimeouts, input.cwd),
@@ -540,6 +587,7 @@ export const layer: Layer.Layer<
       readonly scope: OrchestrationV2CheckpointScope;
       readonly ordinalWithinScope: number;
     }) {
+      if (yield* FiberMap.has(preparations, input.scope.cwd)) return true;
       const timeouts = yield* Cache.getOption(captureTimeouts, input.scope.cwd);
       if (Option.isNone(timeouts) || timeouts.value < 2) return false;
       yield* Effect.logWarning(
@@ -663,12 +711,14 @@ export const layer: Layer.Layer<
               scopeId: id,
               ordinalWithinScope: input.ordinalWithinScope,
             });
+            if (yield* FiberMap.has(preparations, cwd)) return;
             if (!(yield* checkpointStore.hasCheckpointRef({ cwd, checkpointRef }))) {
               yield* checkpointStore.captureCheckpoint({
                 cwd,
                 checkpointRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               });
+              yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
           yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
@@ -784,11 +834,12 @@ export const layer: Layer.Layer<
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
           const lastCapture = lastCaptures.get(input.scope.cwd);
-          const timedOutWhileWaiting =
+          const skipRepeatedCapture =
             input.cleanHead === undefined &&
-            lastCapture !== undefined &&
-            lastCapture.timedOut &&
-            lastCapture.count > capturesBeforeLock;
+            ((lastCapture !== undefined &&
+              lastCapture.timedOut &&
+              lastCapture.count > capturesBeforeLock) ||
+              (yield* FiberMap.has(preparations, input.scope.cwd)));
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -809,7 +860,7 @@ export const layer: Layer.Layer<
                     head: input.cleanHead,
                   })
                   .pipe(Effect.as({ status: "ready" as const }));
-          const captured: Captured = timedOutWhileWaiting
+          const captured: Captured = skipRepeatedCapture
             ? yield* Effect.logWarning(
                 "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
                 { scopeId: input.scope.id, checkpointRef },
@@ -991,6 +1042,8 @@ export const layer: Layer.Layer<
         { concurrency: REPOSITORY_SCOPE_CONCURRENCY, discard: true },
       );
       const nested = yield* resolveNestedScopePaths(input.scopes);
+      const realPath = (cwd: string) =>
+        fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
       const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
       // Refs written before `snapshots.push` still need cleanup if a sibling target interrupts us.
       const createdPreRewindRefs: Array<{
@@ -1005,6 +1058,16 @@ export const layer: Layer.Layer<
           withWorkspaceLock(
             target.scope.cwd,
             Effect.gen(function* () {
+              // Git restores populated submodules recursively, even without a separate target.
+              const readers = Array.from(preparations, ([cwd]) => cwd);
+              for (const cwd of readers) {
+                if (
+                  cwd === target.scope.cwd ||
+                  isWithinRoot(path, yield* realPath(cwd), yield* realPath(target.scope.cwd))
+                ) {
+                  yield* FiberMap.remove(preparations, cwd);
+                }
+              }
               const excludePaths = nested.get(target.scope.id);
               const folder = {
                 cwd: target.scope.cwd,
@@ -1035,6 +1098,7 @@ export const layer: Layer.Layer<
                   ...folder,
                   checkpointRef: preRewindRef,
                 });
+                yield* Cache.invalidate(preparationAttempts, folder.cwd);
               }
               snapshots.push({ ...folder, checkpointRef: preRewindRef });
               const restored = yield* checkpointStore.restoreCheckpoint({
