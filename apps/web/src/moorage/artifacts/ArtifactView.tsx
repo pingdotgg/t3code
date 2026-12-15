@@ -24,7 +24,15 @@ import { ArtifactVersions } from "./ArtifactVersions";
 import { bringBack, remove } from "./change";
 import { useMayChangeArtifacts } from "./data";
 import { readFile } from "./files";
-import { isPicture, labelOf, NEW_NOTE, sizeOf, type Artifact, type Kind } from "./kinds";
+import {
+  isPicture,
+  isSendable,
+  labelOf,
+  NEW_NOTE,
+  sizeOf,
+  type Artifact,
+  type Kind,
+} from "./kinds";
 import { useNoteDraft } from "./noteDraft";
 import { useMakerName } from "./useMakerName";
 
@@ -51,9 +59,10 @@ const SendToThread = lazy(() =>
 );
 
 /** What happens now, for one that is not in the bin. */
-const NOW: Partial<Record<Kind | "website", string>> = {
+const NOW: Partial<Record<Kind, string>> = {
   snap: "Let an agent look at it",
   note: "Agents don't see this note by themselves",
+  website: "Try it here or in a new tab",
 };
 
 interface NoteTitleProps {
@@ -213,16 +222,20 @@ export function ArtifactView({
               <p className="text-sm text-muted-foreground">
                 {inBin
                   ? "Bring it back to change it or to use it."
-                  : "An agent gets it when you send it to a thread."}
+                  : isSendable(artifact)
+                    ? "An agent gets it when you send it to a thread."
+                    : "It runs on its own, apart from your sign-in and Moorage Next's data."}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
               <ArtifactShare environmentId={environmentId} artifact={artifact} />
               {!inBin ? (
-                <Button size="sm" variant="outline" onClick={() => setSending(true)}>
-                  <MessageSquarePlusIcon />
-                  Send to a thread
-                </Button>
+                isSendable(artifact) ? (
+                  <Button size="sm" variant="outline" onClick={() => setSending(true)}>
+                    <MessageSquarePlusIcon />
+                    Send to a thread
+                  </Button>
+                ) : null
               ) : mayChange ? (
                 <Button
                   size="sm"

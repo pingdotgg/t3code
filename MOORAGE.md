@@ -32,10 +32,16 @@ fork's file.
   and the web app manifest. Upstream's text and translation files stay unchanged. Names of T3's own
   services (T3 Connect, T3 Chat, the T3 team) stay as they are. It does not run in tests, on
   server-written text or on the fork's own sample items.
-- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage's anchor instead of upstream's wordmark;
-  `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
-- Icons: every file under `assets/dev`, `assets/nightly`, `assets/prod` and the icons in
-  `apps/web/public` keep upstream's file names but hold Moorage's anchor icon.
+- `apps/web/src/components/T3Wordmark.tsx`: draws Moorage Next's mark instead of upstream's
+  wordmark; `SidebarChrome.tsx` and `ui/standalone-page.tsx` print the product name beside it.
+- Browser icons: `apps/web/src/moorage/appIcon.ts` holds the two designs drawn so far and the one in
+  use. `scripts/moorage-next/icons.ts` draws it into `apps/web/public` (the installed version) and
+  `apps/web/public/dev-version` (the dev version), and `icons.ts sheet <png>` pictures both designs
+  in browser tabs beside Moorage's icon. `build-release.sh` copies them over the server build's.
+  A dev version (`vp run dev`, also through `dev.sh`) shows its own icon and a name ending in "Dev"
+  (`apps/web/vite/devVersion.ts`, `apps/web/src/moorage/devVersion.ts`).
+- Desktop and phone icons: every file under `assets/dev`, `assets/nightly` and `assets/prod` keeps
+  upstream's file names but holds Moorage's anchor icon.
 - Desktop: `apps/desktop/src/app/DesktopEnvironment.ts`, `apps/desktop/package.json` (`productName`)
   and `resolveDesktopProductName` in `scripts/build-desktop-artifact.ts`.
 - Desktop app kept apart from the official T3 Code, so both can be installed and run at once. The
@@ -110,6 +116,23 @@ fork's file.
   `chat/ComposerAttachmentStrip.tsx`, `chat/ComposerCommandMenu.tsx`, `chat/ThreadDetailsPanel.tsx`,
   `chat/TimelineAssistantRows.tsx`, `chat/useComposerMenuItems.ts`, `files/AttachmentFilePreview.tsx`
   and `workflows/useWorkflowEnvironmentIds.ts`. Also `apps/web/src/lib/attachmentUploadQueue.ts`.
+- Websites and prototypes are artifacts of the kind `website`. A finished reply of an agent that
+  links an `index.html` inside its thread's workspace, as a Markdown link or a path in code, keeps
+  that file's folder as one website: its pages, scripts, styles, pictures, fonts and data, up to 500
+  files and 50 MB, without hidden files, `node_modules` or links that point out of the folder
+  (`artifactSite.ts`). A folder with a `package.json` is a project's own app that needs its own dev
+  server, and is not kept; neither is a folder outside the workspace. Each file is kept once, like
+  every other (`artifact_site_files`, step 2 of `moorage.sqlite`); the artifact's `sha256` is a digest
+  of the site's paths and their bytes and names no file. The same site linked again in its thread is
+  the same artifact; a changed one is a new artifact. It runs from one signed address that ends in a
+  path in the site, so links between its pages work, and every page carries T3 Code's sandbox
+  policy without `allow-same-origin`, in the app's frame and in a new tab. A script in it runs in an
+  origin of its own: it can't read the sign-in cookie or the app's storage, the server asks a
+  session of every call that gives the app's data, and other artifacts need addresses of their own.
+  It may still load from the web, as T3 Code's drawn pages do. An address lasts an hour, like T3 Code's own, so
+  a link clicked in a site left open longer finds nothing until the site is opened again. A website
+  can't be sent to a thread or saved as one file yet. `docs/internals/04_environment-auth.md` names
+  this exception to "one file per address".
 - Products and Projects, a part of their own. Ours alone: `apps/server/src/moorage/products/`,
   `packages/contracts/src/moorageProducts.ts`, `packages/client-runtime/src/moorageProducts.ts`,
   `packages/client-runtime/src/state/moorageProducts.ts`, `apps/web/src/moorage/products/` and
@@ -141,6 +164,33 @@ fork's file.
   Milestones and Goals; a new one takes the number after the highest. Until GitHub is watched, a
   Story moves to Merged when somebody records that the pull request with its landings merged
   (`moorage.work.recordMerged`). The capability is `moorageWork`.
+- Agents work with Work Items through tools of our own in T3 Code's MCP server
+  (`apps/server/src/moorage/work/agent/`): list, read, file a Story or Bug (tied to the agent's
+  thread as filed there), update, note, record a landing, link a pull request, and add an item to
+  the thread. Accept, reject, Done, `put` and `remove` stay with the person: no tool does them,
+  and `WorkStore` refuses them from an agent. Each change keeps the agent and its thread
+  (`MoorageWorkActor.thread`); the name the history shows carries the thread's title, and an
+  agent's update leaves a note that says what it changed. The tools and a short rules text
+  (`packages/provider-core/src/server/moorageWorkInstructions.ts`) reach only a thread whose
+  session holds the MCP capability `work`, which a server gives where its Work storage opened.
+  T3 Code's files hold a line or a few each:
+  - `mcp/McpHttpServer.ts`: the tools in `layerTools`, registered with `toolkitRegistration`, so
+    they need no work-log copy in `T3_MCP_TOOLS` and show as plain tool calls.
+  - `mcp/McpInvocationContext.ts` (the capability) and `orchestration-v2/ProviderSessionManager.ts`
+    (it is given, and a live credential without it is replaced).
+  - The rules: Claude's system prompt append (`ClaudeAdapter.ts`), an additional-context entry of
+    its own for Codex (`CodexAdapter.ts`, `provider/CodexDeveloperInstructions.ts`), and the ACP
+    and OpenCode instructions (`orchestrationInstructions.ts` in `packages/provider-core`, with one
+    line each in the adapters of `provider-acp`, `provider-cursor` and both of `provider-opencode`).
+    Antigravity, Pi and Muse Code get the tools but not the rules text. `package.json` in
+    `provider-core` exports the file. No type or test fails if a merge drops the capability lines
+    in `ProviderSessionManager.ts` or the adapters' lines; check them after a merge.
+  - `provider/agentContextBudget.json` counts the tools. When it conflicts in a merge, take
+    upstream's and set the value its test measures. `ClaudeAdapter.test.ts`,
+    `CodexDeveloperInstructions.test.ts` and `orchestrationInstructions.test.ts` check the rules
+    arrive only with the capability.
+  - `evals/mcp-tool-use/run.ts` lists the tools and sends the rules for a case whose world sets
+    `workAccess`; the cases are in `cases/work.ndjson`.
 - A thread's Work Items show in T3 Code's Linked items, drawn by
   `apps/web/src/moorage/panel/ThreadWorkItems.tsx`. T3 Code's files hold a line or two each:
   `ChatView.tsx` (Linked items is offered when the thread holds an item), `CommandPalette.tsx`

@@ -10,11 +10,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import { makeLayerFromPath, makeLayerSetup } from "../persistence/Sqlite.ts";
 import Migration0001 from "./migrations/001_Artifacts.ts";
-import Migration0002 from "./migrations/002_ArtifactVersionsCommentsShares.ts";
+import Migration0002 from "./migrations/002_ArtifactSites.ts";
+import Migration0003 from "./migrations/003_ArtifactVersionsCommentsShares.ts";
 
 const MIGRATIONS = {
   "1_Artifacts": Migration0001,
-  "2_ArtifactVersionsCommentsShares": Migration0002,
+  "2_ArtifactSites": Migration0002,
+  "3_ArtifactVersionsCommentsShares": Migration0003,
 };
 const LATEST_MIGRATION = Object.keys(MIGRATIONS).length;
 

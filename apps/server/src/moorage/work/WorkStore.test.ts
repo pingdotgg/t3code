@@ -164,7 +164,7 @@ describe("WorkStore", () => {
       yield* withProject;
       const work = yield* WorkStore.WorkStore;
       const item = copied({ type: "person", name: "Robin", id: "p-1" });
-      yield* work.put({ items: [item] });
+      yield* work.put({ items: [item] }, PERSON);
       assert.deepStrictEqual((yield* work.get(7040)).item, item);
 
       const made = yield* work.create(
@@ -172,7 +172,9 @@ describe("WorkStore", () => {
         PERSON,
       );
       assert.strictEqual(made.number, 7041);
-      const taken = yield* work.put({ items: [{ ...item, id: "other" }] }).pipe(Effect.flip);
+      const taken = yield* work
+        .put({ items: [{ ...item, id: "other" }] }, PERSON)
+        .pipe(Effect.flip);
       assert.deepInclude(taken, { _tag: "MoorageWorkRejectedError", reason: "number-taken" });
     }).pipe(Effect.provide(layer)),
   );
@@ -214,6 +216,15 @@ describe("WorkStore", () => {
         .markDone({ number: story.number, expectedRevision: 3 }, PERSON)
         .pipe(Effect.flip);
       assert.deepInclude(done, { reason: "move-not-allowed" });
+
+      // Done, copying and removing are the person's too.
+      for (const refused of [
+        work.markDone({ number: story.number, expectedRevision: 3 }, AGENT),
+        work.put({ items: [accepted] }, AGENT),
+        work.remove({ numbers: [story.number] }, AGENT),
+      ])
+        assert.deepInclude(yield* Effect.flip(refused), { reason: "move-not-allowed" });
+      assert.strictEqual((yield* work.get(story.number)).item.state, "accepted");
     }).pipe(Effect.provide(layer)),
   );
 
@@ -312,7 +323,10 @@ describe("WorkStore", () => {
         );
 
         // A copy replaces the item whole, but its threads stay tied.
-        yield* work.put({ items: [{ ...(yield* work.get(story.number)).item, title: "A again" }] });
+        yield* work.put(
+          { items: [{ ...(yield* work.get(story.number)).item, title: "A again" }] },
+          PERSON,
+        );
         assert.strictEqual((yield* work.list).threads?.length, 3);
 
         yield* work.untie({ number: story.number, ...here });
@@ -327,7 +341,7 @@ describe("WorkStore", () => {
             [story.number, LAPTOP],
           ],
         );
-        yield* work.remove({ numbers: [bug.number, story.number] });
+        yield* work.remove({ numbers: [bug.number, story.number] }, PERSON);
         assert.deepStrictEqual((yield* work.list).threads, []);
         const missing = yield* work
           .tie({ number: story.number, ...here, how: "filed" }, PERSON)

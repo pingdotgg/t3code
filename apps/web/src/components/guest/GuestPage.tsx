@@ -66,6 +66,7 @@ import {
   parseGuestStreamEvent,
   unplacedGuestMessages,
 } from "./guestStream.logic";
+import { DEV_VERSION_NAME } from "../../moorage/devVersion";
 import { guestTurnItemSource } from "./guestTurnItemSource";
 
 interface GuestEntry {
@@ -323,7 +324,11 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = stream.view.title;
+    if (stream.view) {
+      document.title = DEV_VERSION_NAME
+        ? `${stream.view.title} - ${DEV_VERSION_NAME}`
+        : stream.view.title;
+    }
   }, [stream.view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup

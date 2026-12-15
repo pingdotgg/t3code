@@ -799,7 +799,9 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       const issued = yield* issueArtifactAsset(input.resource, expiresAt);
       claims = issued.claims;
       fileName = issued.claims.fileName;
-      if (issued.isPicture) imageDimensions = yield* readImageDimensionsFromHeader(issued.path);
+      if (issued.picturePath !== null) {
+        imageDimensions = yield* readImageDimensionsFromHeader(issued.picturePath);
+      }
       break;
     }
     case "project-favicon": {
@@ -1078,7 +1080,7 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     } satisfies ResolvedAsset;
   }
 
-  if (claims.kind === "moorage-artifact") return yield* resolveArtifactAsset(claims);
+  if (claims.kind === "moorage-artifact") return yield* resolveArtifactAsset(claims, relativePath);
 
   if (claims.kind === "project-favicon") {
     if (claims.relativePath === null) return null;

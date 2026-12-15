@@ -153,6 +153,90 @@ describe("the signed address of an artifact", () => {
   );
 });
 
+/** Keeps a website the way a reply that links it does. */
+const keepSite = Effect.fnUntraced(function* (files: Record<string, string>) {
+  const store = yield* ArtifactStore.ArtifactStore;
+  const kept = yield* Effect.forEach(Object.entries(files), ([path, content]) =>
+    Effect.gen(function* () {
+      const filePath = yield* writeFile(`site/${path}`, content);
+      const mimeType = path.endsWith(".js") ? "text/javascript" : "text/html";
+      return { path, mimeType, staged: yield* store.stage(filePath) };
+    }),
+  );
+  return yield* store.keepSite({
+    sourceKey: "site:reply:prototype",
+    draft: {
+      kind: "website",
+      title: "Prototype",
+      madeBy: { type: "agent", providerInstanceId: null },
+      madeAt: 0,
+      thread: null,
+      runId: null,
+      messageId: null,
+      attachmentId: null,
+      projectId: null,
+      repositoryKey: null,
+    },
+    entry: "index.html",
+    files: kept,
+  });
+}, Effect.scoped);
+
+describe("the signed address of a website", () => {
+  it.effect("runs each of its pages in the sandbox, and reaches no file but its own", () =>
+    Effect.gen(function* () {
+      const store = yield* ArtifactStore.ArtifactStore;
+      const open = yield* openRoute;
+      const script = "document.title = 'ran'";
+      const other = yield* keepContent("other", script, {
+        name: "other.js",
+        mimeType: "text/javascript",
+      });
+      const site = yield* keepSite({
+        "index.html": '<a href="page2.html">Two</a><script src="js/app.js"></script>',
+        "page2.html": '<a href="about/">About</a>',
+        "about/index.html": '<a href="../index.html">Home</a>',
+        "js/app.js": script,
+      });
+      const { relativeUrl } = yield* issueAssetUrl({
+        resource: { _tag: "moorage-artifact", number: site },
+      });
+      assert.match(relativeUrl, /\/index\.html$/);
+      const base = relativeUrl.slice(0, -"index.html".length);
+
+      for (const page of ["index.html", "page2.html", "about/", "about/index.html"]) {
+        const { status, headers } = yield* open(`${base}${page}`);
+        assert.strictEqual(status, 200, page);
+        assert.strictEqual(headers.get("content-type"), "text/html; charset=utf-8");
+        assert.match(headers.get("content-security-policy")!, /(?:^|; ?)sandbox allow-scripts/);
+        assert.notInclude(headers.get("content-security-policy")!, "allow-same-origin");
+      }
+      const app = yield* open(`${base}js/app.js`);
+      assert.deepStrictEqual(
+        [app.text, app.headers.get("content-type")],
+        [script, "text/javascript"],
+      );
+
+      for (const outside of [
+        "other.js",
+        "..%2Findex.html",
+        "%2e%2e/index.html",
+        "js//app.js",
+        "js%5Capp.js",
+      ]) {
+        assert.strictEqual((yield* open(`${base}${outside}`)).status, 404, outside);
+      }
+      // Bytes the site shares with another artifact stay when that one is emptied from the bin.
+      yield* store.remove([other]);
+      yield* store.emptyBin;
+      assert.strictEqual((yield* open(`${base}js/app.js`)).text, script);
+      yield* store.remove([site]);
+      yield* store.emptyBin;
+      assert.strictEqual((yield* open(`${base}index.html`)).status, 404);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+});
+
 describe("Artifacts", () => {
   it.effect("keeps a person's own upload once, and no other file they name", () =>
     Effect.gen(function* () {
