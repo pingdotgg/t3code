@@ -203,6 +203,74 @@ describe("v2 thread shell lists", () => {
     }
   });
 
+  it("hides a moved thread's copy once its settled continuation is read below the destination's cut", () => {
+    const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom } = makeHarness([
+      environmentId,
+      remoteEnvironmentId,
+    ]);
+    const continuationId = ThreadId.make("thread-continues");
+    const copy: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: ThreadId.make("thread-left-behind"),
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "There",
+        threadId: continuationId,
+      },
+    };
+    const settledContinuation: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      id: continuationId,
+      settledOverride: "settled",
+      settledAt: DateTime.makeUnsafe("2025-12-01T00:00:00.000Z"),
+    };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [copy] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [],
+      olderSettled: {
+        before: "2026-01-01T00:00:00.000Z",
+        asOfSequence: v2ShellSnapshot.snapshotSequence,
+        counts: [{ projectId: v2ThreadShell.projectId, count: 1 }],
+      },
+    });
+    const family = (thread: OrchestrationV2ThreadShell) =>
+      registry.set(
+        threadFamilyAtom(remoteEnvironmentId, continuationId),
+        AsyncResult.success({ snapshotSequence: 1, threads: [thread] }),
+      );
+    const listed = () =>
+      registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    try {
+      // The family read has not answered, so the copy stays reachable.
+      expect(listed()).toEqual(["thread-left-behind"]);
+
+      // Settled below the cut: the shelf lists it, so the copy leaves Active.
+      family(settledContinuation);
+      expect(listed()).toEqual([]);
+
+      // Settled after the cut, or not settled, it would be in the shell, so the copy stays.
+      family({
+        ...settledContinuation,
+        settledAt: DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"),
+      });
+      expect(listed()).toEqual(["thread-left-behind"]);
+      family({ ...settledContinuation, settledOverride: null, settledAt: null });
+      expect(listed()).toEqual(["thread-left-behind"]);
+
+      // Offline, the destination cannot confirm it.
+      family(settledContinuation);
+      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
+      expect(listed()).toEqual(["thread-left-behind"]);
+    } finally {
+      dispose();
+      registry.dispose();
+    }
+  });
+
   it("updates cached point and list reads on connection loss and recovery without changing runtime", () => {
     const { registry, threads, snapshotAtom, connectionPhaseAtom } = makeHarness([
       environmentId,
