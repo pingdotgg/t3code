@@ -215,15 +215,23 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const hostRowShowsSandbox =
           project !== null &&
           props.availableEnvironments.some((env) => env.environmentId === props.environmentId);
+        const sandboxDetails = props.sandbox ? (
+          <ThreadDetailsSandbox
+            {...props.sandbox}
+            sleepState={props.sandboxSleepState ?? null}
+            showIdentity={!hostRowShowsSandbox}
+          />
+        ) : null;
         const blocks: Record<ThreadDetailsBlockId, ReactNode> = {
           environment: show.environment ? (
-            <>
+            project !== null ? (
               <BranchToolbar
                 layout="panel"
                 panelSection="workspace"
                 availableEnvironments={props.availableEnvironments}
                 isSandboxEnvironment={props.isSandboxEnvironment}
                 sandboxSleepState={props.sandboxSleepState}
+                machineDetails={sandboxDetails}
                 {...(props.activeThreadMoveMenu
                   ? { activeThreadMoveMenu: props.activeThreadMoveMenu }
                   : {})}
@@ -236,14 +244,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 // Workspace modes follow the composer's rule, not this folder's own status.
                 showGitControls={props.offersWorkspaceModes}
               />
-              {props.sandbox ? (
-                <ThreadDetailsSandbox
-                  {...props.sandbox}
-                  sleepState={props.sandboxSleepState ?? null}
-                  showIdentity={!hostRowShowsSandbox}
-                />
-              ) : null}
-            </>
+            ) : (
+              sandboxDetails
+            )
           ) : null,
           openIn: show.openIn ? (
             <OpenInPicker

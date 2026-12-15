@@ -579,6 +579,8 @@ it("opens a popup from the active device row to move a sandbox thread back to Lo
     <Panel
       fixture={fixture}
       onMachines
+      worktreePath={null}
+      offersWorkspaceModes
       activeEnvironmentLabel="sbx-my-sandbox"
       isSandboxEnvironment
       sandboxSleepState="awake"
@@ -599,8 +601,20 @@ it("opens a popup from the active device row to move a sandbox thread back to Lo
   await expect
     .element(page.getByTestId("right-panel-sandbox-status"))
     .toHaveAttribute("data-sandbox-status", "awake");
-  await expect.element(page.getByRole("button", { name: "Sleep my-sandbox" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Manage" })).toBeVisible();
+  const sleepButton = page.getByRole("button", { name: "Sleep my-sandbox" });
+  const manageButton = page.getByRole("button", { name: "Manage" });
+  const localCheckout = page.getByText("Local checkout");
+  await expect.element(sleepButton).toBeVisible();
+  await expect.element(manageButton).toBeVisible();
+  await expect.element(localCheckout).toBeVisible();
+  expect(
+    deviceButton.element().compareDocumentPosition(sleepButton.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    sleepButton.element().compareDocumentPosition(localCheckout.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
   await deviceButton.click();
   await page.getByRole("menuitem", { name: /Move to Local/ }).click();
 

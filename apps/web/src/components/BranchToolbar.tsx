@@ -169,6 +169,8 @@ interface BranchToolbarProps {
   currentBranch?: string | null | undefined;
   sandboxDisabled?: boolean | undefined;
   activeThreadMoveMenu?: ActiveThreadMoveMenuProps | undefined;
+  /** Panel-only content attached beneath the host/machine row (before the checkout row). */
+  machineDetails?: ReactNode;
 }
 
 function showWorkspaceContextMenu(event: ReactMouseEvent, workspacePath: string) {
@@ -901,6 +903,7 @@ export const BranchToolbar = memo(function BranchToolbar({
   currentBranch = null,
   sandboxDisabled = false,
   activeThreadMoveMenu,
+  machineDetails,
 }: BranchToolbarProps) {
   const m = useMessages();
   const branchSelectorRef = useRef<BranchToolbarBranchSelectorHandle>(null);
@@ -1092,6 +1095,7 @@ export const BranchToolbar = memo(function BranchToolbar({
                 disabled={envLocked || sandboxDisabled}
                 {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
               />
+              {machineDetails}
               {showGitControls ? (
                 <RunContextSelector
                   {...runContextProps}
@@ -1105,7 +1109,8 @@ export const BranchToolbar = memo(function BranchToolbar({
           ) : (
             <>
               {showMachine ? <RunContextSelector {...runContextProps} mode="machine" /> : null}
-              {showGitControls || !showMachine ? (
+              {machineDetails}
+              {showGitControls || (!showMachine && !machineDetails) ? (
                 <RunContextSelector
                   {...runContextProps}
                   mode="workspace"
