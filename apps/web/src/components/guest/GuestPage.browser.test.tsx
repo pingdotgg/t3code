@@ -2,6 +2,7 @@ import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
+  GuestMessageId,
   GuestShareId,
   GuestStreamEvent,
   MessageId,
@@ -353,5 +354,43 @@ describe("GuestPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load earlier turns" }));
     await expect.element(screen.getByText("Original user request")).toBeInTheDocument();
     expect(cursors).toEqual(["cursor-2", "cursor-1"]);
+  });
+
+  it("lets the guest remove a message the owner dismissed, and keeps it gone after a reload", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    sessionStorage.removeItem("t3:guest-awaiting-rows");
+    using _fetch = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async () => new Response(null, { status: 204 }));
+    const message = {
+      id: GuestMessageId.make("guest-1"),
+      text: "Please also check the docs",
+      submittedAt: "2026-10-23T10:01:00.000Z",
+    };
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          [
+            ...opening([run("run-1", 1, "completed")], items),
+            { type: "view", view: { ...view, messages: [{ ...message, status: "pending" }] } },
+            { type: "view", view: { ...view, messages: [{ ...message, status: "dismissed" }] } },
+          ],
+          sources,
+        ) as never,
+      );
+    {
+      await using screen = await render(<GuestPage />);
+      // The guest learns the message was not sent...
+      await expect.element(screen.getByText("Not sent")).toBeVisible();
+      // ...and can then remove it from the page.
+      await userEvent.click(screen.getByRole("button", { name: /remove|clear|dismiss/i }));
+      await expect.element(screen.getByText(message.text)).not.toBeInTheDocument();
+    }
+    // A reload, with the share still listing the dismissed message, does not bring it back.
+    await using reloaded = await render(<GuestPage />);
+    await expect.element(reloaded.getByText("All checks pass.")).toBeVisible();
+    await expect.element(reloaded.getByText(message.text)).not.toBeInTheDocument();
   });
 });
