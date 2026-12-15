@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
@@ -21,6 +22,7 @@ import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -58,6 +60,7 @@ import { getServerOwners } from "./telemetry/Identify.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { headlessServeOutput, resolveLocalOrigin } from "./startupAccess.ts";
+import { projectFolders } from "./workspace/WorkspaceFolders.ts";
 
 export class ServerRuntimeStartupError extends Schema.TaggedError<ServerRuntimeStartupError>()(
   "ServerRuntimeStartupError",
@@ -206,38 +209,97 @@ export interface AutoPullPacing {
   readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
 }
 
+const normalizeAutoPullPathKey = (value: string, isWindows: boolean) => {
+  const caseInsensitive = isWindows || /^[A-Za-z]:[\\/]/.test(value);
+  const normalized = caseInsensitive ? value.replaceAll("\\", "/") : value;
+  const trimmed = normalized.replace(/\/+$/, "") || normalized;
+  return caseInsensitive ? trimmed.toLowerCase() : trimmed;
+};
+
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
-  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
+  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull" | "trackedFolders">>,
   settings = DEFAULT_SERVER_SETTINGS,
   pacing?: AutoPullPacing,
 ) {
   const git = yield* GitVcsDriver.GitVcsDriver;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
-  const workspaceRoots = [
-    ...new Set(
-      projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
-        .map((project) => project.workspaceRoot),
-    ),
-  ];
+  const fileSystem = yield* FileSystem.FileSystem;
+  const isWindows = (yield* HostProcess.Platform) === "win32";
+  const canonicalPathKey = (target: string) =>
+    fileSystem.realPath(target).pipe(
+      Effect.orElseSucceed(() => target),
+      Effect.map((resolved) => normalizeAutoPullPathKey(resolved, isWindows)),
+    );
+
+  // Resolve every project root canonically so a symlink or alias in another project's
+  // tracked folders still honours that project's own automatic-pull setting.
+  const projectRootKeys = new Set(
+    yield* Effect.forEach(projects, (project) => canonicalPathKey(project.workspaceRoot), {
+      concurrency: 8,
+    }),
+  );
+
+  const enabled = projects.filter(
+    (project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+  );
+  const candidates = new Map<string, { readonly cwd: string; readonly tracked: boolean }>();
+  for (const project of enabled) {
+    const key = yield* canonicalPathKey(project.workspaceRoot);
+    if (!candidates.has(key)) {
+      candidates.set(key, { cwd: project.workspaceRoot, tracked: false });
+    }
+  }
+  for (const project of enabled) {
+    // Re-read discovery from disk so stale discovered entries excluded by `ignoreRepositories`
+    // are dropped before scheduling pulls, while preserving manually tracked folders.
+    const folders = yield* projectFolders({
+      workspaceRoot: project.workspaceRoot,
+      trackedFolders: project.trackedFolders ?? [],
+    });
+    for (const folder of folders) {
+      const key = yield* canonicalPathKey(folder.path);
+      // A folder that is a project of its own follows that project's setting.
+      if (projectRootKeys.has(key) || candidates.has(key)) continue;
+      candidates.set(key, { cwd: folder.path, tracked: true });
+    }
+  }
+
   const passStartedAtMs = yield* Clock.currentTimeMillis;
   const dueRoots = pacing
-    ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
-    : workspaceRoots;
+    ? [...candidates.values()].filter(
+        ({ cwd }) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs,
+      )
+    : [...candidates.values()];
 
   yield* Effect.forEach(
     dueRoots,
-    (cwd) =>
+    ({ cwd, tracked }) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
         const failure = yield* Effect.gen(function* () {
+          const skip = (reason: string) =>
+            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+          // Git looks upward from a folder, so a tracked folder is pulled only as its own root.
+          if (tracked) {
+            const realCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+            if (realCwd === null) return yield* skip("not-a-repository");
+            const repoRoot = yield* workflow.repositoryRoot(cwd);
+            if (repoRoot === null) return yield* skip("not-a-repository");
+            const realRepoRoot = yield* fileSystem
+              .realPath(repoRoot)
+              .pipe(Effect.orElseSucceed(() => repoRoot));
+            if (
+              normalizeAutoPullPathKey(realRepoRoot, isWindows) !==
+              normalizeAutoPullPathKey(realCwd, isWindows)
+            ) {
+              return yield* skip("not-a-repository-root");
+            }
+          }
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
           const remote = yield* git
             .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
             .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
-          const skip = (reason: string) =>
-            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
           if (!remote.isRepo) return yield* skip("not-a-repository");
           if (!remote.isDefaultBranch || remote.branch === null)
             return yield* skip("not-on-default-branch");
