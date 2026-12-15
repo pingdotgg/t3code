@@ -5,7 +5,8 @@ import {
   parseKeybindingShortcut,
 } from "@t3tools/shared/keybindings";
 import { resolveShortcutCommand } from "../../keybindings";
-import { m, type MessageResolver } from "../../i18n/messages";
+import { mSource } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 
 import {
   buildKeybindingRows,
@@ -44,7 +45,9 @@ describe("KeybindingsSettings.logic", () => {
       "Linux x86_64",
     );
     const french = ((message) =>
-      m(message) === "Chat: New" ? "Créer une discussion" : m(message)) as MessageResolver;
+      mSource(message) === "Chat: New"
+        ? "Créer une discussion"
+        : mSource(message)) as MessageResolver;
     for (const query of ["creer", "Cre\u0301er"]) {
       expect(
         filterKeybindingRows(rows, query, french, "Linux x86_64").map((row) => row.command),
