@@ -500,28 +500,37 @@ function foldPress(header: FoldRow, open: boolean, stored: boolean) {
 /** apps/web AttemptFoldTimelineRow: "Superseded attempt", cut off by a steer. */
 function attemptFold(h: H, m: M, header: AttemptFoldRow, open: boolean, stored: boolean) {
   const loading = open && header.deferredWork.length > 0 && !header.workFailed;
+  const label = m(msg("Superseded attempt"));
+  const reasonId = `${header.id}:reason`;
   return h.div
     .key(header.id)
     .attr("data-timeline-row", "attempt-fold")
+    .class("border-b border-border/60 pb-1 pe-0.5")
     .children(
       PlainButton(h, { onPress: foldPress(header, open, stored) })
         .attr("aria-expanded", open ? "true" : "false")
         .attr("aria-busy", loading ? "true" : "false")
+        .attr("aria-label", header.workFailed ? undefined : label)
+        .attr("aria-describedby", header.workFailed ? undefined : reasonId)
         .attr("data-superseded-attempt-id", header.id.replace(/^attempt-fold:/, ""))
         .class(
-          "flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          "flex w-full cursor-pointer select-none flex-wrap items-center gap-x-2.5 rounded-md p-1 text-start text-sm leading-relaxed text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         )
         .children(
           h.span
-            .class("flex shrink-0 text-muted-foreground")
-            .children(open ? Icons.chevronDown(h, 14) : Icons.chevronRight(h, 14)),
-          h.span
-            .class("text-xs font-medium text-foreground/80")
+            .class("flex min-w-0 items-center gap-1 wrap-anywhere")
             .children(
-              m(msg("Superseded attempt")),
+              label,
               header.workFailed ? ` · ${m(msg("Couldn't load work. Click to retry."))}` : "",
+              h.span
+                .class("flex shrink-0")
+                .children(open ? Icons.chevronDown(h, 14) : Icons.chevronRight(h, 14)),
             ),
-          h.span.class("text-2xs text-muted-foreground").children(m(msg("Cut off by a steer"))),
+          !header.workFailed &&
+            h.span
+              .attr("id", reasonId)
+              .class("min-w-0 wrap-anywhere text-xs text-muted-foreground")
+              .children(m(msg("Cut off by a steer"))),
         ),
       loading && workHistorySkeleton(h, m),
     );

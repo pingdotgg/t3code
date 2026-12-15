@@ -1,10 +1,11 @@
 import { ProviderInstanceId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HtmlScene } from "effect/ui/html/testing";
-import { Story } from "effect/ui/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator, Story } from "effect/ui/testing";
 
 import { snapshotFromDetail, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import { I18n } from "../../i18n/I18n.ts";
 import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
 import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
@@ -150,6 +151,55 @@ describe("ThreadTimeline", () => {
       ).emitted(ThreadTimelineEvents.RequestedFoldWork({ anchorIds: [anchor] }));
       assert.isTrue(s.model.expanded["attempt-fold:attempt-1"]);
     }),
+  );
+
+  it.effect(
+    "shows a superseded attempt as one muted row named by its reason, as apps/web (#53248)",
+    () =>
+      Effect.gen(function* () {
+        const attempt = (workFailed: boolean) =>
+          HtmlScene.make(ThreadTimeline, {
+            ...props,
+            rows: [
+              ...rows,
+              ThreadRow.AttemptFold({
+                id: "attempt-fold:attempt-1",
+                foldId: null,
+                createdAt: "",
+                deferredWork: [],
+                workFailed,
+              }),
+            ],
+          }).pipe(
+            Effect.map((s) =>
+              s
+                .shared(I18n, { locale: "en" })
+                .expectMount(TrackTimelineNavigation({ scrollContainer: null }))
+                .expectMount(FollowReadAloudTimeline({ threadKey: ":thread-1" }))
+                .expectMount(
+                  PrefetchEarlierHistory({
+                    threadId,
+                    scrollContainer: null,
+                    edge: {
+                      hasEarlier: false,
+                      loading: false,
+                      error: null,
+                      leadingRowId: "m-1",
+                      gaps: [],
+                      suppressed: true,
+                    },
+                  }),
+                ),
+            ),
+          );
+        const s = yield* attempt(false);
+        s.expect(HtmlLocator.role("button", { name: "Superseded attempt" }))
+          .toHaveAttribute("aria-describedby", "attempt-fold:attempt-1:reason")
+          .expect(Locator.attr("id", "attempt-fold:attempt-1:reason"))
+          .toHaveText("Cut off by a steer");
+        const failed = yield* attempt(true);
+        failed.expect(Locator.attr("id", "attempt-fold:attempt-1:reason")).toBeAbsent();
+      }),
   );
 
   it.effect("loads the page above or the gap the reader scrolls toward, as apps/web (#49827)", () =>
