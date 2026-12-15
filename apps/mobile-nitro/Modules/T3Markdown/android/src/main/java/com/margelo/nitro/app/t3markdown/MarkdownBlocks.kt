@@ -55,6 +55,86 @@ internal class TextSegment(
   val text: CharSequence,
   val blockImages: Array<MarkdownImageSpan>,
 ) : MarkdownSegment() {
+  @Volatile private var cachedLayout: StaticLayout? = null
+  @Volatile private var cachedWidthPx = -1
+  @Volatile private var cachedTextSizePx = -1f
+  @Volatile private var cachedColor = 0
+  @Volatile private var cachedLinkColor = 0
+  @Volatile private var cachedExact = false
+  @Volatile private var cachedMeasuredWidth = 0
+
+  fun layoutFor(
+    availablePx: Int,
+    textSizePx: Float,
+    color: Int,
+    linkColor: Int,
+    density: Float,
+    exact: Boolean,
+  ): StaticLayout {
+    val existing = cachedLayout
+    if (
+      existing != null &&
+      cachedWidthPx == availablePx &&
+      cachedTextSizePx == textSizePx &&
+      cachedColor == color &&
+      cachedLinkColor == linkColor &&
+      cachedExact == exact
+    ) {
+      return existing
+    }
+    synchronized(this) {
+      val recheck = cachedLayout
+      if (
+        recheck != null &&
+        cachedWidthPx == availablePx &&
+        cachedTextSizePx == textSizePx &&
+        cachedColor == color &&
+        cachedLinkColor == linkColor &&
+        cachedExact == exact
+      ) {
+        return recheck
+      }
+      if (blockImages.isNotEmpty()) {
+        for (image in blockImages) image.availablePx = availablePx
+      }
+      val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+      paint.density = density
+      paint.textSize = textSizePx
+      paint.color = color
+      paint.linkColor = linkColor
+      val layoutWidth = if (exact) {
+        availablePx.coerceAtLeast(1)
+      } else {
+        val desired = ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
+        if (availablePx > 0) min(availablePx, desired) else desired
+      }
+      val built = StaticLayout.Builder.obtain(text, 0, text.length, paint, layoutWidth)
+        .setIncludePad(false)
+        .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+        .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+        .build()
+      var widest = 0f
+      if (!exact) {
+        for (i in 0 until built.lineCount) {
+          widest = max(widest, built.getLineWidth(i))
+        }
+      }
+      cachedMeasuredWidth = if (exact) availablePx else ceil(widest).toInt().coerceIn(0, layoutWidth)
+      cachedWidthPx = availablePx
+      cachedTextSizePx = textSizePx
+      cachedColor = color
+      cachedLinkColor = linkColor
+      cachedExact = exact
+      cachedLayout = built
+      return built
+    }
+  }
+
+  fun measuredWidthFor(layout: StaticLayout, exact: Boolean, availablePx: Int): Int =
+    if (exact) availablePx else if (cachedLayout === layout) cachedMeasuredWidth else layout.width
+
+  fun hasCachedLayout(widthPx: Int): Boolean = cachedLayout != null && cachedWidthPx == widthPx
+
   override fun sameContent(other: MarkdownSegment): Boolean =
     other is TextSegment && TextUtils.equals(text, other.text)
 }
