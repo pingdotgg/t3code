@@ -127,13 +127,14 @@ export function formatSamplingStatus(
   if (intervalMs < 1_000) {
     return resolve(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
   }
-  const seconds = intervalMs / 1_000;
+  const seconds = Number((intervalMs / 1_000).toFixed(1));
+  const shown = formatFixed(seconds, Number.isInteger(seconds) ? 0 : 1);
   return resolve(
     msg`${plural(
       { count: seconds },
       {
-        one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`,
-        other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds`,
+        one: part`Sampling every ${{ seconds: shown }} second`,
+        other: part`Sampling every ${{ seconds: shown }} seconds`,
       },
     )}`,
   );
