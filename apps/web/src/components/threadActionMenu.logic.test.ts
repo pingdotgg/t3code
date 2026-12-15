@@ -78,7 +78,14 @@ describe("buildThreadActionMenuItems", () => {
         .filter((item) => !item.disabled)
         .map((item) => item.id);
     const gone = { ...baseState, canOperate: false, machineGone: true };
-    expect(enabled(gone)).toEqual(["settle", "mark-unread", "copy", "project-settings", "delete"]);
+    expect(enabled(gone)).toEqual([
+      "settle",
+      "mark-unread",
+      "copy-thread",
+      "copy",
+      "project-settings",
+      "delete",
+    ]);
     expect(enabled({ ...gone, isSettled: true })).toContain("unsettle");
   });
 

@@ -8,6 +8,7 @@ export default defineConfig({
     testTimeout: 15_000,
     include: ["src/**/*.test.ts"],
     setupFiles: [
+      "../shared/src/testing/i18n.ts",
       "../shared/src/testing/longTempDir.ts",
       "../shared/src/testing/providerEnv.ts",
       "../shared/src/testing/gitEnv.ts",

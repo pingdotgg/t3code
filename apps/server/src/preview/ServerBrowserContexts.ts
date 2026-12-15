@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import type { Browser, BrowserContext, CDPSession } from "playwright-core";
+import type { Browser, BrowserContext, BrowserType, CDPSession } from "playwright-core";
 
 import { sandboxDisabled } from "./PreviewBrowserHost.ts";
 
@@ -79,6 +79,8 @@ interface Options {
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
+  readonly browserType?: Pick<BrowserType, "launch" | "launchPersistentContext">;
+  readonly fs?: Pick<typeof NodeFSP, "mkdir" | "rm" | "readFile" | "writeFile">;
 }
 
 const UA_PLATFORMS: Partial<Record<NodeJS.Platform, string>> = {
@@ -163,6 +165,14 @@ export class ServerBrowserContexts {
     this.options = options;
   }
 
+  private chromium() {
+    return this.options.browserType ?? loadPlaywright().chromium;
+  }
+
+  private fs() {
+    return this.options.fs ?? NodeFSP;
+  }
+
   private async launchOptions(persistent: boolean) {
     const { path: executable, version, engine } = await this.options.executable({ persistent });
     const env = this.options.env ?? process.env;
@@ -209,7 +219,7 @@ export class ServerBrowserContexts {
     if (!this.browser) {
       const launched = this.launchOptions(false).then(
         async ({ executable, engine: _engine, ...options }) => {
-          const { chromium } = loadPlaywright();
+          const chromium = this.chromium();
           const browser = await this.launch(executable, (executablePath) =>
             chromium.launch({ ...options, executablePath }),
           );
@@ -295,10 +305,10 @@ export class ServerBrowserContexts {
       return this.sharedContext(contextOptions);
     }
     const directory = this.profileDirectory(profileId);
-    await NodeFSP.mkdir(directory, { recursive: true });
+    await this.fs().mkdir(directory, { recursive: true });
     const { executable, engine, ...options } = await this.launchOptions(true);
     const recorded = await this.checkProfileEngine(directory, profileId, engine);
-    const { chromium } = loadPlaywright();
+    const chromium = this.chromium();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
         ...options,
@@ -309,12 +319,12 @@ export class ServerBrowserContexts {
     // A failed launch leaves no claim. No page exists yet, so Chrome has written no cookie that
     // the shell could later discard.
     if (engine !== "shell" && recorded !== engine) {
-      await NodeFSP.writeFile(NodePath.join(directory, PROFILE_ENGINE_MARKER), `${engine}\n`).catch(
-        async (cause: unknown) => {
+      await this.fs()
+        .writeFile(NodePath.join(directory, PROFILE_ENGINE_MARKER), `${engine}\n`)
+        .catch(async (cause: unknown) => {
           await context.close().catch(constVoid);
           throw cause;
-        },
-      );
+        });
     }
     stubWorkerBadges(context);
     return context;
@@ -327,13 +337,15 @@ export class ServerBrowserContexts {
    */
   private async checkProfileEngine(directory: string, profileId: string, engine: BrowserEngine) {
     const marker = NodePath.join(directory, PROFILE_ENGINE_MARKER);
-    const recorded = await NodeFSP.readFile(marker, "utf8").then(
-      (text) => text.trim(),
-      (cause: unknown) => {
-        if ((cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
-        throw cause;
-      },
-    );
+    const recorded = await this.fs()
+      .readFile(marker, "utf8")
+      .then(
+        (text) => text.trim(),
+        (cause: unknown) => {
+          if ((cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
+          throw cause;
+        },
+      );
     if (
       engine === "shell" &&
       (recorded === "installed-chrome" || recorded === "chrome-for-testing")
@@ -392,7 +404,7 @@ export class ServerBrowserContexts {
         const context = await pending.catch(() => undefined);
         await context?.close();
       }
-      await NodeFSP.rm(this.profileDirectory(profileId), { recursive: true, force: true });
+      await this.fs().rm(this.profileDirectory(profileId), { recursive: true, force: true });
     })();
     this.clearing.set(key, clearing);
     try {

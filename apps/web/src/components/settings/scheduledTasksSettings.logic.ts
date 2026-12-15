@@ -10,6 +10,7 @@ import {
   type ScheduledTaskTarget,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
+  type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
   scheduledTaskThreadMode,
   type ModelSelection,
@@ -25,14 +26,15 @@ import {
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { msg, type Msg } from "gt-react";
+import { type M, mSource, getLocale, msg, type Msg } from "gt-react";
 
 import {
   resolveProjectSettings,
   type LegacyProjectSettingsFields,
 } from "@t3tools/shared/projectSettings";
-import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   formatDateTimeTimestamp,
@@ -43,11 +45,8 @@ import {
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 /** Abbreviated weekday name, 0 = Sunday. */
-export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {
-  // 2024-01-07 was a Sunday.
-  return new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" }).format(
-    new Date(Date.UTC(2024, 0, 7 + day)),
-  );
+export function weekdayShortLabel(day: number, locale: string = getLocale()): string {
+  return sharedWeekdayShortLabel(day, locale);
 }
 
 export function scheduleLabel(
@@ -55,8 +54,8 @@ export function scheduleLabel(
   timestampFormat: TimestampFormat,
   timeZone?: string,
   runAt?: string | null,
-  resolve: MessageResolver = m,
-  locale: string = getActiveLocale(),
+  resolve: MessageResolver = mSource,
+  locale: string = getLocale(),
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
@@ -147,6 +146,7 @@ export interface DraftState {
   readonly savedThreadId: string;
   readonly threadMode: ScheduledTaskThreadMode;
   readonly loadBalance: boolean;
+  readonly sendMode: ScheduledTaskSendMode;
   readonly workspaceMode: WorkspaceMode;
   readonly baseRef: string;
   readonly startFromOrigin: boolean;
@@ -182,7 +182,7 @@ export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = m) {
+export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver = mSource) {
   const invalidRunTime = (description: string) => [
     { title: resolve(msg("Invalid run time")), description },
   ];
@@ -242,7 +242,7 @@ export function webhookDeliveryLabel(
     readonly outcome: string;
     readonly pendingWindow?: boolean | undefined;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow
@@ -253,8 +253,11 @@ export function webhookDeliveryLabel(
   return label ? resolve(label) : delivery.outcome.replaceAll("_", " ");
 }
 
-export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
-  if (scheduleDraftErrors(draft).length > 0) return null;
+export function scheduleFromDraft(
+  draft: DraftState,
+  m: M = mSource,
+): ScheduledTaskUpsertSchedule | null {
+  if (scheduleDraftErrors(draft, m).length > 0) return null;
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
@@ -358,6 +361,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     savedThreadId: task.threadId ?? "",
     threadMode: scheduledTaskThreadMode(task),
     loadBalance: task.loadBalance === true,
+    sendMode: task.sendMode,
     ...workspaceDraft(task.workspaceStrategy),
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
@@ -512,7 +516,7 @@ export function scheduledTaskLoadBalance(draft: {
 export function scheduledRelativeLabel(
   value: string | null,
   nowMs: number,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (!value) return resolve(msg("Not scheduled"));
   const diffMs = new Date(value).getTime() - nowMs;

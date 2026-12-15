@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { PROVISIONED_ENVIRONMENT_GATEWAY_PREFIX } from "@t3tools/shared/remote";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 /** False for a loopback pairing URL: another device dialing it would reach itself, not the machine that minted it. */
@@ -66,7 +66,7 @@ export type ProvisionedJoinOutcome =
 export async function joinProvisionedEnvironment(
   environment: Pick<DiscoveredProvisionedEnvironment, "environmentId" | "leaseId">,
   ports: ProvisionedJoinPorts,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<ProvisionedJoinOutcome> {
   if (ports.isPaired(environment.environmentId)) return { kind: "joined" };
   const attached = await ports.attach();

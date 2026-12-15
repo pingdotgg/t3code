@@ -4,7 +4,6 @@ import {
   DEFAULT_MODEL,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  isListedThreadLineage,
   type ModelSelection,
   type Project,
   ProjectId,
@@ -33,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
+import * as DeviceService from "./device/DeviceService.ts";
 import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -48,6 +48,7 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import { remoteRefreshFailureDelay } from "./vcs/VcsStatusBroadcaster.ts";
+import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -314,7 +315,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   const randomUUID = random.uuidV4();
   const serverConfig = yield* ServerConfig.ServerConfig;
   const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagement.ThreadManagementService;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
   const threadLaunch = yield* ThreadLaunch.ThreadLaunchService;
   const path = yield* Path.Path;
 
@@ -344,10 +345,8 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
     if (bootstrapped === undefined) return {} satisfies AutoBootstrapWelcomeTargets;
     const { project } = bootstrapped;
     bootstrapProjectCreated = bootstrapped.created;
-    const existingThread = (yield* threads.listActiveShellIndex()).find(
-      (thread) => thread.projectId === project.id && isListedThreadLineage(thread.lineage),
-    );
-    if (existingThread === undefined) {
+    const existingThreadId = yield* threads.findWelcomeThreadId(project.id);
+    if (existingThreadId === null) {
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const settings = yield* serverSettings.getSettings;
       const launched = yield* threadLaunch
@@ -385,7 +384,7 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
       bootstrapThreadCreated = launched !== undefined;
     } else {
       bootstrapProjectId = project.id;
-      bootstrapThreadId = existingThread.id;
+      bootstrapThreadId = existingThreadId;
     }
   }
 
@@ -575,6 +574,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const devices = yield* DeviceService.DeviceService;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -620,7 +620,14 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         workerFiberRef: effectWorkerFiber,
         prepareForShutdown: providerRuntimeRecovery.prepareForShutdown,
         afterIntent: armBackstop,
-        shutdownSessions: providerSessions.shutdown,
+        shutdownSessions: providerSessions.shutdown.pipe(
+          Effect.ensuring(
+            devices.stopLocalHelpers.pipe(
+              Effect.withSpan("server.shutdown.deviceHelpers"),
+              Effect.ignoreCause({ log: true }),
+            ),
+          ),
+        ),
       });
       yield* Effect.logInfo("Shutdown: runtime stopped", {
         durationMs: (yield* Clock.currentTimeMillis) - startedAt,

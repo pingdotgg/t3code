@@ -74,4 +74,12 @@ describe("downloadText", () => {
       expect(spans).toEqual([]);
     }),
   );
+
+  it.effect("counts a CRLF split across chunks once", () =>
+    Effect.gen(function* () {
+      const split = yield* downloadChunks([encoder.encode("a\r"), encoder.encode("\nb\nc")]);
+      expect(split.lines).toBe(3);
+      expect((yield* download(encoder.encode("a\r\nb\rc\n"))).lines).toBe(4);
+    }),
+  );
 });

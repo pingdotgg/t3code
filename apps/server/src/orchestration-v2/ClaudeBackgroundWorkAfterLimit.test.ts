@@ -31,13 +31,13 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 
-import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "./Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -184,7 +184,7 @@ const runtime = (
     ProviderAdapterRegistry.layerFromAdaptersEffect(
       Effect.forEach([instanceId, ...(options.otherAccounts ?? [])], (account) =>
         Effect.gen(function* () {
-          return yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          return yield* ClaudeAdapter.makeClaudeAdapter({
             instanceId: account,
             settings: decodeClaudeSettings({}),
             environment: {},
@@ -570,8 +570,15 @@ it.layer(NodeServices.layer)("Claude background work after a usage limit", (it) 
             rejectedLimit("turn-limit"),
           ]);
 
+          const resumed = yield* watch(
+            (event) =>
+              event.type === "provider-turn.updated" &&
+              event.providerInstanceId === roomy &&
+              event.payload.status === "running",
+          );
           yield* sweep();
           yield* worker.drain();
+          yield* resumed;
 
           const { runs } = yield* orchestrator.getThreadProjection(threadId);
           assert.deepEqual(

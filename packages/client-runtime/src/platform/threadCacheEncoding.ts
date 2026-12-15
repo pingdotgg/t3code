@@ -116,30 +116,42 @@ const MAX_THREAD_WRITE_TICKETS = 4_096;
 
 /**
  * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Tickets are never reused, so deleting one
- * invalidates the pending save even if the thread is opened again.
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
  */
 export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
+  const inFlight = new Map<string, { readonly environmentId: string }>();
   const threadKey = (environmentId: string, threadId: string) =>
     `${environmentId}\u0000${threadId}`;
+  const beginSave = (environmentId: string, threadId: string) => {
+    const key = threadKey(environmentId, threadId);
+    const save = { environmentId };
+    inFlight.delete(key);
+    inFlight.set(key, save);
+    if (inFlight.size > MAX_THREAD_WRITE_TICKETS) inFlight.delete(inFlight.keys().next().value!);
+    return () => inFlight.get(key) === save;
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.delete(key);
-      tickets.set(key, ticket);
-      if (tickets.size > MAX_THREAD_WRITE_TICKETS) tickets.delete(tickets.keys().next().value!);
-      return () => tickets.get(key) === ticket;
-    },
+    beginSave,
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => beginSave(environmentId, threadId)),
+        run,
+        (isLatest) =>
+          Effect.sync(() => {
+            if (isLatest()) inFlight.delete(threadKey(environmentId, threadId));
+          }),
+      ),
     removeThread: (environmentId: string, threadId: string) => {
-      tickets.delete(threadKey(environmentId, threadId));
+      inFlight.delete(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      const prefix = threadKey(environmentId, "");
-      for (const key of tickets.keys()) {
-        if (key.startsWith(prefix)) tickets.delete(key);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) inFlight.delete(key);
       }
     },
   };

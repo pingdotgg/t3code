@@ -42,12 +42,12 @@ import { makeAccountRotation } from "../environmentControl/accountSwitch.ts";
 import { createProvisionedLeaseRegistry } from "../environmentControl/ProvisionedLeaseRegistry.ts";
 import { ownerChat } from "../environmentControl/provisionedChats.ts";
 import { boxShell } from "../environmentControl/shellTestFixture.ts";
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
@@ -120,7 +120,7 @@ const claudeDriver = (
           yield* Deferred.succeed(rebuild.started, undefined);
           yield* Deferred.await(rebuild.release);
         }
-        const orchestrationAdapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        const orchestrationAdapter = yield* ClaudeAdapter.makeClaudeAdapter({
           instanceId,
           settings: config,
           environment: env,

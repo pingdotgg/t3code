@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date -- cleanup times are ISO timestamps compared with the caller's clock.
 import type { ProvisionedCleanup } from "@t3tools/contracts";
-import { mFallback, msg, part, plural } from "gt-i18n";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const MINUTE_MS = 60_000;
@@ -44,7 +44,7 @@ function removedIn(remainingMs: number, resolve: M): string {
 export function describeCloudCleanup(
   cleanup: ProvisionedCleanup | undefined,
   now: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly text: string; readonly action: "keep" | "allow" | null } | null {
   if (cleanup === undefined) return null;
   if (cleanup.kind === "kept")
@@ -70,7 +70,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export function describeRestorable(
   restorableUntil: string | null | undefined,
   now: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   if (!restorableUntil) return null;
   const until = new Date(restorableUntil);

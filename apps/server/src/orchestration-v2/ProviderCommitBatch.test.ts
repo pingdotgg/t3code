@@ -15,7 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 
 const driver = ProviderDriverKind.make("codex");
-function event(index: number, text = `delta:${index}`): ProviderAdapter.ProviderAdapterV2Event {
+function event(index: number, text = `delta:${index}`): ProviderAdapter.ProviderAdapterEvent {
   const threadId = ThreadId.make("single-thread");
   const now = DateTime.makeUnsafe("2026-11-03T00:00:00Z");
   return {
@@ -58,7 +58,7 @@ function snapshot(id: string, text: string, threadId = "single-thread") {
       }
     : base;
 }
-const control: ProviderAdapter.ProviderAdapterV2Event = {
+const control: ProviderAdapter.ProviderAdapterEvent = {
   type: "background_work.updated",
   driver,
   providerTurnId: ProviderTurnId.make("turn"),
@@ -70,8 +70,8 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   isViewed?: (threadId: string) => boolean,
   lingerMillis = 100,
 ) {
-  const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>>();
-  let current: ProviderAdapter.ProviderAdapterV2Event[] = [];
+  const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
+  let current: ProviderAdapter.ProviderAdapterEvent[] = [];
   const coordinator = yield* withLinger(lingerMillis)(
     (work) =>
       Effect.gen(function* () {
@@ -84,7 +84,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     undefined,
     isViewed,
   );
-  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
       ? Queue.offer(output, [raw]).pipe(Effect.asVoid)
       : Effect.sync(() => {
@@ -96,7 +96,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
 it.effect("publishes preceding snapshots before a control", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const consumer = yield* recorder
       .consume(Stream.fromQueue(input), recorder.process, Effect.succeed(true))
       .pipe(Effect.forkScoped);
@@ -125,7 +125,7 @@ it.effect("commits each batch in its own trace, not the trace that built the coo
         ),
       true,
     ).pipe(Effect.withParentSpan(owner));
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const consumer = yield* coordinator
       .consume(Stream.fromQueue(input), () => Effect.void, Effect.succeed(true))
       .pipe(Effect.forkScoped);
@@ -145,8 +145,8 @@ it.effect("commits each batch in its own trace, not the trace that built the coo
 it.effect("holds an isolated snapshot for the linger, then publishes it alone", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-    const pulled = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+    const pulled = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     yield* recorder
       .consume(
         Stream.fromQueue(input).pipe(Stream.tap((raw) => Queue.offer(pulled, raw))),
@@ -185,12 +185,12 @@ const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
       ),
     true,
   );
-  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     Effect.sync(() => {
       const label = raw.type === "message.updated" ? raw.message.text : "control";
       log.push(committing ? `${label} in commit` : label);
     });
-  const writes = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+  const writes = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     Effect.succeed(raw.type === "message.updated" && !raw.message.text.startsWith("held"));
   return { ...coordinator, log, process, writes };
 });
@@ -279,7 +279,7 @@ it.effect("bounds transactions by count and bytes, including the final partial g
 
 it.effect("keeps updates immediate and ordered when batching is disabled", () =>
   Effect.gen(function* () {
-    const seen: ProviderAdapter.ProviderAdapterV2Event[] = [];
+    const seen: ProviderAdapter.ProviderAdapterEvent[] = [];
     const coordinator = yield* make(() => Effect.die("must not batch"), false);
     yield* coordinator.consume(
       Stream.make(event(1), control, event(2)),
@@ -303,7 +303,7 @@ it.effect.each([
     Effect.gen(function* () {
       const coordinator = yield* recordBatches();
       const inputs = yield* Effect.forEach(Array.from({ length: streams }), () =>
-        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+        Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
       );
       const pulled = yield* Deferred.make<void>();
       let arrivals = 0;
@@ -331,7 +331,7 @@ it.effect.each([
       yield* TestClock.adjust(0);
 
       yield* coordinator.barrier(Effect.void);
-      const batches: Array<ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>> = [];
+      const batches: Array<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>> = [];
       let count = 0;
       while (count < streams * updates) {
         const batch = yield* Queue.take(coordinator.output);
@@ -396,7 +396,7 @@ it.effect.each(["job", "commit"] as const)(
         true,
       );
       const inputs = yield* Effect.forEach([0, 1], () =>
-        Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+        Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
       );
       const consumers = yield* Effect.forEach(inputs, (input, index) =>
         coordinator
@@ -676,7 +676,7 @@ it.effect("serves a command's snapshots before resuming a cut batch", () =>
     const writer = yield* blockFirstCommit;
     const selected = yield* blockFirstCommit;
     const recorder = yield* recordBatches(writer.block, undefined, 0);
-    const start = (events: ProviderAdapter.ProviderAdapterV2Event[]) =>
+    const start = (events: ProviderAdapter.ProviderAdapterEvent[]) =>
       recorder
         .consume(
           Stream.fromArray(events),
@@ -847,7 +847,7 @@ it.effect.each(["failure", "stop"] as const)(
   "flushes the prefix and respects a source %s barrier",
   (mode) =>
     Effect.gen(function* () {
-      const seen: ProviderAdapter.ProviderAdapterV2Event[] = [];
+      const seen: ProviderAdapter.ProviderAdapterEvent[] = [];
       const coordinator = yield* make((work) => work, true);
       const source =
         mode === "failure"
@@ -917,7 +917,7 @@ it.effect("commits snapshots that arrive within the linger together, past an unr
     const recorder = yield* recordBatches();
     const pulled = yield* Queue.unbounded<void>();
     const inputs = yield* Effect.forEach([0, 1, 2], () =>
-      Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>(),
+      Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>(),
     );
     for (const input of inputs) {
       yield* recorder
@@ -951,7 +951,7 @@ it.effect("commits snapshots that arrive within the linger together, past an unr
 it.effect("commits a lingering snapshot at once for a write waiting on it", () =>
   Effect.gen(function* () {
     const recorder = yield* recordBatches();
-    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const input = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
     const pulled = yield* Queue.unbounded<void>();
     yield* recorder
       .consume(

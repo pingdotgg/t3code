@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   RuntimeRequestId,
   ThreadId,
@@ -253,6 +254,7 @@ const FleetQuestion = Schema.Struct({
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),
+  minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),

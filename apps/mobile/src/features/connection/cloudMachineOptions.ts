@@ -5,9 +5,9 @@ import {
   type ProvisionProvider,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 /**
  * The choices a phone has to make before a manager can start a cloud machine: which repository
@@ -115,7 +115,7 @@ export function defaultCloudMachineAccount(
 /** The usage line under an account row, or null when the account reports none. */
 export function cloudMachineAccountDetail(
   option: CloudMachineAccountOption,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   return option.usedPercent === null
     ? null
@@ -145,7 +145,7 @@ export interface CloudMachineSelection {
  */
 export function cloudMachineBlockReason(
   selection: CloudMachineSelection,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (selection.provider === null)
     return resolve(msg("This manager has no cloud platform set up."));

@@ -1,8 +1,13 @@
 import { useGT, useLocale, useMessages } from "gt-react-native";
+import { iosThreadMenuTitle } from "@t3tools/client-runtime/mobile-thread-title";
 
 import { Toolbar } from "./Toolbar";
 import { AppActivityIndicator } from "./AppActivityIndicator";
-import type { HeaderBarButtonMailSearchToolbarItem, SearchBarCommands } from "react-native-screens";
+import type {
+  HeaderBarButtonMailSearchToolbarItem,
+  SearchBarCommands,
+  StackHeaderMenuIOS,
+} from "react-native-screens";
 import { NavigationContext, NavigationRouteContext } from "@react-navigation/native";
 import { use, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
@@ -29,6 +34,20 @@ export const listSearchMode = "inline";
 
 function iosIcon(icon: AppSymbolName) {
   return typeof icon === "string" ? icon : icon.ios;
+}
+
+function titleMenu(items: ReadonlyArray<AppBarMenuItem>, id: string): StackHeaderMenuIOS {
+  return {
+    id,
+    type: "menu",
+    children: items.map((item) => {
+      const childId = `${id}:${item.id}`;
+      const icon = item.icon ? { type: "sfSymbol" as const, name: item.icon } : undefined;
+      return "items" in item
+        ? { ...titleMenu(item.items, childId), title: item.title, icon }
+        : { ...item, id: childId, type: "menuItem", itemType: "action", icon };
+    }),
+  };
 }
 
 type MailMenu = NonNullable<HeaderBarButtonMailSearchToolbarItem["filterMenu"]>;
@@ -154,6 +173,15 @@ export function AppBar(props: AppBarProps) {
     NATIVE_MAIL_SEARCH_TOOLBAR_SUPPORTED &&
     isDuoDevice(deviceType);
   if (props.embedded || props.sheet) return null;
+  const { title, subtitle } =
+    props.titleMenu?.items.length && !groupTrailing
+      ? iosThreadMenuTitle(
+          props.title,
+          props.subtitle ?? "",
+          props.titleMenu.paneWidth,
+          actions.length + visibleMenus.length,
+        )
+      : props;
   return (
     <>
       <NativeStackScreenOptions
@@ -168,8 +196,11 @@ export function AppBar(props: AppBarProps) {
             !(props.guardBack && props.onBack),
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
-          title: props.title,
-          unstable_headerSubtitle: props.subtitle || undefined,
+          title,
+          headerTitleMenu: props.titleMenu?.items.length
+            ? titleMenu(props.titleMenu.items, headerId)
+            : undefined,
+          unstable_headerSubtitle: subtitle || undefined,
           // Always set, so a header that drops the accent goes back to the system style.
           headerSubtitleStyle: props.subtitleAccent
             ? { color: colors["--color-primary-text"], fontSize: 13 }

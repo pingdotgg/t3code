@@ -64,7 +64,16 @@ it.effect("lets an interactive request through without clearing an active pause"
     yield* limits.recordSuccess({ ...github, lease: interactiveLease });
 
     assert.equal(interactiveLease, 1);
-    assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 121_000);
+    const paused = yield* Effect.flip(limits.check(github));
+    assert.equal(paused.retryAt, 121_000);
+    assert.include(
+      paused.detail,
+      "github requests to github.com are paused until the rate limit resets.",
+    );
+    assert.equal(
+      SourceControlRateLimit.retryHint(paused.retryAt),
+      "Retry at 1970-01-01T00:02:01.000Z.",
+    );
 
     yield* limits.recordRateLimit({ ...github, lease: interactiveLease, retryAt: 61_000 });
     assert.equal((yield* Effect.flip(limits.check(github))).retryAt, 121_000);

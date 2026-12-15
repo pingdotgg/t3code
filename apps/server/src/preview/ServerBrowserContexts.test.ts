@@ -15,24 +15,16 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
 
-const launches = vi.hoisted(() => ({
+const launches = {
   launch: vi.fn<BrowserType["launch"]>(),
   persistent: vi.fn<BrowserType["launchPersistentContext"]>(),
   mkdir: vi.fn().mockResolvedValue(undefined),
   rm: vi.fn().mockResolvedValue(undefined),
   readFile: vi.fn(),
   writeFile: vi.fn().mockResolvedValue(undefined),
-}));
+};
 const launchChromium = chromium.launch.bind(chromium);
 const launchPersistentChromium = chromium.launchPersistentContext.bind(chromium);
-vi.spyOn(chromium, "launch").mockImplementation(launches.launch);
-vi.spyOn(chromium, "launchPersistentContext").mockImplementation(launches.persistent);
-vi.mock("node:fs/promises", () => ({
-  mkdir: launches.mkdir,
-  rm: launches.rm,
-  readFile: launches.readFile,
-  writeFile: launches.writeFile,
-}));
 
 const noMarker = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
 
@@ -81,6 +73,16 @@ const options = () => ({
   })),
   env: {},
   platform: "linux" as NodeJS.Platform,
+  browserType: {
+    launch: launches.launch,
+    launchPersistentContext: launches.persistent,
+  },
+  fs: {
+    mkdir: launches.mkdir,
+    rm: launches.rm,
+    readFile: launches.readFile,
+    writeFile: launches.writeFile,
+  },
 });
 
 const withLauncher = () => {

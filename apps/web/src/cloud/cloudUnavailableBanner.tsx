@@ -11,14 +11,14 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 
 import type { ComposerBannerStackItem } from "../components/chat/ComposerBannerStack";
 import { Button } from "../components/ui/button";
 import { toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -115,7 +115,7 @@ export function cloudUnavailableBanner(
   },
   reconnecting: boolean,
   machine: CloudMachine | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): Partial<Pick<ComposerBannerStackItem, "title" | "description" | "actions">> {
   const target = appAtomRegistry
     .get(environmentCatalog.catalogValueAtom)

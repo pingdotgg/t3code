@@ -16,7 +16,6 @@ import {
   createDraft,
   editDraft,
   hasScheduledTaskDraftChanges,
-  moveDraftToThread,
   rebaseScheduledTaskEditorSession,
   scheduledTaskDefaultModel,
   unbindDraftFromThread,
@@ -38,6 +37,7 @@ const task = {
   threadId: thread1,
   threadMode: "continue",
   target: "local",
+  sendMode: "queue",
   workspaceStrategy: { type: "existing_worktree", worktreePath: "/repo/wt" },
   modelSelection: selection,
   runtimeMode: "full-access",
@@ -67,17 +67,11 @@ describe("scheduledTaskDraft", () => {
     expect(draft.runtimeMode).toBe("full-access");
   });
 
-  it("binds a thread and switches new_thread mode to continue", () => {
-    const draft = createDraft(projectA, selection);
-    const bound = moveDraftToThread(draft, { id: thread1, projectId: projectB });
-    expect(bound.threadId).toBe(thread1);
-    expect(bound.projectId).toBe(projectB);
-    expect(bound.threadMode).toBe("continue");
-  });
-
   it("unbinds a thread and moves root checkouts back to a fresh worktree", () => {
     const bound = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       workspace: "root" as const,
       startFromOrigin: false,
     };
@@ -89,7 +83,9 @@ describe("scheduledTaskDraft", () => {
 
   it("clears branch, checkout path, and thread when changing projects", () => {
     const draft = {
-      ...moveDraftToThread(createDraft(projectA, selection), { id: thread1, projectId: projectA }),
+      ...createDraft(projectA, selection),
+      threadId: thread1,
+      threadMode: "continue" as const,
       baseRef: "develop",
       checkoutPath: "/repo/wt",
     };
@@ -168,10 +164,12 @@ describe("scheduledTaskDraft", () => {
       ...task,
       enabled: false,
       title: "Triage",
+      sendMode: "auto",
     });
     expect(paused.draft).toMatchObject({
       prompt: "Check all open tickets",
       title: "Triage",
+      sendMode: "auto",
       enabled: false,
       threadId: thread1,
     });

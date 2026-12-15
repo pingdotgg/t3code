@@ -150,9 +150,9 @@ it.effect("re-reads OpenCode usage after a turn that did not hit a usage limit",
   Effect.gen(function* () {
     const refreshed = yield* Deferred.make<void>();
     const driver = ProviderDriverKind.make("opencode");
-    const adapter = yield* ProviderAdapter.ProviderAdapterV2.pipe(
+    const adapter = yield* ProviderAdapter.ProviderAdapter.pipe(
       Effect.provide(
-        Layer.mock(ProviderAdapter.ProviderAdapterV2)({
+        Layer.mock(ProviderAdapter.ProviderAdapter)({
           instanceId: ProviderInstanceId.make("opencode"),
           driver,
         }),

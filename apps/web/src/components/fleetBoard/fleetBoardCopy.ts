@@ -1,7 +1,7 @@
 import type { ThreadStatusState } from "@t3tools/shared/threadStatus";
-import { msg, part, plural, type Msg } from "gt-react";
+import { mSource, msg, part, plural, type Msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatRelativeElapsed } from "../../timestampFormat";
 import type {
   FleetAttentionReason,
@@ -70,7 +70,7 @@ export const PULL_REQUEST_STATUS_LABELS: Record<FleetPullRequestStatus, string |
 };
 
 /** "40m", "1h 42m": how long a thread has been silent, to the minute. */
-export function silentForLabel(silentMs: number, resolve: MessageResolver = m): string {
+export function silentForLabel(silentMs: number, resolve: MessageResolver = mSource): string {
   const minutes = Math.floor(silentMs / 60_000);
   if (minutes < 60) return formatRelativeElapsed(silentMs, resolve).value;
   return resolve(
@@ -84,7 +84,7 @@ export function silentForLabel(silentMs: number, resolve: MessageResolver = m): 
 export function attentionDetail(
   card: FleetCard,
   reason: FleetAttentionReason,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (reason) {
     case "approval":
