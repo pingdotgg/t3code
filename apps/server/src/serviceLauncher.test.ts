@@ -1139,6 +1139,9 @@ if (context.update?.status === "pending") {
         }
         yield* fs.writeFileString(databaseFile, original);
         if (kind !== "file") yield* fs.symlink(linkTarget, databasePath);
+        // Moorage Next's own database beside T3 Code's, which a newer release may also change.
+        const artifactsPath = path.join(path.dirname(databasePath), "moorage.sqlite");
+        yield* fs.writeFileString(artifactsPath, "artifacts before migration");
         const encodedDatabasePath = JSON.stringify(databasePath);
         const childSource = `
 import { realpathSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1147,6 +1150,8 @@ if (context.update?.status === "pending") {
   writeFileSync(context.update.dbPath, "database after migration");
   writeFileSync(context.update.dbPath + "-wal", "trial wal");
   writeFileSync(context.update.dbPath + "-shm", "trial shm");
+  writeFileSync(context.update.dbPath.replace(/[^/\\\\]+$/, "moorage.sqlite"), "artifacts after migration");
+  writeFileSync(context.update.dbPath.replace(/[^/\\\\]+$/, "moorage.sqlite-wal"), "trial wal");
   ${kind === "dangling symlink" ? "unlinkSync(realpathSync(context.update.dbPath));" : ""}
   process.exit(1);
 } else if (context.update === undefined) {
@@ -1190,9 +1195,14 @@ if (context.update?.status === "pending") {
         assert.isFalse(yield* fs.exists(path.join(root, "original.sqlite")));
         assert.isFalse(yield* fs.exists(`${databasePath}-wal`));
         assert.isFalse(yield* fs.exists(`${databasePath}-shm`));
+        assert.equal(yield* fs.readFileString(artifactsPath), "artifacts before migration");
+        assert.isFalse(yield* fs.exists(`${artifactsPath}-wal`));
         const updateId = state.update?.id;
         assert.isDefined(updateId);
         assert.isFalse(yield* fs.exists(path.join(root, "runtime", "db-backup", updateId)));
+        assert.isFalse(
+          yield* fs.exists(path.join(root, "runtime", "db-backup", `${updateId}.moorage`)),
+        );
       }),
   );
 
