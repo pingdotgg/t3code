@@ -127,6 +127,8 @@ describe("presentation vector tile scaling", () => {
       width: 480,
       height: 200,
     });
+    expect(vectorRasterSize(first!, undefined)).toEqual({ width: 480, height: 200 });
+    expect(vectorRasterSize({ size: undefined, tile: true }, undefined)).toBeUndefined();
 
     // Cross-slide: small stretched bitmap upgrades to capped intrinsic when tiled on another slide.
     const upgrade = vectorRequestFor(

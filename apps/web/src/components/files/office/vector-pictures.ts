@@ -33,8 +33,9 @@ export function cappedVectorSize(natural: VectorSize): VectorSize {
 
 export function vectorRasterSize(
   request: Pick<VectorRequest, "size" | "tile">,
-  natural: VectorSize,
-): VectorSize {
+  natural: VectorSize | undefined,
+): VectorSize | undefined {
+  if (!natural) return request.size;
   const intrinsic = cappedVectorSize(natural);
   if (!request.size) return intrinsic;
   if (!request.tile) return request.size;
@@ -68,10 +69,12 @@ export async function rasterize(request: VectorRequest): Promise<VectorBitmap> {
   image.src = url;
   try {
     await image.decode();
-    if (image.naturalWidth <= 0 || image.naturalHeight <= 0)
-      return { asset: request.asset, bitmap: undefined };
-    const natural = { width: image.naturalWidth, height: image.naturalHeight };
+    const natural =
+      image.naturalWidth > 0 && image.naturalHeight > 0
+        ? { width: image.naturalWidth, height: image.naturalHeight }
+        : undefined;
     const size = vectorRasterSize(request, natural);
+    if (!size) return { asset: request.asset, bitmap: undefined };
     return {
       asset: request.asset,
       bitmap: await createImageBitmap(image, {
@@ -79,7 +82,7 @@ export async function rasterize(request: VectorRequest): Promise<VectorBitmap> {
         resizeHeight: size.height,
         resizeQuality: "high",
       }),
-      size: natural,
+      ...(natural ? { size: natural } : {}),
     };
   } catch {
     return { asset: request.asset, bitmap: undefined };
