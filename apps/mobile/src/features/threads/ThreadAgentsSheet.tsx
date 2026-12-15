@@ -379,77 +379,75 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const listItems: AgentsListItem[] = flattenOverviewToListItems(overview.rows, false);
 
-  const content =
-    listItems.length === 0 ? (
-      <View className="flex-1 px-5 pt-8">
-        <Text className="text-center text-sm text-foreground-muted">
+  const content = (
+    <LegendList
+      renderScrollComponent={NativeScrollView}
+      data={listItems}
+      ListEmptyComponent={
+        <Text className="pt-6 text-center text-sm text-foreground-muted">
           <T>No agents yet</T>
         </Text>
-      </View>
-    ) : (
-      <LegendList
-        renderScrollComponent={NativeScrollView}
-        data={listItems}
-        extraData={{ tree, selectedPhaseByWorkflow }}
-        keyExtractor={(item) => item.key}
-        estimatedItemSize={76}
-        recycleItems
-        // UIKit must inset content beneath the floating translucent iOS header.
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingTop: 8,
-          paddingBottom: Math.max(insets.bottom, 16) + 8,
-        }}
-        renderItem={({ item }) => {
-          if (item.kind === "workflow") {
-            return (
-              <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
-                <ThreadWorkflowGroup
-                  key={item.key}
-                  environmentId={target.environmentId}
-                  subagent={item.subagent}
-                  group={item.group}
-                  selectedPhase={selectedPhaseByWorkflow[item.key] ?? null}
-                  onSelectPhase={(phase) =>
-                    setSelectedPhaseByWorkflow((current) => ({ ...current, [item.key]: phase }))
-                  }
-                  memberDescendants={overview.workflowMemberDescendants}
-                  renderDescendants={(rows) => (
-                    <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                  )}
-                  onOpen={(threadId) =>
-                    openChildThread({ environmentId: target.environmentId, threadId })
-                  }
-                />
-              </View>
-            );
-          }
+      }
+      extraData={{ tree, selectedPhaseByWorkflow }}
+      keyExtractor={(item) => item.key}
+      estimatedItemSize={76}
+      recycleItems
+      // UIKit must inset content beneath the floating translucent iOS header.
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{
+        paddingHorizontal: 20,
+        paddingTop: 8,
+        paddingBottom: Math.max(insets.bottom, 16) + 8,
+      }}
+      renderItem={({ item }) => {
+        if (item.kind === "workflow") {
           return (
-            <View
-              className="overflow-hidden border-continuous border-border bg-grouped-card"
-              style={{
-                marginTop: item.gapBefore ? 16 : 0,
-                borderTopLeftRadius: item.firstInCard ? CARD_RADIUS : 0,
-                borderTopRightRadius: item.firstInCard ? CARD_RADIUS : 0,
-                borderBottomLeftRadius: item.lastInCard ? CARD_RADIUS : 0,
-                borderBottomRightRadius: item.lastInCard ? CARD_RADIUS : 0,
-                borderTopWidth: item.topDivider ? StyleSheet.hairlineWidth : 0,
-              }}
-            >
-              <AgentRow
-                row={item.row}
-                level={item.level}
-                branch={item.branch}
-                stem={item.stem}
-                trunkLines={item.trunkLines}
-                tree={tree}
+            <View style={item.gapBefore ? { marginTop: 16 } : undefined}>
+              <ThreadWorkflowGroup
+                key={item.key}
+                environmentId={target.environmentId}
+                subagent={item.subagent}
+                group={item.group}
+                selectedPhase={selectedPhaseByWorkflow[item.key] ?? null}
+                onSelectPhase={(phase) =>
+                  setSelectedPhaseByWorkflow((current) => ({ ...current, [item.key]: phase }))
+                }
+                memberDescendants={overview.workflowMemberDescendants}
+                renderDescendants={(rows) => (
+                  <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
+                )}
+                onOpen={(threadId) =>
+                  openChildThread({ environmentId: target.environmentId, threadId })
+                }
               />
             </View>
           );
-        }}
-      />
-    );
+        }
+        return (
+          <View
+            className="overflow-hidden border-continuous border-border bg-grouped-card"
+            style={{
+              marginTop: item.gapBefore ? 16 : 0,
+              borderTopLeftRadius: item.firstInCard ? CARD_RADIUS : 0,
+              borderTopRightRadius: item.firstInCard ? CARD_RADIUS : 0,
+              borderBottomLeftRadius: item.lastInCard ? CARD_RADIUS : 0,
+              borderBottomRightRadius: item.lastInCard ? CARD_RADIUS : 0,
+              borderTopWidth: item.topDivider ? StyleSheet.hairlineWidth : 0,
+            }}
+          >
+            <AgentRow
+              row={item.row}
+              level={item.level}
+              branch={item.branch}
+              stem={item.stem}
+              trunkLines={item.trunkLines}
+              tree={tree}
+            />
+          </View>
+        );
+      }}
+    />
+  );
 
   const count = overview.liveCount;
   const subtitle = hasLiveAgent

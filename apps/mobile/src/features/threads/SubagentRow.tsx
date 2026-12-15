@@ -16,7 +16,7 @@ import type {
   ServerConfig,
 } from "@t3tools/contracts";
 import { msg, T, useMessages, Var } from "gt-react-native";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -195,8 +195,15 @@ export function useSubagentProvider(
   subagent: Pick<SubagentRowSubagent, "providerInstanceId" | "remoteChild" | "driver">,
 ) {
   const config = useEnvironmentServerConfig(subagent.remoteChild?.environmentId ?? environmentId);
-  const lookup = buildSubagentProviderLookup(config);
-  return resolveSubagentProviderFromLookup(lookup, subagent);
+  const providers = normalizeServerProviders(config);
+  const provider = providers.find(
+    (candidate) => candidate.instanceId === subagent.providerInstanceId,
+  );
+  return {
+    provider,
+    showBadge: provider !== undefined && shouldShowInstanceBadge(provider, providers),
+    driver: provider?.driver ?? (subagent.remoteChild === undefined ? subagent.driver : undefined),
+  };
 }
 
 export type SubagentProvider = ReturnType<typeof useSubagentProvider>;
@@ -252,30 +259,46 @@ export function SubagentMetadataSegments(props: {
   readonly subagent: SubagentRowSubagent;
   readonly hoisted?: HoistedSubagentMetadataContext;
 }) {
-  if (props.hoisted !== undefined && props.subagent.remoteChild === undefined) {
-    return (
-      <ResolvedSubagentMetadataSegments
-        subagent={props.subagent}
-        subagentProvider={resolveSubagentProviderFromLookup(
-          props.hoisted.providerLookup,
-          props.subagent,
-        )}
-        parent={props.hoisted.parentShell ?? undefined}
-        child={props.hoisted.childShell ?? undefined}
-        parentProject={
-          props.hoisted.parentShell
-            ? (props.hoisted.projectsById.get(props.hoisted.parentShell.projectId) ?? null)
-            : null
-        }
-        childProject={
-          props.hoisted.childShell
-            ? (props.hoisted.projectsById.get(props.hoisted.childShell.projectId) ?? null)
-            : null
-        }
-      />
-    );
-  }
-  return <SubscribedSubagentMetadataSegments {...props} />;
+  const { hoisted, subagent } = props;
+  if (hoisted === undefined) return <SubscribedSubagentMetadataSegments {...props} />;
+  const shells = {
+    parent: hoisted.parentShell ?? undefined,
+    child: hoisted.childShell ?? undefined,
+    parentProject: hoisted.parentShell
+      ? (hoisted.projectsById.get(hoisted.parentShell.projectId) ?? null)
+      : null,
+    childProject: hoisted.childShell
+      ? (hoisted.projectsById.get(hoisted.childShell.projectId) ?? null)
+      : null,
+  };
+  // A linked environment's task runs a provider of that environment, outside the screen's lookup.
+  return subagent.remoteChild === undefined ? (
+    <ResolvedSubagentMetadataSegments
+      subagent={subagent}
+      subagentProvider={resolveSubagentProviderFromLookup(hoisted.providerLookup, subagent)}
+      {...shells}
+    />
+  ) : (
+    <RemoteSubagentMetadataSegments
+      environmentId={props.environmentId}
+      subagent={subagent}
+      {...shells}
+    />
+  );
+}
+
+function RemoteSubagentMetadataSegments(
+  props: Omit<ComponentProps<typeof ResolvedSubagentMetadataSegments>, "subagentProvider"> & {
+    readonly environmentId: EnvironmentId;
+  },
+) {
+  const { environmentId, ...rest } = props;
+  return (
+    <ResolvedSubagentMetadataSegments
+      {...rest}
+      subagentProvider={useSubagentProvider(environmentId, props.subagent)}
+    />
+  );
 }
 
 function SubscribedSubagentMetadataSegments(props: {
