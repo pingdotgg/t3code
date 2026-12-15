@@ -464,113 +464,116 @@ export function ThreadRowsScreen() {
           })}
         </GroupedSection>
       </View>
-      <GroupedSection
-        title={m(msg("Layout"))}
-        footer={m(msg("Tap any item to move it between lines, reorder it, or change its style."))}
-      >
-        {LINES.map((line) => {
-          const tokens = rowLayout[line];
-          return (
-            <View
-              key={line}
-              layout={{
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: 10,
-                paddingLeft: 16,
-                paddingRight: 14,
-                paddingTop: 12,
-                paddingBottom: 12,
-              }}
-            >
-              <Text
-                fontSize={13}
-                fontWeight="medium"
-                color={theme.secondary}
-                layout={{ width: 56, paddingTop: 6 }}
-              >
-                {lineLabels[line]}
-              </Text>
-              <View
-                layout={{
-                  flex: 1,
-                  flexDirection: "row",
-                  flexWrap: "wrap",
-                  gap: 6,
-                }}
-              >
-                {tokens.length === 0 ? (
-                  <Text fontSize={13} color={theme.tertiary} layout={{ paddingTop: 6 }}>
-                    {line === "hidden"
-                      ? m(msg("No hidden items"))
-                      : m(msg({ context: "empty thread row line" })`Empty`)}
-                  </Text>
-                ) : (
-                  tokens.map((token) => (
-                    <View
-                      key={token.key}
-                      layout={{
-                        flexDirection: "row",
-                        alignItems: "center",
-                        gap: 4,
-                        paddingLeft: 10,
-                        paddingRight: 8,
-                        paddingTop: 5,
-                        paddingBottom: 5,
-                        borderWidth: 1,
-                      }}
-                      style={{
-                        background: line === "hidden" ? theme.screen : theme.subtle,
-                        cornerRadius: 10,
-                        borderColor: theme.borderSubtle,
-                      }}
-                    >
-                      <Text
-                        fontSize={13}
-                        fontWeight="medium"
-                        color={line === "hidden" ? theme.secondary : theme.foreground}
-                        numberOfLines={1}
-                        iosRenderer="core-text"
-                      >
-                        {tokenShortLabel(token, m)}
-                      </Text>
-                      <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
-                      <MenuOverlay
-                        items={chipMenuItems(line, token, tokens)}
-                        onSelect={(id) => handleChipAction(line, token, id)}
-                      />
-                    </View>
-                  ))
-                )}
-              </View>
-            </View>
-          );
-        })}
-        <Pressable
-          key="add-spacer"
-          onPress={() =>
-            edit(
-              (current) => insertSidebarRowSpacer(current, "bottom", current.bottom.length).layout,
-            )
-          }
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 6,
-            minHeight: 46,
-            paddingLeft: 18,
-            paddingRight: 18,
-          }}
-        >
-          <Icon name="plus" size={14} color={theme.primaryText} />
-          <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
-            {m(msg("Add spacer"))}
-          </Text>
-        </Pressable>
-      </GroupedSection>
       {belowFoldReady ? (
         <>
+          <GroupedSection
+            title={m(msg("Layout"))}
+            footer={m(
+              msg("Tap any item to move it between lines, reorder it, or change its style."),
+            )}
+          >
+            {LINES.map((line) => {
+              const tokens = rowLayout[line];
+              return (
+                <View
+                  key={line}
+                  layout={{
+                    flexDirection: "row",
+                    alignItems: "flex-start",
+                    gap: 10,
+                    paddingLeft: 16,
+                    paddingRight: 14,
+                    paddingTop: 12,
+                    paddingBottom: 12,
+                  }}
+                >
+                  <Text
+                    fontSize={13}
+                    fontWeight="medium"
+                    color={theme.secondary}
+                    layout={{ width: 56, paddingTop: 6 }}
+                  >
+                    {lineLabels[line]}
+                  </Text>
+                  <View
+                    layout={{
+                      flex: 1,
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      gap: 6,
+                    }}
+                  >
+                    {tokens.length === 0 ? (
+                      <Text fontSize={13} color={theme.tertiary} layout={{ paddingTop: 6 }}>
+                        {line === "hidden"
+                          ? m(msg("No hidden items"))
+                          : m(msg({ context: "empty thread row line" })`Empty`)}
+                      </Text>
+                    ) : (
+                      tokens.map((token) => (
+                        <View
+                          key={token.key}
+                          layout={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 4,
+                            paddingLeft: 10,
+                            paddingRight: 8,
+                            paddingTop: 5,
+                            paddingBottom: 5,
+                            borderWidth: 1,
+                          }}
+                          style={{
+                            background: line === "hidden" ? theme.screen : theme.subtle,
+                            cornerRadius: 10,
+                            borderColor: theme.borderSubtle,
+                          }}
+                        >
+                          <Text
+                            fontSize={13}
+                            fontWeight="medium"
+                            color={line === "hidden" ? theme.secondary : theme.foreground}
+                            numberOfLines={1}
+                            iosRenderer="core-text"
+                          >
+                            {tokenShortLabel(token, m)}
+                          </Text>
+                          <Icon name="chevron.up.chevron.down" size={10} color={theme.tertiary} />
+                          <MenuOverlay
+                            items={chipMenuItems(line, token, tokens)}
+                            onSelect={(id) => handleChipAction(line, token, id)}
+                          />
+                        </View>
+                      ))
+                    )}
+                  </View>
+                </View>
+              );
+            })}
+            <Pressable
+              key="add-spacer"
+              onPress={() =>
+                edit(
+                  (current) =>
+                    insertSidebarRowSpacer(current, "bottom", current.bottom.length).layout,
+                )
+              }
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 6,
+                minHeight: 46,
+                paddingLeft: 18,
+                paddingRight: 18,
+              }}
+            >
+              <Icon name="plus" size={14} color={theme.primaryText} />
+              <Text fontSize={15} fontWeight="medium" color={theme.primaryText}>
+                {m(msg("Add spacer"))}
+              </Text>
+            </Pressable>
+          </GroupedSection>
           <View layout={{ gap: 8 }}>
             <Text
               fontSize={13}

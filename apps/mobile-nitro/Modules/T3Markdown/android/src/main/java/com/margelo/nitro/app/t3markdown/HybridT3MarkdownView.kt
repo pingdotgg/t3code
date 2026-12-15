@@ -157,7 +157,7 @@ private constructor(
     if (markdown.isEmpty()) return
     val metrics = AndroidHost.context.resources.displayMetrics
     val density = metrics.density
-    val widthPx = if (width > 0 && width.isFinite()) ceil(width * density).toInt().coerceAtLeast(1) else 0
+    val widthPx = if (width > 0 && width.isFinite()) ceil(width.toFloat() * density).toInt().coerceAtLeast(1) else 0
     val key = cacheKey(styleJson, linksJson, density, false, markdown)
     val cached = renderedCache.get(key)
     if (

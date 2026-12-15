@@ -1454,7 +1454,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       prewarmTimer = setTimeout(() => {
         if (cancelled) return;
         let prewarmed = 0;
-        for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
+        for (let index = presented.length - 1; index >= 0 && prewarmed < 80; index -= 1) {
           const entry = presented[index]!;
           if (
             entry.type === "message" &&
