@@ -40,6 +40,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   createWorkRowCopyCoordinator,
+  type ThreadFeedCache,
   deriveThreadFeedPresentation,
   failedFeedRunIds,
   isContextCompactionActivityGroup,
@@ -66,7 +67,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -296,6 +297,26 @@ const renderers = {
   ),
 } satisfies ListRenderers<Rows>;
 
+const MAX_RETAINED_FEED_CACHES = 8;
+const threadFeedCaches = new Map<string, ThreadFeedCache>();
+
+/** Reuses a thread's feed cache across reopens, so a recently viewed thread rebuilds incrementally. */
+function acquireThreadFeedCache(threadRef: ScopedThreadRef): ThreadFeedCache {
+  const key = `${threadRef.environmentId}:${threadRef.threadId}`;
+  const existing = threadFeedCaches.get(key);
+  if (existing !== undefined) {
+    threadFeedCaches.delete(key);
+    threadFeedCaches.set(key, existing);
+    return existing;
+  }
+  if (threadFeedCaches.size >= MAX_RETAINED_FEED_CACHES) {
+    threadFeedCaches.delete(threadFeedCaches.keys().next().value!);
+  }
+  const created = createThreadFeedCache();
+  threadFeedCaches.set(key, created);
+  return created;
+}
+
 const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
@@ -452,7 +473,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const approval = requests?.approvals[0] ?? null;
   const userInput = requests?.userInputs[0] ?? null;
   const runControls = useThreadRunControls(threadRef);
-  const [feedCache] = useState(createThreadFeedCache);
+  const [feedCache] = useState(() => acquireThreadFeedCache(threadRef));
   const [foldExpansionState, setFoldExpansionState] = useState(INITIAL_RUN_FOLD_EXPANSION_STATE);
   const [foldExpansion] = useState(() =>
     createRunFoldExpansionController({
@@ -478,18 +499,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const { expandedRuns, failedAnchorsByRun } = foldExpansionState;
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
   const [expandedRows, setExpandedRows] = useState<ReadonlySet<string>>(new Set());
-  const [rows] = useState(() =>
-    createListDataSource<Rows>({
-      isContentEqualByType: {
-        ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
-          EntryCellType,
-          typeof sameEntryRow
-        >),
-        history: sameHistoryRow,
-        worktreeSetup: sameWorktreeSetupRow,
-        pendingGuest: samePendingGuestRow,
-      },
-    }),
+  const [rows] = useState(
+    () =>
+      new ListDataSource<Rows>({
+        isContentEqualByType: {
+          ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, sameEntryRow])) as Record<
+            EntryCellType,
+            typeof sameEntryRow
+          >),
+          history: sameHistoryRow,
+          worktreeSetup: sameWorktreeSetupRow,
+          pendingGuest: samePendingGuestRow,
+        },
+      }),
   );
 
   // This screen shows one thread of one environment for its lifetime, so the run names the target.
