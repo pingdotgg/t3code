@@ -133,6 +133,17 @@ vi.mock(import("../state/entities"), async (original) => {
     }) as never,
   };
 });
+// The Work of the "work-home" server, which keeps Work and holds Bug 233.
+vi.mock(import("../moorage/products/store"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const bug = { number: 233, kind: "bug", title: "Photo uploads stall on slow networks" };
+  const row = { ...bug, state: "proposed", stateLabel: "Proposed", record: {} };
+  return {
+    ...(await original()),
+    productsAtom: Atom.make([{ projects: [{ slug: "shop", items: [row] }] }]) as never,
+    workServerAtom: Atom.make("work-home") as never,
+  };
+});
 vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
@@ -837,6 +848,38 @@ describe("ChatMarkdown media previews", () => {
         input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
       }),
     );
+  });
+});
+
+describe("ChatMarkdown Work Item chips", () => {
+  const message =
+    'Filed Bug #233, then [Bug #233, "Photo uploads stall on slow networks"](), not [Bug 233 and its tests]().';
+  const chips = (container: HTMLElement) =>
+    [...container.querySelectorAll("button")].map((button) => button.getAttribute("aria-label"));
+
+  it("shows the items a finished message names on the thread's Work server, and only then", async () => {
+    setup();
+    const reply = (environmentId: string, isStreaming: boolean) => (
+      <ChatMarkdown
+        cwd={undefined}
+        text={message}
+        threadRef={{
+          environmentId: EnvironmentId.make(environmentId),
+          threadId: ThreadId.make("t"),
+        }}
+        moorageMentions
+        isStreaming={isStreaming}
+        streamingId="reply"
+      />
+    );
+    await using screen = await render(reply("work-home", true));
+    expect(chips(screen.container)).toEqual([]);
+    await screen.rerender(reply("work-home", false));
+    const chip = "Bug 233, Needs your yes: Photo uploads stall on slow networks";
+    expect(chips(screen.container)).toEqual([chip, chip]);
+    expect(screen.container.textContent).toContain("not Bug 233 and its tests.");
+    await screen.rerender(reply("elsewhere", false));
+    expect(chips(screen.container)).toEqual([]);
   });
 });
 

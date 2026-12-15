@@ -16,7 +16,12 @@ import { findWorkScope, type ProductEntry } from "../products/data";
 import { productsAtom, workItemsAtom, workServerAtom } from "../products/store";
 import { KIND_ICON, STATUS_LOOK, itemStatus, taskStatus, type ItemStatus } from "../shared/look";
 import { readAddress, type AddressMention } from "./address";
-import { workMentionInLabel, type WorkMention } from "./workMention";
+import {
+  isTitleOf,
+  workMentionInLabel,
+  workMentionWithTitle,
+  type WorkMention,
+} from "./workMention";
 
 type Mention =
   | { readonly type: "work"; readonly work: WorkMention }
@@ -74,6 +79,17 @@ function taskOf(
   return parent === undefined ? null : { task, parent };
 }
 
+/** Whether a link's text after the item's name is that item's own title. */
+function namesTitled(
+  products: ReadonlyArray<ProductEntry>,
+  items: ReadonlyArray<MoorageWorkSummary>,
+  work: WorkMention & { readonly title: string },
+) {
+  const mention = { type: "work", work } as const;
+  const title = workRow(products, mention)?.title ?? taskOf(items, products, mention)?.task.title;
+  return title !== undefined && isTitleOf(work.title, title);
+}
+
 /** An artifact address names the server that keeps it; the thread opens only its own server's. */
 const artifactHere = (
   products: ReadonlyArray<ProductEntry>,
@@ -111,8 +127,10 @@ export function useMoorageMention(
 ): ReactElement | null {
   const threadRef = markdown.moorageMentions ? markdown.threadRef : undefined;
   const read = threadRef === undefined ? null : readMention(href, node);
+  // A written link may name an item and then its title: `[Bug 233, "Its title"]()`.
+  const named = read?.type === "titled" ? workMentionWithTitle(read.title) : null;
   const ofWork = read?.type === "work" || read?.type === "address";
-  const workServer = useAtomValue(ofWork ? workServerAtom : NO_SERVER);
+  const workServer = useAtomValue(ofWork || named !== null ? workServerAtom : NO_SERVER);
   const mention =
     // A number still streaming in ("Bug 2" before "Bug 23") would show another item.
     (markdown.isStreaming && read?.type !== "titled") ||
@@ -120,30 +138,38 @@ export function useMoorageMention(
     (ofWork && workServer !== threadRef?.environmentId)
       ? null
       : read;
+  const titledWork =
+    !markdown.isStreaming && workServer === threadRef?.environmentId ? named : null;
   const products = useAtomValue(
-    mention === null || mention.type === "titled" ? NO_PRODUCTS : productsAtom,
+    mention === null || (mention.type === "titled" && titledWork === null)
+      ? NO_PRODUCTS
+      : productsAtom,
   );
+  const work = mention?.type === "work" ? mention.work : titledWork;
   const items = useAtomValue(
-    mention?.type === "work" && (mention.work.kind ?? "task") === "task" ? workItemsAtom : NO_ITEMS,
+    work !== null && (work.kind ?? "task") === "task" ? workItemsAtom : NO_ITEMS,
   );
-  const wanted =
-    mention?.type === "titled" ? mention.title : artifactHere(products, mention, threadRef);
+  const shown: Mention | null =
+    titledWork !== null && namesTitled(products, items, titledWork)
+      ? { type: "work", work: titledWork }
+      : mention;
+  const wanted = shown?.type === "titled" ? shown.title : artifactHere(products, shown, threadRef);
   const artifact = useNamedArtifact(threadRef, wanted);
   const marked = (props as Record<string, unknown>)["data-moorage-work"] !== undefined;
   const asText =
     marked || read?.type === "work" || (read?.type === "titled" && !href) ? <>{children}</> : null;
-  if (mention === null || threadRef === undefined) return asText;
+  if (shown === null || threadRef === undefined) return asText;
   const copy =
-    mention.type === "work" || mention.type === "titled"
+    shown.type === "work" || shown.type === "titled"
       ? hastPlainTextDeep(node)
-      : `[${hastPlainTextDeep(node) || mention.href}](${mention.href})`;
+      : `[${hastPlainTextDeep(node) || shown.href}](${shown.href})`;
   if (wanted !== null)
     return artifact ? (
       <ArtifactChip artifact={artifact} threadRef={threadRef} copy={copy} />
     ) : (
       asText
     );
-  const row = workRow(products, mention);
+  const row = workRow(products, shown);
   if (row)
     return (
       <WorkItemChip
@@ -152,7 +178,7 @@ export function useMoorageMention(
         copy={copy}
       />
     );
-  const found = taskOf(items, products, mention);
+  const found = taskOf(items, products, shown);
   if (found === null) return asText;
   const { task, parent } = found;
   return (
