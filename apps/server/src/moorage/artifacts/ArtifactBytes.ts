@@ -105,6 +105,9 @@ export const make = Effect.gen(function* () {
     if (target !== null) yield* fileSystem.remove(target, { force: true });
   });
 
-  return { heldDir, pathOf, stage, settle, remove };
+  /** The SHA-256 of a text that names content without being a file of its own. */
+  const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+  return { heldDir, pathOf, stage, settle, remove, digest };
 });
 export type ArtifactBytes = Effect.Success<typeof make>;

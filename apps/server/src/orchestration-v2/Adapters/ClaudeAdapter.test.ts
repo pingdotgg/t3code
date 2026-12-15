@@ -909,6 +909,16 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.notInclude(systemPrompt.append ?? "", "## Work Items");
+    const withWork = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-thread-claude-mcp",
+      resume: false,
+      cwd: "/workspace",
+      mcpServers: overrides.mcpServers ?? {},
+      workToolsAvailable: true,
+    }).systemPrompt as { readonly append?: string };
+    assert.include(withWork.append ?? "", "mcp__t3-code__work_file");
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);

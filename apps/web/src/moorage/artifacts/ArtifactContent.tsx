@@ -1,7 +1,7 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { EnvironmentId } from "@t3tools/contracts";
 import { HTML_RENDER_FULLSCREEN_PARAM } from "@t3tools/shared/htmlRender";
-import { Code2Icon, DownloadIcon, EyeIcon } from "lucide-react";
+import { Code2Icon, DownloadIcon, ExternalLinkIcon, EyeIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -20,6 +20,7 @@ import { cn } from "~/lib/utils";
 import { readFile, resourceOf } from "./files";
 import type { Artifact } from "./kinds";
 import { picturesAround } from "./picturesAround";
+import { SiteFrame } from "./SiteFrame";
 import { usePictureUrl } from "./usePictureUrl";
 
 const TALL = "h-[min(70dvh,52rem)]";
@@ -208,6 +209,39 @@ function DrawnPage({
   );
 }
 
+/** A website runs from its own files under one signed address, which a new tab can open too. */
+function SiteContent({ environmentId, artifact, file }: ContentProps) {
+  // The frame keeps the first address, so a fresh one does not take the site back to its start.
+  const [src, setSrc] = useState<string | null>(null);
+  const state = useLongLivedAssetUrl(environmentId, resourceOf(artifact));
+  const url = state._tag === "Success" ? state.url : null;
+  if (src === null && url !== null) setSrc(url);
+  return (
+    <FileBox
+      name={file.name}
+      className={TALL}
+      actions={
+        url === null ? null : (
+          <FileSurfaceAction
+            label="Open in a new tab"
+            onPress={() => window.open(url, "_blank", "noopener,noreferrer")}
+          >
+            <ExternalLinkIcon className="size-3.5" />
+          </FileSurfaceAction>
+        )
+      }
+    >
+      {src !== null ? (
+        <SiteFrame src={src} title={artifact.title} />
+      ) : state._tag === "Failure" ? (
+        <Unreadable />
+      ) : (
+        <FileSurfaceLoading />
+      )}
+    </FileBox>
+  );
+}
+
 /** Everything else opens in the viewer T3 Code has for that kind of file. */
 function ViewerContent(props: ContentProps) {
   const [buttons, setButtons] = useState<HTMLElement | null>(null);
@@ -251,6 +285,7 @@ export function ArtifactContent({
     );
   const props = { environmentId, artifact, file };
   if (kind === "picture" || kind === "snap") return <PictureContent {...props} list={list} />;
+  if (kind === "website") return <SiteContent {...props} />;
   if (isDrawnPage(artifact)) return <DrawnPage {...props} onEscape={onEscape} />;
   return <ViewerContent {...props} />;
 }
