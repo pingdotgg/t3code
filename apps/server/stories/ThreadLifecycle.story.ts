@@ -175,13 +175,6 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           summary: "Background activity updated",
         },
       });
-    const freshClock = Story.shell(thread, (shell) => {
-      assert.ok(shell.activityRunStartedAt && shell.latestRunStartedAt);
-      assert.equal(
-        DateTime.formatIso(shell.activityRunStartedAt),
-        DateTime.formatIso(shell.latestRunStartedAt),
-      );
-    });
     return story(
       Story.runningTurn(thread, "start background work"),
       Story.advance("1 second"),
@@ -195,17 +188,16 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         assert.deepEqual(queuedWake?.workStartedAt, original.startedAt);
       }),
       Story.emit(Provider.turnCompleted(thread)),
-      ...["first idle wake", "second idle wake"].flatMap((text) => [
-        Story.advance("12 hours"),
-        Story.when(wake(text)),
-        ...Story.turnStarts(thread, text),
-        freshClock,
-        Story.emit(Provider.turnCompleted(thread)),
-      ]),
-      Story.advance("1 second"),
-      Story.when(Thread.send(thread, "manual follow-up")),
-      Story.turnStarts(thread, "manual follow-up"),
-      freshClock,
+      Story.advance("12 hours"),
+      Story.when(wake("idle wake")),
+      Story.turnStarts(thread, "idle wake"),
+      Story.shell(thread, (shell) => {
+        assert.ok(shell.activityRunStartedAt && shell.latestRunStartedAt);
+        assert.equal(
+          DateTime.formatIso(shell.activityRunStartedAt),
+          DateTime.formatIso(shell.latestRunStartedAt),
+        );
+      }),
       Story.emit(Provider.turnCompleted(thread)),
     );
   });

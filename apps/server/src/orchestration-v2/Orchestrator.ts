@@ -687,6 +687,8 @@ function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs"
 /**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
  * Auto-drained agent messages continue active work; explicit queue starts reset it.
+ * Delegated results continue only their delegating run; other wakes continue only work that
+ * was still live when they were requested, so a wake after idle starts a fresh clock.
  */
 function wakeWorkStartedAt(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents" | "messages">,
@@ -725,19 +727,21 @@ function wakeWorkStartedAt(
         DateTime.Order(right.startedAt, left.startedAt) || right.run.ordinal - left.run.ordinal,
     )[0]?.run;
   if (previous === undefined) return {};
-  if (trigger.restartContinuationOfRunId === undefined) {
-    const delegatedParentRunId = trigger.delegatedCompletion?.parentRunId;
-    const continuesWork =
-      delegatedParentRunId !== undefined || senderTasks.length > 0
-        ? delegatedParentRunId === previous.id ||
-          (delegatedParentRunId !== undefined &&
-            projection.messages.find((message) => message.id === previous.userMessageId)
-              ?.delegatedCompletion?.parentRunId === delegatedParentRunId) ||
-          senderTasks.some((task) => task.runId === previous.id)
-        : previous.completedAt === null || !DateTime.isLessThan(previous.completedAt, requestedAt);
-    if (!continuesWork) return {};
+  const inherited = { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
+  if (trigger.restartContinuationOfRunId !== undefined) return inherited;
+  const parentRunId = trigger.delegatedCompletion?.parentRunId;
+  if (parentRunId !== undefined || senderTasks.length > 0) {
+    const continuesDelegatingRun =
+      previous.id === parentRunId ||
+      senderTasks.some((task) => task.runId === previous.id) ||
+      (parentRunId !== undefined &&
+        projection.messages.find((message) => message.id === previous.userMessageId)
+          ?.delegatedCompletion?.parentRunId === parentRunId);
+    return continuesDelegatingRun ? inherited : {};
   }
-  return { workStartedAt: orchestrationV2RunWorkStartedAt(previous) };
+  return previous.completedAt === null || !DateTime.isLessThan(previous.completedAt, requestedAt)
+    ? inherited
+    : {};
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
