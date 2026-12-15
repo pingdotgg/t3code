@@ -452,7 +452,7 @@ export function acpPerTurnPromptUsage(
  * when it falls in `[since, now]`: after the turn started and within the inactivity window.
  */
 export interface AcpDeferredReplyCheck {
-  /** The previous wait already resumed the reply. */
+  /** The previous wait already resumed the reply; extend it only on evidence in the window. */
   readonly replyOpen: boolean;
   readonly since: number;
   readonly now: number;
@@ -11633,8 +11633,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               now - (promptInactivityTimeoutMillis ?? 0),
             );
             const pendingReply =
-              flavor.hasPendingReply !== undefined &&
-              (!replyOpen || context.lastProgressAt >= since)
+              flavor.hasPendingReply !== undefined
                 ? yield* flavor.hasPendingReply(context.nativeThreadId, { replyOpen, since, now })
                 : false;
             if (!stillCurrent()) return;
