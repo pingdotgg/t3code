@@ -738,7 +738,11 @@ export class WslRuntimeArchiveMissingError extends Schema.TaggedError<WslRuntime
 
 class WslRuntimePackError extends Schema.TaggedError<WslRuntimePackError>()("WslRuntimePackError", {
   cause: Schema.Defect(),
-}) {}
+}) {
+  override get message(): string {
+    return "Could not build the WSL runtime archive from the Linux CLI archive and server.asar.";
+  }
+}
 
 export class WindowsServerSidecarPackError extends Schema.TaggedError<WindowsServerSidecarPackError>()(
   "WindowsServerSidecarPackError",
