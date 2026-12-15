@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 
 import {
-  clampWholeNumber,
+  clampAutoSettleDays,
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
@@ -125,13 +125,8 @@ describe("scopedServerSettings", () => {
     const toggled = toggleSettingsEnvironment(null, available, envA);
     expect(toggled ? [...toggled] : null).toEqual([envB]);
     expect(toggleSettingsEnvironment(toggled, available, envA)).toBeNull();
-    expect(
-      clampWholeNumber(0, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS),
-    ).toBe(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(
-      clampWholeNumber(999, MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS),
-    ).toBe(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
-    expect(clampWholeNumber(14.4, 1, 30)).toBe(14);
-    expect(clampWholeNumber(Number.NaN, 0, 168)).toBe(0);
+    expect(clampAutoSettleDays(0)).toBe(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
+    expect(clampAutoSettleDays(999)).toBe(MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS);
+    expect(clampAutoSettleDays(14.4)).toBe(14);
   });
 });

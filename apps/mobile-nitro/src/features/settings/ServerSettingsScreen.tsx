@@ -46,7 +46,7 @@ import {
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 import {
-  clampWholeNumber,
+  clampAutoSettleDays,
   managedSettingReason,
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
@@ -56,6 +56,7 @@ import {
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
+import { StepperField, StepperRow } from "./StepperField.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
@@ -190,39 +191,42 @@ type BooleanSettingKey = {
   [K in keyof ServerSettings]-?: ServerSettings[K] extends boolean ? K : never;
 }[keyof ServerSettings];
 
-/** A whole-number stepper; tapping the value asks for one, clamped to `min`..`max`. */
-function StepperField(props: {
+function AutoSettleDaysField(props: {
   readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly label: string;
-  readonly promptTitle: string;
   readonly disabled: boolean;
   readonly onValueChange: (value: number) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const clamp = (value: number) => clampWholeNumber(value, props.min, props.max);
-  const canDecrease = !props.disabled && props.value > props.min;
-  const canIncrease = !props.disabled && props.value < props.max;
-  const enterValue = async () => {
+  const canDecrease = !props.disabled && props.value > MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const canIncrease = !props.disabled && props.value < MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const label = m(
+    msg`${plural(
+      { count: props.value },
+      {
+        one: part`${{ count: props.value }} day`,
+        other: part`${{ count: props.value }} days`,
+      },
+    )}`,
+  );
+  const enterDays = async () => {
     if (props.disabled) return;
     const raw = await prompt({
-      title: props.promptTitle,
+      title: m(msg("Days before auto-settle")),
       initialValue: String(props.value),
       confirmText: m(msg("Save")),
     });
     if (raw === undefined) return;
     const parsed = Number(raw.trim());
     if (!Number.isFinite(parsed)) return;
-    const clamped = clamp(parsed);
+    const clamped = clampAutoSettleDays(parsed);
     if (clamped !== props.value) props.onValueChange(clamped);
   };
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Pressable
         onPress={() => {
-          if (canDecrease) props.onValueChange(clamp(props.value - 1));
+          if (canDecrease) props.onValueChange(clampAutoSettleDays(props.value - 1));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canDecrease ? 1 : 0.4 }}
@@ -230,7 +234,7 @@ function StepperField(props: {
         <Icon name="minus" size={14} color={theme.foreground} />
       </Pressable>
       <Pressable
-        onPress={() => void enterValue()}
+        onPress={() => void enterDays()}
         layout={{
           minWidth: 72,
           height: 32,
@@ -242,42 +246,18 @@ function StepperField(props: {
         style={{ background: theme.subtle, cornerRadius: 10, opacity: props.disabled ? 0.5 : 1 }}
       >
         <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
-          {props.label}
+          {label}
         </Text>
       </Pressable>
       <Pressable
         onPress={() => {
-          if (canIncrease) props.onValueChange(clamp(props.value + 1));
+          if (canIncrease) props.onValueChange(clampAutoSettleDays(props.value + 1));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canIncrease ? 1 : 0.4 }}
       >
         <Icon name="plus" size={14} color={theme.foreground} />
       </Pressable>
-    </View>
-  );
-}
-
-/** A settings row with a title on the left and a stepper on the right. */
-function StepperRow(props: { readonly title: string; readonly children: ReactNode }) {
-  const theme = useTheme();
-  return (
-    <View
-      layout={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        minHeight: 52,
-        paddingLeft: 18,
-        paddingRight: 18,
-        paddingTop: 8,
-        paddingBottom: 8,
-      }}
-    >
-      <Text fontSize={17} color={theme.foreground} numberOfLines={2} layout={{ flex: 1 }}>
-        {props.title}
-      </Text>
-      {props.children}
     </View>
   );
 }
@@ -837,25 +817,27 @@ export function ServerSettingsScreen() {
                   }
                 />
                 {afterDays !== null ? (
-                  <StepperRow title={m(msg("Inactive days"))}>
-                    <StepperField
+                  <View
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      minHeight: 52,
+                      paddingLeft: 18,
+                      paddingRight: 18,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+                      {m(msg("Inactive days"))}
+                    </Text>
+                    <AutoSettleDaysField
                       value={afterDays}
-                      min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-                      max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-                      label={m(
-                        msg`${plural(
-                          { count: afterDays },
-                          {
-                            one: part`${{ count: afterDays }} day`,
-                            other: part`${{ count: afterDays }} days`,
-                          },
-                        )}`,
-                      )}
-                      promptTitle={m(msg("Days before auto-settle"))}
                       disabled={disabledFor("sidebarAutoSettleAfterDays")}
                       onValueChange={(value) => write({ sidebarAutoSettleAfterDays: value })}
                     />
-                  </StepperRow>
+                  </View>
                 ) : null}
               </GroupedSection>
             ) : null}
