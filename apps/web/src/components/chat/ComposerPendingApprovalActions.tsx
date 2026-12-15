@@ -1,8 +1,11 @@
 import {
+  AuthSettingsWriteScope,
+  type EnvironmentId,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
   type RuntimeRequestId,
 } from "@t3tools/contracts";
+import { PROJECT_APPROVAL_LABEL } from "@t3tools/client-runtime/state/thread-requests";
 import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
@@ -10,9 +13,11 @@ import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useEnvironmentScope } from "../../state/session";
 
 interface ComposerPendingApprovalActionsProps {
   presentation?: "composer" | "inline";
+  environmentId: EnvironmentId;
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -42,6 +47,7 @@ const DEFAULT_APPROVAL_OPTIONS = [
 
 export const ComposerPendingApprovalActions = memo(function ComposerPendingApprovalActions({
   presentation = "composer",
+  environmentId,
   requestId,
   isResponding,
   canRespond,
@@ -51,13 +57,17 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
   const m = useMessages();
+  const canRememberApproval = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Provider options carry server-authored labels; only the built-in defaults are translated.
   const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
   const primaryOptions = options.filter(
     (option) => option.decision === "decline" || option.decision === "accept",
   );
   const moreOptions = options.filter(
-    (option) => option.decision !== "decline" && option.decision !== "accept",
+    (option) =>
+      option.decision !== "decline" &&
+      option.decision !== "accept" &&
+      (option.scope !== "project" || canRememberApproval),
   );
 
   return (
@@ -137,7 +147,9 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
                 >
                   {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
                   <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {optionLabel(option.label)}
+                    {option.scope === "project"
+                      ? m(PROJECT_APPROVAL_LABEL)
+                      : optionLabel(option.label)}
                   </span>
                 </MenuItem>
               );
