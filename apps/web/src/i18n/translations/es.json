@@ -18733,6 +18733,10 @@
       "c": "Más información"
     }
   ],
+  "2f3e48702bf97e5d": "Automático",
+  "38a217dd7e45602f": "Entorno no disponible",
+  "6f4d4aa16f83241e": "Los hilos nuevos de proyectos que existen en varias máquinas empiezan aquí. Automático prefiere este equipo. Si la máquina elegida está desconectada o no tiene el proyecto, se aplica la opción automática.",
+  "a07cf4ac2456b354": "Entorno para hilos nuevos",
   "a28ecf604d7a3a28": "Alertas del sistema cuando un hilo termina, falla o necesita una respuesta o aprobación. Se aplica a este dispositivo mientras S3 Code está abierto.",
   "8f3543ce0f2efc8f": "Las notificaciones requieren un navegador compatible con HTTPS, o la app de escritorio. Solo sonido sigue disponible.",
   "ef17f1556922239b": "Las notificaciones no están disponibles en este navegador. Solo sonido sigue disponible.",
@@ -20001,7 +20005,6 @@
   "e9cb2528597b7ea5": "No se pudo guardar la tarea programada",
   "9c285087ff3b7120": "Editar tarea",
   "0bb229440fb631b5": "Nueva tarea",
-  "38a217dd7e45602f": "Entorno no disponible",
   "7fb7c49543b38696": "p. ej., Revisar incidencias de Sentry",
   "fcc3128b08de70fe": "Selecciona un proyecto",
   "855b8ea5de8616f2": "Ruta del checkout",
@@ -22529,6 +22532,7 @@
   "7a08bf5ecf7df3eb": "vincular par otra máquina vps agentes trabajar allí traspaso código de emparejamiento",
   "e20f0878193be8ee": "añadir emparejar backend host código ssh config agente túnel guardado t3 connect",
   "a1c20a8c011e9287": "sandbox perfil predeterminado sbx sbxctl plano de control nube cómputo",
+  "effc2fd451f5d21b": "máquina entorno predeterminado hilo nuevo iniciar remoto equipo",
   "4bfcc5874edbfbc4": "Equilibrio de carga",
   "71d313d6073a3f20": "automático máquina entorno recursos cpu memoria capacidad preferencia peso proyectos compartidos",
   "27c0cd860622936f": "Compartir pull requests",

@@ -249,6 +249,8 @@ export function resolvePreferredNewThreadProjectRef(input: {
   readonly projectRef: ScopedProjectRef;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly localEnvironmentId: EnvironmentId | null;
+  /** The device's chosen environment for new threads; it wins over the local one when it has the project. */
+  readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly lastUsedNonSandboxEnvironmentId?: EnvironmentId | null;
   readonly groupingSettings: ProjectGroupingSettings;
@@ -281,12 +283,17 @@ export function resolvePreferredNewThreadProjectRef(input: {
   ): EnvironmentProject | null => {
     if (candidates.length === 0) return null;
 
-    if (input.localEnvironmentId !== null) {
-      const localMatches = candidates.filter(
-        (candidate) => candidate.environmentId === input.localEnvironmentId,
+    for (const preferredId of [input.defaultEnvironmentId ?? null, input.localEnvironmentId]) {
+      if (preferredId === null) continue;
+      const preferredMatches = candidates.filter(
+        (candidate) => candidate.environmentId === preferredId,
       );
-      if (localMatches[0]) {
-        return resolveGroupDefaultProject(localMatches[0], localMatches, input.groupingSettings);
+      if (preferredMatches[0]) {
+        return resolveGroupDefaultProject(
+          preferredMatches[0],
+          preferredMatches,
+          input.groupingSettings,
+        );
       }
     }
 

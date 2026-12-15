@@ -116,10 +116,18 @@ function readLocalEnvironmentIdFromRegistry(): EnvironmentId | null {
   return typeof rawPrimary === "string" ? (rawPrimary as EnvironmentId) : null;
 }
 
+function readDefaultNewThreadEnvironmentId(): EnvironmentId | null {
+  const environmentId = getClientSettings().newThreadEnvironmentId ?? null;
+  if (environmentId === null) return null;
+  const connected = appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom);
+  return connected.includes(environmentId) ? environmentId : null;
+}
+
 export function preferPrimaryEnvironmentProjectRef(input: {
   readonly projectRef: ScopedProjectRef;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly defaultEnvironmentId?: EnvironmentId | null;
   readonly sandboxEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly lastUsedNonSandboxEnvironmentId?: EnvironmentId | null;
   readonly groupingSettings: ProjectGroupingSettings;
@@ -129,6 +137,7 @@ export function preferPrimaryEnvironmentProjectRef(input: {
     projectRef: input.projectRef,
     projects: input.projects,
     localEnvironmentId: input.primaryEnvironmentId,
+    defaultEnvironmentId: input.defaultEnvironmentId ?? null,
     ...(input.sandboxEnvironmentIds ? { sandboxEnvironmentIds: input.sandboxEnvironmentIds } : {}),
     ...(input.lastUsedNonSandboxEnvironmentId !== undefined
       ? { lastUsedNonSandboxEnvironmentId: input.lastUsedNonSandboxEnvironmentId }
@@ -171,6 +180,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       projectRef,
       projects,
       primaryEnvironmentId: localEnvironmentId,
+      defaultEnvironmentId: readDefaultNewThreadEnvironmentId(),
       sandboxEnvironmentIds,
       lastUsedNonSandboxEnvironmentId,
       groupingSettings: projectGroupingSettings,

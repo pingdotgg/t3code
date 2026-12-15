@@ -528,6 +528,34 @@ describe("sandbox.logic", () => {
     ).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
   });
 
+  it("starts new threads on the chosen default environment ahead of the local machine", () => {
+    const macProj = makeProject({
+      id: "mac-p",
+      environmentId: macEnv,
+      workspaceRoot: "/Users/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const remoteProj = makeProject({
+      id: "remote-p",
+      environmentId: remoteEnv,
+      workspaceRoot: "/home/cole/repo",
+      repoUrl: "https://github.com/acme/repo.git",
+      canonicalKey: "github.com/acme/repo",
+    });
+    const resolve = (defaultEnvironmentId: EnvironmentId) =>
+      resolvePreferredNewThreadProjectRef({
+        projectRef: { environmentId: macEnv, projectId: macProj.id },
+        projects: [macProj, remoteProj],
+        localEnvironmentId: macEnv,
+        defaultEnvironmentId,
+        groupingSettings: defaultGrouping,
+      });
+
+    expect(resolve(remoteEnv)).toEqual({ environmentId: remoteEnv, projectId: remoteProj.id });
+    expect(resolve(otherRemoteEnv)).toEqual({ environmentId: macEnv, projectId: macProj.id });
+  });
+
   it("matches across separate grouping mode via canonical repository identity or URL for sandbox origins", () => {
     const macProj = makeProject({
       id: "mac-p",

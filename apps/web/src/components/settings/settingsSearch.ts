@@ -1723,6 +1723,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sandbox default profile sbx sbxctl control plane cloud compute")],
   },
   {
+    id: "new-thread-environment",
+    title: msg("Environment for new threads"),
+    to: "/settings/connections",
+    searchTerms: [msg("default machine environment new thread start remote computer")],
+  },
+  {
     id: "load-balancing",
     title: msg("Load balancing"),
     to: "/settings/connections",
