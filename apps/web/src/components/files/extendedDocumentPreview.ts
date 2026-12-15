@@ -346,6 +346,11 @@ async function odfHtml(
       )
     : inherited;
   const inline = paragraph || node.name === "text:span";
+  // Impress counts a text box's numbered lists as one run until a bullet list or another number format breaks it.
+  const odpRun = "\nodp";
+  const endOdpRun = () =>
+    listEnds.forEach((_, key) => key.startsWith(odpRun) && listEnds.delete(key));
+  if (odfSlide && node.name === "draw:text-box") endOdpRun();
   // Links render as their contents, so a frame inside one is still split out of these marks.
   for (const child of inline
     ? node.children.flatMap((item) => (item.name === "text:a" ? item.children : [item]))
@@ -420,9 +425,11 @@ async function odfHtml(
         : 1;
   // A list split by a paragraph continues the one it names, or the last one in its style and level.
   const styleKey = `${nextList[0]}\n${nextList[1]}`;
+  const odpList = odfSlide > 0 && node.name === "text:list" && nextList[1] === 1;
+  const odpKey = `${odpRun}${["style:num-format", "style:num-prefix", "style:num-suffix"].map((name) => numberStyle?.attrs[name]).join("\n")}`;
   const continueKey =
     node.attrs["text:continue-list"] ??
-    (node.attrs["text:continue-numbering"] === "true" ? styleKey : undefined);
+    (node.attrs["text:continue-numbering"] === "true" ? styleKey : odpList ? odpKey : undefined);
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
@@ -438,8 +445,13 @@ async function odfHtml(
       seen = true;
     }
     listEnds.set(styleKey, last);
+    if (odpList) {
+      endOdpRun();
+      listEnds.set(odpKey, last);
+    }
     if (node.attrs["xml:id"]) listEnds.set(node.attrs["xml:id"], last);
   }
+  if (odpList && !numberingLevel) endOdpRun();
   let attributes = start === undefined ? "" : ` ${tag === "ol" ? "start" : "value"}="${start}"`;
   if (normalWeight) attributes += " data-odf-normal-weight";
   if (normalStyle) attributes += " data-odf-normal-style";
