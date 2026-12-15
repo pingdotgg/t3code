@@ -10,7 +10,12 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { navigateToTarget } from "../splitView/navigateToTarget";
-import { dropSplitDrag, endSplitDrag, moveSplitDrag } from "../splitView/splitDrag";
+import {
+  dropSplitDrag,
+  endSplitDrag,
+  moveSplitDrag,
+  screenPointOutsideWindow,
+} from "../splitView/splitDrag";
 import { isSplit, MAX_PANES, paneCount } from "../splitView/splitLayout";
 import { useSplitViewStore } from "../splitView/splitViewStore";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
@@ -2090,6 +2095,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   const dropThreadContextDrag = (point: { x: number; y: number }) => {
+    const outside = threadPopoutsSupported ? screenPointOutsideWindow(point) : null;
+    const dragged = outside ? contextDragThreads() : [];
+    if (outside && dragged.length === 1 && dragged[0]) {
+      restoreDragScroll();
+      endSplitDrag();
+      popOutThread(dragged[0], messages, outside);
+      return true;
+    }
     const folderMove = resolveFolderMove(point);
     if (folderMove) {
       const { thread, projectId } = folderMove;

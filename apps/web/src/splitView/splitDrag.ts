@@ -4,6 +4,7 @@ import { type PointerEventHandler, useSyncExternalStore } from "react";
 import { useStableCallback } from "../hooks/useStableCallback";
 
 import type { DraftId } from "../composerDraftStore";
+import type { ScreenPoint } from "../threadPopoutStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
 import {
   canInsert,
@@ -129,6 +130,13 @@ export function moveSplitDrag(point: { x: number; y: number }, item: SplitDragIt
     },
   );
   return zone !== null;
+}
+
+/** Null while the pointer is inside the window; otherwise where it is on the screen. */
+export function screenPointOutsideWindow(point: { x: number; y: number }): ScreenPoint | null {
+  const inside =
+    point.x >= 0 && point.x < window.innerWidth && point.y >= 0 && point.y < window.innerHeight;
+  return inside ? null : { screenX: window.screenX + point.x, screenY: window.screenY + point.y };
 }
 
 export function endSplitDrag() {

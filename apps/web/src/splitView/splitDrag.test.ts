@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { DraftId } from "../composerDraftStore";
 import type { ThreadRouteTarget } from "../threadRoutes";
-import { dropSplitDrag, moveSplitDrag, resolveDropSide, setSplitRootTarget } from "./splitDrag";
+import {
+  dropSplitDrag,
+  moveSplitDrag,
+  resolveDropSide,
+  screenPointOutsideWindow,
+  setSplitRootTarget,
+} from "./splitDrag";
 import { EMPTY_LAYOUT, findPane, paneCount, type SplitLayout } from "./splitLayout";
 import { useSplitViewStore } from "./splitViewStore";
 
@@ -116,5 +122,26 @@ describe("split drag controller", () => {
     expect(dropSplitDrag(point, { kind: "new" }, { onNew, navigate })).toBe(true);
     await vi.waitFor(() => expect(layout()).toEqual(EMPTY_LAYOUT));
     expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe("screenPointOutsideWindow", () => {
+  beforeEach(() => {
+    vi.stubGlobal("window", { innerWidth: 1000, innerHeight: 800, screenX: 100, screenY: 50 });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is null inside the window, up to its last pixel", () => {
+    expect(screenPointOutsideWindow({ x: 999, y: 400 })).toBeNull();
+  });
+
+  it("gives the screen point past the right edge", () => {
+    expect(screenPointOutsideWindow({ x: 1000, y: 400 })).toEqual({ screenX: 1100, screenY: 450 });
+  });
+
+  it("gives the screen point past the left edge", () => {
+    expect(screenPointOutsideWindow({ x: -20, y: 10 })).toEqual({ screenX: 80, screenY: 60 });
   });
 });
