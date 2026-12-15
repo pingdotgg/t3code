@@ -132,6 +132,8 @@ export interface TimelineActions {
   readonly workspaceRoot: string | null;
   readonly canQuote: boolean;
   readonly onQuote: (citation: AssistantCitation) => void;
+  /** Set on pipeline step threads: assistant messages get a Send feedback button. */
+  readonly onSendFeedback: ((messageText: string) => void) | null;
   readonly copyWorkRow: (
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
@@ -820,7 +822,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef, canQuote, onQuote } = useActions();
+  const { threadRef, canQuote, onQuote, onSendFeedback } = useActions();
   const { message } = props.entry;
   const embedWidth = useTimelineEmbedWidth();
   const views = useState(() => new Map<string, NativeView>())[0];
@@ -881,6 +883,11 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
+          ) : null}
+          {onSendFeedback !== null && hasText ? (
+            <Pressable onPress={() => onSendFeedback(text)} layout={COPY_LAYOUT_30}>
+              <Icon name="arrow.uturn.backward" size={13} color={theme.iconSubtle} />
+            </Pressable>
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.updatedAt)}

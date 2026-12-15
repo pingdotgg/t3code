@@ -614,6 +614,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           accessory={accessory}
           onFocusChange={setFocused}
           onSend={send}
+          pipelineDraft={pipeline.pipelineId !== null}
+          pipelineAttachments={pipeline.attachmentsSupported}
         />
       )}
     </KeyboardInset>

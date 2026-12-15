@@ -1,4 +1,5 @@
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
+import { feedbackQuoteExcerpt } from "@t3tools/client-runtime/pipeline-run-presentation";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
@@ -165,6 +166,11 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import {
+  PipelineEscalationWatcher,
+  PipelineRunBar,
+  PipelineStepParentBar,
+} from "./PipelineRunBar.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -567,6 +573,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projection = thread?.projection ?? null;
   const promptSuggestion = usePromptSuggestion(environmentId, shell, projection?.runs ?? []);
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
+  // A pipeline's parent thread is the coordinator chat; each step has its own thread.
+  const threadPipeline = shell?.pipeline ?? null;
+  const pipelineParentRunId = threadPipeline?.stepId === null ? threadPipeline.runId : null;
+  const pipelineStep =
+    threadPipeline !== null && threadPipeline.stepId !== null
+      ? { runId: threadPipeline.runId, stepId: threadPipeline.stepId }
+      : null;
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =
@@ -1511,12 +1524,25 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   );
   useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
 
+  const feedbackRunId = pipelineStep?.runId ?? null;
+  const feedbackStepId = pipelineStep?.stepId ?? null;
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
       workspaceRoot: cwd,
       canQuote,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      onSendFeedback:
+        feedbackRunId === null || feedbackStepId === null
+          ? null
+          : (messageText) =>
+              navigation.push("PipelineFeedback", {
+                environmentId,
+                runId: feedbackRunId,
+                sourceThreadId: threadId,
+                sourceStepId: feedbackStepId,
+                quote: feedbackQuoteExcerpt(messageText),
+              }),
       copyWorkRow: (request, onCopied) => {
         let coordinator = workRowCopyRef.current;
         if (coordinator === null) {
@@ -1555,7 +1581,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           input: { threadId },
         }),
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [
+      canQuote,
+      cwd,
+      environmentId,
+      feedbackRunId,
+      feedbackStepId,
+      foldExpansion,
+      navigation,
+      openAgents,
+      threadId,
+      threadRef,
+    ],
   );
 
   const [timelineScroll] = useState(createTimelineScroll);
@@ -1773,6 +1810,24 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 }}
                 accessory={
                   <>
+                    {pipelineParentRunId !== null ? (
+                      <PipelineRunBar environmentId={environmentId} runId={pipelineParentRunId} />
+                    ) : null}
+                    {pipelineStep !== null ? (
+                      <>
+                        <PipelineEscalationWatcher
+                          environmentId={environmentId}
+                          threadId={threadId}
+                          runId={pipelineStep.runId}
+                        />
+                        <PipelineStepParentBar
+                          environmentId={environmentId}
+                          runId={pipelineStep.runId}
+                          stepId={pipelineStep.stepId}
+                          preview={inspectorPreview !== undefined}
+                        />
+                      </>
+                    ) : null}
                     {shell && missingWorkspace ? (
                       <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
                     ) : null}

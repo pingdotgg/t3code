@@ -229,5 +229,5 @@ export function useNewChatPipeline(
     };
   };
 
-  return { pipelineId, menu, start };
+  return { pipelineId, attachmentsSupported, menu, start };
 }
