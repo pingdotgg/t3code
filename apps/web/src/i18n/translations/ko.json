@@ -23053,39 +23053,27 @@
   "e49e4b1059a2797c": "스크롤 위치 고정 이동 아래 끝 마지막 메시지 답변 시작 읽기",
   "f2e105ed82b1ed6f": "건너뛴 항목을 불러오는 중…",
   "6b499328e2821246": "건너뛴 항목 불러오기",
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
+  "64c6e97b37989c33": ["Sub-issues와 차단 항목은 ", ["tracker"], "에서 사용할 수 없습니다."],
+  "c8720b2f4bdbd308": ["Sub-issues는 ", ["tracker"], "에서 사용할 수 없습니다."],
+  "1dd3c4e82e402fb8": ["차단 항목은 ", ["tracker"], "에서 사용할 수 없습니다."],
   "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
   "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
-  "3c108ab0412f14e0": [["tracker"], " issue, ", ["identifier"], ": ", ["title"]],
+  "3c108ab0412f14e0": [["tracker"], " 이슈, ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+    "첨부 시점의 스냅샷입니다. 이후 ",
+    { "i": 1, "v": "v" },
+    "에서 수정한 내용은 포함되지 않습니다."
   ],
-  "5c6d2bdababdf950": ["Unknown variables are left empty: ", ["variables"]],
-  "7fdf59c4dd32d594": ["Branch name template for ", ["tracker"]],
-  "4841c359c0d32f00": ["Empty: ", ["tracker"], "'s own branch name"],
-  "ec57cbdf4e7a70fd": ["Empty: ", ["template"]],
-  "f1731333328dc006": "Branch names from issues",
-  "502afcff4f953ecb": [
-    "For example ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "5c6d2bdababdf950": ["알 수 없는 변수는 비워 둡니다: ", ["variables"]],
+  "7fdf59c4dd32d594": [["tracker"], " 브랜치 이름 템플릿"],
+  "4841c359c0d32f00": ["비어 있으면: ", ["tracker"], " 자체 브랜치 이름"],
+  "ec57cbdf4e7a70fd": ["비어 있으면: ", ["template"]],
+  "f1731333328dc006": "이슈의 브랜치 이름",
+  "502afcff4f953ecb": ["예: ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
-    "The branch Start chat and Run pipeline create from an issue. Variables:",
+    "Start chat과 Run pipeline이 이슈에서 만드는 브랜치입니다. 변수:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue branch name template start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "이슈 브랜치 이름 템플릿 start chat run pipeline linear jira github"
 }

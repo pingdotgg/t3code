@@ -14715,29 +14715,29 @@
   "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
   "3b2d9ef9d4799c03": "Öppna trådar",
   "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
-  "0497eeb02d7b7044": "Couldn't start a chat",
-  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
-  "acc2d4b21c72ac14": "Start the chat in",
-  "5d5f7a573ae83135": "The issue could not be attached.",
-  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
-  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
-  "70788621712023ad": "Unlink",
-  "85da5e5141fa2893": "Could not unlink the issue",
-  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
-  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
-  "85522ef116d12751": "Unknown",
-  "872fc271c93a323a": ["Open in ", ["tracker"]],
-  "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+  "0497eeb02d7b7044": "Det gick inte att starta en chatt",
+  "773fa227d5e16fb5": "Lägg till ett projekt i den här miljön för att starta en chatt från det här ärendet.",
+  "acc2d4b21c72ac14": "Starta chatten i",
+  "5d5f7a573ae83135": "Ärendet kunde inte bifogas.",
+  "8fafb32f62603e6b": ["Ta bort länken till ", ["issue"], "?"],
+  "8cf416ac7aba865d": [
+    ["thread"],
+    " förblir oförändrad men är inte längre länkad till det här ärendet."
   ],
-  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
-  "b73ae841244396dc": "Unlink from issue"
+  "70788621712023ad": "Ta bort länk",
+  "85da5e5141fa2893": "Det gick inte att ta bort länken till ärendet",
+  "8430a0bd7decb20e": ["Åtgärder för ", ["thread"]],
+  "64c6e97b37989c33": ["Sub-issues och blockerare är inte tillgängliga från ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues är inte tillgängliga från ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Blockerare är inte tillgängliga från ", ["tracker"], "."],
+  "9bfb06fb47f757bb": ["och ", ["count"], " till"],
+  "85522ef116d12751": "Okänd",
+  "872fc271c93a323a": ["Öppna i ", ["tracker"]],
+  "41bac1a94e190990": [
+    "Ögonblicksbild från när det bifogades; senare ändringar i ",
+    { "i": 1, "v": "v" },
+    " ingår inte."
+  ],
+  "dc9c09e98f12f93b": "Håll nedtryckt för att ta bort länken till det här ärendet",
+  "b73ae841244396dc": "Ta bort länk till ärendet"
 }

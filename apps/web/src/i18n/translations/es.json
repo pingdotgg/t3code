@@ -24271,39 +24271,27 @@
   "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
   "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
   "6b499328e2821246": "Cargar elementos omitidos",
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
+  "64c6e97b37989c33": ["Sub-issues y bloqueos no están disponibles en ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues no están disponibles en ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Los bloqueos no están disponibles en ", ["tracker"], "."],
   "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
   "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
-  "3c108ab0412f14e0": [["tracker"], " issue, ", ["identifier"], ": ", ["title"]],
+  "3c108ab0412f14e0": ["Issue de ", ["tracker"], ", ", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+    "Instantánea tomada al adjuntar; los cambios posteriores en ",
+    { "i": 1, "v": "v" },
+    " no se incluyen."
   ],
-  "5c6d2bdababdf950": ["Unknown variables are left empty: ", ["variables"]],
-  "7fdf59c4dd32d594": ["Branch name template for ", ["tracker"]],
-  "4841c359c0d32f00": ["Empty: ", ["tracker"], "'s own branch name"],
-  "ec57cbdf4e7a70fd": ["Empty: ", ["template"]],
-  "f1731333328dc006": "Branch names from issues",
-  "502afcff4f953ecb": [
-    "For example ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "5c6d2bdababdf950": ["Las variables desconocidas se dejan vacías: ", ["variables"]],
+  "7fdf59c4dd32d594": ["Plantilla de nombre de rama para ", ["tracker"]],
+  "4841c359c0d32f00": ["Vacío: nombre de rama propio de ", ["tracker"]],
+  "ec57cbdf4e7a70fd": ["Vacío: ", ["template"]],
+  "f1731333328dc006": "Nombres de rama a partir de issues",
+  "502afcff4f953ecb": ["Por ejemplo ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
-    "The branch Start chat and Run pipeline create from an issue. Variables:",
+    "La rama que Start chat y Run pipeline crean a partir de una issue. Variables:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue branch name template start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue rama nombre plantilla start chat run pipeline linear jira github"
 }

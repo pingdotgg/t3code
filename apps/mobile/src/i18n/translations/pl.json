@@ -15943,29 +15943,30 @@
   "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
   "3b2d9ef9d4799c03": "Otwieranie wątków",
   "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
-  "0497eeb02d7b7044": "Couldn't start a chat",
-  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
-  "acc2d4b21c72ac14": "Start the chat in",
-  "5d5f7a573ae83135": "The issue could not be attached.",
-  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
-  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
-  "70788621712023ad": "Unlink",
-  "85da5e5141fa2893": "Could not unlink the issue",
-  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
-  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
-  "85522ef116d12751": "Unknown",
-  "872fc271c93a323a": ["Open in ", ["tracker"]],
-  "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+  "0497eeb02d7b7044": "Nie udało się rozpocząć czatu",
+  "773fa227d5e16fb5": "Dodaj projekt w tym środowisku, aby rozpocząć czat z tego zgłoszenia.",
+  "acc2d4b21c72ac14": "Rozpocznij czat w",
+  "5d5f7a573ae83135": "Nie udało się dołączyć zgłoszenia.",
+  "8fafb32f62603e6b": ["Usunąć powiązanie z ", ["issue"], "?"],
+  "8cf416ac7aba865d": [
+    "Wątek „",
+    ["thread"],
+    "” pozostaje bez zmian, ale nie jest już powiązany z tym zgłoszeniem."
   ],
-  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
-  "b73ae841244396dc": "Unlink from issue"
+  "70788621712023ad": "Usuń powiązanie",
+  "85da5e5141fa2893": "Nie udało się usunąć powiązania ze zgłoszeniem",
+  "8430a0bd7decb20e": ["Akcje dla ", ["thread"]],
+  "64c6e97b37989c33": ["Sub-issues i blokady nie są dostępne w ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues nie są dostępne w ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Blokady nie są dostępne w ", ["tracker"], "."],
+  "9bfb06fb47f757bb": ["i ", ["count"], " więcej"],
+  "85522ef116d12751": "Nieznane",
+  "872fc271c93a323a": ["Otwórz w ", ["tracker"]],
+  "41bac1a94e190990": [
+    "Migawka wykonana przy dołączeniu; późniejsze zmiany w ",
+    { "i": 1, "v": "v" },
+    " nie są uwzględnione."
+  ],
+  "dc9c09e98f12f93b": "Przytrzymaj, aby usunąć powiązanie z tym zgłoszeniem",
+  "b73ae841244396dc": "Usuń powiązanie ze zgłoszeniem"
 }

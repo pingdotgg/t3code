@@ -14104,29 +14104,29 @@
   "025dcc42eb22e58a": "スレッドを最後のメッセージから開く",
   "3b2d9ef9d4799c03": "スレッドを開くとき",
   "a4b4399b75cd2179": "末尾に移動する代わりに、最後に送ったメッセージを上部に表示し、その下に返信を表示します。",
-  "0497eeb02d7b7044": "Couldn't start a chat",
-  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
-  "acc2d4b21c72ac14": "Start the chat in",
-  "5d5f7a573ae83135": "The issue could not be attached.",
-  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
-  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
-  "70788621712023ad": "Unlink",
-  "85da5e5141fa2893": "Could not unlink the issue",
-  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
-  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
-  "85522ef116d12751": "Unknown",
-  "872fc271c93a323a": ["Open in ", ["tracker"]],
-  "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+  "0497eeb02d7b7044": "チャットを開始できませんでした",
+  "773fa227d5e16fb5": "この Issue からチャットを開始するには、この環境にプロジェクトを追加してください。",
+  "acc2d4b21c72ac14": "チャットの開始先",
+  "5d5f7a573ae83135": "Issue を添付できませんでした。",
+  "8fafb32f62603e6b": [["issue"], " のリンクを解除しますか？"],
+  "8cf416ac7aba865d": [
+    ["thread"],
+    " はそのまま残りますが、この Issue とはリンクされなくなります。"
   ],
-  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
-  "b73ae841244396dc": "Unlink from issue"
+  "70788621712023ad": "リンクを解除",
+  "85da5e5141fa2893": "Issue のリンクを解除できませんでした",
+  "8430a0bd7decb20e": [["thread"], " の操作"],
+  "64c6e97b37989c33": ["Sub-issues とブロッカーは ", ["tracker"], " では利用できません。"],
+  "c8720b2f4bdbd308": ["Sub-issues は ", ["tracker"], " では利用できません。"],
+  "1dd3c4e82e402fb8": ["ブロッカーは ", ["tracker"], " では利用できません。"],
+  "9bfb06fb47f757bb": ["ほか ", ["count"], " 件"],
+  "85522ef116d12751": "不明",
+  "872fc271c93a323a": [["tracker"], " で開く"],
+  "41bac1a94e190990": [
+    "添付時のスナップショットです。",
+    { "i": 1, "v": "v" },
+    " での以降の編集は含まれません。"
+  ],
+  "dc9c09e98f12f93b": "長押しでこの Issue とのリンクを解除",
+  "b73ae841244396dc": "Issue とのリンクを解除"
 }

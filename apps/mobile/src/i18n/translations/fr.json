@@ -14909,29 +14909,30 @@
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
-  "0497eeb02d7b7044": "Couldn't start a chat",
-  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
-  "acc2d4b21c72ac14": "Start the chat in",
-  "5d5f7a573ae83135": "The issue could not be attached.",
-  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
-  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
-  "70788621712023ad": "Unlink",
-  "85da5e5141fa2893": "Could not unlink the issue",
-  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
-  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
-  "85522ef116d12751": "Unknown",
-  "872fc271c93a323a": ["Open in ", ["tracker"]],
-  "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+  "0497eeb02d7b7044": "Impossible de démarrer un chat",
+  "773fa227d5e16fb5": "Ajoutez un projet dans cet environnement pour démarrer un chat à partir de ce ticket.",
+  "acc2d4b21c72ac14": "Démarrer le chat dans",
+  "5d5f7a573ae83135": "Impossible de joindre le ticket.",
+  "8fafb32f62603e6b": ["Dissocier ", ["issue"], " ?"],
+  "8cf416ac7aba865d": [["thread"], " reste inchangé ; il n’est plus associé à ce ticket."],
+  "70788621712023ad": "Dissocier",
+  "85da5e5141fa2893": "Impossible de dissocier le ticket",
+  "8430a0bd7decb20e": ["Actions pour ", ["thread"]],
+  "64c6e97b37989c33": [
+    "Les Sub-issues et les blocages ne sont pas disponibles depuis ",
+    ["tracker"],
+    "."
   ],
-  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
-  "b73ae841244396dc": "Unlink from issue"
+  "c8720b2f4bdbd308": ["Les Sub-issues ne sont pas disponibles depuis ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Les blocages ne sont pas disponibles depuis ", ["tracker"], "."],
+  "9bfb06fb47f757bb": ["et ", ["count"], " de plus"],
+  "85522ef116d12751": "Inconnu",
+  "872fc271c93a323a": ["Ouvrir dans ", ["tracker"]],
+  "41bac1a94e190990": [
+    "Instantané pris lors de l’ajout ; les modifications ultérieures dans ",
+    { "i": 1, "v": "v" },
+    " ne sont pas incluses."
+  ],
+  "dc9c09e98f12f93b": "Appui long pour le dissocier de ce ticket",
+  "b73ae841244396dc": "Dissocier du ticket"
 }

@@ -14895,29 +14895,29 @@
   "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
   "3b2d9ef9d4799c03": "Threads öffnen",
   "a4b4399b75cd2179": "Zeigt deine letzte Nachricht oben und die Antwort darunter, statt ans Ende zu springen.",
-  "0497eeb02d7b7044": "Couldn't start a chat",
-  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
-  "acc2d4b21c72ac14": "Start the chat in",
-  "5d5f7a573ae83135": "The issue could not be attached.",
-  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
-  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
-  "70788621712023ad": "Unlink",
-  "85da5e5141fa2893": "Could not unlink the issue",
-  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
-  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
-  "85522ef116d12751": "Unknown",
-  "872fc271c93a323a": ["Open in ", ["tracker"]],
-  "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+  "0497eeb02d7b7044": "Chat konnte nicht gestartet werden",
+  "773fa227d5e16fb5": "Füge in dieser Umgebung ein Projekt hinzu, um einen Chat aus diesem Issue zu starten.",
+  "acc2d4b21c72ac14": "Chat starten in",
+  "5d5f7a573ae83135": "Das Issue konnte nicht angehängt werden.",
+  "8fafb32f62603e6b": ["Verknüpfung mit ", ["issue"], " aufheben?"],
+  "8cf416ac7aba865d": [
+    ["thread"],
+    " bleibt unverändert, ist aber nicht mehr mit diesem Issue verknüpft."
   ],
-  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
-  "b73ae841244396dc": "Unlink from issue"
+  "70788621712023ad": "Verknüpfung aufheben",
+  "85da5e5141fa2893": "Verknüpfung mit dem Issue konnte nicht aufgehoben werden",
+  "8430a0bd7decb20e": ["Aktionen für ", ["thread"]],
+  "64c6e97b37989c33": ["Sub-issues und Blocker sind bei ", ["tracker"], " nicht verfügbar."],
+  "c8720b2f4bdbd308": ["Sub-issues sind bei ", ["tracker"], " nicht verfügbar."],
+  "1dd3c4e82e402fb8": ["Blocker sind bei ", ["tracker"], " nicht verfügbar."],
+  "9bfb06fb47f757bb": ["und ", ["count"], " weitere"],
+  "85522ef116d12751": "Unbekannt",
+  "872fc271c93a323a": ["In ", ["tracker"], " öffnen"],
+  "41bac1a94e190990": [
+    "Momentaufnahme beim Anhängen; spätere Änderungen in ",
+    { "i": 1, "v": "v" },
+    " sind nicht enthalten."
+  ],
+  "dc9c09e98f12f93b": "Lange drücken, um die Verknüpfung mit diesem Issue aufzuheben",
+  "b73ae841244396dc": "Verknüpfung mit Issue aufheben"
 }

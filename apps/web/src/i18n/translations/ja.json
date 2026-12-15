@@ -23218,39 +23218,27 @@
   "e49e4b1059a2797c": "スクロール 位置 アンカー ジャンプ 下 末尾 最後のメッセージ 返信 先頭 読む",
   "f2e105ed82b1ed6f": "スキップした項目を読み込んでいます…",
   "6b499328e2821246": "スキップした項目を読み込む",
-  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
-  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
-  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
+  "64c6e97b37989c33": ["Sub-issues とブロッカーは ", ["tracker"], " では利用できません。"],
+  "c8720b2f4bdbd308": ["Sub-issues は ", ["tracker"], " では利用できません。"],
+  "1dd3c4e82e402fb8": ["ブロッカーは ", ["tracker"], " では利用できません。"],
   "e5fd2015280c3ece": ["Sub-issues (", ["count"], ")"],
   "9e75687ad5ceae5d": ["Blocked by (", ["count"], ")"],
-  "3c108ab0412f14e0": [["tracker"], " issue, ", ["identifier"], ": ", ["title"]],
+  "3c108ab0412f14e0": [["tracker"], " の Issue、", ["identifier"], ": ", ["title"]],
   "41bac1a94e190990": [
-    "Snapshot taken when attached; later edits in ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " are not included."
+    "添付時のスナップショットです。",
+    { "i": 1, "v": "v" },
+    " での以降の編集は含まれません。"
   ],
-  "5c6d2bdababdf950": ["Unknown variables are left empty: ", ["variables"]],
-  "7fdf59c4dd32d594": ["Branch name template for ", ["tracker"]],
-  "4841c359c0d32f00": ["Empty: ", ["tracker"], "'s own branch name"],
-  "ec57cbdf4e7a70fd": ["Empty: ", ["template"]],
-  "f1731333328dc006": "Branch names from issues",
-  "502afcff4f953ecb": [
-    "For example ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "5c6d2bdababdf950": ["不明な変数は空になります: ", ["variables"]],
+  "7fdf59c4dd32d594": [["tracker"], " のブランチ名テンプレート"],
+  "4841c359c0d32f00": ["空の場合: ", ["tracker"], " 独自のブランチ名"],
+  "ec57cbdf4e7a70fd": ["空の場合: ", ["template"]],
+  "f1731333328dc006": "Issue からのブランチ名",
+  "502afcff4f953ecb": ["例: ", { "i": 1, "v": "v" }],
   "059ca9b9b1bf48b1": [
-    "The branch Start chat and Run pipeline create from an issue. Variables:",
+    "Start chat と Run pipeline が Issue から作成するブランチ。変数:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    { "i": 1, "v": "v" }
   ],
-  "d7a973bd7ad555e8": "issue branch name template start chat run pipeline linear jira github"
+  "d7a973bd7ad555e8": "issue ブランチ 名前 テンプレート start chat run pipeline linear jira github"
 }
