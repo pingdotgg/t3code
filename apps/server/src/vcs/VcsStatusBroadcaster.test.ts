@@ -1736,6 +1736,67 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
+  it.effect("a HEAD watch closes when its git directory is removed during a branch refresh", () =>
+    Effect.gen(function* () {
+      const gitDir = "/repo/.git/worktrees/feature";
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const closed = yield* Deferred.make<void>();
+      const refreshEntered = yield* Deferred.make<void>();
+      const refreshGate = yield* Deferred.make<void>();
+      const sawRemoved = yield* Deferred.make<void>();
+      let gitDirExists = true;
+      let blockBranchReads = false;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: `${gitDir}/HEAD`,
+        branchRead: () =>
+          blockBranchReads
+            ? Deferred.succeed(refreshEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(refreshGate)),
+                Effect.as(null),
+              )
+            : Effect.succeed("main"),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: (target) =>
+            target === gitDir && !gitDirExists
+              ? Deferred.succeed(sawRemoved, undefined).pipe(Effect.as(false))
+              : Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+              Stream.ensuring(Deferred.succeed(closed, undefined)),
+            ),
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd: "/repo" }));
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+
+        // `git worktree remove` deletes index first, starting a branch refresh that is still reading.
+        blockBranchReads = true;
+        yield* Queue.offer(events, { _tag: "Remove", path: "index" });
+        yield* Deferred.await(refreshEntered);
+
+        // The directory goes while that refresh is in flight; Windows keeps reporting it until closed.
+        gitDirExists = false;
+        yield* Queue.offer(events, { _tag: "Remove", path: gitDir });
+        yield* Deferred.await(sawRemoved);
+        for (let i = 0; i < 100; i++) yield* Effect.yieldNow;
+        const closedBeforeRefreshFinished = yield* Deferred.isDone(closed);
+        yield* Deferred.succeed(refreshGate, undefined);
+        assert.isTrue(closedBeforeRefreshFinished);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
   it.effect("releases remote demand while passive observers remain", () => {
     const state = {
       currentLocalStatus: baseLocalStatus,

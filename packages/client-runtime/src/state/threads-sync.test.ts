@@ -907,6 +907,28 @@ describe("EnvironmentThreads", () => {
         expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
       }),
     );
+    it.effect("a failed earlier page shows no request URL or cursor", () =>
+      Effect.gen(function* () {
+        const cursor = "eyJ2IjoxLCJzZXEiOjE2NjR9";
+        const harness = yield* makeHarness({
+          cached: cachedItem(command("tail", "completed", 0, 1)),
+          cachedHistory: { historyCursor: cursor, hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+            ),
+          ),
+        });
+        const result = yield* harness.loadEarlier();
+        const shown = (yield* SubscriptionRef.get(harness.threadState)).history.error ?? "";
+        expect(result._tag).toBe("error");
+        for (const text of [shown, result._tag === "error" ? result.message : ""]) {
+          expect(text).not.toContain("/api/orchestration/threads/");
+          expect(text).not.toContain(cursor);
+          expect(text).not.toMatch(/^Remote environment endpoint/);
+        }
+      }),
+    );
     const boundary = (fields: object, id = "boundary", ordinal = 2) => ({
       ...command(id, "completed", 0, ordinal),
       ...fields,
@@ -1732,6 +1754,102 @@ describe("EnvironmentThreads", () => {
         { cursor: "before-late", through: between.id, detach: "1" },
         { cursor: "before-between", through: null, detach: null },
       ]);
+    }),
+  );
+
+  it.effect("a snapshot's prompt gap fills up to the prompt and passes older rows to the top", () =>
+    Effect.gen(function* () {
+      const command = (id: string, ordinal: number, runId: string | null = null) => ({
+        id,
+        threadId: THREAD_ID,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:00:00.000Z",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+        type: "command_execution",
+        input: "pwd",
+        output: "",
+        exitCode: 0,
+      });
+      const projected = (item: ReturnType<typeof command>) => ({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: THREAD_ID,
+        sourceItemId: item.id,
+        item,
+      });
+      const [older, prompt, middle, recent] = [
+        command("item:older", 5),
+        command("item:prompt", 10, "run:long"),
+        command("item:middle", 20, "run:long"),
+        command("item:recent", 50, "run:long"),
+      ];
+      const cursors: Array<string | null> = [];
+      const harness = yield* makeHarness({
+        historyHttpClient: HttpClient.make((request, url) => {
+          cursors.push(url.searchParams.get("cursor"));
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                items: [projected(older), projected(prompt), projected(middle)],
+                nextCursor: "before-older",
+                hasMoreHistory: true,
+                snapshotSequence: 14,
+              }),
+            ),
+          );
+        }),
+      });
+      const shownItems = yield* Effect.forEach([prompt, recent], (item) =>
+        decodeProjectedTurnItem(projected(item)),
+      ).pipe(Effect.orDie);
+      yield* Queue.offer(harness.inputs, {
+        ...snapshot(
+          {
+            ...BASE_PROJECTION,
+            turnItems: shownItems.map((row) => row.item),
+            visibleTurnItems: shownItems,
+          },
+          14,
+        ),
+        historyCursor: "before-prompt",
+        historyGapCursor: "before-recent",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 50,
+      });
+      const opened = yield* awaitThreadState(
+        harness.observed,
+        (state) => state.history.historyCursor === "before-prompt",
+      );
+      expect(opened.history.gaps).toEqual([
+        {
+          cursor: "before-recent",
+          seamItemId: recent.id,
+          ordinal: 50,
+          afterOrdinal: 10,
+          runId: "run:long",
+        },
+      ]);
+
+      expect(yield* harness.loadEarlier(undefined, { gapSeamItemId: recent.id })).toEqual({
+        _tag: "loaded",
+      });
+      const filled = yield* SubscriptionRef.get(harness.threadState);
+      expect(
+        Option.getOrThrow(filled.data).visibleTurnItems.map((row) => row.sourceItemId),
+      ).toEqual([older.id, prompt.id, middle.id, recent.id]);
+      expect(filled.history.gaps).toBeUndefined();
+      expect(filled.history).toMatchObject({ historyCursor: "before-older", hasMoreHistory: true });
+      expect(cursors).toEqual(["before-recent"]);
     }),
   );
 

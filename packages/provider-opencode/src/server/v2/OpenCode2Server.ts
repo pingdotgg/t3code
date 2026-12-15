@@ -1,13 +1,16 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 // One OpenCode 2 process serves all directories; share it across instance threads.
 import type { OpenCodeClient } from "@opencode/client/effect";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClientError from "effect/http/HttpClientError";
 
@@ -50,6 +53,8 @@ const generatePassword = Effect.gen(function* () {
   return Redacted.make(Base64Url.encode(bytes), { label: "OPENCODE_PASSWORD" });
 });
 
+const decodeInlineConfig = Schema.decodeOption(fromLenientJson(Schema.Unknown));
+
 /** OPENCODE_PASSWORD overrides OPENCODE_SERVER_PASSWORD; drop the inherited 1.x variable. */
 const serverEnvironment = (
   environment: NodeJS.ProcessEnv,
@@ -61,19 +66,15 @@ const serverEnvironment = (
   // OpenCode 2.3.1+ precomputes by default. When enabled, leave its own config
   // (including explicit opt-outs) alone. Never replace unrecognized inline config.
   if (disableBackgroundCompaction) {
-    try {
-      const config: unknown = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}");
-      if (
-        P.isReadonlyObject(config) &&
-        (config.compaction === undefined || P.isReadonlyObject(config.compaction))
-      ) {
-        env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-          ...config,
-          compaction: { ...config.compaction, background: false },
-        });
-      }
-    } catch {
-      // OpenCode also accepts JSONC and substitutions. Let it parse those.
+    const config = Option.getOrUndefined(decodeInlineConfig(env.OPENCODE_CONFIG_CONTENT ?? "{}"));
+    if (
+      P.isReadonlyObject(config) &&
+      (config.compaction === undefined || P.isReadonlyObject(config.compaction))
+    ) {
+      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+        ...config,
+        compaction: { ...config.compaction, background: false },
+      });
     }
   }
   return env;

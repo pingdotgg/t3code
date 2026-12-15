@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/markdownScriptPunctuationAutolinks";
 import {
   absoluteFilePathMatches,
-  inlineCodeFilePathCandidate,
+  isInlineCodeFileLink,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
@@ -377,11 +377,6 @@ const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
 const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
-// The native regex stops at whitespace; the shared classifier decides paths with spaces.
-function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  return fileLink.test(code) || (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null);
-}
-
 export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
   return transformNativeMarkdown(markdown, fileLink, false);
 }
@@ -614,15 +609,27 @@ const autolinkParser = unified()
   .use(remarkEndAutolinksAtScriptPunctuation);
 
 // md4c links a bare URL only between whitespace and ASCII punctuation; ASCII neighbors it already handles.
-const blocksNativeAutolink = (character: string | undefined) =>
-  character !== undefined && /[^\0-\x7f\s]/u.test(character);
+const blocksNativeAutolink = (text: string | undefined) =>
+  text !== undefined && /[^\0-\x7f\s]/u.test(text);
+
+function mayNeedNativeAutolinks(markdown: string): boolean {
+  if (!/[^\0-\x7f]/u.test(markdown)) return false;
+  // A bare URL matches its source and contains no whitespace. Let the parser decide
+  // where it ends if any non-ASCII text follows the scheme before the next space.
+  for (const match of markdown.matchAll(/https?:\/\/\S*/gi)) {
+    if (blocksNativeAutolink(markdown[match.index - 1]) || blocksNativeAutolink(match[0])) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Wraps bare URLs that touch CJK text or full-width punctuation as `<url>` so md4c links them,
  * ending each where web does.
  */
 export function markdownWithNativeAutolinks(markdown: string): string {
-  if (!/[^\0-\x7f]/u.test(markdown) || !/https?:\/\//i.test(markdown)) return markdown;
+  if (!mayNeedNativeAutolinks(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const visit = (node: MarkdownNode) => {

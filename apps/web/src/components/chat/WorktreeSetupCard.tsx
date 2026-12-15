@@ -21,7 +21,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { useNowSecond } from "~/hooks/useNowSecond";
+import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
 
 interface WorktreeSetupCardProps {
@@ -30,20 +30,6 @@ interface WorktreeSetupCardProps {
   onCancel: (() => void) | null;
   onWorkLocally: (() => void) | null;
   onOpenTerminal: (() => void) | null;
-}
-
-function elapsedMs(startedAt: string | null, endMs: number): number | null {
-  if (!startedAt) return null;
-  const start = Date.parse(startedAt);
-  if (!Number.isFinite(start) || !Number.isFinite(endMs)) return null;
-  return Math.max(0, endMs - start);
-}
-
-/** Mounted only while setup runs, so finished setups never subscribe to the tick. */
-function LiveElapsed({ startedAt }: { startedAt: string }) {
-  const m = useMessages();
-  const elapsed = elapsedMs(startedAt, useNowSecond());
-  return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
 }
 
 /** A finished duration, or a ticking one while setup is still running. */
@@ -57,12 +43,13 @@ function Elapsed({
   live: boolean;
 }) {
   const m = useMessages();
-  if (!startedAt) return null;
+  const start = Date.parse(startedAt ?? "");
+  if (!Number.isFinite(start)) return null;
   if (endedAt) {
-    const elapsed = elapsedMs(startedAt, Date.parse(endedAt));
-    return elapsed === null ? null : <>{formatDuration(elapsed, m)}</>;
+    const elapsed = Date.parse(endedAt) - start;
+    return Number.isFinite(elapsed) ? formatDuration(Math.max(0, elapsed), m) : null;
   }
-  return live ? <LiveElapsed startedAt={startedAt} /> : null;
+  return live ? <span ref={tickLiveDuration(start, m)} /> : null;
 }
 
 function StageIcon({ status }: { status: WorktreeSetupStage["status"] }) {

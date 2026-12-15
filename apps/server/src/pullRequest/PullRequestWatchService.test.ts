@@ -22,7 +22,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
-} from "../orchestration-v2/testkit/pullRequestFixtures.ts";
+} from "../../testkit/PullRequestFixtures.ts";
 import * as PullRequestService from "./PullRequestService.ts";
 import * as PullRequestWatchService from "./PullRequestWatchService.ts";
 import type { PullRequestTarget } from "./pullRequestTarget.ts";

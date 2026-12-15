@@ -304,6 +304,8 @@ function commandOutput(result: ProviderMaintenanceCommandResult): string | null 
 
 // Updaters report on stderr, but may follow their error with hints (`claude update`
 // ends with "Try running claude doctor"), so prefer the last line naming an error.
+// npm prints the system error (`EACCES: permission denied, rename …`) mid-output and
+// ends every failure with "npm error A complete log of this run can be found in …".
 function failureReason(result: ProviderMaintenanceCommandResult): string | null {
   const streams = [result.stderr, result.stdout].map((output) =>
     output
@@ -311,8 +313,13 @@ function failureReason(result: ProviderMaintenanceCommandResult): string | null 
       .map(toProgressLine)
       .filter((line) => line !== null),
   );
+  const lastMatching = (matches: (line: string) => boolean) =>
+    streams.map((lines) => lines.findLast(matches)).find(Boolean);
   return (
-    streams.map((lines) => lines.findLast((line) => /error|fail/i.test(line))).find(Boolean) ??
+    lastMatching((line) => /\bE(?!RROR\b)[A-Z]{2,}: /.test(line)) ??
+    lastMatching(
+      (line) => /error|fail/i.test(line) && !/A complete log of this run can be found/.test(line),
+    ) ??
     streams.map((lines) => lines.at(-1)).find(Boolean) ??
     null
   );

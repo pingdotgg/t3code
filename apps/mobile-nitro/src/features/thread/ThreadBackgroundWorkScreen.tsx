@@ -9,6 +9,7 @@ import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
+  splitPendingBackgroundWork,
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -66,13 +67,19 @@ function BackgroundWorkRow(props: {
         paddingBottom: 14,
       }}
     >
-      <Icon name={KIND_ICONS[item.kind]} size={15} color={theme.muted} />
+      <Icon
+        name={item.needsUserAction ? "user.exclamation" : KIND_ICONS[item.kind]}
+        size={15}
+        color={item.needsUserAction ? theme.foreground : theme.muted}
+      />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
           {item.label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {m(KIND_LABELS[item.kind])}
+          {item.needsUserAction
+            ? m(msg`Waiting on you · ${{ kind: m(KIND_LABELS[item.kind]) }}`)
+            : m(KIND_LABELS[item.kind])}
         </Text>
       </View>
       {item.childThreadId === undefined ? null : (
@@ -139,19 +146,20 @@ export function ThreadBackgroundWorkScreen() {
 }
 
 /**
- * apps/mobile's background status line above the composer: what still runs, opening the list,
- * and Stop. An accepted Stop stays pending while those tasks are listed, for a while.
+ * apps/mobile's background status lines above the composer: work only the user can finish, then
+ * (while `showBackground`) what still runs, each opening the list. One Stop interrupts the whole
+ * run, so both lines share its state and only one offers it. An accepted Stop stays pending
+ * while those tasks are listed, for a while.
  */
-export function BackgroundWorkLine(props: {
+export function BackgroundWorkLines(props: {
   readonly threadRef: ScopedThreadRef;
   readonly canOperate: boolean;
-  readonly visible: boolean;
+  readonly showBackground: boolean;
   readonly onClose: (() => void) | null;
 }) {
-  const theme = useTheme();
   const m = useMessages();
-  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { tasks, presentation } = usePendingBackgroundWork(props.threadRef, m);
+  const { tasks } = usePendingBackgroundWork(props.threadRef, m);
+  const { userAction, background } = splitPendingBackgroundWork(tasks, m);
   const [stop, setStop] = useState<{
     readonly taskIds: ReadonlyArray<string>;
     readonly accepted: boolean;
@@ -163,7 +171,6 @@ export function BackgroundWorkLine(props: {
     const timer = setTimeout(() => setStop(null), BACKGROUND_WORK_STOP_RETRY_AFTER_MS);
     return () => clearTimeout(timer);
   }, [accepted]);
-  if (!props.visible || presentation === null) return null;
   const pending =
     stop !== null && (!stop.accepted || tasks.some((task) => stop.taskIds.includes(task.taskId)));
 
@@ -192,7 +199,48 @@ export function BackgroundWorkLine(props: {
       );
     }
   };
+  const showBackground = props.showBackground && background !== null;
+  const stopControl = { pending, canOperate: props.canOperate, onStop: () => void runStop() };
 
+  return (
+    <>
+      {userAction === null ? null : (
+        <BackgroundWorkLine
+          threadRef={props.threadRef}
+          icon="user.exclamation"
+          title={userAction.title}
+          stop={showBackground ? null : stopControl}
+          onClose={null}
+        />
+      )}
+      {showBackground ? (
+        <BackgroundWorkLine
+          threadRef={props.threadRef}
+          icon={background.waiting ? "person.2" : "terminal"}
+          title={background.title}
+          stop={stopControl}
+          onClose={props.onClose}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function BackgroundWorkLine(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly icon: string;
+  readonly title: string;
+  readonly stop: {
+    readonly pending: boolean;
+    readonly canOperate: boolean;
+    readonly onStop: () => void;
+  } | null;
+  readonly onClose: (() => void) | null;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { stop } = props;
   return (
     <GlassSurface
       cornerRadius={22}
@@ -220,11 +268,7 @@ export function BackgroundWorkLine(props: {
         }}
         layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}
       >
-        <Icon
-          name={presentation.waiting ? "person.2" : "terminal"}
-          size={13}
-          color={theme.foreground}
-        />
+        <Icon name={props.icon} size={13} color={theme.foreground} />
         <Text
           fontSize={13}
           fontWeight="medium"
@@ -233,22 +277,24 @@ export function BackgroundWorkLine(props: {
           iosRenderer="label"
           layout={{ flex: 1 }}
         >
-          {presentation.title}
+          {props.title}
         </Text>
       </Pressable>
-      <Pressable
-        onPress={() => void runStop()}
-        layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
-        style={{
-          background: theme.secondaryButton,
-          cornerRadius: 16,
-          opacity: !props.canOperate || pending ? 0.4 : 1,
-        }}
-      >
-        <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
-          {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
-        </Text>
-      </Pressable>
+      {stop === null ? null : (
+        <Pressable
+          onPress={stop.onStop}
+          layout={{ height: 32, justifyContent: "center", paddingLeft: 12, paddingRight: 12 }}
+          style={{
+            background: theme.secondaryButton,
+            cornerRadius: 16,
+            opacity: !stop.canOperate || stop.pending ? 0.4 : 1,
+          }}
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
+            {stop.pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
+          </Text>
+        </Pressable>
+      )}
     </GlassSurface>
   );
 }

@@ -38,7 +38,7 @@ export interface BackgroundCompactionStart {
 }
 
 export interface PreparedBackgroundCompaction extends BackgroundCompactionSource {
-  readonly prepared: ProviderAdapter.ProviderAdapterV2PreparedCompaction;
+  readonly prepared: ProviderAdapter.ProviderAdapterPreparedCompaction;
 }
 
 /**

@@ -8,6 +8,7 @@ import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPag
 import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
+  buildReviewCommentPatch,
   getCachedNativeReviewDiffData,
 } from "./nativeReviewDiffAdapter";
 import {
@@ -236,6 +237,26 @@ describe("getCachedNativeReviewDiffData", () => {
     expect(parseReviewInlineComments(moved!.text, moved!.context)).toMatchObject([
       { startIndex: 3, endIndex: 3, rangeLabel: "+4", diff: "@@ -0,0 +4,1 @@\n+THREE" },
     ]);
+  });
+});
+
+describe("buildReviewCommentPatch", () => {
+  it("keeps a decoded tab in the filename of a chat diff excerpt", () => {
+    const filePath = "review\tnotes.ts";
+    const patch = buildReviewCommentPatch({
+      id: "comment-tab",
+      sectionId: "turn:1",
+      sectionTitle: "Turn 1",
+      filePath,
+      startIndex: 0,
+      endIndex: 1,
+      rangeLabel: "L1",
+      text: "Review this change",
+      diff: "@@ -1 +1 @@\n-before\n+after",
+    });
+
+    const parsed = buildReviewParsedDiff(patch, "comment-tab");
+    expect(parsed.kind === "files" ? parsed.files[0]?.path : null).toBe(filePath);
   });
 });
 

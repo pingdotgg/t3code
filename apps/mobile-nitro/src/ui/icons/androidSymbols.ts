@@ -2,6 +2,7 @@
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import sym_alarm from "./android/alarm.svg";
+import sym_alarm_filled from "./android/alarm-filled.svg";
 import sym_archive from "./android/archive.svg";
 import sym_refresh from "./android/refresh.svg";
 import sym_arrow_down from "./android/arrow-down.svg";
@@ -32,6 +33,7 @@ import sym_car from "./android/car.svg";
 import sym_chart_bar from "./android/chart-bar.svg";
 import sym_check from "./android/check.svg";
 import sym_circle_check from "./android/circle-check.svg";
+import sym_circle_check_filled from "./android/circle-check-filled.svg";
 import sym_shield_check from "./android/shield-check.svg";
 import sym_chevron_down from "./android/chevron-down.svg";
 import sym_chevron_left from "./android/chevron-left.svg";
@@ -57,6 +59,11 @@ import sym_dots_circle_horizontal from "./android/dots-circle-horizontal.svg";
 import sym_mail from "./android/mail.svg";
 import sym_exclamation_mark from "./android/exclamation-mark.svg";
 import sym_alert_circle from "./android/alert-circle.svg";
+import sym_alert_circle_filled from "./android/alert-circle-filled.svg";
+import sym_help_circle_filled from "./android/help-circle-filled.svg";
+import sym_shield_exclamation from "./android/shield-exclamation.svg";
+import sym_user_exclamation from "./android/user-exclamation.svg";
+import sym_user_filled from "./android/user-filled.svg";
 import sym_shield_question from "./android/shield-question.svg";
 import sym_alert_triangle from "./android/alert-triangle.svg";
 import sym_alert_triangle_filled from "./android/alert-triangle-filled.svg";
@@ -154,6 +161,7 @@ import sym_circle_xfilled from "./android/circle-xfilled.svg";
 /** Android Tabler vector fallbacks for SF Symbol names used across mobile-nitro. */
 export const androidSymbolIcons: Record<string, ImageLoader> = {
   alarm: sym_alarm,
+  "alarm.fill": sym_alarm_filled,
   archivebox: sym_archive,
   "archivebox.fill": sym_archive,
   "arrow.clockwise": sym_refresh,
@@ -188,7 +196,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "chart.bar.xaxis": sym_chart_bar,
   checkmark: sym_check,
   "checkmark.circle": sym_circle_check,
-  "checkmark.circle.fill": sym_circle_check,
+  "checkmark.circle.fill": sym_circle_check_filled,
   "checkmark.shield": sym_shield_check,
   "chevron.down": sym_chevron_down,
   "chevron.left": sym_chevron_left,
@@ -216,7 +224,9 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "envelope.badge": sym_mail,
   exclamationmark: sym_exclamation_mark,
   "exclamationmark.circle": sym_alert_circle,
+  "exclamationmark.circle.fill": sym_alert_circle_filled,
   "exclamationmark.shield": sym_shield_question,
+  "exclamationmark.shield.fill": sym_shield_exclamation,
   "exclamationmark.triangle": sym_alert_triangle,
   "exclamationmark.triangle.fill": sym_alert_triangle_filled,
   eye: sym_eye,
@@ -261,7 +271,9 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "person.badge.clock": sym_user_question,
   "person.badge.plus": sym_user_plus,
   "person.crop.circle": sym_user_circle,
+  "person.crop.circle.badge.exclamationmark.fill": sym_user_exclamation,
   "person.crop.circle.fill": sym_user_circle,
+  "person.fill": sym_user_filled,
   "person.fill.checkmark": sym_user_check,
   "person.fill.xmark": sym_user_x,
   photo: sym_photo,
@@ -276,6 +288,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "point.topleft.down.curvedto.point.bottomright.up": sym_git_merge,
   "qrcode.viewfinder": sym_qrcode,
   "questionmark.bubble": sym_message_circle_question,
+  "questionmark.circle.fill": sym_help_circle_filled,
   "rectangle.portrait.and.arrow.right": sym_logout,
   safari: sym_external_link,
   "server.rack": sym_server,

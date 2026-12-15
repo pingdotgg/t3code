@@ -38,7 +38,7 @@ export interface ReplayTurn {
   readonly stopReason: string;
 }
 
-const FIXTURES = "../src/orchestration-v2/testkit/fixtures";
+const FIXTURES = "../testkit/fixtures";
 
 // Recorded fixtures the replay tests already pin, plus a hand-written UI showcase.
 // Use acpRegistry transcripts: vendor transcripts carry state in frames this agent drops.

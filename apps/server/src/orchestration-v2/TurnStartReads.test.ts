@@ -403,6 +403,20 @@ it.effect.each(["sqlite"] as const)(
         )?.text,
         "Original request",
       );
+      const runsBefore = (yield* store.getTurnStartContext(threadId, runId)).runs;
+      yield* putRun({
+        ...run,
+        id: retryId,
+        ordinal: 2,
+        status: "failed",
+        manualContinuationOfRunId: oldRunId,
+      });
+      const runsAfter = (yield* store.getTurnStartContext(threadId, runId)).runs;
+      assert.equal(runsAfter.find((r) => r.id === retryId)?.status, "failed");
+      assert.strictEqual(
+        runsAfter.find((r) => r.id === oldRunId),
+        runsBefore.find((r) => r.id === oldRunId),
+      );
       const other = ThreadId.make("other");
       yield* putThread({ ...thread, id: other });
       assert.deepEqual((yield* store.getTurnStartContext(other, runId)).messages, []);

@@ -5,6 +5,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { discoverAntigravitySkills } from "./AntigravitySkills.ts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const writeSkill = Effect.fn("writeSkill")(function* (directory: string, contents: string) {
@@ -179,6 +180,76 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             scope: "project",
             enabled: true,
           },
+        ]);
+      }),
+  );
+
+  it.effect("reads the built-in skills agy bundles in the instance's profile", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      // agy 1.5.30 ships these here and advertises them in available_commands_update.
+      yield* writeSkill(
+        path.join(
+          input.profileDirectory,
+          "antigravity-acp",
+          "builtin",
+          "skills",
+          "antigravity_guide",
+        ),
+        "---\nname: antigravity-guide\ndescription: Guide to Antigravity.\n---\n",
+      );
+
+      const skills = yield* discoverAntigravitySkills(input);
+      assert.deepEqual(
+        skills.map((skill) => skill.name),
+        ["antigravity-guide"],
+      );
+    }),
+  );
+
+  it.effect("keeps the other skills when the built-in skills do not fit the scan budget", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const reviewDirectory = path.join(input.cwd, ".agents", "skills", "review");
+      const reviewPath = yield* writeSkill(reviewDirectory, "---\nname: review\n---\n");
+      // The skills root and the review folder together list exactly the 10,000 entries allowed.
+      for (let index = 0; index < 9_998; index += 1) {
+        yield* fileSystem.writeFileString(path.join(reviewDirectory, `asset-${index}`), "");
+      }
+      yield* writeSkill(
+        path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "guide"),
+        "---\nname: guide\n---\n",
+      );
+
+      assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        { name: "review", path: reviewPath, scope: "project", enabled: true },
+      ]);
+    }),
+  );
+
+  // Root reads any file, and Windows ignores the mode, so neither can make a skill unreadable.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "keeps the other skills when a built-in skill cannot be read",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const input = yield* makeWorkspace();
+        const reviewPath = yield* writeSkill(
+          path.join(input.cwd, ".agents", "skills", "review"),
+          "---\nname: review\n---\n",
+        );
+        const guidePath = yield* writeSkill(
+          path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "guide"),
+          "---\nname: guide\n---\n",
+        );
+        yield* fileSystem.chmod(guidePath, 0o000);
+
+        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+          { name: "review", path: reviewPath, scope: "project", enabled: true },
         ]);
       }),
   );

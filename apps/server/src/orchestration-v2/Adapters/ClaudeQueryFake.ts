@@ -19,9 +19,9 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 
-const isClaudeRunnerError = Schema.is(ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError);
+const isClaudeRunnerError = Schema.is(ClaudeAdapter.ClaudeAgentSdkQueryRunnerError);
 
 const DEFAULT_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const DEFAULT_MODEL = "claude-sonnet-4-6";
@@ -479,7 +479,7 @@ export const ClaudeSdkFrames = {
 
 type CanUseToolOptions = Parameters<CanUseTool>[2];
 type ClaudeFlagSettings = Parameters<
-  ClaudeAdapterV2.ClaudeAgentSdkQuerySession["applyFlagSettings"]
+  ClaudeAdapter.ClaudeAgentSdkQuerySession["applyFlagSettings"]
 >[0];
 type OnUserDialog = NonNullable<ClaudeQueryOptions["onUserDialog"]>;
 type UserDialogRequest = Parameters<OnUserDialog>[0];
@@ -488,18 +488,15 @@ type QueryHook<A = void, R = void> = (
   arg: A,
   controller: FakeClaudeQueryController,
   processIndex: number,
-) => Effect.Effect<R, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+) => Effect.Effect<R, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
 
 export interface FakeClaudeQueryOptions {
   readonly sessionId?: string;
   readonly model?: string;
   readonly manual?: boolean;
   readonly closeEndsStream?: boolean | ((processIndex: number) => boolean);
-  readonly allocateSessionId?: Effect.Effect<
-    string,
-    ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError
-  >;
-  readonly onOpen?: QueryHook<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput>;
+  readonly allocateSessionId?: Effect.Effect<string, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
+  readonly onOpen?: QueryHook<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>;
   readonly onOffer?: QueryHook<SDKUserMessage>;
   readonly onSetModel?: QueryHook<string>;
   readonly onApplyFlagSettings?: QueryHook<ClaudeFlagSettings>;
@@ -507,23 +504,23 @@ export interface FakeClaudeQueryOptions {
   readonly onRenameSession?: QueryHook<string>;
   readonly onStopTask?: QueryHook<string>;
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
-  readonly onForkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
+  readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
   readonly mcp?: Partial<
     Pick<
-      ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
+      ClaudeAdapter.ClaudeAgentSdkQuerySession,
       "mcpServerStatus" | "readMcpResource" | "callMcpTool" | "listPermissionRules"
     >
   >;
-  readonly subagentLaunchToolUseId?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
-  readonly subagentModel?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["subagentModel"];
+  readonly subagentLaunchToolUseId?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
+  readonly subagentModel?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentModel"];
   readonly onInterrupt?: (
     controller: FakeClaudeQueryController,
     processIndex: number,
-  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<void, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
   readonly onClose?: (
     controller: FakeClaudeQueryController,
     processIndex: number,
-  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  ) => Effect.Effect<void, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError>;
 }
 
 export interface FakeClaudeQueryController {
@@ -560,11 +557,9 @@ export interface FakeClaudeQueryController {
   readonly schedule: <A, E>(effect: Effect.Effect<A, E>) => Effect.Effect<void>;
   readonly failProcess: (
     processIndex: number,
-    error: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError,
+    error: ClaudeAdapter.ClaudeAgentSdkQueryRunnerError,
   ) => Effect.Effect<void>;
-  readonly failStream: (
-    error: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError,
-  ) => Effect.Effect<void>;
+  readonly failStream: (error: ClaudeAdapter.ClaudeAgentSdkQueryRunnerError) => Effect.Effect<void>;
   readonly endProcess: (processIndex: number) => Effect.Effect<void>;
   readonly endStream: Effect.Effect<void>;
   readonly requestToolPermission: (input: {
@@ -588,8 +583,8 @@ export interface FakeClaudeQueryController {
     request: ElicitationRequest,
     options?: { readonly signal?: AbortSignal; readonly requestId?: string },
   ) => Effect.Effect<ElicitationResult | null>;
-  readonly openedInputs: () => ReadonlyArray<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput>;
-  readonly latestOptions: () => ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+  readonly openedInputs: () => ReadonlyArray<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput>;
+  readonly latestOptions: () => ClaudeAdapter.ClaudeAgentSdkQueryOptions | undefined;
   readonly offers: () => ReadonlyArray<SDKUserMessage>;
   readonly promptUuid: (index: number) => string;
   readonly interrupts: () => number;
@@ -600,12 +595,12 @@ export interface FakeClaudeQueryController {
   readonly renames: () => ReadonlyArray<string>;
   readonly stoppedTaskIds: () => ReadonlyArray<string>;
   readonly closeCount: () => number;
-  readonly forkCalls: () => ReadonlyArray<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput>;
+  readonly forkCalls: () => ReadonlyArray<ClaudeAdapter.ClaudeAgentSdkSessionForkInput>;
 }
 
 type StreamEntry =
   | { readonly _tag: "Message"; readonly message: SDKMessage }
-  | { readonly _tag: "Fail"; readonly error: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError }
+  | { readonly _tag: "Fail"; readonly error: ClaudeAdapter.ClaudeAgentSdkQueryRunnerError }
   | { readonly _tag: "End" };
 
 interface ProcessSlot {
@@ -635,8 +630,8 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
   options: FakeClaudeQueryOptions = {},
 ): Effect.fn.Return<
   {
-    readonly runner: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape;
-    readonly layer: Layer.Layer<ClaudeAdapterV2.ClaudeAgentSdkQueryRunner>;
+    readonly runner: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape;
+    readonly layer: Layer.Layer<ClaudeAdapter.ClaudeAgentSdkQueryRunner>;
     readonly controller: FakeClaudeQueryController;
   },
   never,
@@ -648,7 +643,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
 
   const processes: Array<ProcessSlot> = [];
   const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
-  const openedInputs: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOpenInput> = [];
+  const openedInputs: Array<ClaudeAdapter.ClaudeAgentSdkQueryOpenInput> = [];
   const offers: Array<SDKUserMessage> = [];
   const modelWrites: Array<string> = [];
   const flagSettingsWrites: Array<ClaudeFlagSettings> = [];
@@ -656,7 +651,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
   const permissionModeWrites: Array<PermissionMode> = [];
   const renames: Array<string> = [];
   const stoppedTaskIds: Array<string> = [];
-  const forkCalls: Array<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput> = [];
+  const forkCalls: Array<ClaudeAdapter.ClaudeAgentSdkSessionForkInput> = [];
   let interruptCount = 0;
   let closes = 0;
   let callbackCounter = 0;
@@ -755,7 +750,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             const squashed = Cause.squash(cause);
             const error = isClaudeRunnerError(squashed)
               ? squashed
-              : new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+              : new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({
                   method: "schedule",
                   cause: squashed,
                 });
@@ -832,7 +827,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
     forkCalls: () => forkCalls.slice(),
   };
 
-  const runner: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape = {
+  const runner: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape = {
     allocateSessionId: options.allocateSessionId ?? Effect.succeed(sessionId),
     open: Effect.fn("ClaudeQueryFake.open")(function* (input) {
       const processIndex = processes.length;
@@ -844,7 +839,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
       if (options.onOpen !== undefined) yield* options.onOpen(input, controller, processIndex);
       else if (options.manual !== true) yield* controller.emitInit({}, processIndex);
 
-      const messages: Stream.Stream<SDKMessage, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError> =
+      const messages: Stream.Stream<SDKMessage, ClaudeAdapter.ClaudeAgentSdkQueryRunnerError> =
         Stream.fromQueue(queue).pipe(
           Stream.takeUntil((entry) => entry._tag === "End" || entry._tag === "Fail"),
           Stream.flatMap((entry) => {
@@ -870,7 +865,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
           ? options.closeEndsStream(processIndex)
           : (options.closeEndsStream ?? true);
 
-      const querySession: ClaudeAdapterV2.ClaudeAgentSdkQuerySession = {
+      const querySession: ClaudeAdapter.ClaudeAgentSdkQuerySession = {
         messages,
         offer: Effect.fn("ClaudeQueryFake.offer")(function* (message, onQueued) {
           offers.push(message);
@@ -968,10 +963,10 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
 
   return {
     runner,
-    layer: Layer.succeed(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, runner),
+    layer: Layer.succeed(ClaudeAdapter.ClaudeAgentSdkQueryRunner, runner),
     controller,
   };
 });
 
 export const claudeRunnerError = (method: string, message: string) =>
-  new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({ method, cause: new Error(message) });
+  new ClaudeAdapter.ClaudeAgentSdkQueryRunnerError({ method, cause: new Error(message) });

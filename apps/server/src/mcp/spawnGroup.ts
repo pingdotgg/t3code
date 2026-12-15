@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- randomUUID only makes dispatch command ids unique; nothing replays or seeds them
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, type ThreadGroup, type ThreadId } from "@t3tools/contracts";
+import { CommandId, sameThreadGroup, type ThreadGroup, type ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -157,7 +157,7 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
       const current = yield* groupOfParent;
-      if (current?.id === parent.group?.id && current?.name === parent.group?.name) return;
+      if (sameThreadGroup(current, parent.group)) return;
       group = current;
     }
     if (group === undefined) return;

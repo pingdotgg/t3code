@@ -105,3 +105,29 @@ it("shows a CP949 CSV as Korean instead of GB18030 Chinese", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("pages plain text with a BOM, lone CRs and control bytes the same way as splitting it whole", async () => {
+  const lines = `${"a\rb\nc\r\nd\te\n".repeat(PREVIEW_PAGE_ROWS)}last`;
+  try {
+    const page = await openWorker({ text: `\uFEFF${lines}`, delimiter: null });
+    const expected = lines.split(/\r\n|\n|\r/).map((line) => [line]);
+    expect(await page(0)).toEqual(expected.slice(0, PREVIEW_PAGE_ROWS));
+    expect(await page(1)).toEqual(expected.slice(PREVIEW_PAGE_ROWS, PREVIEW_PAGE_ROWS * 2));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("cancels the body of a rejected download", async () => {
+  const cancel = vi.fn();
+  const body = new ReadableStream({ cancel });
+  vi.stubGlobal("fetch", async () => new Response(body, { status: 500 }));
+  try {
+    await expect(openWorker({ src: "/missing.txt", delimiter: null })).rejects.toThrow(
+      "document-unavailable",
+    );
+    expect(cancel).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

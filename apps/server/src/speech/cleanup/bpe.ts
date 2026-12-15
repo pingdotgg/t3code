@@ -142,7 +142,12 @@ export function loadBpe(json: string): Bpe {
     for (const match of text.matchAll(PIECES)) piece(match[0], ids);
   };
 
+  const WORD_CACHE_MAX = 4_096;
+  const wordCache = new Map<string, number[]>();
+
   const word = (raw: string) => {
+    const cached = wordCache.get(raw);
+    if (cached) return cached;
     const ids: number[] = [];
     let rest = raw.normalize("NFC");
     while (rest.length > 0) {
@@ -160,6 +165,8 @@ export function loadBpe(json: string): Bpe {
       ids.push(found.id);
       rest = rest.slice(found.at + found.content.length);
     }
+    if (wordCache.size >= WORD_CACHE_MAX) wordCache.clear();
+    wordCache.set(raw, ids);
     return ids;
   };
 

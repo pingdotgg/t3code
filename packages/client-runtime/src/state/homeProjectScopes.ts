@@ -209,7 +209,7 @@ export function buildBoringProjectFolderScopes(input: {
   return [...pickableProjectGroups(sorted), ...sorted.filter((scope) => scope.archived)];
 }
 
-/** Convert boring-mode folder scopes into `buildThreadListV2Items` folder groups. */
+/** Convert boring-mode folder scopes into `buildThreadListItems` folder groups. */
 export function toProjectFolderGroups(
   scopes: ReadonlyArray<HomeProjectScope>,
   filterActive: boolean,

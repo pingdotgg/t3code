@@ -47,6 +47,7 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   get detail(): string {

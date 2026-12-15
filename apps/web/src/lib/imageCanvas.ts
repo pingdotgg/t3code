@@ -84,22 +84,46 @@ function iccProfileBytesAreDisplayP3(profile: Uint8Array): boolean {
   );
 }
 
+const PNG_CICP_PRIMARIES = new Set([1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22]);
+const PNG_CICP_TRANSFERS = new Set([1, 4, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17, 18]);
+
+function pngCicpIsSupported(bytes: Uint8Array, data: number): boolean {
+  return (
+    PNG_CICP_PRIMARIES.has(bytes[data]!) &&
+    PNG_CICP_TRANSFERS.has(bytes[data + 1]!) &&
+    bytes[data + 2] === 0 &&
+    bytes[data + 3] === 1
+  );
+}
+
 async function pngIsDisplayP3(bytes: Uint8Array<ArrayBuffer>, view: DataView): Promise<boolean> {
+  // PNG Third Edition gives a valid pre-PLTE cICP chunk precedence over iCCP regardless of order.
+  let sawPlte = false;
+  let sawCicp = false;
+  let sawIccp = false;
+  let iccpRange: readonly [number, number] | null = null;
   for (let offset = 8; offset + 8 <= bytes.length;) {
     const length = view.getUint32(offset);
     const type = view.getUint32(offset + 4);
     const data = offset + 8;
-    if (type === 0x49444154 || data + length > bytes.length) return false;
-    if (type === 0x63494350) return length >= 1 && bytes[data] === 12;
-    if (type === 0x69434350) {
+    if (type === 0x49444154 || data + length > bytes.length) break;
+    if (type === 0x504c5445) {
+      sawPlte = true;
+    } else if (type === 0x63494350 && !sawPlte && !sawCicp && length === 4) {
+      sawCicp = true;
+      if (pngCicpIsSupported(bytes, data)) return bytes[data] === 12;
+    } else if (type === 0x69434350 && !sawIccp) {
+      sawIccp = true;
       const nameEnd = bytes.subarray(data, data + Math.min(length, 80)).indexOf(0);
-      if (nameEnd < 0) return false;
-      const profile = await inflateIccProfile(bytes.slice(data + nameEnd + 2, data + length));
-      return profile !== null && iccProfileBytesAreDisplayP3(profile);
+      if (nameEnd > 0 && nameEnd + 2 <= length && bytes[data + nameEnd + 1] === 0) {
+        iccpRange = [data + nameEnd + 2, data + length];
+      }
     }
     offset = data + length + 4;
   }
-  return false;
+  if (!iccpRange) return false;
+  const profile = await inflateIccProfile(bytes.slice(iccpRange[0], iccpRange[1]));
+  return profile !== null && iccProfileBytesAreDisplayP3(profile);
 }
 
 const JPEG_ICC_SIGNATURE = "ICC_PROFILE\0";

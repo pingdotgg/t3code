@@ -149,6 +149,27 @@ export const Addresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
   },
 );
 
+/**
+ * Addresses on interfaces with no link-layer address: VPN and other tunnels
+ * (macOS utun, WireGuard, tun), which no LAN peer reaches.
+ */
+export const TunnelAddresses = Context.Reference<Effect.Effect<ReadonlySet<string>>>(
+  "@t3tools/shared/HostProcess/TunnelAddresses",
+  {
+    defaultValue: () =>
+      Effect.sync(
+        () =>
+          new Set(
+            Object.values(NodeOS.networkInterfaces())
+              .flat()
+              .flatMap((entry) =>
+                entry && entry.mac === "00:00:00:00:00:00" ? [entry.address] : [],
+              ),
+          ),
+      ),
+  },
+);
+
 export const UserId = Context.Reference<number | undefined>("@t3tools/shared/HostProcess/UserId", {
   defaultValue: () => process.getuid?.(),
 });

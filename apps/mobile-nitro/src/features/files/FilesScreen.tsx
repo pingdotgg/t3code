@@ -216,7 +216,7 @@ function ThreadFilesBrowser(props: {
 }) {
   const theme = useTheme();
   const inspectorPane = useInspectorPane();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "bottom");
   const [threadRef] = useState<ScopedThreadRef>(() => ({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -500,7 +500,13 @@ function ThreadFilesBrowser(props: {
           dataSource={rows}
           renderers={renderers}
           estimatedItemSize={Platform.OS === "android" ? 48 : 46}
-          contentPadding={{ left: insets.left, right: insets.right, top: 8, bottom: 16 }}
+          contentPadding={{
+            left: insets.left,
+            right: insets.right,
+            top: 8,
+            // Android screens draw under the navigation bar; iOS lists inset themselves.
+            bottom: Platform.OS === "android" ? insets.bottom + 16 : 16,
+          }}
           refreshControl={{ refreshing: false, onRefresh: refresh }}
           layout={{ flex: 1 }}
         />

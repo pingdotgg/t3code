@@ -14,6 +14,7 @@ let threads;
 let vadModel;
 let vad;
 let session;
+let offlineSession;
 let stream;
 let audio;
 let options;
@@ -28,7 +29,8 @@ const warnVad = () => console.warn("Silero silence filtering unavailable; preser
 const resetAsr = () => {
   if (stream) stream.reset();
   if (session) session.dispose();
-  stream = session = undefined;
+  if (offlineSession) offlineSession.dispose();
+  stream = session = offlineSession = undefined;
 };
 const newAudio = (filterSilence) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
@@ -76,14 +78,14 @@ const begin = async (message, live) => {
 };
 const transcribe = async (pcm) => {
   try {
-    // model.transcribe would open its session with the library's default thread count.
-    const offline = model.createSession(threads);
-    try {
-      texts.push((await offline.run(pcm, options)).text);
-    } finally {
-      offline.dispose();
-    }
+    // One session serves every chunk of a recording. model.transcribe would open its own with
+    // the library's default thread count.
+    offlineSession ??= model.createSession(threads);
+    texts.push((await offlineSession.run(pcm, options)).text);
   } catch (error) {
+    // A session that failed a run is not trusted with the next one.
+    offlineSession?.dispose();
+    offlineSession = undefined;
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
     const middle = Math.floor(pcm.length / 2);
@@ -192,10 +194,16 @@ process.on("message", async (message) => {
       audio = undefined;
       process.send({ type: "t3-speech-reply", ok: true });
     } else if (message.kind === "transcribe") {
-      await begin(message, false);
-      await feed(message.pcm, true);
-      const text = texts.join(" ").trim();
-      audio = undefined;
+      let text;
+      try {
+        await begin(message, false);
+        await feed(message.pcm, true);
+        text = texts.join(" ").trim();
+      } finally {
+        // The offline session lives for this batch only; a loaded model can idle for minutes.
+        resetAsr();
+        audio = undefined;
+      }
       process.send({ type: "t3-speech-reply", ok: true, text });
     }
   } catch (error) {

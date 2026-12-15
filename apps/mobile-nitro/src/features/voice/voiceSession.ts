@@ -33,6 +33,7 @@ import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
+const NO_SPEECH_NOTE_MS = 2_500;
 const NOISE_FLOOR_DECIBELS = -60;
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(LEVEL_COUNT).fill(0);
@@ -178,6 +179,7 @@ class GlobalVoiceSession {
   private snapshot: VoiceInputSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   private meteringTimer: ReturnType<typeof setInterval> | null = null;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
@@ -383,6 +385,14 @@ class GlobalVoiceSession {
     if (state.phase === "recording" && previousPhase !== "recording") {
       this.startRecordingActivity();
     }
+    // Silence is not a failure: its note clears itself.
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer =
+      state.errorCode === "no-speech"
+        ? setTimeout(() => {
+            if (this.snapshot.state === state) this.controller?.cancel();
+          }, NO_SPEECH_NOTE_MS)
+        : null;
   }
 
   private startRecordingActivity(): void {
@@ -430,6 +440,8 @@ class GlobalVoiceSession {
   }
 
   dispose(): void {
+    if (this.silenceTimer !== null) clearTimeout(this.silenceTimer);
+    this.silenceTimer = null;
     this.unsubscribeRoute?.();
     this.unsubscribeRoute = null;
     this.unsubscribeRawAudio?.();

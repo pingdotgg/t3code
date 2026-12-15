@@ -266,6 +266,12 @@ describe("markdownLinksJson", () => {
     ]);
   });
 
+  it("leaves split drive paths as code on a host that cannot open them", () => {
+    const markdown = "Open `C:\\Program\nFiles\\app\\a.exe` now";
+    expect(markdownWithMultilineFileLinks(markdown, false)).toBe(markdown);
+    expect(markdownWithMultilineFileLinks(markdown)).toContain("](<C:");
+  });
+
   it("links file paths split across lines inside inline code spans and blockquotes", () => {
     const markdown = [
       "Open `/Users/me/Mobile",

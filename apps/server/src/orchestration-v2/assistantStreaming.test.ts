@@ -32,8 +32,8 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
       createdAt,
       updatedAt: createdAt,
     },
-  }) satisfies ProviderAdapter.ProviderAdapterV2Event;
-const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
+  }) satisfies ProviderAdapter.ProviderAdapterEvent;
+const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
 const paragraphCases: ReadonlyArray<{

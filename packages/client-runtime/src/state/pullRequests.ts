@@ -1685,6 +1685,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         tag: WS_METHODS.pullRequestsDetail,
         execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
         staleTimeMs: 60_000,
+        // No server event reports an edit made on the host, and never final: a merged pull
+        // request's title and description stay editable. Longer than the server's 60 s detail
+        // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
+        refreshIntervalMs: 65_000,
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {

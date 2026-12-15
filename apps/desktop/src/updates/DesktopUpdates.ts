@@ -71,6 +71,7 @@ const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
 const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
+const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
@@ -430,6 +431,11 @@ export const make = Effect.gen(function* () {
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
+  const downloadCheckRef = yield* Ref.make<{
+    version: string;
+    channel: DesktopUpdateChannel;
+    checkedAt: number;
+  } | null>(null);
   // The release a track switch's database check cleared. A build crosses to another track only
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
@@ -635,6 +641,7 @@ export const make = Effect.gen(function* () {
   const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
+    yield* Ref.set(downloadCheckRef, null);
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade && !manualInstall) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater
@@ -766,6 +773,16 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
+        if (checked) {
+          const current = yield* Ref.get(updateStateRef);
+          if (current.status === "available" && current.availableVersion !== null) {
+            yield* Ref.set(downloadCheckRef, {
+              version: current.availableVersion,
+              channel: current.channel,
+              checkedAt: DateTime.toEpochMillis(yield* DateTime.now),
+            });
+          }
+        }
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -996,6 +1013,7 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  let preparingInstall: { error: Option.Option<unknown> } | undefined;
   const installDownloadedUpdate = (expectedVersion?: string) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1048,8 +1066,12 @@ export const make = Effect.gen(function* () {
             instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
           );
           yield* Ref.set(installRunningBackendsRef, runningInstances);
-          yield* Effect.all(
+          // Finish stopping the backends even when native staging fails. Recovery restarts them.
+          const preparation = { error: Option.none<unknown>() };
+          preparingInstall = preparation;
+          const [prepared] = yield* Effect.all(
             [
+              Effect.exit(electronUpdater.prepareInstall),
               Effect.forEach(
                 instances,
                 (instance) =>
@@ -1059,7 +1081,18 @@ export const make = Effect.gen(function* () {
               sshEnvironment.closeAllTunnels,
             ],
             { concurrency: "unbounded" },
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                preparingInstall = undefined;
+              }),
+            ),
           );
+          yield* prepared;
+          if (Option.isSome(preparation.error)) {
+            yield* handleUpdaterError(preparation.error.value);
+            return { accepted: true, completed: false, failed: true };
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1128,6 +1161,15 @@ export const make = Effect.gen(function* () {
     let installVersion = expectedVersion;
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
+    const check = yield* Ref.get(downloadCheckRef);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    const freshlyChecked =
+      retained.status === "downloaded" &&
+      check !== null &&
+      check.version === retainedVersion &&
+      check.channel === retained.channel &&
+      now >= check.checkedAt &&
+      now - check.checkedAt < INSTALL_CHECK_FRESH_MS;
     const retainsExpectedDownload =
       retainedVersion !== null &&
       (expectedVersion === undefined || retainedVersion === expectedVersion);
@@ -1152,6 +1194,7 @@ export const make = Effect.gen(function* () {
     } else if (
       // A download can be hours old: a release published since replaces it before restarting.
       retainsExpectedDownload &&
+      !freshlyChecked &&
       (yield* checkForUpdates(
         "install",
         "acquire",
@@ -1542,7 +1585,9 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateNotAvailable);
       });
       yield* electronUpdater.on("error", (error: unknown) => {
-        runEffect(handleUpdaterError(error));
+        // A forwarded native error must not restart a backend that is still stopping.
+        if (preparingInstall) preparingInstall.error = Option.some(error);
+        else runEffect(handleUpdaterError(error));
       });
       if (manualInstall) return yield* startUpdatePollers;
       yield* electronUpdater.on("download-progress", (progress: unknown) => {

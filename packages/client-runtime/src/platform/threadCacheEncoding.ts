@@ -114,26 +114,45 @@ interface EncodedRow {
 
 /**
  * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Each takes a ticket when it starts; a save
- * writes only while no newer ticket exists for its thread or environment.
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
  */
 export function makeThreadCacheWriteOrder() {
-  let latest = 0;
-  const tickets = new Map<string, number>();
+  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
   const threadKey = (environmentId: string, threadId: string) =>
     `${environmentId}\u0000${threadId}`;
+  const supersede = (key: string) => {
+    const save = inFlight.get(key);
+    if (save === undefined) return;
+    save.current = false;
+    inFlight.delete(key);
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const ticket = ++latest;
-      const key = threadKey(environmentId, threadId);
-      tickets.set(key, ticket);
-      return () => tickets.get(key) === ticket && (tickets.get(environmentId) ?? 0) < ticket;
-    },
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const key = threadKey(environmentId, threadId);
+        supersede(key);
+        const save = { environmentId, current: true };
+        inFlight.set(key, save);
+        return run(() => save.current).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlight.get(key) === save) inFlight.delete(key);
+            }),
+          ),
+        );
+      }),
     removeThread: (environmentId: string, threadId: string) => {
-      tickets.set(threadKey(environmentId, threadId), ++latest);
+      supersede(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      tickets.set(environmentId, ++latest);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) supersede(key);
+      }
     },
   };
 }

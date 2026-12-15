@@ -140,6 +140,44 @@ function makeProjection(visibleTurnItems: OrchestrationV2ProjectedTurnItem[]) {
 }
 
 describe("threadHistoryPaging", () => {
+  it("keeps a long turn's prompt out when it cannot share the budget with the newest row", () => {
+    const inRun = (row: OrchestrationV2ProjectedTurnItem, text?: string) =>
+      ({
+        ...row,
+        item: {
+          ...row.item,
+          runId: RUN,
+          ...(text === undefined
+            ? {}
+            : {
+                type: "assistant_message",
+                messageId: MessageId.make(`reply-${row.item.ordinal}`),
+                text,
+                streaming: false,
+              }),
+        },
+      }) as OrchestrationV2ProjectedTurnItem;
+    const prompt = inRun(makeTurnStart(0, "user"));
+    const policy = { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 64_000 };
+    const open = (newestBytes: number) =>
+      buildBoundedThreadProjection({
+        projection: makeProjection([
+          inRun(makeRow(5), "Step 5"),
+          inRun(makeRow(6), "y".repeat(newestBytes)),
+        ]),
+        snapshotSequence: 9,
+        policy,
+        detachedPrompt: { item: prompt.item, hasEarlier: false },
+      });
+    const opening = (bounded: ReturnType<typeof open>) =>
+      bounded.projection.visibleTurnItems[0]?.sourceItemId;
+
+    expect(opening(open(100))).toBe(prompt.sourceItemId);
+    const crowded = open(policy.maxEncodedBytes);
+    expect(opening(crowded)).not.toBe(prompt.sourceItemId);
+    expect(crowded.historyGapCursor).toBeUndefined();
+  });
+
   it("defers completed work above 150 items and keeps conversation and persistent rows", () => {
     const work = Array.from({ length: 151 }, (_, index) => {
       const row = makeRow(index);

@@ -52,6 +52,12 @@ describe("appendTerminalOutput", () => {
     expect(state.pending).toBe("");
   });
 
+  it("places the cursor by display width after Unicode and CRLF output", () => {
+    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
+    expect(state.text).toBe("进度\n完x ");
+    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
+  });
+
   it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
     expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
     expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");

@@ -52,6 +52,10 @@
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
     },
+    "./sidebarRowLayout": {
+      "types": "./src/sidebarRowLayout.ts",
+      "import": "./src/sidebarRowLayout.ts"
+    },
     "./themeCss": {
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
@@ -491,10 +495,6 @@
     "./placement": {
       "types": "./src/placement.ts",
       "import": "./src/placement.ts"
-    },
-    "./usageLimitLedger": {
-      "types": "./src/usageLimitLedger.ts",
-      "import": "./src/usageLimitLedger.ts"
     },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",

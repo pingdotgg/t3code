@@ -392,6 +392,7 @@ describe("tailscale", () => {
     readonly failServeStatus?: (call: number) => boolean;
     readonly failServeBg?: (call: number) => boolean;
     readonly serveStatusDelay?: Duration.Input;
+    readonly stallOnShutdown?: "status" | "off";
   }) => {
     const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
     const layer = Layer.mergeAll(
@@ -418,6 +419,8 @@ describe("tailscale", () => {
                           },
                         }),
                 });
+            if (state.serveStatusCalls > 1 && input.stallOnShutdown === "status")
+              return Effect.never;
             return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
               ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
               : Effect.succeed(handle);
@@ -429,7 +432,10 @@ describe("tailscale", () => {
             }
             state.currentRoot = "http://127.0.0.1:3773";
           }
-          if (args[args.length - 1] === "off") state.currentRoot = null;
+          if (args[args.length - 1] === "off") {
+            if (input.stallOnShutdown === "off") return Effect.never;
+            state.currentRoot = null;
+          }
           return Effect.succeed(mockHandle({ stdout: "" }));
         }),
       ),
@@ -439,6 +445,41 @@ describe("tailscale", () => {
     );
     return { state, layer };
   };
+
+  it.effect("skips shutdown probes when Serve was unreachable and never claimed", () =>
+    Effect.gen(function* () {
+      const { state, layer } = layerEmptyServePort({ failServeStatus: () => true });
+      const scope = yield* Scope.make("sequential");
+      yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        Scope.provide(scope),
+        Effect.provide(layer),
+      );
+      yield* TestClock.adjust("30 seconds");
+      const checks = state.serveStatusCalls;
+      yield* Scope.close(scope, Exit.void);
+      assert.equal(state.serveStatusCalls, checks);
+    }),
+  );
+
+  it.effect.each(["status", "off"] as const)(
+    "macOS shutdown finishes if the daemon hangs during Serve %s",
+    (stallOnShutdown) =>
+      Effect.gen(function* () {
+        const { state, layer } = layerEmptyServePort({ stallOnShutdown });
+        const scope = yield* Scope.make("sequential");
+        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+          Scope.provide(scope),
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provide(layer),
+        );
+        const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        assert.isDefined(closing.pollUnsafe());
+        yield* Fiber.join(closing);
+        assert.equal(state.serveStatusCalls, 2);
+        assert.equal(state.currentRoot, "http://127.0.0.1:3773");
+      }),
+  );
 
   it.effect("manageTailscaleServe claims an empty Serve port after a failed startup read", () =>
     Effect.gen(function* () {
@@ -453,6 +494,7 @@ describe("tailscale", () => {
       yield* TestClock.adjust(Duration.seconds(30));
       assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       yield* Scope.close(scope, Exit.void);
+      assert.isNull(state.currentRoot);
     }),
   );
 

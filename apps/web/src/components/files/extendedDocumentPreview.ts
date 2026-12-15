@@ -747,7 +747,11 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
+        const plain = notebookPlainText(notebookText(data["text/plain"]));
+        const plainIsBlank = !plain.trim();
+        if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
+          return { kind: "text" as const, text: plain };
+        }
         const raw = notebookText(
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??

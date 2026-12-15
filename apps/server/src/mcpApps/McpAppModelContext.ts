@@ -114,6 +114,7 @@ export const layer = Layer.effect(
                 WHEN EXISTS (
                   SELECT 1
                   FROM orchestration_v2_projection_turn_items AS own
+                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
                   WHERE own.thread_id = b.thread_id
                     AND own.type = 'user_message'
                     AND own.run_id = b.run_id
@@ -130,8 +131,11 @@ export const layer = Layer.effect(
                 ELSE (
                   SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
                   FROM orchestration_v2_projection_turn_items AS ti
+                    INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
                   WHERE ti.thread_id = b.thread_id
                     AND ti.type = 'user_message'
+                    AND ti.type IN ('user_message', 'assistant_message')
+                    AND json_valid(ti.payload_json)
                     AND json_extract(ti.payload_json, '$.messageId') = json_extract(b.payload_json, '$.userMessageId')
                   ORDER BY ti.ordinal
                   LIMIT 1

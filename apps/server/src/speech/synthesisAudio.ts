@@ -181,12 +181,14 @@ export function peakLimiter(sampleRate: number, channels: number, ceiling = 0.89
     // Each frame's target is the lowest gain due within the next span; averaging the targets
     // over the last span ramps the gain down to each peak's by the time the peak plays.
     const ahead = new Float32Array(frames);
-    const window: number[] = [];
+    const deque = new Int32Array(frames);
+    let head = 0;
+    let tail = 0;
     for (let frame = frames - 1; frame >= 0; frame--) {
-      while (window.length && needed[window.at(-1)!]! >= needed[frame]!) window.pop();
-      window.push(frame);
-      if (window[0]! >= frame + span) window.shift();
-      ahead[frame] = needed[window[0]!]!;
+      while (tail > head && needed[deque[tail - 1]!]! >= needed[frame]!) tail--;
+      deque[tail++] = frame;
+      if (deque[head]! >= frame + span) head++;
+      ahead[frame] = needed[deque[head]!]!;
     }
     let sum = 0;
     for (const target of recent) sum += target;
@@ -240,6 +242,13 @@ export async function streamingMp3Encoder(rate: number, channels: number) {
 
 /** Little-endian 16-bit PCM bytes as mono samples. */
 function monoPcm16(pcm: Uint8Array, channels: number) {
+  if (channels === 1) {
+    const sampleCount = Math.floor(pcm.byteLength / 2);
+    if (pcm.byteOffset % 2 === 0) return new Int16Array(pcm.buffer, pcm.byteOffset, sampleCount);
+    const aligned = new Uint8Array(sampleCount * 2);
+    aligned.set(pcm.subarray(0, sampleCount * 2));
+    return new Int16Array(aligned.buffer);
+  }
   const view = new DataView(pcm.buffer, pcm.byteOffset, pcm.byteLength);
   const samples = new Float32Array(Math.floor(pcm.length / 2));
   for (let index = 0; index < samples.length; index++)
