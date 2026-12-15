@@ -444,6 +444,13 @@ function CommandPaletteContent() {
         run: () => openAppLink({ kind: "settings", screen: { name: "ScheduledTasks" } }),
       },
       {
+        key: "homeWidgets",
+        kind: "action",
+        title: m(msg("Home Screen widgets")),
+        searchTerms: ["widget"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "HomeWidgets" } }),
+      },
+      {
         key: "usage",
         kind: "action",
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
