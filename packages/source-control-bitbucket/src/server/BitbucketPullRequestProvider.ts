@@ -57,6 +57,12 @@ interface PullRequestTarget {
   readonly number: number;
 }
 
+/** A plain object, so the cache compares and hashes it by value. */
+interface CommitPair extends PullRequestTarget {
+  readonly headSha: string;
+  readonly baseSha: string;
+}
+
 /**
  * Bitbucket lets the author of a pull request decline their own with no more than read access,
  * and the permission response says nothing about who opened this one — so withholding the
@@ -186,45 +192,34 @@ export const make = Effect.gen(function* () {
   // Bitbucket redirects both reads to a URL naming the source and destination commits, so an
   // answer holds until either moves. That makes it no copy of the pull request to forget: the
   // service forgets provider reads before each detail read, which would empty these every time.
-  const diffStats = yield* Cache.makeWith(
-    (key: string) => {
-      const [repository, number] = JSON.parse(key) as [string, number, string, string];
-      return api.getDiffStat({ repository, number });
-    },
-    {
+  const commitPairCache = <A>(
+    read: (
+      target: PullRequestTarget,
+    ) => Effect.Effect<A, BitbucketPullRequestApi.BitbucketPullRequestApiError>,
+  ) =>
+    Cache.makeWith((pair: CommitPair) => read(pair), {
       capacity: COMMIT_READ_CAPACITY,
       timeToLive: (exit) => (Exit.isSuccess(exit) ? COMMIT_READ_TTL : Duration.zero),
-    },
-  );
-  const conflicts = yield* Cache.makeWith(
-    (key: string) => {
-      const [repository, number] = JSON.parse(key) as [string, number, string, string];
-      return api.getMergeability({ repository, number });
-    },
-    {
-      capacity: COMMIT_READ_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? COMMIT_READ_TTL : Duration.zero),
-    },
-  );
+    });
+  const diffStats = yield* commitPairCache(api.getDiffStat);
+  const conflicts = yield* commitPairCache(api.getMergeability);
 
   const pullRequestWithCommitReads = (target: PullRequestTarget) =>
     api.getPullRequest(target).pipe(
       Effect.flatMap((pullRequest) => {
         const { headSha, baseSha } = pullRequest;
-        const key =
-          headSha === null || baseSha === null
-            ? null
-            : JSON.stringify([target.repository, target.number, headSha, baseSha]);
+        const pair = headSha === null || baseSha === null ? null : { ...target, headSha, baseSha };
         return Effect.all(
           [
-            Effect.succeed(pullRequest),
-            key === null ? api.getDiffStat(target) : Cache.get(diffStats, key),
+            pair === null ? api.getDiffStat(target) : Cache.get(diffStats, pair),
             recoverRead(
-              key === null ? api.getMergeability(target) : Cache.get(conflicts, key),
+              pair === null ? api.getMergeability(target) : Cache.get(conflicts, pair),
               "unknown" as const,
             ),
           ],
-          { concurrency: 3 },
+          { concurrency: 2 },
+        ).pipe(
+          Effect.map(([diffStat, mergeability]) => [pullRequest, diffStat, mergeability] as const),
         );
       }),
     );
