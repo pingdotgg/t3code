@@ -427,6 +427,24 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
+  it.effect("finds repositories in dot-prefixed folders but does not look inside other ones", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      for (const folder of [".github/.git", ".docs/.git", "api/.git", ".venv/pkg/.git"]) {
+        yield* fileSystem.makeDirectory(path.join(workspaceRoot, folder), { recursive: true });
+      }
+
+      const found = yield* WorkspaceFolders.discoverFolders(workspaceRoot);
+
+      assert.deepEqual(
+        found.map((folder) => folder.path).toSorted(),
+        [".docs", ".github", "api"].map((name) => path.join(workspaceRoot, name)),
+      );
+    }),
+  );
+
   it.effect("reports each tracked folder's state and grants a thread the ones outside", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
