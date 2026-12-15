@@ -33,7 +33,7 @@ export type VoiceInputSnapshot = {
   readonly label: string | null;
   readonly elapsedSeconds: number;
   readonly focusedOwners: ReadonlySet<string>;
-  /** The owner whose send is waiting for this dictation's transcript. */
+  /** The owner waiting for a transcript or recording before sending. */
   readonly pendingSendOwnerKey: string | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
@@ -47,7 +47,12 @@ export type VoiceRecordingSample = {
 
 export type VoiceInputSessionDependencies = Omit<
   VoiceInputControllerDependencies,
-  "readDraft" | "commitDraft" | "onStateChange" | "getRecordingHandler" | "canStart"
+  | "readDraft"
+  | "commitDraft"
+  | "onDraftCommitted"
+  | "onStateChange"
+  | "getRecordingHandler"
+  | "canStart"
 > & {
   readonly canStart: (rawAudio: boolean) => boolean;
   /** Reads the live recorder, or null when it is not capturing. */
@@ -117,8 +122,8 @@ export class VoiceInputSession {
         const draft = this.target?.readDraft() ?? null;
         return draft?.text === this.startText ? draft : null;
       },
-      commitDraft: (text, selection) => {
-        this.target?.commitDraft(text, selection);
+      commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
+      onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
       },
     });
@@ -180,12 +185,11 @@ export class VoiceInputSession {
     return this.start(this.target);
   }
 
-  /** Finishes the owner's dictation and calls `send` once its transcript is in the draft. */
+  /** Finish recording and send once the audio or transcript is in the owner's draft. */
   queueSend(ownerKey: string, send: () => void): boolean {
     const phase = this.controller.currentState.phase;
     if (
       this.ownerKey !== ownerKey ||
-      this.snapshot.rawAudio ||
       this.pendingSend !== null ||
       (phase !== "recording" && phase !== "transcribing" && phase !== "post-processing")
     ) {
@@ -227,7 +231,6 @@ export class VoiceInputSession {
       clearTimeout(this.silenceTimer);
       this.silenceTimer = undefined;
     }
-    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     const previousPhase = this.snapshot.state.phase;
     if (voiceInputBlocksSubmission(state)) {
       this.unsubscribeQuestions ??= this.target?.watchQuestions?.() ?? null;
@@ -252,6 +255,7 @@ export class VoiceInputSession {
         })
       : null;
     if (sendStep === "send" || sendStep === "clear") this.pendingSend = null;
+    if (state.phase === "idle" && this.target?.recordingHandler) this.target = null;
     this.publish({
       ...this.snapshot,
       state,
