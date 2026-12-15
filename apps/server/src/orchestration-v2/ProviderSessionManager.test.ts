@@ -2640,8 +2640,8 @@ it.effect("restores revoked MCP gateway routes before mcpSignIn resumes a detach
     const layerOAuth = Layer.succeed(
       McpClientOAuth.McpClientOAuth,
       McpClientOAuth.McpClientOAuth.of({
-        start: () => Effect.die("unused"),
-        complete: () => Effect.die("unused"),
+        start: () => Effect.succeed({ authorizationUrl: "https://executor.example/authorize" }),
+        complete: () => Effect.void,
         status: () => Effect.succeed("signedIn"),
         accessToken: () => Effect.succeed("executor-token"),
         holdsToken: (server) => Effect.succeed(server.name === "executor"),
