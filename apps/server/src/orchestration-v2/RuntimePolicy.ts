@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as BotAccess from "../bots/BotAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
@@ -328,7 +329,10 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         const thread = { ...input.thread, runtimeMode: bot.runtimeMode };
         const policy = yield* base.resolve({ ...input, thread });
         const instructions = botInstructions(bot, yield* coreContextOf(bot.brainPath), fenced);
-        const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
+        const turnBot = {
+          ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
+          ...(BotAccess.asksEveryWrite(asker, bot) ? { askEveryWrite: true } : {}),
+        };
         const toolPolicy = withOwnerGateway(bot.toolPolicy, {
           kind: bot.kind,
           gatewayServers: yield* gatewayServersOf(input.thread.projectId),
@@ -339,7 +343,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           ...policy,
           bot:
             bot.gateway === undefined
-              ? { toolPolicy, instructions, ...brain }
+              ? { toolPolicy, instructions, ...turnBot }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
@@ -350,7 +354,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
                     ],
                   },
                   instructions,
-                  ...brain,
+                  ...turnBot,
                   gateway: bot.gateway.name,
                 },
         });

@@ -132,6 +132,11 @@ export const BotAsker = Schema.Struct({
   ownerRooted: Schema.optionalKey(Schema.Literal(true)),
   /** Set by the server on a turn a routine or proactive check started rather than the owner. */
   automated: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * Set by the server only, when a team bot's access list names this verified asker as an
+   * operator, or they are the bot's owner over Team Relay. Never read from a channel's input.
+   */
+  operator: Schema.optionalKey(Schema.Literal(true)),
   email: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: TrimmedNonEmptyString,
 });
@@ -184,6 +189,38 @@ export type BotGatewayInput = typeof BotGatewayInput.Type;
 
 const BOT_INSTRUCTIONS_MAX_LENGTH = 20_000;
 
+/** `user` gets the rules for anyone but the owner; `operator` gets the owner's, per turn. */
+export const BotAccessLevel = Schema.Literals(["user", "operator"]);
+export type BotAccessLevel = typeof BotAccessLevel.Type;
+
+export const BotAccessPerson = Schema.Struct({
+  /** Their Team Relay person id, as Messaging contacts give it. */
+  personId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  displayName: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  level: BotAccessLevel,
+});
+export type BotAccessPerson = typeof BotAccessPerson.Type;
+
+export const BOT_ACCESS_MAX_PEOPLE = 100;
+
+/**
+ * Who a team bot serves. `everyone` is any org member; `listed` is only `people`, and the owner,
+ * who is always an operator. `unattendedWrites` lets operator turns run in the bot's own mode
+ * instead of asking before every write.
+ */
+export const BotAccess = Schema.Struct({
+  mode: Schema.Literals(["everyone", "listed"]),
+  people: Schema.Array(BotAccessPerson).check(Schema.isMaxLength(BOT_ACCESS_MAX_PEOPLE)),
+  unattendedWrites: Schema.Boolean,
+});
+export type BotAccess = typeof BotAccess.Type;
+
+export const DEFAULT_BOT_ACCESS: BotAccess = {
+  mode: "everyone",
+  people: [],
+  unattendedWrites: false,
+};
+
 export const Bot = Schema.Struct({
   id: BotId,
   name: TrimmedNonEmptyString,
@@ -202,6 +239,8 @@ export const Bot = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   toolPolicy: BotToolPolicy,
   gateway: Schema.optionalKey(BotGateway),
+  /** Team bots only; left out means `DEFAULT_BOT_ACCESS`. */
+  access: Schema.optionalKey(BotAccess),
   /**
    * Set by the server for a Personal bot made before `toolPolicy.ownerGateway` existed: its owner
    * may turn the gateway on, or turn the offer down, once (`bots.answerOwnerGatewayOffer`).
@@ -245,6 +284,8 @@ export const BotUpsertInput = Schema.Struct({
   toolPolicy: BotToolPolicy,
   /** Null removes the gateway and its stored secret; left out keeps the stored one. */
   gateway: Schema.optionalKey(Schema.NullOr(BotGatewayInput)),
+  /** Team bots only. Left out keeps the stored access. */
+  access: Schema.optionalKey(BotAccess),
   wake: BotWake,
   enabled: Schema.Boolean,
 });

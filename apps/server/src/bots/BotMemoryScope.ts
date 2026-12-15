@@ -57,12 +57,16 @@ export const scopeTurn = Effect.fnUntraced(function* (
   const folder = askerMemoryFolder(asker);
   const name = oneLine(asker.displayName) || "this person";
   const remembered = yield* readAskerMemory(bot.brainPath, folder);
+  const operator = asker.operator === true;
   return {
     folder,
+    operator,
     mayChangeRoutines: bot.kind !== undefined && mayChangeRoutines(bot.kind, asker),
     instructions: [
       "## This turn's asker",
-      `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
+      operator
+        ? `This turn is for ${name}, an operator of this bot, not your owner. You may use the shell and change your shared brain files for them. Routines run as your owner, so propose routine changes with bot_routines \`propose\` for your owner to approve. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see.`
+        : `This turn is for ${name}, not your owner. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about ${name} in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
       ...(remembered === null ? [] : [`### What you remember about ${name}`, remembered]),
     ].join("\n\n"),
   };
@@ -78,6 +82,7 @@ export const memoryFenceRefusal = Effect.fnUntraced(function* (
     readonly brainPath?: string | undefined;
     readonly askerFolder?: string | undefined;
     readonly askerMayChangeRoutines?: boolean | undefined;
+    readonly askerOperator?: boolean | undefined;
   },
   toolName: string,
   toolInput: Readonly<Record<string, unknown>>,
@@ -92,6 +97,8 @@ export const memoryFenceRefusal = Effect.fnUntraced(function* (
   ) {
     return `${BOT_MEMORY_FENCE_CODE}: this turn wasn't started by this bot's owner, so it can't change routines directly. Call bot_routines with action \`propose\` and the routines in \`routines\` instead: your owner gets the proposal in their main chat with you and approves it with one click. Don't ask them to type anything.`;
   }
+  // A team bot's operator acts with the owner's rights for the shell and the brain.
+  if (bot.askerOperator === true) return undefined;
   if (SHELL_TOOLS.has(toolName)) {
     return `${BOT_MEMORY_FENCE_CODE}: ${toolName} doesn't run in a turn for someone other than this bot's owner.`;
   }

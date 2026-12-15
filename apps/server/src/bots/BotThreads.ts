@@ -1,5 +1,6 @@
 import {
   BOT_T3_CHANNEL,
+  BotAccess,
   BotAsker,
   BotGatewaySettings,
   BotId,
@@ -141,6 +142,8 @@ export interface BotThreadPolicy {
   readonly gatewayManaged?: boolean;
   /** The bot's own brain folder, when its threads run there rather than in a project. */
   readonly brainPath?: string;
+  /** A team bot's operators' turns run in the bot's own mode instead of asking for each write. */
+  readonly unattendedWrites?: boolean;
 }
 
 export class BotThreadsReadError extends Schema.TaggedError<BotThreadsReadError>()(
@@ -270,6 +273,7 @@ interface BotPolicyRow {
   readonly rules_rev: number | null;
   readonly runtime_mode: string | null;
   readonly gateway_json: string | null;
+  readonly access_json: string | null;
   readonly workspace_strategy_json: string | null;
   readonly tsg_client_id: string | null;
   readonly tsg_mcp_url: string | null;
@@ -324,6 +328,7 @@ const decodeToolPolicy = Schema.decodeUnknownEffect(Schema.fromJsonString(BotToo
 const decodeAsker = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAsker));
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
 const decodeGateway = Schema.decodeUnknownEffect(Schema.fromJsonString(BotGatewaySettings));
+const decodeAccess = Schema.decodeUnknownEffect(Schema.fromJsonString(BotAccess));
 const decodeWorkspaceStrategy = Schema.decodeUnknownOption(
   Schema.fromJsonString(OrchestrationV2ThreadLaunchWorkspaceStrategy),
 );
@@ -351,7 +356,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<BotPolicyRow>`
         SELECT bot_conversation.bot_id, bot_conversation.channel, bot_conversation.conversation_key,
           bot.name, bot.kind, bot.enabled, bot.tool_policy_json,
-          bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json,
+          bot.instructions, bot.rules_rev, bot.runtime_mode, bot.gateway_json, bot.access_json,
           bot.workspace_strategy_json, tsg.client_id AS tsg_client_id, tsg.mcp_url AS tsg_mcp_url,
           tsg.token_url AS tsg_token_url, tsg.subject_token_type AS tsg_subject_token_type,
           tsg.owner_email AS tsg_owner_email
@@ -388,6 +393,11 @@ const make = Effect.gen(function* () {
         ...(row.gateway_json === null ? {} : { gateway: yield* decodeGateway(row.gateway_json) }),
         ...(managed === undefined ? {} : { gateway: managed, gatewayManaged: true }),
         ...(brainPath === undefined ? {} : { brainPath }),
+        ...(kind === "team" &&
+        row.access_json !== null &&
+        (yield* decodeAccess(row.access_json)).unattendedWrites
+          ? { unattendedWrites: true }
+          : {}),
       };
     },
     (effect, threadId) =>

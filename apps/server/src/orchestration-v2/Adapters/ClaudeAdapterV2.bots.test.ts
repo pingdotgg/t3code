@@ -246,3 +246,53 @@ describe("bot runtimeMode auto-approval after fencing", () => {
     assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto", "Bash"));
   });
 });
+
+describe("a team bot operator's turn", () => {
+  it("still never offers the tools no bot may use, whatever the policy allows", () => {
+    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+        bot: {
+          ...bot,
+          toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+          askerFolder: "askers/abc",
+          askerOperator: true,
+        },
+      }),
+    );
+    const tools = policy.tools as ReadonlyArray<string>;
+    assert.include(tools, "Bash");
+    for (const never of ["Agent", "Task", "Workflow", "CronCreate", "SendMessage"]) {
+      assert.notInclude(tools, never);
+    }
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      bot: { mcpServers: [], allow: ["*"], deny: [] },
+    });
+    assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_bot_kill_switch");
+  });
+
+  it.effect("asks before every write until the owner turns on Unattended writes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-op-" });
+      const unasked = (askEveryWrite: boolean, toolName: string, input = {}) =>
+        ClaudeAdapterV2.claudeBotCallRunsUnasked(
+          { brainPath, ...(askEveryWrite ? { askEveryWrite } : {}) },
+          "full-access",
+          toolName,
+          input,
+        );
+      const brainWrite = { file_path: path.join(brainPath, "MEMORY.md") };
+      assert.isFalse(yield* unasked(true, "Bash", { command: "git merge upstream/main" }));
+      assert.isFalse(yield* unasked(true, "Write", brainWrite));
+      assert.isFalse(yield* unasked(true, "mcp__tracker__create_item"));
+      assert.isTrue(yield* unasked(false, "Bash", { command: "git merge upstream/main" }));
+      assert.isTrue(yield* unasked(false, "Write", brainWrite));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

@@ -106,6 +106,16 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
        * personal bots: the turn may change the bot's routines, though its other fences hold.
        */
       askerMayChangeRoutines: Schema.optional(Schema.Boolean),
+      /**
+       * Set with `askerFolder` for a team bot's operator: the shell runs and brain writes are not
+       * limited to the folder. Routines still only take proposals, and every other fence holds.
+       */
+      askerOperator: Schema.optional(Schema.Boolean),
+      /**
+       * The turn asks its asker before every call the bot's mode would otherwise run unasked,
+       * brain writes included: an operator's turn while the bot's Unattended writes is off.
+       */
+      askEveryWrite: Schema.optional(Schema.Boolean),
     }),
   ),
 });

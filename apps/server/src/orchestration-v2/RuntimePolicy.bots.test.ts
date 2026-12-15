@@ -80,7 +80,9 @@ const layer = (
             Effect.succeed(
               id === "owner"
                 ? BotThreads.T3_OWNER_ASKER
-                : { channel: "team-relay", id: "other", displayName: "Visitor" },
+                : id === "operator"
+                  ? { channel: "team-relay", id: "bryant", displayName: "Bryant", operator: true }
+                  : { channel: "team-relay", id: "other", displayName: "Visitor" },
             ),
           forThread: (threadId) =>
             Effect.succeed(
@@ -380,4 +382,22 @@ it.effect("shares the owner's gateway with someone else's turn when the owner tu
       }).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),
     ),
   ),
+);
+
+it.effect(
+  "makes a team bot operator's turn ask before every write unless Unattended writes is on",
+  () =>
+    Effect.gen(function* () {
+      const askEveryWrite = (asker: string, unattendedWrites: boolean) =>
+        resolve(botThreadId, claude, asker).pipe(
+          Effect.map((policy) => policy.bot?.askEveryWrite === true),
+          Effect.provide(
+            layer(true, false, { kind: "team", runtimeMode: "full-access", unattendedWrites }),
+          ),
+        );
+      assert.isTrue(yield* askEveryWrite("operator", false));
+      assert.isFalse(yield* askEveryWrite("operator", true));
+      assert.isFalse(yield* askEveryWrite("other", false));
+      assert.isFalse(yield* askEveryWrite("owner", false));
+    }),
 );

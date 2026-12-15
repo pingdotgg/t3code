@@ -4556,6 +4556,24 @@ export const claudeBotBrainWriteAllowed = Effect.fnUntraced(function* (
   return (yield* resolveInsideBrain(brainPath, target)) !== undefined;
 });
 
+/**
+ * Whether a bot's fenced call runs without asking: its mode allows it, or it writes inside the
+ * bot's brain. A turn that must ask before every write (an operator's, without Unattended writes)
+ * runs neither unasked.
+ */
+export const claudeBotCallRunsUnasked = Effect.fnUntraced(function* (
+  bot: { readonly brainPath?: string | undefined; readonly askEveryWrite?: boolean | undefined },
+  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  toolName: string,
+  toolInput: Readonly<Record<string, unknown>>,
+) {
+  if (bot.askEveryWrite === true) return false;
+  return (
+    claudeBotToolAutoAllowed(runtimeMode, toolName) ||
+    (yield* claudeBotBrainWriteAllowed(bot.brainPath, toolName, toolInput))
+  );
+});
+
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
@@ -14496,11 +14514,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Honor the bot's runtimeMode (and always allow brain writes) after the fence checks above.
           if (
             botPolicy !== undefined &&
-            (claudeBotToolAutoAllowed(context.input.runtimePolicy.runtimeMode, toolName) ||
-              (yield* claudeBotBrainWriteAllowed(botPolicy.brainPath, toolName, toolInput).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              )))
+            (yield* claudeBotCallRunsUnasked(
+              botPolicy,
+              context.input.runtimePolicy.runtimeMode,
+              toolName,
+              toolInput,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ))
           ) {
             return {
               behavior: "allow",
