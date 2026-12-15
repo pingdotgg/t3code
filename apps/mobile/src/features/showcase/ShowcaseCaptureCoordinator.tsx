@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { Appearance, Keyboard, View } from "react-native";
 import {
@@ -223,11 +224,13 @@ export function installShowcaseCapture(
     let lastOutcome: string | null = null;
     void retryShowcaseOperation(
       async () => {
+        const m = await getMessages();
         const now = Date.now();
         const activity = buildShowcaseAgentActivity(
           appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
           appAtomRegistry.get(environmentProjects.projectsAtom),
           now,
+          m,
         );
         const outcome =
           activity === null

@@ -907,7 +907,7 @@ describe("EventSinkV2 batching and isolation", () => {
         const pulled = yield* Deferred.make<void>();
         let arrivals = 0;
         const inputs = yield* Effect.forEach(threads, () =>
-          Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>(),
+          Queue.unbounded<ProviderAdapter.ProviderAdapterEvent, Cause.Done>(),
         );
         const consumers = yield* Effect.forEach(inputs, (input, index) =>
           sink
