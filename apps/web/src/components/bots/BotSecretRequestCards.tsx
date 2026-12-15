@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { environmentThreadShells } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatShortTimestamp } from "~/timestampFormat";
+import { ComposerBanner } from "../chat/ComposerBanner";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 
@@ -49,18 +50,21 @@ const chatActivityAtom = Atom.family((key: string) => {
 /**
  * The bot's pending secret requests as cards. With `threadId`, only that chat's (and any that
  * don't say which chat asked); without it, all of the bot's. The value goes only to
- * `bots.secretRequestAnswer`, never to chat or the composer.
+ * `bots.secretRequestAnswer`, never to chat or the composer. `composer` draws them as a drawer
+ * out of the prompt input; render it beside the composer's form, as each card is a form.
  */
 export function BotSecretRequestCards({
   environmentId,
   botId,
   threadId,
   className,
+  placement = "list",
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly threadId?: ThreadId | undefined;
   readonly className?: string;
+  readonly placement?: "list" | "composer";
 }) {
   const query = useEnvironmentQuery(botsEnvironment.secretRequests({ environmentId, input: {} }));
   const { refresh } = query;
@@ -76,25 +80,39 @@ export function BotSecretRequestCards({
     threadId === undefined ? { botId } : { botId, threadId },
   );
   if (requests.length === 0) return null;
+  const cards = requests.map((request) => (
+    <BotSecretRequestCard
+      key={request.requestId}
+      environmentId={environmentId}
+      request={request}
+      attached={placement === "composer"}
+    />
+  ));
+  if (placement === "list") return <div className={className}>{cards}</div>;
   return (
-    <div className={className}>
-      {requests.map((request) => (
-        <BotSecretRequestCard
-          key={request.requestId}
-          environmentId={environmentId}
-          request={request}
-        />
-      ))}
-    </div>
+    <ComposerBanner.Dock className={className}>
+      <ComposerBanner.Column>
+        <ComposerBanner.Attachment>
+          <ComposerBanner.Root variant="info" density="spacious">
+            <div className="flex max-h-80 flex-col divide-y divide-border overflow-y-auto">
+              {cards}
+            </div>
+          </ComposerBanner.Root>
+        </ComposerBanner.Attachment>
+      </ComposerBanner.Column>
+    </ComposerBanner.Dock>
   );
 }
 
 function BotSecretRequestCard({
   environmentId,
   request,
+  attached,
 }: {
   readonly environmentId: EnvironmentId;
   readonly request: BotSecretRequest;
+  /** In the composer's drawer, which draws the surface. */
+  readonly attached: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -166,7 +184,11 @@ function BotSecretRequestCard({
 
   return (
     <form
-      className="flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 text-sm"
+      className={
+        attached
+          ? "flex min-w-0 flex-col gap-3 py-3 text-sm first:pt-0 last:pb-0"
+          : "flex min-w-0 flex-col gap-3 rounded-lg border border-border bg-card p-3 text-sm"
+      }
       aria-label={gt`Secret request from ${{ name: botName }}`}
       autoComplete="off"
       onSubmit={onSubmit}

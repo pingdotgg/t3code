@@ -782,8 +782,6 @@ function BotHubBody({
   );
 }
 
-const SECRET_CARDS_CLASS = "mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pt-3";
-
 function BotChatCanvas({
   environmentId,
   bot,
@@ -829,12 +827,6 @@ function BotChatCanvas({
         {activeThreadId === bot.latestThreadId ? (
           <BotRoutineProposals environmentId={environmentId} bot={bot} refreshKey={latestRunId} />
         ) : null}
-        <BotSecretRequestCards
-          environmentId={environmentId}
-          botId={bot.id}
-          threadId={activeThreadId}
-          className={SECRET_CARDS_CLASS}
-        />
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView
@@ -845,6 +837,14 @@ function BotChatCanvas({
               embedded={panel}
               hideModelPicker
               botConversation={bot}
+              composerBanner={
+                <BotSecretRequestCards
+                  environmentId={environmentId}
+                  botId={bot.id}
+                  threadId={activeThreadId}
+                  placement="composer"
+                />
+              }
             />
           </ComposerHandleContext>
         </BackgroundThreadContext>
@@ -860,11 +860,6 @@ function BotChatCanvas({
         canOperate={canOperate}
         className="mx-auto w-full max-w-3xl px-4 pt-3"
       />
-      <BotSecretRequestCards
-        environmentId={environmentId}
-        botId={bot.id}
-        className={SECRET_CARDS_CLASS}
-      />
       <BotComposer
         botState={botState}
         onResumeLatest={onResumeLatest}
@@ -872,6 +867,13 @@ function BotChatCanvas({
         bot={bot}
         canOperate={canOperate}
         onStartedThread={onStartedThread}
+        composerBanner={
+          <BotSecretRequestCards
+            environmentId={environmentId}
+            botId={bot.id}
+            placement="composer"
+          />
+        }
       />
     </div>
   );
