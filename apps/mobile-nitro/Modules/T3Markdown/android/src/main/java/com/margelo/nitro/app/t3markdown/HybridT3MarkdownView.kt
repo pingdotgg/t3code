@@ -632,11 +632,23 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
-    private const val INLINE_PATTERN =
+    private const val ESCAPE_OR_CODE =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
-        "|`([^`]+)`" +
+        "|`([^`]+)`"
+
+    // Groups 14–17 in INLINE_PATTERN and 8–11 in IMAGE_ALT_RE.
+    private const val AUTOLINK_OR_ENTITY =
+      "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
+        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
+        // 16: bare URL
+        "|(https?://[^\\s<>()]+)" +
+        // 17: a character reference
+        "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+
+    private const val INLINE_PATTERN =
+      ESCAPE_OR_CODE +
         // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
@@ -649,13 +661,7 @@ private constructor(
         // 12/13: emphasis; an underscore inside a word (snake_case) is text
         "|(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)" +
         "|(?<![A-Za-z0-9_])_([^_\\n]+)_(?![A-Za-z0-9_])" +
-        // 14: <scheme:autolink>, 15: <mail@autolink>
-        "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
-        "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
-        // 16: bare URL
-        "|(https?://[^\\s<>()]+)" +
-        // 17: a character reference
-        "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+        AUTOLINK_OR_ENTITY
 
     private val INLINE_RE = Regex(INLINE_PATTERN)
 
@@ -688,15 +694,27 @@ private constructor(
       return String(Character.toChars(codePoint))
     }
 
-    // Image descriptions use the same inline syntax as cells, without drawing spans or loading links.
-    internal fun imageAltText(alt: String): String = INLINE_RE.replace(alt) { match ->
+    // The image parser already stopped at the first ]. Retrying links at each [ is quadratic.
+    // Consume escapes and code spans as units so their delimiters stay literal.
+    private fun altRun(marker: Char) = "((?:\\\\.|`[^`]+`|[^$marker\\\\`])++)"
+
+    private val IMAGE_ALT_RE = Regex(
+      ESCAPE_OR_CODE +
+        "|\\*\\*${altRun('*')}\\*\\*" +
+        "|(?<![A-Za-z0-9_])__${altRun('_')}__(?![A-Za-z0-9_])" +
+        "|~~${altRun('~')}~~" +
+        "|(?<!\\*)\\*${altRun('*')}\\*(?!\\*)" +
+        "|(?<![A-Za-z0-9_])_${altRun('_')}_(?![A-Za-z0-9_])" +
+        AUTOLINK_OR_ENTITY,
+    )
+
+    internal fun imageAltText(alt: String): String = IMAGE_ALT_RE.replace(alt) { match ->
       val groups = match.groups
-      // Only emphasis, strong and strikethrough can contain more formatting.
-      for (index in 9..13) {
+      for (index in 3..7) {
         groups[index]?.let { return@replace imageAltText(it.value) }
       }
-      groups[1]?.value ?: groups[2]?.value ?: groups[14]?.value ?: groups[15]?.value
-        ?: groups[17]?.let { decodeEntity(it.value) } ?: match.value
+      groups[1]?.value ?: groups[2]?.value ?: groups[8]?.value ?: groups[9]?.value
+        ?: groups[11]?.let { decodeEntity(it.value) } ?: match.value
     }
 
     private val CODE_TOKEN_RE = Regex(
