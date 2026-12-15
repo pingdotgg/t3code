@@ -1619,12 +1619,15 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps the running subagent going when a call steering it fails", () =>
+  it.effect.each([
+    { when: "before", steer: callAgain().slice(0, 2) },
+    { when: "after", steer: callAgain().slice(0, -1) },
+  ])("shows a steer that fails $when reaching the child without stopping it", ({ steer }) =>
     Effect.gen(function* () {
       const t = toolOf(SESSION, "call-again");
       const { harness, thread } = yield* openResumed([
         ...launchedAndRunning,
-        ...callAgain().slice(0, -1),
+        ...steer,
         ev(
           "session.tool.failed",
           { ...t, error: { type: "unknown", message: "Unable" }, executed: false },
@@ -1641,8 +1644,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         (e) => e.subagent.title === "Sleep" && e.subagent.status === "completed",
       );
       assert.deepEqual(
-        harness.subagents().map((s) => [s.title, s.status, s.result]),
-        [["Sleep", "completed", "CHILD_OK"]],
+        Object.fromEntries(harness.subagents().map((s) => [s.title, [s.status, s.result]])),
+        { Sleep: ["completed", "CHILD_OK"], Again: ["failed", "Unable"] },
       );
       assert.deepEqual(
         harness

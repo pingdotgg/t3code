@@ -2537,6 +2537,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       call.state.calls.delete(call.toolId);
       // A joined call only shares the run; the launching call owns the child's cleanup.
       const child = call.joined === undefined ? call.child : undefined;
+      // A failed redirect shows its own error; the launcher's row keeps the run.
+      if (status === "failed") call.joined = undefined;
       if (child !== undefined) {
         for (const nested of Array.from(child.calls.values())) {
           if (nested.background && status !== "failed") continue;
