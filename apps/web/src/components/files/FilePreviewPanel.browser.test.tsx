@@ -418,6 +418,18 @@ describe("source file focus", () => {
   });
 });
 
+function mouse(type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) {
+  const frame = window.frameElement?.getBoundingClientRect();
+  return cdp().send("Input.dispatchMouseEvent", {
+    type,
+    x: x + (frame?.left ?? 0),
+    y: y + (frame?.top ?? 0),
+    button: "left",
+    buttons: type === "mouseReleased" ? 0 : 1,
+    clickCount: 1,
+  });
+}
+
 describe("source file scroll", () => {
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
@@ -597,17 +609,6 @@ describe("source file scroll", () => {
       const scrollerRect = scroller.getBoundingClientRect();
       const nearEdgeY = direction === "down" ? scrollerRect.bottom - 5 : scrollerRect.top + 5;
       const outsideEdgeY = direction === "down" ? scrollerRect.bottom + 60 : scrollerRect.top - 60;
-      const frame = window.frameElement?.getBoundingClientRect();
-      const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
-        cdp().send("Input.dispatchMouseEvent", {
-          type,
-          x: x + (frame?.left ?? 0),
-          y: y + (frame?.top ?? 0),
-          button: "left",
-          buttons: type === "mouseReleased" ? 0 : 1,
-          clickCount: 1,
-        });
-
       const startX = direction === "up" ? startRect.left + 140 : startRect.left + 2;
       // The editor records the drag anchor on the press's selectionchange; drag only after it.
       const anchored = new Promise((resolve) =>
@@ -827,7 +828,17 @@ describe("workspace browser preview refresh", () => {
   });
 });
 
-describe("rendered Markdown select all", () => {
+describe("rendered Markdown selection", () => {
+  const copy = () => {
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      copied = event.clipboardData?.getData("text/plain");
+    };
+    window.addEventListener("copy", read, { once: true });
+    document.execCommand("copy");
+    return copied;
+  };
+
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
@@ -845,14 +856,49 @@ describe("rendered Markdown select all", () => {
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      copied = event.clipboardData?.getData("text/plain");
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied).toBe(contents);
+    expect(copy()).toBe(contents);
+    document.getSelection()?.removeAllRanges();
+    document.execCommand("selectAll");
+    expect(copy()).toBe(contents);
+  });
+
+  it("copies the middle of a drag after it scrolls out of the rendered window", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const paragraphs = Array.from(
+      { length: 500 },
+      (_, i) => `Paragraph ${i}. ${"Words. ".repeat(18)}`,
+    );
+    const contents = ["Before", "From here", ...paragraphs, "To here", "After"].join("\n\n");
+    await using screen = await render(
+      <div style={{ height: 500, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "drag.md")}
+      </div>,
+    );
+    const first = screen.getByText("From here");
+    await expect.element(first).toBeVisible();
+    const list = screen.container.querySelector<HTMLElement>(".scrollbar-gutter-both")!;
+    const start = first.element().getBoundingClientRect();
+    await mouse("mousePressed", start.left + 1, start.top + 6);
+    await mouse("mouseMoved", start.left + 60, start.bottom + 50);
+    await vi.waitFor(() => expect(document.getSelection()?.toString()).toContain("From here"));
+
+    list.scrollTop = list.scrollHeight;
+    const last = screen.getByText("To here");
+    await expect.element(last).toBeInTheDocument();
+    last.element().scrollIntoView({ block: "center" });
+    await expect.element(last).toBeInViewport();
+    expect(screen.container.textContent).not.toContain("Paragraph 250.");
+    const end = last.element().getBoundingClientRect();
+    await mouse("mouseMoved", end.right - 1, end.top + 6);
+    await mouse("mouseReleased", end.right - 1, end.top + 6);
+    const text = copy();
+    expect(text).toMatch(/^From here\s+Paragraph 0\./);
+    expect(text).toMatch(/To here$/);
+    expect(text?.match(/Paragraph \d+\./g)).toEqual(paragraphs.map((_, i) => `Paragraph ${i}.`));
   });
 
   it("copies only a word selected inside the preview", async () => {

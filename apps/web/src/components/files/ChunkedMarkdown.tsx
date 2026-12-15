@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   decodeMarkdownFragmentId,
@@ -26,6 +26,7 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { useMarkdownSelection } from "./useMarkdownSelection";
 import { createPositionMemory, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -344,12 +345,17 @@ export function findFragmentDestination(
  * The virtualized list mounts only some pieces, so a selection that holds all of it copies the
  * file's source in its place, keeping any selected text around it.
  */
-function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, markdown: string) {
+function copyEnclosedMarkdown(
+  event: ClipboardEvent,
+  container: HTMLElement,
+  chunks: readonly MarkdownChunk[],
+) {
   const list = container.firstElementChild;
   const { ownerDocument } = container;
   const selection = ownerDocument.getSelection();
   if (!list || !event.clipboardData || selection?.rangeCount !== 1) return;
   const range = selection.getRangeAt(0);
+  if (container.contains(range.startContainer) && container.contains(range.endContainer)) return;
   const listRange = ownerDocument.createRange();
   listRange.selectNode(list);
   type Point = readonly [Node, number];
@@ -386,7 +392,7 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   };
   const text = [
     textOf(span(selectionStart, listStart)),
-    markdown,
+    joinMarkdownChunks(chunks),
     textOf(span(listEnd, selectionEnd)),
   ]
     .filter((part) => part.trim())
@@ -398,47 +404,6 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   // A rendered piece's own handler may already have written just its part.
   event.clipboardData.clearData();
   event.clipboardData.setData("text/plain", text);
-}
-
-// LegendList unmounts rows that leave its draw distance, which moves the start of a selection
-// dragged past them. Keep the selected rows, and every row between them, mounted.
-function useSelectedRowIndices(container: HTMLElement | null) {
-  const [span, setSpan] = useState<readonly [number, number] | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
-  useEffect(() => {
-    if (!container) return;
-    const { ownerDocument } = container;
-    const update = () => {
-      const selection = ownerDocument.getSelection();
-      const range =
-        selection && !selection.isCollapsed && selection.rangeCount > 0
-          ? selection.getRangeAt(0)
-          : null;
-      let first = Infinity;
-      let last = -Infinity;
-      if (range?.intersectsNode(container)) {
-        for (const row of container.querySelectorAll<HTMLElement>("[data-markdown-find-row]")) {
-          if (!range.intersectsNode(row)) continue;
-          const index = Number(row.dataset.markdownFindRow);
-          first = Math.min(first, index);
-          last = Math.max(last, index);
-        }
-      }
-      setSpan((current) =>
-        first > last
-          ? null
-          : current?.[0] === first && current[1] === last
-            ? current
-            : [first, last],
-      );
-    };
-    ownerDocument.addEventListener("selectionchange", update);
-    return () => {
-      ownerDocument.removeEventListener("selectionchange", update);
-      setSpan(null);
-    };
-  }, [container]);
-  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
 }
 
 /** Renders Markdown pieces in a virtualized list; task offsets are file offsets. */
@@ -472,9 +437,7 @@ export function ChunkedMarkdown(props: {
   if (footnotesSection !== null) {
     items.push({ kind: "footnotes", index: items.length, section: footnotesSection });
   }
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const selectedRows = useSelectedRowIndices(container);
+  const { attach, containerRef, pinnedIndices, copySelection } = useMarkdownSelection(chunks);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
@@ -487,6 +450,15 @@ export function ChunkedMarkdown(props: {
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- page-wide copies fire outside the preview
+  useEffect(() => {
+    const container = containerRef.current;
+    if (awaitingSaved || !container) return;
+    const { ownerDocument } = container;
+    const copy = (event: ClipboardEvent) => copyEnclosedMarkdown(event, container, chunks);
+    ownerDocument.addEventListener("copy", copy);
+    return () => ownerDocument.removeEventListener("copy", copy);
+  }, [awaitingSaved, chunks, containerRef]);
   const spinner = (
     <div className="flex justify-center py-4">
       <Spinner size="md" tone="muted" />
@@ -631,26 +603,18 @@ export function ChunkedMarkdown(props: {
 
   const list = (
     <div
-      ref={(node) => {
-        containerRef.current = node;
-        setContainer(node);
-        if (!node) return;
-        // Native Select All selects the whole page, so the copy event fires outside the preview.
-        const { ownerDocument } = node;
-        const copyWholeFile = (event: ClipboardEvent) =>
-          copyEnclosedMarkdown(event, node, joinMarkdownChunks(chunks));
-        ownerDocument.addEventListener("copy", copyWholeFile);
-        return () => ownerDocument.removeEventListener("copy", copyWholeFile);
-      }}
+      ref={attach}
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
+      onCopy={copySelection}
     >
       <LegendList<ChunkItem>
         // The panel keeps this mounted across threads; the initial index only applies on mount.
         key={positionKey}
         ref={listRef}
         data={items}
+        alwaysRender={{ indices: pinnedIndices }}
         {...(saved && {
           initialScrollIndex: {
             index: Math.min(saved.index, Math.max(items.length - 1, 0)),
@@ -666,7 +630,6 @@ export function ChunkedMarkdown(props: {
           });
         }}
         extraData={extraData}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
         keyExtractor={(item) => (item.kind === "footnotes" ? "footnotes" : String(item.index))}
         estimatedItemSize={(lines / Math.max(items.length, 1)) * ESTIMATED_LINE_PX}
         drawDistance={800}
