@@ -111,6 +111,58 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
+it.effect("restores local launches to search on upgrade without exposing remote tasks", () =>
+  Effect.gen(function* () {
+    const { dbPath, environmentIdPath } = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(environmentIdPath, "here\n");
+    yield* migrateTo(147);
+    const timestamp = "2026-12-15T00:00:00.000Z";
+    const metadata = {
+      group: { id: "build", name: "Build" },
+      linkOrigin: { sessionId: "link", label: "Laptop" },
+    };
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      for (const environmentId of ["here", "there"]) {
+        const delegatedFrom = { environmentId, threadId: "coordinator", title: "Coordinator" };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (
+            ${environmentId}, 'project', 'Worker', 'codex', 'auto', 'default',
+            ${timestamp}, ${timestamp}, ${JSON.stringify({ ...metadata, delegatedFrom })}
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${environmentId}, ${environmentId}, 'assistant', 0, ${timestamp}, ${timestamp}, '{"text":"needle"}'
+          )
+        `;
+      }
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const hits = yield* sql<{ thread_id: string; payload_json: string }>`
+        SELECT m.thread_id, t.payload_json
+        FROM orchestration_v2_message_search s
+        JOIN orchestration_v2_projection_messages m ON m.rowid = s.rowid
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = m.thread_id
+        WHERE orchestration_v2_message_search MATCH 'needle'
+      `;
+      assert.deepEqual(
+        hits.map((hit) => hit.thread_id),
+        ["here"],
+      );
+      assert.deepEqual(JSON.parse(hits[0]!.payload_json), metadata);
+    }).pipe(Effect.provide(SqlitePersistence.layerConfig));
+  }).pipe(Effect.provide(layerT3Home.pipe(Layer.provideMerge(NodeServices.layer)))),
+);
+
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
   it.effect("does not migrate a T3 home a running server owns", () =>
     Effect.gen(function* () {

@@ -413,6 +413,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create:groups-parent"),
+        linkOrigin: { sessionId: "trusted", label: "Laptop", access: "full-access" },
         threadId: parent,
         projectId,
         title: "Ship the importer",
@@ -507,8 +508,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
-      const retry = { clientRequestId: "first-worker" };
+      const retry = {
+        clientRequestId: "first-worker",
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:laptop"),
+          threadId: parent,
+          title: "Ship the importer",
+        },
+      };
       const first = yield* launch(agent(true), "First worker", retry);
+      const worker = yield* projections.getThreadShell(first);
+      assert.equal(worker?.linkOrigin?.sessionId, "trusted");
+      assert.isUndefined(worker?.delegatedFrom);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
       assert.deepEqual(yield* groupOf(first), group);
