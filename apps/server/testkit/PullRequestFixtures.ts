@@ -96,6 +96,7 @@ export function gitManagerTestLayer(
     commitPullRequest: () => Effect.succeed(null),
     checkedOutPullRequest: () => Effect.succeed(false),
     pullRequestDetail: unused("GitManager.pullRequestDetail"),
+    pullRequestRead: unused("GitManager.pullRequestRead"),
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
     invalidateStatus: () => Effect.void,

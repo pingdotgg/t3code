@@ -84,29 +84,6 @@ const makeProjectionStoreLayer = () =>
     Layer.provide(NodeCrypto.layerDigest),
   );
 
-function makeTestSessionManager(
-  release: ProviderSessionManager.ProviderSessionManagerV2Shape["release"] = () =>
-    Effect.die("Unexpected session release."),
-): ProviderSessionManager.ProviderSessionManagerV2Shape {
-  const unused = () => Effect.die("Unused in ProviderAuthService test.");
-  return ProviderSessionManager.ProviderSessionManagerV2.of({
-    shutdown: Effect.void,
-    open: unused,
-    checkCompatible: unused,
-    get: unused,
-    isLive: () => Effect.succeed(false),
-    close: unused,
-    closeInstance: unused,
-    release,
-    detach: unused,
-    holdForTurnStart: (_input, effect) => effect,
-    releaseUnlessBusy: unused,
-    otherWorkingThreads: () => Effect.succeed([]),
-    forgetLoadedProviderThread: () => Effect.void,
-    subscribePromptSuggestion: () => Stream.empty,
-  });
-}
-
 function makeThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
@@ -311,7 +288,28 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
   ).pipe(Layer.provide(makeProjectionStoreLayer()));
 
   const context = yield* Layer.build(
-    ProviderAuthService.layer.pipe(
+    Layer.effect(
+      ProviderAuthService.ProviderAuthService,
+      ProviderAuthService.makeWithRelease(({ providerSessionId, reason }) =>
+        Effect.gen(function* () {
+          assert.isTrue(gateClosed);
+          actions.push(`stop:${providerSessionId}`);
+          if (input.stopError) {
+            return yield* new ProviderSessionManager.ProviderSessionReleaseError({
+              providerSessionId,
+              reason,
+              cause: new Error("private process diagnostics"),
+            });
+          }
+          released.push(providerSessionId);
+          for (const [threadId, list] of sessions) {
+            const remaining = list.filter((session) => session.id !== providerSessionId);
+            if (remaining.length === 0) sessions.delete(threadId);
+            else sessions.set(threadId, remaining);
+          }
+        }),
+      ),
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(
@@ -326,28 +324,6 @@ const makeHarness = Effect.fn("ProviderAuthService.test.makeHarness")(function* 
             }),
           ),
           projectionsLayer,
-          Layer.succeed(
-            ProviderSessionManager.ProviderSessionManagerV2,
-            makeTestSessionManager(({ providerSessionId, reason }) =>
-              Effect.gen(function* () {
-                assert.isTrue(gateClosed);
-                actions.push(`stop:${providerSessionId}`);
-                if (input.stopError) {
-                  return yield* new ProviderSessionManager.ProviderSessionReleaseError({
-                    providerSessionId,
-                    reason,
-                    cause: new Error("private process diagnostics"),
-                  });
-                }
-                released.push(providerSessionId);
-                for (const [threadId, list] of sessions) {
-                  const remaining = list.filter((session) => session.id !== providerSessionId);
-                  if (remaining.length === 0) sessions.delete(threadId);
-                  else sessions.set(threadId, remaining);
-                }
-              }),
-            ),
-          ),
         ),
       ),
     ),
@@ -392,7 +368,10 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
     const changes = yield* PubSub.unbounded<void>();
     let current: ProviderInstance | undefined = initial;
     const context = yield* Layer.build(
-      ProviderAuthService.layer.pipe(
+      Layer.effect(
+        ProviderAuthService.ProviderAuthService,
+        ProviderAuthService.makeWithRelease(() => Effect.die("Unexpected session release.")),
+      ).pipe(
         Layer.provide(
           Layer.mergeAll(
             Layer.succeed(
@@ -406,10 +385,6 @@ const makeSubscriptionHarness = Effect.fn("ProviderAuthService.test.makeSubscrip
               }),
             ),
             makeProjectionStoreLayer(),
-            Layer.succeed(
-              ProviderSessionManager.ProviderSessionManagerV2,
-              makeTestSessionManager(),
-            ),
           ),
         ),
       ),

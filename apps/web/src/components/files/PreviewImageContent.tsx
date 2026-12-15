@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -19,6 +19,7 @@ export default function PreviewImageContent(props: {
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [error, setError] = useState<string | null>(null);
@@ -196,7 +197,7 @@ export default function PreviewImageContent(props: {
               }}
               onDecodeError={(cause) => {
                 const tooLarge = previewDownloadFailure(cause);
-                const message = previewErrorText(cause, gt`Unable to load image.`);
+                const message = previewErrorText(cause, gt`Unable to load image.`, m);
                 setDownloadTooLarge(tooLarge);
                 setError(message);
                 if (!tooLarge) props.onError?.(message);
