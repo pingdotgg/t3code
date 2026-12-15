@@ -377,6 +377,17 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    "app/@modal/(.)photo/[id]/page.tsx:3:5",
+    "app/feed/(..)photo/[id]/page.tsx:3:5",
+    "app/(...)photo/page.tsx:3:5",
+    "app/a/b/(..)(..)photo/page.tsx:3:5",
+  ])("keeps the Next.js intercepting route %s whole in a tsc error", (text) => {
+    expect(extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`)).toEqual(
+      [{ kind: "path", text, start: 0, end: text.length }],
+    );
+  });
+
+  it.each([
     ["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"],
     ["./src/a.js:4:1:function outer() {", "./src/a.js:4:1:function", "./src/a.js:4:1"],
     ["/app/top.rb:2:in `f': boom (RuntimeError)", "/app/top.rb:2:in", "/app/top.rb:2"],
