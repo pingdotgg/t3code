@@ -51,7 +51,7 @@ import { withTurnStartReservation, withWorkspaceLease } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
-import { readCoordinatorRolloverSeed } from "./CoordinatorRolloverService.ts";
+import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -473,6 +473,9 @@ export const layer: Layer.Layer<
     const projects = yield* ProjectService.ProjectService;
     const projectContextService = yield* Effect.serviceOption(
       ProjectContextService.ProjectContextService,
+    );
+    const coordinatorRolloverService = yield* Effect.serviceOption(
+      CoordinatorRolloverService.CoordinatorRolloverService,
     );
     const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -2743,10 +2746,19 @@ export const layer: Layer.Layer<
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
       const coordinatorRolloverSeed =
-        (run.freshContext === true || resumeSource?.freshContext === true) &&
-        !slashCommand &&
-        Option.isSome(sqlClient)
-          ? ((yield* readCoordinatorRolloverSeed(sqlClient.value, providerMessage.id)) ?? "")
+        (run.freshContext === true || resumeSource?.freshContext === true) && !slashCommand
+          ? Option.isSome(coordinatorRolloverService)
+            ? ((yield* coordinatorRolloverService.value.resolveSeedForMessage({
+                threadId: projection.thread.id,
+                messageId: providerMessage.id,
+                beforeRunOrdinal: resumeSource?.ordinal ?? run.ordinal,
+              })) ?? "")
+            : Option.isSome(sqlClient)
+              ? ((yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(
+                  sqlClient.value,
+                  providerMessage.id,
+                )) ?? "")
+              : ""
           : "";
       const isCoordinatorOrDelegatedThread = (
         thread: OrchestrationV2ThreadProjection["thread"],
@@ -3077,6 +3089,8 @@ export const layer: Layer.Layer<
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
           let projectContextBlock = "";
+          let preparedProjectContextWatermark: ProjectContextService.ProjectContextDeliveryWatermark | null =
+            null;
           if (
             mayInjectProjectContext &&
             !compact &&
@@ -3089,24 +3103,46 @@ export const layer: Layer.Layer<
               missedAttachments.length === 0
             )
           ) {
-            const lastDeliveredTurnAt =
+            const targetNativeThreadId = targetThread.nativeThreadRef?.nativeId ?? null;
+            const projectContextDeliveryKey =
+              targetNativeThreadId === null
+                ? targetThread.id
+                : `${targetThread.id}:${targetNativeThreadId}`;
+            const attemptNativeThreadIds = new Map(
+              projection.attempts.map((runAttempt) => [
+                runAttempt.id,
+                runAttempt.nativeThreadId ?? null,
+              ]),
+            );
+            // Fallback for pre-migration sessions without a recorded watermark: use startedAt
+            // (never completedAt) so edits made while the previous turn replied are not skipped.
+            const fallbackLastDeliveredStartAt =
               projection.providerTurns
-                .filter(
-                  (turn) =>
-                    turn.providerThreadId === targetThread.id &&
-                    isDeliveredProviderTurn(turn) &&
-                    turn.runAttemptId !== attempt.id,
-                )
-                .flatMap((turn) => {
-                  const at = turn.completedAt ?? turn.startedAt;
-                  return at === null ? [] : [DateTime.formatIso(at)];
+                .filter((turn) => {
+                  if (
+                    turn.providerThreadId !== targetThread.id ||
+                    !isDeliveredProviderTurn(turn) ||
+                    turn.runAttemptId === attempt.id
+                  ) {
+                    return false;
+                  }
+                  if (targetNativeThreadId === null) return true;
+                  const turnNativeThreadId =
+                    turn.runAttemptId === null
+                      ? null
+                      : (attemptNativeThreadIds.get(turn.runAttemptId) ?? null);
+                  return turnNativeThreadId === null || turnNativeThreadId === targetNativeThreadId;
                 })
+                .flatMap((turn) =>
+                  turn.startedAt === null ? [] : [DateTime.formatIso(turn.startedAt)],
+                )
                 .toSorted()
                 .at(-1) ?? null;
-            projectContextBlock = yield* projectContextService.value
-              .formatPromptContext({
+            const preparedProjectContext = yield* projectContextService.value
+              .preparePromptContextDelivery({
                 projectId: projection.thread.projectId,
-                sinceIso: lastDeliveredTurnAt,
+                deliveryKey: projectContextDeliveryKey,
+                fallbackSinceIso: fallbackLastDeliveredStartAt,
               })
               .pipe(
                 Effect.tapError((cause) =>
@@ -3116,8 +3152,12 @@ export const layer: Layer.Layer<
                     cause,
                   }),
                 ),
-                Effect.orElseSucceed(() => ""),
+                Effect.orElseSucceed(() => null),
               );
+            if (preparedProjectContext !== null) {
+              projectContextBlock = preparedProjectContext.text;
+              preparedProjectContextWatermark = preparedProjectContext.watermark;
+            }
           }
           // Byte-stable order across every provider: stable <project_context> strictly precedes
           // dynamic <coordinator_handoff> and never enters Codex injectHistory ahead of it.
@@ -3182,6 +3222,21 @@ export const layer: Layer.Layer<
               if (promptDroppedOnTerminal) return;
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
+              if (
+                preparedProjectContextWatermark !== null &&
+                Option.isSome(projectContextService)
+              ) {
+                yield* projectContextService.value
+                  .recordPromptContextDelivery(preparedProjectContextWatermark)
+                  .pipe(
+                    Effect.catchCause(() =>
+                      Effect.logWarning("Failed to record accepted project context delivery", {
+                        runId: run.id,
+                        projectId: projection.thread.projectId,
+                      }),
+                    ),
+                  );
+              }
               yield* Effect.forEach(
                 [
                   delivery.delivered,

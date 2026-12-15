@@ -27,6 +27,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1147,6 +1148,812 @@ describe("CoordinatorRollover", () => {
       );
       expect(rolloverTurn.text.endsWith("User message:\n可以")).toBe(true);
       expect(rolloverTurn.inlineContextLength).toBe(rolloverTurn.text.length - "可以".length);
+    }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
+  });
+
+  it("defers rollover seed generation for queued freshContext turns until the active foreground turn completes", async () => {
+    const coordInstanceId = ProviderInstanceId.make("antigravity_anticoordinator_queued");
+    const coordDriver = ProviderDriverKind.make("antigravity");
+    const coordThreadId = ThreadId.make("thread-coord-queued-rollover");
+    const coordProjectId = ProjectId.make("project-coord-queued-rollover");
+    const modelSelection = { instanceId: coordInstanceId, model: "gemini-4-neon" };
+    const assistantReplies = [
+      "已完成首轮环境巡检。",
+      "远端节点 /var/cache 占用了 48GB，建议优先清理构建缓存。",
+      "收到，马上基于 /var/cache 48GB 巡检结果执行清理。",
+    ];
+    const startedTurns: Array<{
+      readonly text: string;
+      readonly inlineContextLength: number | undefined;
+      readonly nativeThreadId: string | undefined;
+    }> = [];
+    let nativeThreadCounter = 0;
+    let turnCounter = 0;
+
+    const turn2Started = Deferred.makeUnsafe<void>();
+    const releaseTurn2 = Deferred.makeUnsafe<void>();
+
+    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: coordInstanceId,
+      driver: coordDriver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: Effect.fn("CoordinatorRolloverQueuedTest.openSession")(function* (session) {
+        const openedAt = yield* DateTime.now;
+        const events = yield* Queue.unbounded<
+          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        >();
+        return {
+          instanceId: coordInstanceId,
+          driver: coordDriver,
+          providerSessionId: session.providerSessionId,
+          providerSession: {
+            id: session.providerSessionId,
+            driver: coordDriver,
+            providerInstanceId: coordInstanceId,
+            status: "ready",
+            cwd: session.runtimePolicy.cwd ?? "/test",
+            model: session.modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: openedAt,
+            updatedAt: openedAt,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          ensureThread: Effect.fn("CoordinatorRolloverQueuedTest.ensureThread")(function* (input) {
+            const now = yield* DateTime.now;
+            const existing = input.existingProviderThread;
+            if (!input.forceNewNativeThread && existing?.nativeThreadRef != null) {
+              return existing;
+            }
+            nativeThreadCounter += 1;
+            return {
+              id:
+                existing?.id ??
+                ProviderThreadId.make(`provider-thread:queued:${nativeThreadCounter}`),
+              appThreadId: input.threadId,
+              providerSessionId: input.providerSessionId ?? session.providerSessionId,
+              providerInstanceId: coordInstanceId,
+              driver: coordDriver,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: coordDriver,
+                nativeId: `native-queued-${nativeThreadCounter}`,
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: existing?.firstRunOrdinal ?? null,
+              lastRunOrdinal: existing?.lastRunOrdinal ?? null,
+              handoffIds: existing?.handoffIds ?? [],
+              forkedFrom: existing?.forkedFrom ?? null,
+              contextUsage: null,
+              createdAt: existing?.createdAt ?? now,
+              updatedAt: now,
+            };
+          }),
+          startTurn: Effect.fn("CoordinatorRolloverQueuedTest.startTurn")(function* (turn) {
+            const startedAt = yield* DateTime.now;
+            const index = turnCounter;
+            turnCounter += 1;
+            startedTurns.push({
+              text: turn.message.text,
+              inlineContextLength: turn.inlineContextLength,
+              nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+            });
+            const providerTurnId = ProviderTurnId.make(`pturn-queued-${turnCounter}`);
+            const assistantMsgId = MessageId.make(`assistant-queued-${turnCounter}`);
+            const assistantItemId = TurnItemId.make(`item-assistant-queued-${turnCounter}`);
+            const replyText = assistantReplies[index] ?? "OK";
+            const baseTurn: OrchestrationV2ProviderTurn = {
+              id: providerTurnId,
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: {
+                driver: coordDriver,
+                nativeId: `native-queued-turn-${turnCounter}`,
+                strength: "strong",
+              },
+              ordinal: turn.providerTurnOrdinal,
+              status: "running",
+              startedAt,
+              completedAt: null,
+            };
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: coordDriver,
+              providerTurn: baseTurn,
+            });
+            const finishTurn = Effect.gen(function* () {
+              const completedAt = yield* DateTime.now;
+              yield* Queue.offer(events, {
+                type: "message.updated",
+                driver: coordDriver,
+                message: {
+                  id: assistantMsgId,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  nodeId: turn.rootNodeId,
+                  role: "assistant",
+                  text: replyText,
+                  attachments: [],
+                  streaming: false,
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  createdAt: completedAt,
+                  updatedAt: completedAt,
+                },
+              });
+              yield* Queue.offer(events, {
+                type: "turn_item.updated",
+                driver: coordDriver,
+                turnItem: {
+                  id: assistantItemId,
+                  threadId: turn.threadId,
+                  runId: turn.runId,
+                  nodeId: turn.rootNodeId,
+                  providerThreadId: turn.providerThread.id,
+                  providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: turnCounter * 100 + 1,
+                  type: "assistant_message",
+                  status: "completed",
+                  title: null,
+                  messageId: assistantMsgId,
+                  text: replyText,
+                  streaming: false,
+                  startedAt,
+                  completedAt,
+                  updatedAt: completedAt,
+                },
+              });
+              yield* Queue.offer(events, {
+                type: "provider_turn.updated",
+                driver: coordDriver,
+                providerTurn: {
+                  ...baseTurn,
+                  status: "completed",
+                  completedAt,
+                },
+              });
+              yield* Queue.offer(events, {
+                type: "turn.terminal",
+                driver: coordDriver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                runOrdinal: turn.runOrdinal,
+                status: "completed",
+                failure: null,
+                threadDisposition: "reusable",
+              });
+            });
+            if (index === 1) {
+              yield* Deferred.succeed(turn2Started, undefined);
+              yield* Deferred.await(releaseTurn2).pipe(
+                Effect.andThen(finishTurn),
+                Effect.forkDetach,
+              );
+              return;
+            }
+            yield* finishTurn;
+          }),
+          steerTurn: () => Effect.void,
+          interruptTurn: () => Effect.void,
+          respondToRuntimeRequest: () => Effect.void,
+          applyModelSelection: () => Effect.void,
+          applyThreadTitle: () => Effect.void,
+          stopSubagent: () => Effect.void,
+          unloadThread: () => Effect.void,
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: () => Effect.die("unused"),
+          forkThread: () => Effect.die("unused"),
+        };
+      }),
+    };
+
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const runtimeLayer = Layer.mergeAll(
+      layerDatabase,
+      ProjectContextService.layer.pipe(
+        Layer.provide(layerDatabase),
+        Layer.provide(NodeCrypto.layer),
+      ),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "coordinator-rollover-queued-seed" },
+        ProviderAdapterRegistry.layerFromAdapters([fakeAdapter]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: true,
+          settings: {
+            providerInstances: {
+              [coordInstanceId]: {
+                driver: coordDriver,
+                enabled: true,
+                displayName: "AntiCoordinator",
+              },
+            },
+          },
+        },
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "Track remote worker disk hygiene.",
+      });
+
+      yield* threadManagement.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-queued-create"),
+        threadId: coordThreadId,
+        projectId: coordProjectId,
+        title: "[Coordinator] Remote Ops",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const waitForRunCompleted = (expectedRunOrdinal: number) =>
+        eventSink.stream({ afterSequence: 0 }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.threadId === coordThreadId &&
+              stored.event.payload.ordinal === expectedRunOrdinal &&
+              (stored.event.payload.status === "completed" ||
+                stored.event.payload.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+      const done1 = yield* waitForRunCompleted(1);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-queued-turn-1"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-queued-1"),
+        text: "先做一轮环境巡检",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done1).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 1 timed out"),
+        }),
+      );
+
+      // Start foreground Turn 2 and hold it in-flight.
+      const done2 = yield* waitForRunCompleted(2);
+      const done3 = yield* waitForRunCompleted(3);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-queued-turn-2"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-queued-2"),
+        text: "检查远程工作节点的磁盘空间",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Deferred.await(turn2Started).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("turn 2 start timed out"),
+        }),
+      );
+
+      // Arm manual rollover while Turn 2 is still running, then queue Turn 3.
+      yield* sql`
+        INSERT INTO coordinator_rolling_summaries (
+          thread_id, project_id, summary_text, open_items_json, key_decisions_json,
+          user_preferences_json, last_summarized_run_ordinal, pending_manual_rollover,
+          source, summary_model_json, updated_at
+        )
+        VALUES (
+          ${coordThreadId},
+          ${coordProjectId},
+          ${"已完成首轮环境巡检，等待磁盘空间检查结果。"},
+          ${JSON.stringify(["检查远端节点磁盘"])},
+          ${JSON.stringify([])},
+          ${JSON.stringify([])},
+          ${1},
+          ${1},
+          ${"deterministic"},
+          ${null},
+          ${IsoDateTime.make("2026-12-15T14:00:00.000Z")}
+        )
+      `;
+
+      const msg3Id = MessageId.make("msg-queued-3");
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-queued-turn-3"),
+        threadId: coordThreadId,
+        messageId: msg3Id,
+        text: "基于刚查到的结果继续清理",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+
+      const midProjection = yield* orchestrator.getThreadProjection(coordThreadId);
+      const queuedRun3 = midProjection.runs.find((run) => run.userMessageId === msg3Id);
+      expect(queuedRun3?.status).toBe("queued");
+      expect(queuedRun3?.freshContext).toBe(true);
+      // Seed must not be prematurely materialized before Turn 2 finishes.
+      expect(yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(sql, msg3Id)).toBeNull();
+
+      // Complete foreground Turn 2 -> queued rollover Turn 3 starts and materializes a fresh seed.
+      yield* Deferred.succeed(releaseTurn2, undefined);
+      yield* Fiber.join(done2).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 2 timed out"),
+        }),
+      );
+      const run3Result = yield* Fiber.join(done3).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 3 timed out"),
+        }),
+      );
+      const run3Event = run3Result[0]?.event;
+      expect(run3Event?.type === "run.updated" ? run3Event.payload.status : null).toBe("completed");
+
+      expect(startedTurns).toHaveLength(3);
+      const rolloverTurn = startedTurns[2]!;
+      expect(rolloverTurn.nativeThreadId).not.toBe(startedTurns[1]?.nativeThreadId);
+      expect(rolloverTurn.text).toContain("<project_context>");
+      expect(rolloverTurn.text).toContain("<coordinator_handoff>");
+      expect(rolloverTurn.text.indexOf("<project_context>")).toBeLessThan(
+        rolloverTurn.text.indexOf("<coordinator_handoff>"),
+      );
+      expect(rolloverTurn.text).toContain("检查远程工作节点的磁盘空间");
+      expect(rolloverTurn.text).toContain(
+        "远端节点 /var/cache 占用了 48GB，建议优先清理构建缓存。",
+      );
+      expect(rolloverTurn.text.endsWith("User message:\n基于刚查到的结果继续清理")).toBe(true);
+
+      const persistedSeed = yield* CoordinatorRolloverService.readCoordinatorRolloverSeed(
+        sql,
+        msg3Id,
+      );
+      expect(persistedSeed).toContain("远端节点 /var/cache 占用了 48GB，建议优先清理构建缓存。");
+    }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
+  });
+
+  it("delivers project instruction and memory updates made while the previous turn was still replying", async () => {
+    const coordInstanceId = ProviderInstanceId.make("antigravity_anticoordinator_ctx");
+    const coordDriver = ProviderDriverKind.make("antigravity");
+    const coordThreadId = ThreadId.make("thread-coord-ctx-watermark");
+    const coordProjectId = ProjectId.make("project-coord-ctx-watermark");
+    const modelSelection = { instanceId: coordInstanceId, model: "gemini-4-neon" };
+    const startedTurns: Array<{
+      readonly text: string;
+      readonly inlineContextLength: number | undefined;
+      readonly nativeThreadId: string | undefined;
+    }> = [];
+    let nativeThreadCounter = 0;
+    let turnCounter = 0;
+
+    const turn1Started = Deferred.makeUnsafe<void>();
+    const releaseTurn1 = Deferred.makeUnsafe<void>();
+    const turn2Started = Deferred.makeUnsafe<void>();
+    const releaseTurn2 = Deferred.makeUnsafe<void>();
+
+    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: coordInstanceId,
+      driver: coordDriver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: Effect.fn("CoordinatorProjectContextWatermarkTest.openSession")(
+        function* (session) {
+          const openedAt = yield* DateTime.now;
+          const events = yield* Queue.unbounded<
+            ProviderAdapter.ProviderAdapterV2Event,
+            ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+          >();
+          return {
+            instanceId: coordInstanceId,
+            driver: coordDriver,
+            providerSessionId: session.providerSessionId,
+            providerSession: {
+              id: session.providerSessionId,
+              driver: coordDriver,
+              providerInstanceId: coordInstanceId,
+              status: "ready",
+              cwd: session.runtimePolicy.cwd ?? "/test",
+              model: session.modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: openedAt,
+              updatedAt: openedAt,
+              lastError: null,
+            },
+            events: Stream.fromQueue(events),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            ensureThread: Effect.fn("CoordinatorProjectContextWatermarkTest.ensureThread")(
+              function* (input) {
+                const now = yield* DateTime.now;
+                const existing = input.existingProviderThread;
+                if (!input.forceNewNativeThread && existing?.nativeThreadRef != null) {
+                  return existing;
+                }
+                nativeThreadCounter += 1;
+                return {
+                  id:
+                    existing?.id ??
+                    ProviderThreadId.make(`provider-thread:ctx:${nativeThreadCounter}`),
+                  appThreadId: input.threadId,
+                  providerSessionId: input.providerSessionId ?? session.providerSessionId,
+                  providerInstanceId: coordInstanceId,
+                  driver: coordDriver,
+                  ownerNodeId: null,
+                  nativeThreadRef: {
+                    driver: coordDriver,
+                    nativeId: `native-ctx-${nativeThreadCounter}`,
+                    strength: "strong",
+                  },
+                  nativeConversationHeadRef: null,
+                  status: "active",
+                  firstRunOrdinal: existing?.firstRunOrdinal ?? null,
+                  lastRunOrdinal: existing?.lastRunOrdinal ?? null,
+                  handoffIds: existing?.handoffIds ?? [],
+                  forkedFrom: existing?.forkedFrom ?? null,
+                  contextUsage: null,
+                  createdAt: existing?.createdAt ?? now,
+                  updatedAt: now,
+                };
+              },
+            ),
+            startTurn: Effect.fn("CoordinatorProjectContextWatermarkTest.startTurn")(
+              function* (turn) {
+                const startedAt = yield* DateTime.now;
+                const index = turnCounter;
+                turnCounter += 1;
+                startedTurns.push({
+                  text: turn.message.text,
+                  inlineContextLength: turn.inlineContextLength,
+                  nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+                });
+                const providerTurnId = ProviderTurnId.make(`pturn-ctx-${turnCounter}`);
+                const assistantMsgId = MessageId.make(`assistant-ctx-${turnCounter}`);
+                const assistantItemId = TurnItemId.make(`item-assistant-ctx-${turnCounter}`);
+                const baseTurn: OrchestrationV2ProviderTurn = {
+                  id: providerTurnId,
+                  providerThreadId: turn.providerThread.id,
+                  nodeId: turn.rootNodeId,
+                  runAttemptId: turn.attemptId,
+                  nativeTurnRef: {
+                    driver: coordDriver,
+                    nativeId: `native-ctx-turn-${turnCounter}`,
+                    strength: "strong",
+                  },
+                  ordinal: turn.providerTurnOrdinal,
+                  status: "running",
+                  startedAt,
+                  completedAt: null,
+                };
+                yield* Queue.offer(events, {
+                  type: "provider_turn.updated",
+                  driver: coordDriver,
+                  providerTurn: baseTurn,
+                });
+                const finishTurn = Effect.gen(function* () {
+                  const completedAt = DateTime.add(yield* DateTime.now, { seconds: 5 });
+                  yield* Queue.offer(events, {
+                    type: "message.updated",
+                    driver: coordDriver,
+                    message: {
+                      id: assistantMsgId,
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      nodeId: turn.rootNodeId,
+                      role: "assistant",
+                      text: `Reply #${index + 1}`,
+                      attachments: [],
+                      streaming: false,
+                      createdBy: "agent",
+                      creationSource: "provider",
+                      createdAt: completedAt,
+                      updatedAt: completedAt,
+                    },
+                  });
+                  yield* Queue.offer(events, {
+                    type: "turn_item.updated",
+                    driver: coordDriver,
+                    turnItem: {
+                      id: assistantItemId,
+                      threadId: turn.threadId,
+                      runId: turn.runId,
+                      nodeId: turn.rootNodeId,
+                      providerThreadId: turn.providerThread.id,
+                      providerTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: turnCounter * 100 + 1,
+                      type: "assistant_message",
+                      status: "completed",
+                      title: null,
+                      messageId: assistantMsgId,
+                      text: `Reply #${index + 1}`,
+                      streaming: false,
+                      startedAt,
+                      completedAt,
+                      updatedAt: completedAt,
+                    },
+                  });
+                  yield* Queue.offer(events, {
+                    type: "provider_turn.updated",
+                    driver: coordDriver,
+                    providerTurn: {
+                      ...baseTurn,
+                      status: "completed",
+                      completedAt,
+                    },
+                  });
+                  yield* Queue.offer(events, {
+                    type: "turn.terminal",
+                    driver: coordDriver,
+                    providerThreadId: turn.providerThread.id,
+                    providerTurnId,
+                    runOrdinal: turn.runOrdinal,
+                    status: "completed",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                });
+                if (index === 0) {
+                  yield* Deferred.succeed(turn1Started, undefined);
+                  yield* Deferred.await(releaseTurn1).pipe(
+                    Effect.andThen(finishTurn),
+                    Effect.forkDetach,
+                  );
+                  return;
+                }
+                if (index === 1) {
+                  yield* Deferred.succeed(turn2Started, undefined);
+                  yield* Deferred.await(releaseTurn2).pipe(
+                    Effect.andThen(finishTurn),
+                    Effect.forkDetach,
+                  );
+                  return;
+                }
+                yield* finishTurn;
+              },
+            ),
+            steerTurn: () => Effect.void,
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            applyModelSelection: () => Effect.void,
+            applyThreadTitle: () => Effect.void,
+            stopSubagent: () => Effect.void,
+            unloadThread: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+          };
+        },
+      ),
+    };
+
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const runtimeLayer = Layer.mergeAll(
+      layerDatabase,
+      ProjectContextService.layer.pipe(
+        Layer.provide(layerDatabase),
+        Layer.provide(NodeCrypto.layer),
+      ),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "coordinator-project-context-watermark" },
+        ProviderAdapterRegistry.layerFromAdapters([fakeAdapter]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: true,
+          settings: {
+            providerInstances: {
+              [coordInstanceId]: {
+                driver: coordDriver,
+                enabled: true,
+                displayName: "AntiCoordinator",
+              },
+            },
+          },
+        },
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const eventSink = yield* EventSink.EventSinkV2;
+
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "Rule v1: reply concisely in Chinese.",
+      });
+
+      yield* threadManagement.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-ctx-create"),
+        threadId: coordThreadId,
+        projectId: coordProjectId,
+        title: "[Coordinator] Context Watermark",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const waitForRunCompleted = (expectedRunOrdinal: number) =>
+        eventSink.stream({ afterSequence: 0 }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.threadId === coordThreadId &&
+              stored.event.payload.ordinal === expectedRunOrdinal &&
+              (stored.event.payload.status === "completed" ||
+                stored.event.payload.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+
+      // Turn 1 starts with Rule v1.
+      const done1 = yield* waitForRunCompleted(1);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-1"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-1"),
+        text: "第一轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Deferred.await(turn1Started).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("turn 1 start timed out"),
+        }),
+      );
+      expect(startedTurns[0]?.text).toContain("Rule v1: reply concisely in Chinese.");
+
+      // Modify project instructions while Turn 1 is still replying (before completedAt).
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "Rule v2: run vp run check:changed before committing.",
+      });
+      yield* Deferred.succeed(releaseTurn1, undefined);
+      yield* Fiber.join(done1).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 1 timed out"),
+        }),
+      );
+
+      // Turn 2 must receive the updated instructions even though Turn 1 completedAt is later.
+      const done2 = yield* waitForRunCompleted(2);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-2"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-2"),
+        text: "第二轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Deferred.await(turn2Started).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("turn 2 start timed out"),
+        }),
+      );
+      expect(startedTurns[1]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[1]?.text).toContain("<project_context>");
+      expect(startedTurns[1]?.text).toContain("<project_instructions>");
+      expect(startedTurns[1]?.text).toContain(
+        "Rule v2: run vp run check:changed before committing.",
+      );
+
+      // Add a project memory while Turn 2 is still replying (instructions unchanged).
+      yield* projectContext.upsertMemory({
+        projectId: coordProjectId,
+        category: "decision",
+        title: "Build target",
+        content: "Target Windows x64 Electron installer.",
+        actor: { kind: "user" },
+      });
+      yield* Deferred.succeed(releaseTurn2, undefined);
+      yield* Fiber.join(done2).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 2 timed out"),
+        }),
+      );
+
+      // Turn 3 must incrementally deliver the new memory without repeating unchanged instructions.
+      const done3 = yield* waitForRunCompleted(3);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-3"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-3"),
+        text: "第三轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done3).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 3 timed out"),
+        }),
+      );
+      expect(startedTurns[2]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[2]?.text).toContain("<project_context>");
+      expect(startedTurns[2]?.text).toContain("<project_memory>");
+      expect(startedTurns[2]?.text).toContain("Target Windows x64 Electron installer.");
+      expect(startedTurns[2]?.text).not.toContain("<project_instructions>");
+
+      // Turn 4 with no further changes sends raw user text without repeating project context.
+      const done4 = yield* waitForRunCompleted(4);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-4"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-4"),
+        text: "第四轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done4).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 4 timed out"),
+        }),
+      );
+      expect(startedTurns[3]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[3]?.text).toBe("第四轮任务");
+      expect(startedTurns[3]?.inlineContextLength).toBeUndefined();
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
 });

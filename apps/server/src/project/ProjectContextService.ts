@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic content digest for delivery watermarks, not random bytes.
+import * as NodeCrypto from "node:crypto";
 import {
   EnvironmentId,
   formatProjectContextForPrompt,
@@ -95,6 +97,53 @@ export class ProjectContextNotFoundError extends Schema.TaggedError<ProjectConte
 
 export type ProjectContextServiceError = ProjectContextStorageError | ProjectContextNotFoundError;
 
+const DeliveryRow = Schema.Struct({
+  deliveryKey: Schema.String,
+  projectId: ProjectId,
+  deliveredThroughIso: IsoDateTime,
+  instructionsFingerprint: Schema.String,
+  memoriesFingerprint: Schema.String,
+  updatedAt: IsoDateTime,
+});
+
+export interface ProjectContextDeliveryWatermark {
+  readonly deliveryKey: string;
+  readonly projectId: ProjectId;
+  readonly deliveredThroughIso: IsoDateTime;
+  readonly instructionsFingerprint: string;
+  readonly memoriesFingerprint: string;
+}
+
+export interface PreparedProjectContextDelivery {
+  readonly text: string;
+  readonly watermark: ProjectContextDeliveryWatermark;
+}
+
+function hashText(value: string): string {
+  return NodeCrypto.createHash("sha256").update(value).digest("hex");
+}
+
+function fingerprintInstructions(instructions: string): string {
+  const normalized = instructions.trim();
+  return normalized.length === 0 ? "" : hashText(normalized);
+}
+
+function fingerprintMemories(memories: ReadonlyArray<ProjectMemoryEntry>): string {
+  if (memories.length === 0) return "";
+  return hashText(
+    JSON.stringify(
+      memories.map((entry) => [
+        entry.id,
+        entry.revision,
+        entry.category,
+        entry.title,
+        entry.content,
+        entry.updatedAt,
+      ]),
+    ),
+  );
+}
+
 function normalizeOptionalText(value: string | null | undefined): string | null {
   if (value == null) return null;
   const trimmed = value.trim();
@@ -161,6 +210,15 @@ export class ProjectContextService extends Context.Service<
       readonly sinceIso?: string | null | undefined;
       readonly remoteHome?: ProjectContextPromptHome | undefined;
     }) => Effect.Effect<string, ProjectContextStorageError>;
+    readonly preparePromptContextDelivery: (input: {
+      readonly projectId: ProjectId;
+      readonly deliveryKey: string;
+      readonly fallbackSinceIso?: string | null | undefined;
+      readonly remoteHome?: ProjectContextPromptHome | undefined;
+    }) => Effect.Effect<PreparedProjectContextDelivery, ProjectContextStorageError>;
+    readonly recordPromptContextDelivery: (
+      watermark: ProjectContextDeliveryWatermark,
+    ) => Effect.Effect<void, ProjectContextStorageError>;
   }
 >()("t3/project/ProjectContextService") {}
 
@@ -178,6 +236,22 @@ const make = Effect.gen(function* () {
         updated_at AS "updatedAt"
       FROM project_instructions
       WHERE project_id = ${projectId}
+    `,
+  });
+
+  const findDeliveryRow = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: DeliveryRow,
+    execute: (deliveryKey) => sql`
+      SELECT
+        delivery_key AS "deliveryKey",
+        project_id AS "projectId",
+        delivered_through_iso AS "deliveredThroughIso",
+        instructions_fingerprint AS "instructionsFingerprint",
+        memories_fingerprint AS "memoriesFingerprint",
+        updated_at AS "updatedAt"
+      FROM project_context_deliveries
+      WHERE delivery_key = ${deliveryKey}
     `,
   });
 
@@ -736,6 +810,112 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const preparePromptContextDelivery: ProjectContextService["Service"]["preparePromptContextDelivery"] =
+    Effect.fn("ProjectContextService.preparePromptContextDelivery")(function* (input) {
+      const preparedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+      const [snapshot, priorDelivery] = yield* Effect.all([
+        get(input.projectId),
+        findDeliveryRow(input.deliveryKey).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProjectContextStorageError({
+                operation: "read delivery watermark",
+                projectId: input.projectId,
+                cause,
+              }),
+          ),
+        ),
+      ]);
+      const activeMemories = snapshot.memories.filter((entry) => entry.status === "active");
+      const instructionsFingerprint = fingerprintInstructions(snapshot.instructions);
+      const memoriesFingerprint = fingerprintMemories(activeMemories);
+
+      let hasFreshInstructions: boolean;
+      let hasFreshMemories: boolean;
+      if (Option.isSome(priorDelivery) && priorDelivery.value.projectId === input.projectId) {
+        hasFreshInstructions =
+          snapshot.instructions.trim().length > 0 &&
+          priorDelivery.value.instructionsFingerprint !== instructionsFingerprint;
+        hasFreshMemories =
+          activeMemories.length > 0 &&
+          priorDelivery.value.memoriesFingerprint !== memoriesFingerprint;
+      } else {
+        const sinceIso = input.fallbackSinceIso ?? null;
+        hasFreshInstructions =
+          snapshot.instructions.trim().length > 0 &&
+          (sinceIso === null ||
+            snapshot.instructionsUpdatedAt === null ||
+            snapshot.instructionsUpdatedAt > sinceIso);
+        hasFreshMemories =
+          activeMemories.length > 0 &&
+          (sinceIso === null || activeMemories.some((entry) => entry.updatedAt > sinceIso));
+      }
+
+      const text =
+        !hasFreshInstructions && !hasFreshMemories
+          ? ""
+          : formatProjectContextForPrompt({
+              instructions: hasFreshInstructions ? snapshot.instructions : "",
+              memories: hasFreshMemories ? activeMemories : undefined,
+              remoteHome: input.remoteHome,
+            });
+
+      const snapshotTimestamps = [
+        ...(snapshot.instructionsUpdatedAt === null ? [] : [snapshot.instructionsUpdatedAt]),
+        ...activeMemories.map((entry) => entry.updatedAt),
+      ].toSorted();
+      const deliveredThroughIso = snapshotTimestamps.at(-1) ?? preparedAt;
+
+      return {
+        text,
+        watermark: {
+          deliveryKey: input.deliveryKey,
+          projectId: input.projectId,
+          deliveredThroughIso,
+          instructionsFingerprint,
+          memoriesFingerprint,
+        },
+      };
+    });
+
+  const recordPromptContextDelivery: ProjectContextService["Service"]["recordPromptContextDelivery"] =
+    Effect.fn("ProjectContextService.recordPromptContextDelivery")(function* (watermark) {
+      const updatedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+      yield* sql`
+        INSERT INTO project_context_deliveries (
+          delivery_key,
+          project_id,
+          delivered_through_iso,
+          instructions_fingerprint,
+          memories_fingerprint,
+          updated_at
+        )
+        VALUES (
+          ${watermark.deliveryKey},
+          ${watermark.projectId},
+          ${watermark.deliveredThroughIso},
+          ${watermark.instructionsFingerprint},
+          ${watermark.memoriesFingerprint},
+          ${updatedAt}
+        )
+        ON CONFLICT (delivery_key) DO UPDATE SET
+          project_id = excluded.project_id,
+          delivered_through_iso = excluded.delivered_through_iso,
+          instructions_fingerprint = excluded.instructions_fingerprint,
+          memories_fingerprint = excluded.memories_fingerprint,
+          updated_at = excluded.updated_at
+      `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectContextStorageError({
+              operation: "save delivery watermark",
+              projectId: watermark.projectId,
+              cause,
+            }),
+        ),
+      );
+    });
+
   return ProjectContextService.of({
     get,
     setInstructions,
@@ -747,6 +927,8 @@ const make = Effect.gen(function* () {
     setLibraryItemArchived,
     removeLibraryItem,
     formatPromptContext,
+    preparePromptContextDelivery,
+    recordPromptContextDelivery,
   });
 });
 

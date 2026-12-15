@@ -349,11 +349,20 @@ function clipText(text: string, maxChars: number): string {
 export function extractCompletedTurnPairs(
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
-  options?: { readonly afterRunOrdinal?: number | undefined },
+  options?: {
+    readonly afterRunOrdinal?: number | undefined;
+    readonly beforeRunOrdinal?: number | undefined;
+  },
 ): ReadonlyArray<CoordinatorTurnPair> {
   const afterOrdinal = options?.afterRunOrdinal ?? 0;
+  const beforeOrdinal = options?.beforeRunOrdinal;
   const completedRuns = runs
-    .filter((run) => run.status === "completed" && run.ordinal > afterOrdinal)
+    .filter(
+      (run) =>
+        run.status === "completed" &&
+        run.ordinal > afterOrdinal &&
+        (beforeOrdinal === undefined || run.ordinal < beforeOrdinal),
+    )
     .toSorted((left, right) => left.ordinal - right.ordinal);
   const itemsByRun = new Map<string, Array<OrchestrationV2TurnItem>>();
   for (const item of turnItems) {

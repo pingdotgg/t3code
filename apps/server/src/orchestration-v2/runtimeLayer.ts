@@ -177,22 +177,6 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
-const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      BackgroundCompactionService.layer,
-      layerContextHandoffServiceProvided,
-      layerEventSink,
-      IdAllocator.layer,
-      layerProviderSessionManagerProvided,
-      layerProviderAuthServiceProvided,
-      layerRunExecutionServiceProvided,
-      TurnItemPositionStore.layer,
-      ProjectContextService.layer,
-    ),
-  ),
-);
-
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(layerEventSink, McpAppModelContext.layer, layerProviderSessionManagerProvided),
@@ -269,6 +253,23 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 
 const layerCoordinatorRolloverProvided = CoordinatorRolloverService.layer.pipe(
   Layer.provide(Layer.mergeAll(layerOrchestratorProvided, ProjectContextService.layer)),
+);
+
+const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      BackgroundCompactionService.layer,
+      layerContextHandoffServiceProvided,
+      layerEventSink,
+      IdAllocator.layer,
+      layerProviderSessionManagerProvided,
+      layerProviderAuthServiceProvided,
+      layerRunExecutionServiceProvided,
+      TurnItemPositionStore.layer,
+      ProjectContextService.layer,
+      layerCoordinatorRolloverProvided,
+    ),
+  ),
 );
 
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(

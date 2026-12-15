@@ -24,6 +24,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -34,6 +35,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { isActiveRun } from "./CommandPolicy.ts";
 import {
   buildCoordinatorRolloverSeed,
   buildCoordinatorSummaryPrompt,
@@ -117,6 +119,11 @@ export class CoordinatorRolloverService extends Context.Service<
       readonly createdBy?: string | undefined;
     }) => Effect.Effect<PreparedCoordinatorRolloverDispatch | null>;
     readonly getSeedForMessage: (messageId: MessageId) => Effect.Effect<string | null>;
+    readonly resolveSeedForMessage: (input: {
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+      readonly beforeRunOrdinal?: number | undefined;
+    }) => Effect.Effect<string | null>;
   }
 >()("t3/orchestration-v2/CoordinatorRolloverService") {}
 
@@ -131,6 +138,20 @@ const make = Effect.gen(function* () {
   );
   const projectServiceOpt = yield* Effect.serviceOption(ProjectService.ProjectService);
   const textGenerationOpt = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+  const summaryLocks = new Map<ThreadId, Semaphore.Semaphore>();
+
+  const withSummaryLock = Effect.fn("CoordinatorRolloverService.withSummaryLock")(function* <
+    A,
+    E,
+    R,
+  >(threadId: ThreadId, effect: Effect.Effect<A, E, R>) {
+    let lock = summaryLocks.get(threadId);
+    if (lock === undefined) {
+      lock = yield* Semaphore.make(1);
+      summaryLocks.set(threadId, lock);
+    }
+    return yield* lock.withPermits(1)(effect);
+  });
 
   const findSummaryRow = SqlSchema.findOneOption({
     Request: ThreadId,
@@ -313,136 +334,149 @@ const make = Effect.gen(function* () {
   });
 
   const refreshSummaryForRecords = Effect.fn("CoordinatorRolloverService.refreshSummaryForRecords")(
-    function* (records: CoordinatorRolloverRecords) {
+    function* (
+      records: CoordinatorRolloverRecords,
+      options?: { readonly beforeRunOrdinal?: number | undefined },
+    ) {
       const threadId = records.thread.id;
       const projectId = records.thread.projectId;
-      const currentSettings = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new CoordinatorRolloverError({
-              operation: "read-settings",
-              threadId,
-              message: "Failed to read server settings.",
-              cause,
-            }),
-        ),
-      );
-      const providerDisplayName =
-        currentSettings.providerInstances[records.thread.modelSelection.instanceId]?.displayName;
-      if (!isCoordinatorThread(records.thread, providerDisplayName)) {
-        return { summary: null, refreshed: false };
-      }
-
-      const existing = yield* getRollingSummary(threadId);
-      const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
-        afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
-      });
-      if (newTurns.length === 0) {
-        return { summary: existing, refreshed: false };
-      }
-      const latestOrdinal = newTurns.at(-1)!.runOrdinal;
-      const effectiveSettings = resolveCoordinatorRolloverSettings(currentSettings, projectId);
-
-      const existingMemories = Option.isSome(projectContextOpt)
-        ? yield* projectContextOpt.value
-            .listMemories({ projectId })
-            .pipe(Effect.orElseSucceed(() => []))
-        : [];
-      const providers = Option.isSome(providerRegistryOpt)
-        ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => []))
-        : [];
-      const summaryModel = selectCheapestSummaryModel({
-        settings: currentSettings,
-        providers,
-        projectId,
-        effectiveSettings,
-      });
-
-      let source: "llm" | "deterministic" = "deterministic";
-      let usedModel: ModelSelection | null = null;
-      let generated = deterministicCoordinatorSummary({
-        previousSummary: existing,
-        newTurns,
-      });
-
-      if (Option.isSome(textGenerationOpt) && summaryModel !== null) {
-        const cwd = yield* resolveProjectCwd(projectId);
-        const prompt = buildCoordinatorSummaryPrompt({
-          previousSummary: existing,
-          newTurns,
-          existingMemoryTitles: existingMemories.map((entry) => entry.title),
-        });
-        const llmResult = yield* textGenerationOpt.value
-          .generateCoordinatorSummary({
-            cwd,
-            prompt,
-            modelSelection: summaryModel,
-            projectId,
-          })
-          .pipe(
-            Effect.tapError((cause) =>
-              Effect.logWarning("Coordinator rolling summary LLM fallback to deterministic", {
-                threadId,
-                modelSelection: summaryModel,
-                cause,
-              }),
-            ),
-            Effect.orElseSucceed(() => null),
-          );
-        if (llmResult !== null) {
-          source = "llm";
-          usedModel = summaryModel;
-          generated = llmResult;
-        }
-      }
-
-      const normalized = normalizeGeneratedSummary(generated);
-      const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-      const updated: CoordinatorRollingSummary = {
+      return yield* withSummaryLock(
         threadId,
-        projectId,
-        summaryText: normalized.summaryText,
-        openItems: normalized.openItems,
-        keyDecisions: normalized.keyDecisions,
-        userPreferences: normalized.userPreferences,
-        lastSummarizedRunOrdinal: NonNegativeInt.make(latestOrdinal),
-        pendingManualRollover: existing?.pendingManualRollover ?? false,
-        source,
-        summaryModelSelection: usedModel ?? existing?.summaryModelSelection ?? null,
-        updatedAt: now,
-      };
-      yield* saveSummary(updated);
-
-      if (Option.isSome(projectContextOpt) && generated.memoryCandidates.length > 0) {
-        const toWrite = deduplicateMemoryCandidates(generated.memoryCandidates, existingMemories);
-        for (const candidate of toWrite) {
-          yield* projectContextOpt.value
-            .upsertMemory({
-              projectId,
-              category: candidate.category,
-              title: candidate.title,
-              content: candidate.content,
-              actor: {
-                kind: "coordinator",
-                label: "Rolling summary",
-                threadId,
-              },
-            })
-            .pipe(
-              Effect.tapError((cause) =>
-                Effect.logWarning("Failed to write coordinator rolling memory candidate", {
+        Effect.gen(function* () {
+          const currentSettings = yield* settings.getSettings.pipe(
+            Effect.mapError(
+              (cause) =>
+                new CoordinatorRolloverError({
+                  operation: "read-settings",
                   threadId,
-                  projectId,
-                  title: candidate.title,
+                  message: "Failed to read server settings.",
                   cause,
                 }),
-              ),
-              Effect.ignore,
-            );
-        }
-      }
+            ),
+          );
+          const providerDisplayName =
+            currentSettings.providerInstances[records.thread.modelSelection.instanceId]
+              ?.displayName;
+          if (!isCoordinatorThread(records.thread, providerDisplayName)) {
+            return { summary: null, refreshed: false };
+          }
 
-      return { summary: updated, refreshed: true };
+          const existing = yield* getRollingSummary(threadId);
+          const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
+            afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,
+            beforeRunOrdinal: options?.beforeRunOrdinal,
+          });
+          if (newTurns.length === 0) {
+            return { summary: existing, refreshed: false };
+          }
+          const latestOrdinal = newTurns.at(-1)!.runOrdinal;
+          const effectiveSettings = resolveCoordinatorRolloverSettings(currentSettings, projectId);
+
+          const existingMemories = Option.isSome(projectContextOpt)
+            ? yield* projectContextOpt.value
+                .listMemories({ projectId })
+                .pipe(Effect.orElseSucceed(() => []))
+            : [];
+          const providers = Option.isSome(providerRegistryOpt)
+            ? yield* providerRegistryOpt.value.getProviders.pipe(Effect.orElseSucceed(() => []))
+            : [];
+          const summaryModel = selectCheapestSummaryModel({
+            settings: currentSettings,
+            providers,
+            projectId,
+            effectiveSettings,
+          });
+
+          let source: "llm" | "deterministic" = "deterministic";
+          let usedModel: ModelSelection | null = null;
+          let generated = deterministicCoordinatorSummary({
+            previousSummary: existing,
+            newTurns,
+          });
+
+          if (Option.isSome(textGenerationOpt) && summaryModel !== null) {
+            const cwd = yield* resolveProjectCwd(projectId);
+            const prompt = buildCoordinatorSummaryPrompt({
+              previousSummary: existing,
+              newTurns,
+              existingMemoryTitles: existingMemories.map((entry) => entry.title),
+            });
+            const llmResult = yield* textGenerationOpt.value
+              .generateCoordinatorSummary({
+                cwd,
+                prompt,
+                modelSelection: summaryModel,
+                projectId,
+              })
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Coordinator rolling summary LLM fallback to deterministic", {
+                    threadId,
+                    modelSelection: summaryModel,
+                    cause,
+                  }),
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+            if (llmResult !== null) {
+              source = "llm";
+              usedModel = summaryModel;
+              generated = llmResult;
+            }
+          }
+
+          const normalized = normalizeGeneratedSummary(generated);
+          const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+          const updated: CoordinatorRollingSummary = {
+            threadId,
+            projectId,
+            summaryText: normalized.summaryText,
+            openItems: normalized.openItems,
+            keyDecisions: normalized.keyDecisions,
+            userPreferences: normalized.userPreferences,
+            lastSummarizedRunOrdinal: NonNegativeInt.make(latestOrdinal),
+            pendingManualRollover: existing?.pendingManualRollover ?? false,
+            source,
+            summaryModelSelection: usedModel ?? existing?.summaryModelSelection ?? null,
+            updatedAt: now,
+          };
+          yield* saveSummary(updated);
+
+          if (Option.isSome(projectContextOpt) && generated.memoryCandidates.length > 0) {
+            const toWrite = deduplicateMemoryCandidates(
+              generated.memoryCandidates,
+              existingMemories,
+            );
+            for (const candidate of toWrite) {
+              yield* projectContextOpt.value
+                .upsertMemory({
+                  projectId,
+                  category: candidate.category,
+                  title: candidate.title,
+                  content: candidate.content,
+                  actor: {
+                    kind: "coordinator",
+                    label: "Rolling summary",
+                    threadId,
+                  },
+                })
+                .pipe(
+                  Effect.tapError((cause) =>
+                    Effect.logWarning("Failed to write coordinator rolling memory candidate", {
+                      threadId,
+                      projectId,
+                      title: candidate.title,
+                      cause,
+                    }),
+                  ),
+                  Effect.ignore,
+                );
+            }
+          }
+
+          return { summary: updated, refreshed: true };
+        }),
+      );
     },
   );
 
@@ -523,6 +557,134 @@ const make = Effect.gen(function* () {
     return { status, summaryRefreshed };
   });
 
+  const persistSeedRow = Effect.fn("CoordinatorRolloverService.persistSeedRow")(function* (input: {
+    readonly messageId: MessageId;
+    readonly threadId: ThreadId;
+    readonly seedText: string;
+    readonly reason: CoordinatorRolloverReason;
+    readonly beforeTokenCount: typeof NonNegativeInt.Type | null;
+    readonly afterTokenCount: typeof NonNegativeInt.Type | null;
+  }) {
+    const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+    yield* sql`
+      INSERT INTO coordinator_rollover_seeds (
+        message_id, thread_id, seed_text, reason, before_token_count, after_token_count, created_at
+      )
+      VALUES (
+        ${input.messageId},
+        ${input.threadId},
+        ${input.seedText},
+        ${input.reason},
+        ${input.beforeTokenCount},
+        ${input.afterTokenCount},
+        ${now}
+      )
+      ON CONFLICT (message_id) DO UPDATE SET
+        seed_text = excluded.seed_text,
+        reason = excluded.reason,
+        before_token_count = excluded.before_token_count,
+        after_token_count = excluded.after_token_count,
+        created_at = excluded.created_at
+    `.pipe(Effect.ignore);
+  });
+
+  const materializeSeedForRecords = Effect.fn(
+    "CoordinatorRolloverService.materializeSeedForRecords",
+  )(function* (input: {
+    readonly records: CoordinatorRolloverRecords;
+    readonly messageId: MessageId;
+    readonly reason: CoordinatorRolloverReason;
+    readonly beforeTokenCount: typeof NonNegativeInt.Type | null;
+    readonly recentTurnsToKeep: number;
+    readonly initialSummary?: CoordinatorRollingSummary | null | undefined;
+    readonly beforeRunOrdinal?: number | undefined;
+  }) {
+    const { records } = input;
+    const summary =
+      input.initialSummary !== undefined
+        ? input.initialSummary
+        : yield* getRollingSummary(records.thread.id).pipe(Effect.orElseSucceed(() => null));
+    const recentTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
+      beforeRunOrdinal: input.beforeRunOrdinal,
+    });
+    const latestTurnOrdinal = recentTurns.at(-1)?.runOrdinal ?? 0;
+    const summarizedThrough = summary?.lastSummarizedRunOrdinal ?? 0;
+    let latestSummary = summary;
+    if (latestTurnOrdinal > summarizedThrough) {
+      const refreshed = yield* refreshSummaryForRecords(records, {
+        beforeRunOrdinal: input.beforeRunOrdinal,
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (
+        refreshed?.summary !== null &&
+        refreshed?.summary !== undefined &&
+        refreshed.summary.lastSummarizedRunOrdinal >= latestTurnOrdinal
+      ) {
+        latestSummary = refreshed.summary;
+      } else {
+        const baseSummary = refreshed?.summary ?? summary;
+        const missingTurns = recentTurns.filter(
+          (turn) => turn.runOrdinal > (baseSummary?.lastSummarizedRunOrdinal ?? 0),
+        );
+        if (missingTurns.length > 0) {
+          latestSummary = {
+            threadId: records.thread.id,
+            projectId: records.thread.projectId,
+            ...normalizeGeneratedSummary(
+              deterministicCoordinatorSummary({
+                previousSummary: baseSummary,
+                newTurns: missingTurns,
+              }),
+            ),
+            lastSummarizedRunOrdinal: NonNegativeInt.make(latestTurnOrdinal),
+            pendingManualRollover: false,
+            source: "deterministic" as const,
+            summaryModelSelection: baseSummary?.summaryModelSelection ?? null,
+            updatedAt: IsoDateTime.make(DateTime.formatIso(yield* DateTime.now)),
+          };
+        }
+      }
+    }
+
+    const seedText = buildCoordinatorRolloverSeed({
+      threadId: records.thread.id,
+      rollingSummary: latestSummary,
+      subagents: records.subagents,
+      recentTurns,
+      recentTurnsToKeep: input.recentTurnsToKeep,
+    }).slice(0, COORDINATOR_ROLLOVER_SEED_MAX_CHARS);
+
+    const projectContextChars = Option.isSome(projectContextOpt)
+      ? (yield* projectContextOpt.value
+          .formatPromptContext({ projectId: records.thread.projectId })
+          .pipe(Effect.orElseSucceed(() => ""))).length
+      : 0;
+    const afterTokenCount = NonNegativeInt.make(
+      estimateTokenCount(seedText) + Math.ceil(projectContextChars / 4),
+    );
+    const beforeTokenCount = input.beforeTokenCount ?? undefined;
+    const noticeSummary = formatRolloverNoticeSummary({
+      reason: input.reason,
+      beforeTokenCount,
+      afterTokenCount,
+    });
+
+    yield* persistSeedRow({
+      messageId: input.messageId,
+      threadId: records.thread.id,
+      seedText,
+      reason: input.reason,
+      beforeTokenCount: input.beforeTokenCount,
+      afterTokenCount,
+    });
+
+    return {
+      seedText,
+      beforeTokenCount,
+      afterTokenCount,
+      noticeSummary,
+    };
+  });
+
   const prepareDispatchRollover: CoordinatorRolloverService["Service"]["prepareDispatchRollover"] =
     Effect.fn("CoordinatorRolloverService.prepareDispatchRollover")(function* (input) {
       if (
@@ -548,91 +710,58 @@ const make = Effect.gen(function* () {
         return null;
       }
 
-      const recentTurns = extractCompletedTurnPairs(records.runs, records.turnItems);
-      const latestTurnOrdinal = recentTurns.at(-1)?.runOrdinal ?? 0;
-      const summarizedThrough = summary?.lastSummarizedRunOrdinal ?? 0;
-      let latestSummary = summary;
-      if (latestTurnOrdinal > summarizedThrough) {
-        const refreshed = yield* refreshSummaryForRecords(records).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        if (
-          refreshed?.summary !== null &&
-          refreshed?.summary !== undefined &&
-          refreshed.summary.lastSummarizedRunOrdinal >= latestTurnOrdinal
-        ) {
-          latestSummary = refreshed.summary;
-        } else {
-          const baseSummary = refreshed?.summary ?? summary;
-          const missingTurns = recentTurns.filter(
-            (turn) => turn.runOrdinal > (baseSummary?.lastSummarizedRunOrdinal ?? 0),
-          );
-          if (missingTurns.length > 0) {
-            latestSummary = {
-              threadId: records.thread.id,
-              projectId: records.thread.projectId,
-              ...normalizeGeneratedSummary(
-                deterministicCoordinatorSummary({
-                  previousSummary: baseSummary,
-                  newTurns: missingTurns,
-                }),
-              ),
-              lastSummarizedRunOrdinal: NonNegativeInt.make(latestTurnOrdinal),
-              pendingManualRollover: false,
-              source: "deterministic" as const,
-              summaryModelSelection: baseSummary?.summaryModelSelection ?? null,
-              updatedAt: IsoDateTime.make(DateTime.formatIso(yield* DateTime.now)),
-            };
-          }
-        }
+      const reason = status.rolloverReason;
+      // Avoid queuing duplicate automatic rollovers behind an already queued fresh-context rollover.
+      if (
+        reason !== "manual" &&
+        records.runs.some((run) => run.status === "queued" && run.freshContext === true)
+      ) {
+        return null;
       }
-      const effectiveSummary = latestSummary;
 
-      const seedText = buildCoordinatorRolloverSeed({
-        threadId: records.thread.id,
-        rollingSummary: effectiveSummary,
-        subagents: records.subagents,
-        recentTurns,
-        recentTurnsToKeep: status.effectiveSettings.recentTurnsToKeep,
-      }).slice(0, COORDINATOR_ROLLOVER_SEED_MAX_CHARS);
-
-      const projectContextChars = Option.isSome(projectContextOpt)
-        ? (yield* projectContextOpt.value
-            .formatPromptContext({ projectId: records.thread.projectId })
-            .pipe(Effect.orElseSucceed(() => ""))).length
-        : 0;
-      const afterTokenCount = NonNegativeInt.make(
-        estimateTokenCount(seedText) + Math.ceil(projectContextChars / 4),
+      // Defer seed materialization when prior runs are still active or queued so completed turns
+      // that finish before this rollover run starts are captured in the handoff seed.
+      const hasPendingPriorRuns = records.runs.some(
+        (run) => isActiveRun(run) || run.status === "queued",
       );
       const beforeTokenCount = status.usedTokens ?? undefined;
-      const reason = status.rolloverReason;
-      const noticeSummary = formatRolloverNoticeSummary({
-        reason,
-        beforeTokenCount,
-        afterTokenCount,
-      });
 
-      const now = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
-      yield* sql`
-        INSERT INTO coordinator_rollover_seeds (
-          message_id, thread_id, seed_text, reason, before_token_count, after_token_count, created_at
-        )
-        VALUES (
-          ${input.messageId},
-          ${input.threadId},
-          ${seedText},
-          ${reason},
-          ${beforeTokenCount ?? null},
-          ${afterTokenCount},
-          ${now}
-        )
-        ON CONFLICT (message_id) DO UPDATE SET
-          seed_text = excluded.seed_text,
-          reason = excluded.reason,
-          before_token_count = excluded.before_token_count,
-          after_token_count = excluded.after_token_count,
-          created_at = excluded.created_at
-      `.pipe(Effect.ignore);
+      if (hasPendingPriorRuns) {
+        yield* persistSeedRow({
+          messageId: input.messageId,
+          threadId: input.threadId,
+          seedText: "",
+          reason,
+          beforeTokenCount: status.usedTokens,
+          afterTokenCount: null,
+        });
+        if (summary?.pendingManualRollover) {
+          yield* setPendingManualRollover(input.threadId, records.thread.projectId, false).pipe(
+            Effect.ignore,
+          );
+        }
+        return {
+          freshContext: true as const,
+          coordinatorRollover: {
+            reason,
+            ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+            summary: formatRolloverNoticeSummary({
+              reason,
+              beforeTokenCount,
+              afterTokenCount: undefined,
+            }),
+          },
+        };
+      }
+
+      const materialized = yield* materializeSeedForRecords({
+        records,
+        messageId: input.messageId,
+        reason,
+        beforeTokenCount: status.usedTokens,
+        recentTurnsToKeep: status.effectiveSettings.recentTurnsToKeep,
+        initialSummary: summary,
+      });
 
       if (summary?.pendingManualRollover) {
         yield* setPendingManualRollover(input.threadId, records.thread.projectId, false).pipe(
@@ -644,9 +773,11 @@ const make = Effect.gen(function* () {
         freshContext: true as const,
         coordinatorRollover: {
           reason,
-          ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
-          afterTokenCount,
-          summary: noticeSummary,
+          ...(materialized.beforeTokenCount === undefined
+            ? {}
+            : { beforeTokenCount: materialized.beforeTokenCount }),
+          afterTokenCount: materialized.afterTokenCount,
+          summary: materialized.noticeSummary,
         },
       };
     });
@@ -655,8 +786,59 @@ const make = Effect.gen(function* () {
     "CoordinatorRolloverService.getSeedForMessage",
   )(function* (messageId) {
     const row = yield* findSeedRow(messageId).pipe(Effect.orElseSucceed(() => Option.none()));
-    return Option.isSome(row) ? row.value.seedText : null;
+    return Option.isSome(row) && row.value.seedText.trim().length > 0 ? row.value.seedText : null;
   });
+
+  const resolveSeedForMessage: CoordinatorRolloverService["Service"]["resolveSeedForMessage"] =
+    Effect.fn("CoordinatorRolloverService.resolveSeedForMessage")(function* (input) {
+      const seedRow = yield* findSeedRow(input.messageId).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+      );
+      if (Option.isNone(seedRow)) {
+        return null;
+      }
+      const row = seedRow.value;
+      const existingSeed = row.seedText.trim().length > 0 ? row.seedText : null;
+      const records = yield* loadRecords(input.threadId).pipe(Effect.orElseSucceed(() => null));
+      if (records === null) {
+        return existingSeed;
+      }
+
+      const latestCompletedAt =
+        records.runs
+          .filter(
+            (run) =>
+              run.status === "completed" &&
+              run.completedAt !== null &&
+              (input.beforeRunOrdinal === undefined || run.ordinal < input.beforeRunOrdinal),
+          )
+          .flatMap((run) => (run.completedAt === null ? [] : [DateTime.formatIso(run.completedAt)]))
+          .toSorted()
+          .at(-1) ?? null;
+      const hasNewerCompletedRun = latestCompletedAt !== null && latestCompletedAt > row.createdAt;
+
+      if (existingSeed !== null && !hasNewerCompletedRun) {
+        return existingSeed;
+      }
+
+      const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (currentSettings === null) {
+        return existingSeed;
+      }
+      const effectiveSettings = resolveCoordinatorRolloverSettings(
+        currentSettings,
+        records.thread.projectId,
+      );
+      const materialized = yield* materializeSeedForRecords({
+        records,
+        messageId: input.messageId,
+        reason: row.reason,
+        beforeTokenCount: row.beforeTokenCount,
+        recentTurnsToKeep: effectiveSettings.recentTurnsToKeep,
+        beforeRunOrdinal: input.beforeRunOrdinal,
+      }).pipe(Effect.orElseSucceed(() => null));
+      return materialized?.seedText ?? existingSeed;
+    });
 
   const refreshSummaryIfDue = Effect.fn("CoordinatorRolloverService.refreshSummaryIfDue")(
     function* (threadId: ThreadId) {
@@ -740,6 +922,7 @@ const make = Effect.gen(function* () {
     triggerRollover,
     prepareDispatchRollover,
     getSeedForMessage,
+    resolveSeedForMessage,
   });
 });
 
@@ -752,7 +935,10 @@ export const readCoordinatorRolloverSeed = (
     FROM coordinator_rollover_seeds
     WHERE message_id = ${messageId}
   `.pipe(
-    Effect.map((rows) => rows[0]?.seedText ?? null),
+    Effect.map((rows) => {
+      const seedText = rows[0]?.seedText ?? "";
+      return seedText.trim().length > 0 ? seedText : null;
+    }),
     Effect.orElseSucceed(() => null),
   );
 
