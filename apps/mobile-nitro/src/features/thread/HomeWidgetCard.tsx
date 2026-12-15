@@ -49,6 +49,7 @@ export function HomeWidgetCard(props: {
             <Button
               label={m(msg("Add to Home Screen"))}
               icon="plus"
+              tone="primary"
               compact
               onPress={() => addHomeWidgetToHomeScreen(m, props.environmentId, widget)}
             />
