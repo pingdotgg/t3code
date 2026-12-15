@@ -1238,6 +1238,45 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("resumes host checks after a failed backup and replaces the dead socket", () =>
+    Effect.gen(function* () {
+      const checks = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: failingReplacement,
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        probe: () => Effect.never,
+        checkHost: () =>
+          Ref.updateAndGet(checks, (n) => n + 1).pipe(
+            Effect.map((n): ConnectionDriver.RouteCheck => (n <= 2 ? "silent" : "answered")),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        {
+          ...LAN_THEN_RELAY_ENTRY,
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: LAN_TARGET.connectionId,
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://environment.example.test/",
+              wsBaseUrl: "wss://environment.example.test/",
+            }),
+          ),
+        },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      yield* TestClock.adjust("4 seconds");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+        LAN_TARGET,
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("validates a learned HTTP route against a pairing excluded from the dial", () =>
     Effect.gen(function* () {
       const connectionId = "learned:environment-1:http://192.168.1.11:3773@bearer:lan";

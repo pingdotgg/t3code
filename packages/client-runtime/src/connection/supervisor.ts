@@ -1462,7 +1462,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementFailed") {
           replacement = undefined;
-          stalledFrames = undefined;
+          if (stalledFrames !== undefined) {
+            stalledFrames = undefined;
+            // The stalled check parked to let the backup decide. Without one,
+            // ordinary host checks decide again, with no second backup dial.
+            yield* stopSilentSocketCheck;
+            tryBackup = false;
+            yield* startSilentSocketCheck;
+          }
           continue;
         }
         if (probeEvent._tag === "ReplacementDue" || probeEvent._tag === "RouteStalled") {
