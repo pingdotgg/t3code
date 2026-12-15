@@ -3688,6 +3688,8 @@
     "."
   ],
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
+  "806f44c2bf6a1aa6": "Outils T3 Code",
+  "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3876,6 +3878,7 @@
     ]
   ],
   "a413c99814db28ad": "Approbation des hooks de push",
+  "c28f422543af48ca": "Toujours autoriser dans ce projet",
   "a27e1df3756e7612": "Exécuter les hooks de push de ce dépôt ?",
   "cd0fd292769f4198": "Fichier de hook",
   "86fd5e56fce46f08": "Hook configuré",
@@ -9848,10 +9851,10 @@
   "074b2e6983bd5858": "Collez l’URL d’une pull request ou saisissez 123 / #123.",
   "acd795adf745f820": "Utilisez l’URL d’une pull request, 123 ou #123.",
   "1c3eaaba2bc82f60": "Associer une pull request",
-  "26bf34aab3d1c14f": "Rattachez une pull request à ce fil par son URL, ou par son numéro pour le dépôt de ce fil.",
   "f0e72f780902f355": "URL de la pull request ou #42",
   "ec4bf0bce12d6b9c": "Association...",
   "3e42814d5a07cf27": "Associer",
+  "8ca7539ec2961742": [["author"], " souhaite fusionner dans ", ["baseBranch"]],
   "c7a4547afc76fc56": "Expression régulière non valide",
   "b22081731a91c44d": [
     "Plus de ",
@@ -10024,22 +10027,24 @@
   "4ce586391e170da8": "Les pull requests que l’agent ouvre depuis ce fil arrivent ici. Associez-en une vous-même à partir d’une URL ou d’un numéro.",
   "3050b8972fc460c8": ["Actions pour #", ["number"]],
   "3d6039f3e56f6448": "En attente de l’état de l’hôte",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["lié ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " ouverte"],
-        "other": [["openCount"], " ouvertes"]
+        "one": [["count"], " associée"],
+        "other": [["count"], " associées"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " associée"],
-        "other": [["linkCount"], " associées"]
+        "one": [["count"], " ouverte"],
+        "other": [["count"], " ouvertes"]
       }
     ]
   ],
@@ -10312,7 +10317,18 @@
   "3d254f51c3c13c52": "Ce commit ne modifie aucun fichier.",
   "1968340fef77df87": "Résolue",
   "4100e38c3ee5783a": "Ouverte",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " commentaire"],
+        "other": [["count"], " commentaires"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Obsolète",
+  "a56008a20d8b5b26": "Charger plus de commentaires",
   "3f3738530c034958": "Corriger dans un fil",
   "0a1e46afca4b6be6": "Rouvrir",
   "fa70d2a49fb3a393": "Résoudre",
@@ -10572,6 +10588,7 @@
   "c4974782e5c2b1d0": "Chargement des relecteurs",
   "34ea35ca806412e8": "Chargement des labels",
   "8f7ea3c09713225a": "Terminer la revue",
+  "f398801cdffd7c63": "Vous avez approuvé",
   "5bfd2fec5d870931": "Approbation...",
   "b581e95321046024": "Confirmer l’approbation ?",
   "c16daa997ef15f38": "Fusionner",
@@ -11287,6 +11304,7 @@
   "1e4cf3ff5b623253": [["pending"], " sur ", ["total"], " en cours"],
   "6ec90227c1607200": "Tous les checks sont passés",
   "60da053abc3c4c8d": [["passed"], " sur ", ["total"], " réussis"],
+  "5c8f142514066aa3": "Sans accès en écriture, votre approbation est visible mais ne compte pas pour les revues requises.",
   "331f996f662b518c": "En attente de revue",
   "5bbcf39f010d35cd": [
     [
@@ -11397,6 +11415,11 @@
   "06aefab4ead61303": "Impossible d’approuver les workflows",
   "4fc09b0b8e318d50": ["En conflit avec ", ["baseBranch"]],
   "d967b0104ee266d8": "A des conflits",
+  "157fff4c984665e4": "Vérifications en échec",
+  "b5f2037327e4dd8b": "Votre revue",
+  "e4069c27c3532b77": "Vérifications en cours",
+  "cd5ecc149906cb2e": "Prête à fusionner",
+  "5c1d2b6a4c2adc66": "Vérifications réussies",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11446,17 +11469,6 @@
   "aa33f1bf18961089": "Revue demandée",
   "37305383d6d62f7a": "Autres",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Demande de modification approuvée",
-        "mr": "Merge request approuvée",
-        "other": "Pull request approuvée"
-      }
-    ]
-  ],
   "c92c71007261fb79": "Revue soumise",
   "0ffee53dbbf9ba29": "Commentaire enregistré",
   "a237d7da20208c76": "Réponse publiée",
@@ -13177,6 +13189,7 @@
   "69ec1271f1d3fabd": "Lire l’enregistrement",
   "8958d9bfd911cec5": "Impossible de lire cet enregistrement. Essayez de réenregistrer.",
   "ff2669e4562b9ec4": "Position de lecture de l’enregistrement",
+  "2d65ecab1d4b2e9e": "Aperçu audio",
   "42477c06fd4c7f42": "Tester le microphone",
   "13b2645dcf3f466a": "Enregistrez dix secondes et écoutez le résultat. Le son reste sur cet appareil.",
   "c78dc0538d1b2375": "Supprimer l’enregistrement",
@@ -13232,6 +13245,7 @@
   "8f3543ce0f2efc8f": "Les notifications nécessitent un navigateur compatible via HTTPS, ou l’app de bureau. Le son seul reste disponible.",
   "9ee6f063bf6f5ed6": "Autorisez les notifications dans les paramètres de votre navigateur ou de votre système, puis choisissez à nouveau cette option. Le son seul reste disponible.",
   "9224a78d8df7662a": [["label"], " copié."],
+  "dda62607690bac8e": "Le code et le terminal nécessitent une police à chasse fixe, la police actuelle a donc été conservée.",
   "20206ef46d673040": [
     [
       "count",
@@ -14445,6 +14459,9 @@
   "04f0afcb696860e0": "Réinitialiser les panneaux proactifs à la valeur par défaut",
   "990d57f287b68a18": "Un clic sur un lien de pull request l’ouvre dans T3 Code. Désactivez cette option pour ouvrir ces liens comme les autres, sur votre hébergeur git.",
   "7db68e9926f245ec": "Réinitialiser l’ouverture des pull requests dans T3 Code à la valeur par défaut",
+  "6a328224de0502b9": "par défaut",
+  "ffa3406e387d44ee": "Aucune police trouvée.",
+  "3a6db4ed8fb7bb53": "Rechercher des polices…",
   "353b3edce762f5cc": "Désactivé",
   "6218c3fb8624cbcd": "Notifications uniquement",
   "763ad513af5fa9d2": "Son uniquement",
@@ -16150,8 +16167,41 @@
   "187fc7727daac71e": "Choisissez où cloner",
   "f201ccf0028e4ba8": "Dossiers",
   "f63601864f5b12a7": ["+", ["project"], " de plus"],
-  "6320668f9617754d": "pile",
-  "60ca5ddbeb03d2dc": "chaîne",
+  "bd3baaf50cfcdcdb": "Pile",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16703,6 +16753,7 @@
   "2a114c4f5385d50d": "Chargement de la sortie…",
   "98766e54ad2d4470": "Aucune sortie.",
   "f543c85b2b26b4f5": "Sortie antérieure non affichée",
+  "9aea90dd2673afd1": "Redimensionner la sortie de la commande",
   "b4e94c16db1d9373": "sous-agent",
   "a296bc3c238859b9": "commande",
   "b6ef047cb7b6c0dd": "moniteur",
@@ -16875,26 +16926,6 @@
       {
         "one": [["count"], " en échec"],
         "other": [["count"], " en échec"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en attente d’action"],
-        "other": [["count"], " en attente d’action"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
       }
     ]
   ],
@@ -17497,6 +17528,7 @@
   "84f46bbfb6d142e3": "Champ de saisie",
   "28b61d66af6934a2": "Lecture du cache",
   "8a51da6d48b38844": "Écriture du cache",
+  "df402692553d8fd4": "Autre sortie",
   "0d0ebe731397aaf5": "Sortie",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Rapide",

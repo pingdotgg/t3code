@@ -3555,6 +3555,8 @@
     "."
   ],
   "bea831d808c58a30": "Server update failed:",
+  "806f44c2bf6a1aa6": "T3 Code tools",
+  "4794fd5ae2302a97": [["count"], " always allowed"],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3743,6 +3745,7 @@
     ]
   ],
   "a413c99814db28ad": "Push hooks approval",
+  "c28f422543af48ca": "Always allow in this project",
   "a27e1df3756e7612": "Run this repository's push hooks?",
   "cd0fd292769f4198": "Hook file",
   "86fd5e56fce46f08": "Configured hook",
@@ -9483,10 +9486,10 @@
   "074b2e6983bd5858": "Paste a pull request URL or enter 123 / #123.",
   "acd795adf745f820": "Use a pull request URL, 123, or #123.",
   "1c3eaaba2bc82f60": "Link pull request",
-  "26bf34aab3d1c14f": "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
   "f0e72f780902f355": "Pull request URL or #42",
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
+  "8ca7539ec2961742": [["author"], " wants to merge into ", ["baseBranch"]],
   "c7a4547afc76fc56": "Invalid regular expression",
   "b22081731a91c44d": [
     ["results"],
@@ -9657,22 +9660,24 @@
   "4ce586391e170da8": "Pull requests the agent opens from this thread land here. Link one yourself from a URL or a number.",
   "3050b8972fc460c8": ["Actions for #", ["number"]],
   "3d6039f3e56f6448": "Waiting for host state",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["linked ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " open"],
-        "other": [["openCount"], " open"]
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " linked"],
-        "other": [["linkCount"], " linked"]
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
       }
     ]
   ],
@@ -9945,7 +9950,18 @@
   "3d254f51c3c13c52": "This commit has no file changes.",
   "1968340fef77df87": "Resolved",
   "4100e38c3ee5783a": "Open",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comment"],
+        "other": [["count"], " comments"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Outdated",
+  "a56008a20d8b5b26": "Load more comments",
   "3f3738530c034958": "Fix in a thread",
   "0a1e46afca4b6be6": "Unresolve",
   "fa70d2a49fb3a393": "Resolve",
@@ -10205,6 +10221,7 @@
   "c4974782e5c2b1d0": "Reviewers loading",
   "34ea35ca806412e8": "Labels loading",
   "8f7ea3c09713225a": "Finish review",
+  "f398801cdffd7c63": "You approved",
   "5bfd2fec5d870931": "Approving...",
   "b581e95321046024": "Confirm approve?",
   "c16daa997ef15f38": "Merge",
@@ -10923,6 +10940,7 @@
   "1e4cf3ff5b623253": [["pending"], " of ", ["total"], " running"],
   "6ec90227c1607200": "All checks passed",
   "60da053abc3c4c8d": [["passed"], " of ", ["total"], " passing"],
+  "5c8f142514066aa3": "Without write access, your approval is visible but doesn't count toward required reviews.",
   "331f996f662b518c": "Awaiting review",
   "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
   "4a0fe16bbac8d9cf": "Add a reaction",
@@ -11016,6 +11034,11 @@
   "06aefab4ead61303": "Could not approve workflows",
   "4fc09b0b8e318d50": ["Conflicts with ", ["baseBranch"]],
   "d967b0104ee266d8": "Has conflicts",
+  "157fff4c984665e4": "Checks failing",
+  "b5f2037327e4dd8b": "Your review",
+  "e4069c27c3532b77": "Checks running",
+  "cd5ecc149906cb2e": "Ready to merge",
+  "5c1d2b6a4c2adc66": "Checks passing",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11065,18 +11088,6 @@
   "aa33f1bf18961089": "Review requested",
   "37305383d6d62f7a": "Others",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " approved"
-  ],
   "c92c71007261fb79": "Review submitted",
   "0ffee53dbbf9ba29": "Comment saved",
   "a237d7da20208c76": "Reply posted",
@@ -12753,6 +12764,7 @@
   "69ec1271f1d3fabd": "Play recording",
   "8958d9bfd911cec5": "Could not play this recording. Try recording again.",
   "ff2669e4562b9ec4": "Recording playback position",
+  "2d65ecab1d4b2e9e": "Audio preview",
   "42477c06fd4c7f42": "Test microphone",
   "13b2645dcf3f466a": "Record ten seconds and play it back. The audio stays on this device.",
   "c78dc0538d1b2375": "Discard recording",
@@ -12804,6 +12816,7 @@
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
   "9224a78d8df7662a": ["Copied ", ["label"], "."],
+  "dda62607690bac8e": "Code and terminal need a fixed-width font, so the current font was kept.",
   "20206ef46d673040": [
     [
       "count",
@@ -14001,6 +14014,9 @@
   "04f0afcb696860e0": "Reset proactive panels to default",
   "990d57f287b68a18": "Clicking a pull request link opens it in T3 Code. Turn off to open pull request links like any other link, on your git host.",
   "7db68e9926f245ec": "Reset open pull requests in T3 Code to default",
+  "6a328224de0502b9": "default",
+  "ffa3406e387d44ee": "No fonts found.",
+  "3a6db4ed8fb7bb53": "Search fonts…",
   "353b3edce762f5cc": "Off",
   "6218c3fb8624cbcd": "Notifications only",
   "763ad513af5fa9d2": "Sound only",
@@ -15595,8 +15611,41 @@
   "187fc7727daac71e": "Select where to clone",
   "f201ccf0028e4ba8": "Directories",
   "f63601864f5b12a7": ["+", ["hidden"], " more"],
-  "6320668f9617754d": "stack",
-  "60ca5ddbeb03d2dc": "chain",
+  "bd3baaf50cfcdcdb": "Stack",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16148,6 +16197,7 @@
   "2a114c4f5385d50d": "Loading output…",
   "98766e54ad2d4470": "No output.",
   "f543c85b2b26b4f5": "Earlier output not shown",
+  "9aea90dd2673afd1": "Resize command output",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "command",
   "b6ef047cb7b6c0dd": "monitor",
@@ -16320,26 +16370,6 @@
       {
         "one": [["count"], " failed"],
         "other": [["count"], " failed"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " awaiting action"],
-        "other": [["count"], " awaiting action"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
       }
     ]
   ],
@@ -16937,6 +16967,7 @@
   "84f46bbfb6d142e3": "Input",
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
+  "df402692553d8fd4": "Other output",
   "0d0ebe731397aaf5": "Output",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",

@@ -3661,6 +3661,8 @@
     "."
   ],
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
+  "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
+  "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3849,6 +3851,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprovação de hooks de push",
+  "c28f422543af48ca": "Sempre permitir neste projeto",
   "a27e1df3756e7612": "Executar os hooks de push deste repositório?",
   "cd0fd292769f4198": "Arquivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -9786,10 +9789,10 @@
   "074b2e6983bd5858": "Cole a URL de um pull request ou digite 123 / #123.",
   "acd795adf745f820": "Use a URL de um pull request, 123 ou #123.",
   "1c3eaaba2bc82f60": "Vincular pull request",
-  "26bf34aab3d1c14f": "Anexe um pull request a esta thread pela URL ou pelo número, no repositório desta thread.",
   "f0e72f780902f355": "URL do pull request ou #42",
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
+  "8ca7539ec2961742": [["author"], " quer mesclar em ", ["baseBranch"]],
   "c7a4547afc76fc56": "Expressão regular inválida",
   "b22081731a91c44d": [
     "Mais de ",
@@ -9962,22 +9965,24 @@
   "4ce586391e170da8": "Os pull requests que o agente abrir a partir desta thread aparecem aqui. Vincule um você mesmo por URL ou número.",
   "3050b8972fc460c8": ["Ações do #", ["number"]],
   "3d6039f3e56f6448": "Aguardando o estado do host",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["vinculado ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " aberto"],
-        "other": [["openCount"], " abertos"]
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " vinculado"],
-        "other": [["linkCount"], " vinculados"]
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
       }
     ]
   ],
@@ -10249,7 +10254,18 @@
   "3d254f51c3c13c52": "Este commit não tem alterações de arquivos.",
   "1968340fef77df87": "Resolvida",
   "4100e38c3ee5783a": "Aberta",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentário"],
+        "other": [["count"], " comentários"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Desatualizada",
+  "a56008a20d8b5b26": "Carregar mais comentários",
   "3f3738530c034958": "Corrigir em uma thread",
   "0a1e46afca4b6be6": "Marcar como não resolvida",
   "fa70d2a49fb3a393": "Resolver",
@@ -10509,6 +10525,7 @@
   "c4974782e5c2b1d0": "Carregando os revisores",
   "34ea35ca806412e8": "Carregando os rótulos",
   "8f7ea3c09713225a": "Concluir revisão",
+  "f398801cdffd7c63": "Você aprovou",
   "5bfd2fec5d870931": "Aprovando...",
   "b581e95321046024": "Confirmar a aprovação?",
   "c16daa997ef15f38": "Mesclar",
@@ -11212,6 +11229,7 @@
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " em execução"],
   "6ec90227c1607200": "Todas as verificações passaram",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " passando"],
+  "5c8f142514066aa3": "Sem acesso de escrita, sua aprovação fica visível, mas não conta para as revisões obrigatórias.",
   "331f996f662b518c": "Aguardando revisão",
   "5bbcf39f010d35cd": [
     [
@@ -11322,6 +11340,11 @@
   "06aefab4ead61303": "Não foi possível aprovar os workflows",
   "4fc09b0b8e318d50": ["Conflita com ", ["baseBranch"]],
   "d967b0104ee266d8": "Tem conflitos",
+  "157fff4c984665e4": "Verificações falhando",
+  "b5f2037327e4dd8b": "Sua revisão",
+  "e4069c27c3532b77": "Verificações em execução",
+  "cd5ecc149906cb2e": "Pronto para mesclar",
+  "5c1d2b6a4c2adc66": "Verificações passando",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11371,17 +11394,6 @@
   "aa33f1bf18961089": "Revisão solicitada",
   "37305383d6d62f7a": "Outros",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitação de alteração aprovada",
-        "mr": "Merge request aprovado",
-        "other": "Pull request aprovado"
-      }
-    ]
-  ],
   "c92c71007261fb79": "Revisão enviada",
   "0ffee53dbbf9ba29": "Comentário salvo",
   "a237d7da20208c76": "Resposta publicada",
@@ -13097,6 +13109,7 @@
   "69ec1271f1d3fabd": "Reproduzir gravação",
   "8958d9bfd911cec5": "Não foi possível reproduzir esta gravação. Tente gravar novamente.",
   "ff2669e4562b9ec4": "Posição de reprodução da gravação",
+  "2d65ecab1d4b2e9e": "Prévia de áudio",
   "42477c06fd4c7f42": "Testar microfone",
   "13b2645dcf3f466a": "Grave dez segundos e ouça em seguida. O áudio fica neste dispositivo.",
   "c78dc0538d1b2375": "Descartar gravação",
@@ -13148,6 +13161,7 @@
   "8f3543ce0f2efc8f": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
   "9ee6f063bf6f5ed6": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",
   "9224a78d8df7662a": [["label"], " copiado."],
+  "dda62607690bac8e": "O código e o terminal precisam de uma fonte de largura fixa, então a fonte atual foi mantida.",
   "20206ef46d673040": [
     [
       "count",
@@ -14361,6 +14375,9 @@
   "04f0afcb696860e0": "Redefinir os painéis proativos para o padrão",
   "990d57f287b68a18": "Clicar em um link de pull request o abre no T3 Code. Desative para abrir links de pull request como qualquer outro link, no seu host git.",
   "7db68e9926f245ec": "Redefinir \"Abrir pull requests no T3 Code\" para o padrão",
+  "6a328224de0502b9": "padrão",
+  "ffa3406e387d44ee": "Nenhuma fonte encontrada.",
+  "3a6db4ed8fb7bb53": "Pesquisar fontes…",
   "353b3edce762f5cc": "Desativadas",
   "6218c3fb8624cbcd": "Só notificações",
   "763ad513af5fa9d2": "Só som",
@@ -16046,8 +16063,41 @@
   "187fc7727daac71e": "Selecione onde clonar",
   "f201ccf0028e4ba8": "Diretórios",
   "f63601864f5b12a7": ["+", ["project"], " mais"],
-  "6320668f9617754d": "pilha",
-  "60ca5ddbeb03d2dc": "cadeia",
+  "bd3baaf50cfcdcdb": "Pilha",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16635,6 +16685,7 @@
   "2a114c4f5385d50d": "Carregando a saída…",
   "98766e54ad2d4470": "Sem saída.",
   "f543c85b2b26b4f5": "Saída anterior não mostrada",
+  "9aea90dd2673afd1": "Ajustar a altura da saída do comando",
   "b4e94c16db1d9373": "subagente",
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
@@ -16807,26 +16858,6 @@
       {
         "one": [["count"], " com falha"],
         "other": [["count"], " com falha"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aguardando ação"],
-        "other": [["count"], " aguardando ação"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
       }
     ]
   ],
@@ -17422,6 +17453,7 @@
   "84f46bbfb6d142e3": "Campo de entrada",
   "28b61d66af6934a2": "Leitura de cache",
   "8a51da6d48b38844": "Gravação de cache",
+  "df402692553d8fd4": "Outras saídas",
   "0d0ebe731397aaf5": "Saída",
   "d1d1a52cef61e4ec": "Padrão",
   "713e62905a105d79": "Rápido",

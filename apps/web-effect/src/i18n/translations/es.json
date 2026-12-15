@@ -3659,6 +3659,8 @@
     "."
   ],
   "bea831d808c58a30": "Falló la actualización del servidor:",
+  "806f44c2bf6a1aa6": "Herramientas de T3 Code",
+  "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3847,6 +3849,7 @@
     ]
   ],
   "a413c99814db28ad": "Aprobación de hooks de push",
+  "c28f422543af48ca": "Permitir siempre en este proyecto",
   "a27e1df3756e7612": "¿Ejecutar los hooks de push de este repositorio?",
   "cd0fd292769f4198": "Archivo de hook",
   "86fd5e56fce46f08": "Hook configurado",
@@ -9807,10 +9810,10 @@
   "074b2e6983bd5858": "Pega la URL de una pull request o introduce 123 / #123.",
   "acd795adf745f820": "Usa una URL de pull request, 123 o #123.",
   "1c3eaaba2bc82f60": "Vincular pull request",
-  "26bf34aab3d1c14f": "Adjunta una pull request a este hilo por su URL, o por su número para el repositorio de este hilo.",
   "f0e72f780902f355": "URL de la pull request o #42",
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
+  "8ca7539ec2961742": [["author"], " quiere fusionar en ", ["baseBranch"]],
   "c7a4547afc76fc56": "Expresión regular no válida",
   "b22081731a91c44d": [
     "Más de ",
@@ -9983,22 +9986,24 @@
   "4ce586391e170da8": "Aquí llegan las pull requests que el agente abre desde este hilo. Vincula una tú mismo desde una URL o un número.",
   "3050b8972fc460c8": ["Acciones para #", ["number"]],
   "3d6039f3e56f6448": "Esperando el estado del host",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["vinculado ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " abierta"],
-        "other": [["openCount"], " abiertas"]
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " vinculada"],
-        "other": [["linkCount"], " vinculadas"]
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
       }
     ]
   ],
@@ -10271,7 +10276,18 @@
   "3d254f51c3c13c52": "Este commit no tiene cambios en archivos.",
   "1968340fef77df87": "Resuelta",
   "4100e38c3ee5783a": "Abierta",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " comentario"],
+        "other": [["count"], " comentarios"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Desactualizada",
+  "a56008a20d8b5b26": "Cargar más comentarios",
   "3f3738530c034958": "Corregir en un hilo",
   "0a1e46afca4b6be6": "Marcar como no resuelta",
   "fa70d2a49fb3a393": "Resolver",
@@ -10531,6 +10547,7 @@
   "c4974782e5c2b1d0": "Cargando revisores",
   "34ea35ca806412e8": "Cargando etiquetas",
   "8f7ea3c09713225a": "Terminar revisión",
+  "f398801cdffd7c63": "Aprobaste",
   "5bfd2fec5d870931": "Aprobando...",
   "b581e95321046024": "¿Confirmar la aprobación?",
   "c16daa997ef15f38": "Fusionar",
@@ -11239,6 +11256,7 @@
   "1e4cf3ff5b623253": [["pending"], " de ", ["total"], " en curso"],
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " superadas"],
+  "5c8f142514066aa3": "Sin acceso de escritura, tu aprobación es visible, pero no cuenta para las revisiones requeridas.",
   "331f996f662b518c": "Esperando revisión",
   "5bbcf39f010d35cd": [
     [
@@ -11351,6 +11369,11 @@
   "06aefab4ead61303": "No se pudieron aprobar los flujos de trabajo",
   "4fc09b0b8e318d50": ["Conflictos con ", ["baseBranch"]],
   "d967b0104ee266d8": "Tiene conflictos",
+  "157fff4c984665e4": "Comprobaciones con fallos",
+  "b5f2037327e4dd8b": "Tu revisión",
+  "e4069c27c3532b77": "Comprobaciones en curso",
+  "cd5ecc149906cb2e": "Lista para fusionar",
+  "5c1d2b6a4c2adc66": "Comprobaciones superadas",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11400,18 +11423,6 @@
   "aa33f1bf18961089": "Revisión solicitada",
   "37305383d6d62f7a": "Otras",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Solicitud de cambios",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " aprobada"
-  ],
   "c92c71007261fb79": "Revisión enviada",
   "0ffee53dbbf9ba29": "Comentario guardado",
   "a237d7da20208c76": "Respuesta publicada",
@@ -13131,6 +13142,7 @@
   "69ec1271f1d3fabd": "Reproducir grabación",
   "8958d9bfd911cec5": "No se pudo reproducir esta grabación. Vuelve a grabar.",
   "ff2669e4562b9ec4": "Posición de reproducción de la grabación",
+  "2d65ecab1d4b2e9e": "Vista previa de audio",
   "42477c06fd4c7f42": "Probar micrófono",
   "13b2645dcf3f466a": "Graba diez segundos y reprodúcelos. El audio se queda en este dispositivo.",
   "c78dc0538d1b2375": "Descartar grabación",
@@ -13182,6 +13194,7 @@
   "8f3543ce0f2efc8f": "Las notificaciones requieren un navegador compatible con HTTPS, o la app de escritorio. Solo sonido sigue disponible.",
   "9ee6f063bf6f5ed6": "Permite las notificaciones en los ajustes del navegador o del sistema y vuelve a elegir esta opción. Solo sonido sigue disponible.",
   "9224a78d8df7662a": [["label"], " copiado."],
+  "dda62607690bac8e": "El código y la terminal necesitan una fuente de ancho fijo, así que se mantuvo la fuente actual.",
   "20206ef46d673040": [
     [
       "count",
@@ -14387,6 +14400,9 @@
   "04f0afcb696860e0": "Restablecer los paneles proactivos al valor predeterminado",
   "990d57f287b68a18": "Al hacer clic en un enlace de pull request se abre en T3 Code. Desactívalo para abrir los enlaces de pull requests como cualquier otro enlace, en tu host de git.",
   "7db68e9926f245ec": "Restablecer abrir pull requests en T3 Code al valor predeterminado",
+  "6a328224de0502b9": "predeterminada",
+  "ffa3406e387d44ee": "No se encontraron fuentes.",
+  "3a6db4ed8fb7bb53": "Buscar fuentes…",
   "353b3edce762f5cc": "Desactivado",
   "6218c3fb8624cbcd": "Solo notificaciones",
   "763ad513af5fa9d2": "Solo sonido",
@@ -16073,8 +16089,41 @@
   "187fc7727daac71e": "Selecciona dónde clonar",
   "f201ccf0028e4ba8": "Directorios",
   "f63601864f5b12a7": ["+", ["project"], " más"],
-  "6320668f9617754d": "pila",
-  "60ca5ddbeb03d2dc": "cadena",
+  "bd3baaf50cfcdcdb": "Pila",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16626,6 +16675,7 @@
   "2a114c4f5385d50d": "Cargando la salida…",
   "98766e54ad2d4470": "Sin salida.",
   "f543c85b2b26b4f5": "No se muestra la salida anterior",
+  "9aea90dd2673afd1": "Ajustar la altura de la salida del comando",
   "b4e94c16db1d9373": "subagente",
   "a296bc3c238859b9": "comando",
   "b6ef047cb7b6c0dd": "monitor",
@@ -16802,26 +16852,6 @@
       {
         "one": [["count"], " con errores"],
         "other": [["count"], " con errores"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " pendiente de acción"],
-        "other": [["count"], " pendientes de acción"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
       }
     ]
   ],
@@ -17419,6 +17449,7 @@
   "84f46bbfb6d142e3": "Entrada",
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
+  "df402692553d8fd4": "Otra salida",
   "0d0ebe731397aaf5": "Salida",
   "d1d1a52cef61e4ec": "Estándar",
   "713e62905a105d79": "Rápida",

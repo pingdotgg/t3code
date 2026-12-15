@@ -909,6 +909,7 @@ function deriveSupersededAttemptFolds(
   liveSubagentEntryIds: ReadonlySet<string>,
   retainedReplyEntryIds: ReadonlySet<string>,
 ): ReadonlyMap<string, SupersededAttemptFold> {
+  if (!timelineEntries.some((entry) => entry.attempt?.status === "superseded")) return new Map();
   const retainedAttemptIds = new Set(
     timelineEntries.flatMap((entry) =>
       entry.attempt !== undefined && retainedReplyEntryIds.has(entry.id) ? [entry.attempt.id] : [],

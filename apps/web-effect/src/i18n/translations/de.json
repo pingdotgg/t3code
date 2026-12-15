@@ -3700,6 +3700,8 @@
     " erneut zu versuchen."
   ],
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
+  "806f44c2bf6a1aa6": "T3 Code-Tools",
+  "4794fd5ae2302a97": [["count"], " immer erlaubt"],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3888,6 +3890,7 @@
     ]
   ],
   "a413c99814db28ad": "Genehmigung für Push-Hooks",
+  "c28f422543af48ca": "In diesem Projekt immer erlauben",
   "a27e1df3756e7612": "Push-Hooks dieses Repositorys ausführen?",
   "cd0fd292769f4198": "Hook-Datei",
   "86fd5e56fce46f08": "Konfigurierter Hook",
@@ -9869,10 +9872,10 @@
   "074b2e6983bd5858": "Füge eine Pull-Request-URL ein oder gib 123 / #123 ein.",
   "acd795adf745f820": "Verwende eine Pull-Request-URL, 123 oder #123.",
   "1c3eaaba2bc82f60": "Pull Request verknüpfen",
-  "26bf34aab3d1c14f": "Hänge einen Pull Request über seine URL an diesen Thread an oder über seine Nummer im Repository dieses Threads.",
   "f0e72f780902f355": "Pull-Request-URL oder #42",
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
+  "8ca7539ec2961742": [["author"], " möchte in ", ["baseBranch"], " mergen"],
   "c7a4547afc76fc56": "Ungültiger regulärer Ausdruck",
   "b22081731a91c44d": [
     ["results"],
@@ -10044,22 +10047,24 @@
   "4ce586391e170da8": "Pull Requests, die der Agent aus diesem Thread öffnet, landen hier. Verknüpfe selbst einen über URL oder Nummer.",
   "3050b8972fc460c8": ["Aktionen für #", ["number"]],
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["verknüpft ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " offen"],
-        "other": [["openCount"], " offen"]
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " verknüpft"],
-        "other": [["linkCount"], " verknüpft"]
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
       }
     ]
   ],
@@ -10328,7 +10333,18 @@
   "3d254f51c3c13c52": "Dieser Commit hat keine Dateiänderungen.",
   "1968340fef77df87": "Aufgelöst",
   "4100e38c3ee5783a": "Offen",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Kommentar"],
+        "other": [["count"], " Kommentare"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Veraltet",
+  "a56008a20d8b5b26": "Weitere Kommentare laden",
   "3f3738530c034958": "In einem Thread beheben",
   "0a1e46afca4b6be6": "Wieder öffnen",
   "fa70d2a49fb3a393": "Auflösen",
@@ -10580,6 +10596,7 @@
   "c4974782e5c2b1d0": "Reviewer werden geladen",
   "34ea35ca806412e8": "Labels werden geladen",
   "8f7ea3c09713225a": "Review abschließen",
+  "f398801cdffd7c63": "Von dir genehmigt",
   "5bfd2fec5d870931": "Wird genehmigt...",
   "b581e95321046024": "Genehmigung bestätigen?",
   "c16daa997ef15f38": "Mergen",
@@ -11273,6 +11290,7 @@
   "1e4cf3ff5b623253": [["pending"], " von ", ["total"], " laufen"],
   "6ec90227c1607200": "Alle Checks bestanden",
   "60da053abc3c4c8d": [["passed"], " von ", ["total"], " bestanden"],
+  "5c8f142514066aa3": "Ohne Schreibzugriff ist deine Genehmigung sichtbar, zählt aber nicht zu den erforderlichen Reviews.",
   "331f996f662b518c": "Wartet auf Review",
   "5bbcf39f010d35cd": [
     [
@@ -11378,6 +11396,11 @@
   "06aefab4ead61303": "Workflows konnten nicht genehmigt werden",
   "4fc09b0b8e318d50": ["Konflikte mit ", ["baseBranch"]],
   "d967b0104ee266d8": "Hat Konflikte",
+  "157fff4c984665e4": "Checks fehlgeschlagen",
+  "b5f2037327e4dd8b": "Dein Review",
+  "e4069c27c3532b77": "Checks laufen",
+  "cd5ecc149906cb2e": "Bereit zum Mergen",
+  "5c1d2b6a4c2adc66": "Checks erfolgreich",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11427,17 +11450,6 @@
   "aa33f1bf18961089": "Review angefordert",
   "37305383d6d62f7a": "Andere",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Änderungsanfrage genehmigt",
-        "mr": "Merge Request genehmigt",
-        "other": "Pull Request genehmigt"
-      }
-    ]
-  ],
   "c92c71007261fb79": "Review abgeschickt",
   "0ffee53dbbf9ba29": "Kommentar gespeichert",
   "a237d7da20208c76": "Antwort veröffentlicht",
@@ -13168,6 +13180,7 @@
   "69ec1271f1d3fabd": "Aufnahme abspielen",
   "8958d9bfd911cec5": "Diese Aufnahme konnte nicht abgespielt werden. Versuch erneut aufzunehmen.",
   "ff2669e4562b9ec4": "Wiedergabeposition der Aufnahme",
+  "2d65ecab1d4b2e9e": "Audiovorschau",
   "42477c06fd4c7f42": "Mikrofon testen",
   "13b2645dcf3f466a": "Zehn Sekunden aufnehmen und abspielen. Der Ton bleibt auf diesem Gerät.",
   "c78dc0538d1b2375": "Aufnahme verwerfen",
@@ -13231,6 +13244,7 @@
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
   "9224a78d8df7662a": [["label"], " kopiert."],
+  "dda62607690bac8e": "Code und Terminal brauchen eine Schrift mit fester Breite, daher wurde die aktuelle Schrift beibehalten.",
   "20206ef46d673040": [
     [
       "count",
@@ -14430,6 +14444,9 @@
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "990d57f287b68a18": "Ein Klick auf einen Pull-Request-Link öffnet ihn in T3 Code. Schalte das aus, um Pull-Request-Links wie andere Links bei deinem Git-Host zu öffnen.",
   "7db68e9926f245ec": "Pull Requests in T3 Code öffnen auf Standard zurücksetzen",
+  "6a328224de0502b9": "Standard",
+  "ffa3406e387d44ee": "Keine Schriften gefunden.",
+  "3a6db4ed8fb7bb53": "Schriften suchen…",
   "353b3edce762f5cc": "Aus",
   "6218c3fb8624cbcd": "Nur Benachrichtigungen",
   "763ad513af5fa9d2": "Nur Ton",
@@ -16136,8 +16153,37 @@
   "187fc7727daac71e": "Ziel zum Klonen auswählen",
   "f201ccf0028e4ba8": "Verzeichnisse",
   "f63601864f5b12a7": ["+", ["project"], " weitere"],
-  "6320668f9617754d": "Stack",
-  "60ca5ddbeb03d2dc": "Kette",
+  "bd3baaf50cfcdcdb": "Stack",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfrage"],
+              "mr": [["count"], " Merge Request"],
+              "other": [["count"], " Pull Request"]
+            }
+          ]
+        ],
+        "other": [
+          [
+            "term",
+            "select",
+            {
+              "cr": [["count"], " Änderungsanfragen"],
+              "mr": [["count"], " Merge Requests"],
+              "other": [["count"], " Pull Requests"]
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16674,6 +16720,7 @@
   "2a114c4f5385d50d": "Ausgabe wird geladen…",
   "98766e54ad2d4470": "Keine Ausgabe.",
   "f543c85b2b26b4f5": "Frühere Ausgabe nicht angezeigt",
+  "9aea90dd2673afd1": "Höhe der Befehlsausgabe ändern",
   "b4e94c16db1d9373": "Subagent",
   "a296bc3c238859b9": "Befehl",
   "b6ef047cb7b6c0dd": "Monitor",
@@ -16846,26 +16893,6 @@
       {
         "one": [["count"], " fehlgeschlagen"],
         "other": [["count"], " fehlgeschlagen"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wartet auf Aktion"],
-        "other": [["count"], " warten auf Aktion"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
       }
     ]
   ],
@@ -17494,6 +17521,7 @@
   "84f46bbfb6d142e3": "Eingabe",
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",
+  "df402692553d8fd4": "Sonstige Ausgabe",
   "0d0ebe731397aaf5": "Ausgabe",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",

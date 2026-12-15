@@ -4305,6 +4305,8 @@
     "."
   ],
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
+  "806f44c2bf6a1aa6": "Narzędzia T3 Code",
+  "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
   "1f18ce565b54190e": [
     [
       "count",
@@ -4514,6 +4516,7 @@
     ]
   ],
   "a413c99814db28ad": "Zatwierdzanie hooków push",
+  "c28f422543af48ca": "Zawsze zezwalaj w tym projekcie",
   "a27e1df3756e7612": "Uruchomić hooki push tego repozytorium?",
   "cd0fd292769f4198": "Plik hooka",
   "86fd5e56fce46f08": "Skonfigurowany hook",
@@ -10617,10 +10620,10 @@
   "074b2e6983bd5858": "Wklej adres URL pull requesta lub wpisz 123 / #123.",
   "acd795adf745f820": "Użyj adresu URL pull requesta, 123 lub #123.",
   "1c3eaaba2bc82f60": "Podlinkuj pull requesta",
-  "26bf34aab3d1c14f": "Dołącz pull request do tego wątku przez jego adres URL lub numer w repozytorium tego wątku.",
   "f0e72f780902f355": "Adres URL pull requesta lub #42",
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
+  "8ca7539ec2961742": [["author"], " chce scalić do ", ["baseBranch"]],
   "c7a4547afc76fc56": "Nieprawidłowe wyrażenie regularne",
   "b22081731a91c44d": [
     ["results"],
@@ -10804,26 +10807,28 @@
   "4ce586391e170da8": "Pull requesty otwierane przez agenta z tego wątku trafiają tutaj. Powiąż sam któryś z adresu URL albo numeru.",
   "3050b8972fc460c8": ["Akcje dla #", ["number"]],
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["połączono ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "few": [["openCount"], " otwarte"],
-        "many": [["openCount"], " otwartych"],
-        "one": [["openCount"], " otwarte"],
-        "other": [["openCount"], " otwartych"]
+        "few": [["count"], " powiązane"],
+        "many": [["count"], " powiązanych"],
+        "one": [["count"], " powiązany"],
+        "other": [["count"], " powiązanego"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "few": [["linkCount"], " powiązane"],
-        "many": [["linkCount"], " powiązanych"],
-        "one": [["linkCount"], " powiązane"],
-        "other": [["linkCount"], " powiązanych"]
+        "few": [["count"], " otwarte"],
+        "many": [["count"], " otwartych"],
+        "one": [["count"], " otwarty"],
+        "other": [["count"], " otwartego"]
       }
     ]
   ],
@@ -11102,7 +11107,20 @@
   "3d254f51c3c13c52": "Ten commit nie ma zmian w plikach.",
   "1968340fef77df87": "Rozwiązano",
   "4100e38c3ee5783a": "Otwarte",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " komentarze"],
+        "many": [["count"], " komentarzy"],
+        "one": [["count"], " komentarz"],
+        "other": [["count"], " komentarzy"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Nieaktualne",
+  "a56008a20d8b5b26": "Wczytaj więcej komentarzy",
   "3f3738530c034958": "Napraw w wątku",
   "0a1e46afca4b6be6": "Cofnij rozwiązanie",
   "fa70d2a49fb3a393": "Rozwiąż",
@@ -11402,6 +11420,7 @@
   "c4974782e5c2b1d0": "Wczytywanie recenzentów",
   "34ea35ca806412e8": "Wczytywanie etykiet",
   "8f7ea3c09713225a": "Zakończ przegląd",
+  "f398801cdffd7c63": "Zatwierdzono przez Ciebie",
   "5bfd2fec5d870931": "Zatwierdzanie...",
   "b581e95321046024": "Potwierdzić zatwierdzenie?",
   "c16daa997ef15f38": "Scal",
@@ -12242,6 +12261,7 @@
   "1e4cf3ff5b623253": [["pending"], " z ", ["total"], " uruchomionych"],
   "6ec90227c1607200": "Wszystkie sprawdzenia zakończyły się powodzeniem",
   "60da053abc3c4c8d": [["passed"], " z ", ["total"], " zakończonych powodzeniem"],
+  "5c8f142514066aa3": "Bez uprawnień do zapisu Twoje zatwierdzenie jest widoczne, ale nie liczy się do wymaganych przeglądów.",
   "331f996f662b518c": "Oczekujące na przegląd",
   "5bbcf39f010d35cd": [["date"], ", ", ["time"]],
   "4a0fe16bbac8d9cf": "Dodaj reakcję",
@@ -12336,6 +12356,11 @@
   "06aefab4ead61303": "Nie udało się zatwierdzić przepływów pracy",
   "4fc09b0b8e318d50": ["Konflikty z ", ["baseBranch"]],
   "d967b0104ee266d8": "Z konfliktami",
+  "157fff4c984665e4": "Kontrole nie przechodzą",
+  "b5f2037327e4dd8b": "Twój przegląd",
+  "e4069c27c3532b77": "Kontrole w toku",
+  "cd5ecc149906cb2e": "Gotowe do scalenia",
+  "5c1d2b6a4c2adc66": "Kontrole przechodzą",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -12385,18 +12410,6 @@
   "aa33f1bf18961089": "Zażądano przeglądu",
   "37305383d6d62f7a": "Pozostali",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Change request",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " zatwierdzony"
-  ],
   "c92c71007261fb79": "Przesłano przegląd",
   "0ffee53dbbf9ba29": "Zapisano komentarz",
   "a237d7da20208c76": "Opublikowano odpowiedź",
@@ -14218,6 +14231,7 @@
   "69ec1271f1d3fabd": "Odtwórz nagranie",
   "8958d9bfd911cec5": "Nie udało się odtworzyć tego nagrania. Spróbuj nagrać ponownie.",
   "ff2669e4562b9ec4": "Pozycja odtwarzania nagrania",
+  "2d65ecab1d4b2e9e": "Podgląd audio",
   "42477c06fd4c7f42": "Przetestuj mikrofon",
   "13b2645dcf3f466a": "Nagraj dziesięć sekund i odtwórz. Dźwięk zostaje na tym urządzeniu.",
   "c78dc0538d1b2375": "Odrzuć nagranie",
@@ -14269,6 +14283,7 @@
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
   "9224a78d8df7662a": ["Skopiowano ", ["label"], "."],
+  "dda62607690bac8e": "Kod i terminal wymagają czcionki o stałej szerokości, dlatego bieżąca czcionka została zachowana.",
   "20206ef46d673040": [
     [
       "count",
@@ -15535,6 +15550,9 @@
   "04f0afcb696860e0": "Zresetuj proaktywne panele do domyślnych",
   "990d57f287b68a18": "Kliknięcie linku pull request otwiera go w T3 Code. Wyłącz, aby otwierać linki pull request jak każdy inny, na Twoim hoście gita.",
   "7db68e9926f245ec": "Resetuj otwieranie pull requestów w T3 Code do wartości domyślnej",
+  "6a328224de0502b9": "domyślna",
+  "ffa3406e387d44ee": "Nie znaleziono czcionek.",
+  "3a6db4ed8fb7bb53": "Szukaj czcionek…",
   "353b3edce762f5cc": "Wyłączone",
   "6218c3fb8624cbcd": "Tylko powiadomienia",
   "763ad513af5fa9d2": "Tylko dźwięk",
@@ -17293,8 +17311,67 @@
   "187fc7727daac71e": "Wybierz, gdzie sklonować",
   "f201ccf0028e4ba8": "Katalogi",
   "f63601864f5b12a7": ["+", ["project"], " więcej"],
-  "6320668f9617754d": "stos",
-  "60ca5ddbeb03d2dc": "łańcuch",
+  "bd3baaf50cfcdcdb": "Stos",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
+          ]
+        ],
+        "many": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
+          ]
+        ],
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Zgłoszenie ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -17972,6 +18049,7 @@
   "2a114c4f5385d50d": "Wczytywanie wyjścia…",
   "98766e54ad2d4470": "Brak wyjścia.",
   "f543c85b2b26b4f5": "Wcześniejsze wyjście niewyświetlone",
+  "9aea90dd2673afd1": "Zmień wysokość danych wyjściowych polecenia",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "polecenie",
   "b6ef047cb7b6c0dd": "monitor",
@@ -18148,28 +18226,6 @@
         "many": [["count"], " nieudanych"],
         "one": [["count"], " nieudane"],
         "other": [["count"], " nieudanych"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " oczekuje na działanie"],
-        "other": [["count"], " oczekuje na działanie"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działające"],
-        "many": [["count"], " działających"],
-        "one": [["count"], " działający"],
-        "other": [["count"], " działających"]
       }
     ]
   ],
@@ -18770,6 +18826,7 @@
   "84f46bbfb6d142e3": "Wejście",
   "28b61d66af6934a2": "Odczyt cache",
   "8a51da6d48b38844": "Zapis cache",
+  "df402692553d8fd4": "Pozostałe wyjście",
   "0d0ebe731397aaf5": "Wyjście",
   "d1d1a52cef61e4ec": "Standardowe",
   "713e62905a105d79": "Szybki",

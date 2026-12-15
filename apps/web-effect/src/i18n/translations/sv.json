@@ -3630,6 +3630,8 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "806f44c2bf6a1aa6": "T3 Code-verktyg",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "1f18ce565b54190e": [
     [
       "count",
@@ -3818,6 +3820,7 @@
     ]
   ],
   "a413c99814db28ad": "Godkännande av push-hooks",
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
@@ -9716,10 +9719,10 @@
   "074b2e6983bd5858": "Klistra in en pull request-URL eller ange 123 / #123.",
   "acd795adf745f820": "Använd en pull request-URL, 123 eller #123.",
   "1c3eaaba2bc82f60": "Länka pull request",
-  "26bf34aab3d1c14f": "Koppla en pull request till den här tråden med dess URL, eller med dess nummer för trådens repo.",
   "f0e72f780902f355": "Pull request-URL eller #42",
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
+  "8ca7539ec2961742": [["author"], " vill sammanfoga till ", ["baseBranch"]],
   "c7a4547afc76fc56": "Ogiltigt reguljärt uttryck",
   "b22081731a91c44d": [
     ["results"],
@@ -9881,22 +9884,24 @@
   "4ce586391e170da8": "Pull requests som agenten öppnar från den här tråden hamnar här. Länka en själv från en URL eller ett nummer.",
   "3050b8972fc460c8": ["Åtgärder för #", ["number"]],
   "3d6039f3e56f6448": "Väntar på värdens status",
-  "7079fde621bea037": [
+  "8e1d1f8991fdb668": ["länkad ", ["time"]],
+  "d2645d42c8609ac7": [
     [
-      "openCount",
+      "count",
       "plural",
       {
-        "one": [["openCount"], " öppen"],
-        "other": [["openCount"], " öppna"]
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
       }
-    ],
-    " · ",
+    ]
+  ],
+  "5b244ccb8a5d771e": [
     [
-      "linkCount",
+      "count",
       "plural",
       {
-        "one": [["linkCount"], " länkad"],
-        "other": [["linkCount"], " länkade"]
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
       }
     ]
   ],
@@ -10169,7 +10174,18 @@
   "3d254f51c3c13c52": "Den här commiten har inga filändringar.",
   "1968340fef77df87": "Löst",
   "4100e38c3ee5783a": "Öppen",
+  "0d98ad687ea383e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kommentar"],
+        "other": [["count"], " kommentarer"]
+      }
+    ]
+  ],
   "bf783191a452b78a": "Inaktuell",
+  "a56008a20d8b5b26": "Läs in fler kommentarer",
   "3f3738530c034958": "Åtgärda i en tråd",
   "0a1e46afca4b6be6": "Markera som olöst",
   "fa70d2a49fb3a393": "Markera som löst",
@@ -10430,6 +10446,7 @@
   "c4974782e5c2b1d0": "Granskare läses in",
   "34ea35ca806412e8": "Etiketter läses in",
   "8f7ea3c09713225a": "Avsluta granskningen",
+  "f398801cdffd7c63": "Du godkände",
   "5bfd2fec5d870931": "Godkänner...",
   "b581e95321046024": "Bekräfta godkännande?",
   "c16daa997ef15f38": "Merga",
@@ -11134,6 +11151,7 @@
   "1e4cf3ff5b623253": [["pending"], " av ", ["total"], " körs"],
   "6ec90227c1607200": "Alla kontroller godkända",
   "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
+  "5c8f142514066aa3": "Utan skrivbehörighet syns ditt godkännande, men det räknas inte till de obligatoriska granskningarna.",
   "331f996f662b518c": "Väntar på granskning",
   "5bbcf39f010d35cd": [
     [
@@ -11247,6 +11265,11 @@
   "06aefab4ead61303": "Kunde inte godkänna arbetsflöden",
   "4fc09b0b8e318d50": ["Konflikter med ", ["baseBranch"]],
   "d967b0104ee266d8": "Har konflikter",
+  "157fff4c984665e4": "Kontroller misslyckas",
+  "b5f2037327e4dd8b": "Din granskning",
+  "e4069c27c3532b77": "Kontrollerna körs",
+  "cd5ecc149906cb2e": "Redo att mergas",
+  "5c1d2b6a4c2adc66": "Kontroller godkända",
   "fb581dbaf544ca9c": [
     [
       "term",
@@ -11296,18 +11319,6 @@
   "aa33f1bf18961089": "Granskning begärd",
   "37305383d6d62f7a": "Andra",
   "b60c6f5596506089": "Stack auto-merge cancelled",
-  "30f9faf608c0b074": [
-    [
-      "term",
-      "select",
-      {
-        "cr": "Ändringsbegäran",
-        "mr": "Merge request",
-        "other": "Pull request"
-      }
-    ],
-    " godkänd"
-  ],
   "c92c71007261fb79": "Granskningen skickades",
   "0ffee53dbbf9ba29": "Kommentaren sparades",
   "a237d7da20208c76": "Svaret publicerades",
@@ -13017,6 +13028,7 @@
   "69ec1271f1d3fabd": "Spela upp inspelningen",
   "8958d9bfd911cec5": "Kunde inte spela upp inspelningen. Försök spela in igen.",
   "ff2669e4562b9ec4": "Uppspelningsposition för inspelningen",
+  "2d65ecab1d4b2e9e": "Ljudförhandsvisning",
   "42477c06fd4c7f42": "Testa mikrofonen",
   "13b2645dcf3f466a": "Spela in tio sekunder och spela upp det. Ljudet stannar på den här enheten.",
   "c78dc0538d1b2375": "Kasta inspelningen",
@@ -13072,6 +13084,7 @@
   "8f3543ce0f2efc8f": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "9ee6f063bf6f5ed6": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",
   "9224a78d8df7662a": ["Kopierade ", ["label"], "."],
+  "dda62607690bac8e": "Kod och terminal kräver ett teckensnitt med fast bredd, så det aktuella teckensnittet behölls.",
   "20206ef46d673040": [
     [
       "count",
@@ -14271,6 +14284,9 @@
   "04f0afcb696860e0": "Återställ proaktiva paneler till standard",
   "990d57f287b68a18": "När du klickar på en länk till en pull request öppnas den i T3 Code. Stäng av för att öppna länkar till pull requests som vanliga länkar, hos din Git-värd.",
   "7db68e9926f245ec": "Återställ Öppna pull requests i T3 Code till standard",
+  "6a328224de0502b9": "standard",
+  "ffa3406e387d44ee": "Inga teckensnitt hittades.",
+  "3a6db4ed8fb7bb53": "Sök teckensnitt…",
   "353b3edce762f5cc": "Av",
   "6218c3fb8624cbcd": "Bara aviseringar",
   "763ad513af5fa9d2": "Bara ljud",
@@ -15945,8 +15961,41 @@
   "187fc7727daac71e": "Välj var du vill klona",
   "f201ccf0028e4ba8": "Kataloger",
   "f63601864f5b12a7": ["+", ["project"], " till"],
-  "6320668f9617754d": "stack",
-  "60ca5ddbeb03d2dc": "kedja",
+  "bd3baaf50cfcdcdb": "Stack",
+  "0c48e9d021669ff5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ]
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ]
+        ]
+      }
+    ]
+  ],
   "35e3215e8ad8e268": ["Ärende ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -16498,6 +16547,7 @@
   "2a114c4f5385d50d": "Läser in utdata…",
   "98766e54ad2d4470": "Inga utdata.",
   "f543c85b2b26b4f5": "Tidigare utdata visas inte",
+  "9aea90dd2673afd1": "Ändra höjd på kommandots utdata",
   "b4e94c16db1d9373": "subagent",
   "a296bc3c238859b9": "kommando",
   "b6ef047cb7b6c0dd": "övervakare",
@@ -16670,26 +16720,6 @@
       {
         "one": [["count"], " misslyckades"],
         "other": [["count"], " misslyckades"]
-      }
-    ]
-  ],
-  "46c60b6d49263467": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " väntar på åtgärd"],
-        "other": [["count"], " väntar på åtgärd"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " körs"],
-        "other": [["count"], " körs"]
       }
     ]
   ],
@@ -17269,6 +17299,7 @@
   "84f46bbfb6d142e3": "Inmatning",
   "28b61d66af6934a2": "Cacheläsning",
   "8a51da6d48b38844": "Cacheskrivning",
+  "df402692553d8fd4": "Övriga utdata",
   "0d0ebe731397aaf5": "Utdata",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Snabb",
