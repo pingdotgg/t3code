@@ -88,6 +88,7 @@ import {
   List,
   type ListDataSourceConfig,
   type ListItem,
+  type ListProps,
   type ListRenderers,
   type ViewRef,
   View,
@@ -314,9 +315,15 @@ function measureChatRows(
   function measure() {
     frame = undefined;
     let remaining = viewport;
+    let shelfExpanded = false;
     for (let i = 0; i < rows.itemCount; i++) {
       const item = rows.getItem(i);
       if (item.type === "shelfGap") continue;
+      if (item.type === "shelf") {
+        shelfExpanded = item.data.expanded;
+      } else if (shelfExpanded || item.type === "showMore") {
+        continue;
+      }
       const height = views.get(item.key)?.getFrame().height;
       if (!height) {
         remaining = 0;
@@ -1242,9 +1249,12 @@ function ChatsContent() {
       syncingEnvironmentIds,
     ],
   );
+  const [expandedShelfKind, setExpandedShelfKind] = useState<ShelfKind | null>(null);
   const toggleShelf = useCallback((kind: ShelfKind) => {
     const key = SHELF_PREFERENCE[kind];
-    void savePreferences({ [key]: !readPreferences()[key] });
+    const nextExpanded = !readPreferences()[key];
+    setExpandedShelfKind(nextExpanded ? kind : null);
+    void savePreferences({ [key]: nextExpanded });
   }, []);
   const toggleProjectFolder = useCallback((folderKey: string) => {
     const next = new Set(readPreferences().threadListCollapsedProjectFolders);
@@ -1328,8 +1338,22 @@ function ChatsContent() {
   const [noticeClearance, setNoticeClearance] = useState(0);
   // Only subscribe to top/bottom safe area on iOS when rows could fit in one screen (shelf gap),
   // avoiding re-renders at cold launch and on every navigation-bar collapse frame while scrolling.
+  let collapsedItemCount = 0;
+  let inExpandedShelf = false;
+  for (const entry of items) {
+    if (
+      entry.type === "list-working-shelf" ||
+      entry.type === "list-snoozed-shelf" ||
+      entry.type === "list-settled-shelf"
+    ) {
+      inExpandedShelf = entry.expanded;
+      collapsedItemCount++;
+    } else if (!inExpandedShelf) {
+      collapsedItemCount++;
+    }
+  }
   const mightFitShelves =
-    items.length * SHELF_MIN_HEIGHT < height &&
+    collapsedItemCount * SHELF_MIN_HEIGHT < height &&
     (layout.workingCount > 0 || layout.snoozedCount > 0 || layout.settledCount > 0);
   const verticalInsets = useSafeArea(
     ...(Platform.OS === "android"
@@ -1347,7 +1371,7 @@ function ChatsContent() {
     listBottomPadding -
     (Platform.OS === "ios" ? verticalInsets.top + verticalInsets.bottom : 0);
   const [shelfGap, setShelfGap] = useState(0);
-  const canFit = mightFitShelves && items.length * SHELF_MIN_HEIGHT < listHeight;
+  const canFit = mightFitShelves && collapsedItemCount * SHELF_MIN_HEIGHT < listHeight;
   if (!canFit && shelfGap > 0) setShelfGap(0);
   const spacing = useMemo(
     () => (canFit && width > 0 ? measureChatRows(rows, listHeight, setShelfGap) : null),
@@ -1356,10 +1380,57 @@ function ChatsContent() {
   useLayoutEffect(() => spacing?.subscribe(), [spacing]);
   const gap = spacing === null ? 0 : shelfGap;
   const renderers = spacing?.renderers ?? chatRenderers;
+  const shelfAnchorItem = useMemo<ListProps<Rows>["anchorItem"]>(() => {
+    if (expandedShelfKind === null || listHeight <= 0) return undefined;
+    const shelfType = `list-${expandedShelfKind}-shelf` as const;
+    const shelfIndex = items.findIndex((entry) => entry.type === shelfType);
+    if (shelfIndex < 0) return undefined;
+    const shelfEntry = items[shelfIndex];
+    if (
+      !shelfEntry ||
+      (shelfEntry.type !== "list-working-shelf" &&
+        shelfEntry.type !== "list-snoozed-shelf" &&
+        shelfEntry.type !== "list-settled-shelf") ||
+      !shelfEntry.expanded
+    ) {
+      return undefined;
+    }
+    let lastRowIndex = shelfIndex;
+    for (let i = shelfIndex + 1; i < items.length; i++) {
+      const entry = items[i];
+      if (
+        !entry ||
+        entry.type === "list-working-shelf" ||
+        entry.type === "list-snoozed-shelf" ||
+        entry.type === "list-settled-shelf"
+      ) {
+        break;
+      }
+      lastRowIndex = i;
+    }
+    if (lastRowIndex === shelfIndex) return undefined;
+    const expandedRowCount = lastRowIndex - shelfIndex;
+    if (SHELF_MIN_HEIGHT + expandedRowCount * 72 <= listHeight) {
+      const lastEntry = items[lastRowIndex]!;
+      const lastType: keyof Rows =
+        lastEntry.type === "list-thread"
+          ? threadRowCellType(lastEntry.item)
+          : lastEntry.type === "list-group"
+            ? "group"
+            : lastEntry.type === "list-pending"
+              ? "pending"
+              : lastEntry.type === "list-project-folder"
+                ? "projectFolder"
+                : "projectFolderMore";
+      return { type: lastType, key: lastEntry.key, alignment: 1 };
+    }
+    return { type: "shelf", key: shelfEntry.key, alignment: 0 };
+  }, [expandedShelfKind, items, listHeight]);
   const chatsList = useMemo(
     () => (
       <List
         dataSource={rows}
+        anchorItem={shelfAnchorItem}
         renderers={renderers}
         estimatedItemSize={72}
         contentPadding={{
@@ -1371,7 +1442,14 @@ function ChatsContent() {
         layout={{ flex: 1 }}
       />
     ),
-    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
+    [
+      rows,
+      shelfAnchorItem,
+      renderers,
+      horizontalInsets.left,
+      horizontalInsets.right,
+      listBottomPadding,
+    ],
   );
 
   const hasAnyThreads =
