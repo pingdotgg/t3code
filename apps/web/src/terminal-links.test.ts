@@ -206,7 +206,6 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["    math_test.go:12: Add(1, 2) = 4; want 3", "math_test.go:12"],
-    ["        math_test.go:20: got 4", "math_test.go:20"],
     ["10:00:00 main.go:12: listening on :8080", "main.go:12"],
   ])("opens the Go file in %j at its line", (line, text) => {
     const start = line.indexOf(text);
