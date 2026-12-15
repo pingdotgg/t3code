@@ -2694,8 +2694,8 @@ describe("question answer paths", () => {
             1,
           );
           const documents = yield* DocumentText.DocumentText;
-          expect(yield* documents.ensure(path)).toBe(path + ".txt");
-          expect(NodeFS.readFileSync(path + ".txt", "utf8")).toBe(extracted);
+          expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
+          expect(NodeFS.readFileSync(extractedTextPath(path), "utf8")).toBe(extracted);
         }
         if (item.ext === "docx") {
           end.writeUInt16LE(2049, 8);
