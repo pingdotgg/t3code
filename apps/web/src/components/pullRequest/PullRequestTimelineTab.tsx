@@ -35,6 +35,7 @@ import {
 } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -432,6 +433,7 @@ function ConversationGroup({
     disclosure.onChange(next);
   };
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const actors = uniqueConversationActors(events);
   const first = events[0];
   if (first === undefined) return null;
@@ -457,8 +459,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: events.length },
                   {
-                    one: part`${{ formatted: events.length.toLocaleString() }} comment`,
-                    other: part`${{ formatted: events.length.toLocaleString() }} comments`,
+                    one: part`${{ formatted: formatCount(events.length) }} comment`,
+                    other: part`${{ formatted: formatCount(events.length) }} comments`,
                   },
                 )}`}
               </span>
@@ -466,8 +468,8 @@ function ConversationGroup({
                 {gt`${plural(
                   { count: actors.length },
                   {
-                    one: part`${{ formatted: actors.length.toLocaleString() }} author`,
-                    other: part`${{ formatted: actors.length.toLocaleString() }} authors`,
+                    one: part`${{ formatted: formatCount(actors.length) }} author`,
+                    other: part`${{ formatted: formatCount(actors.length) }} authors`,
                   },
                 )}`}{" "}
                 · <RelativeTime timestamp={first.at} />
@@ -526,6 +528,7 @@ function ReviewThreadEvent({
   reactions: ReactionSurface;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const dismissed = pullRequestReviewOutcome(event.reviewState) === "dismissed";
   const [expanded, setExpanded] = useState(
     () =>
@@ -593,8 +596,8 @@ function ReviewThreadEvent({
                 {gt`${plural(
                   { count: replyCount },
                   {
-                    one: part`${{ formatted: replyCount.toLocaleString() }} reply`,
-                    other: part`${{ formatted: replyCount.toLocaleString() }} replies`,
+                    one: part`${{ formatted: formatCount(replyCount) }} reply`,
+                    other: part`${{ formatted: formatCount(replyCount) }} replies`,
                   },
                 )}`}
               </>
