@@ -8059,7 +8059,6 @@
   "109d9b2e249f0b3b": "Einige Threads konnten nicht aktualisiert werden",
   "44ef83b3044fe629": "Thread-Gruppe konnte nicht aktualisiert werden",
   "69b4919df47f81df": "Prüfe die Verbindung und versuche es erneut.",
-  "e383e5fef833243b": "Gruppe umbenennen",
   "016a8894ec3445da": "Gruppierung aufheben",
   "3f6d72fd4277b411": "Zur Gruppe hinzufügen",
   "1d712cbfb1c36bc6": "Gruppenname",
@@ -8992,7 +8991,6 @@
   "8df2dbefb38f01e9": "Einstellung nicht gespeichert",
   "98fbae839ccbf26f": ["Konnte nicht auf ", ["label"], " gespeichert werden: ", ["error"]],
   "b17960a16cc445b4": "Das Speichern ist fehlgeschlagen. Verbinde dich neu und speichere erneut.",
-  "917a4fde1c0f4874": "Aktualisiere ältere Server, um diese Einstellung zu speichern.",
   "80d6f348b2263cd0": "Einstellung in einigen Umgebungen gespeichert",
   "e75521c17d51ef09": ["Gespeichert auf ", ["environments"], "."],
   "5ddd22b70b76ed3e": "In Seitenleiste öffnen",
@@ -17597,6 +17595,9 @@
   "5e44213d3518a6cd": "beta gruppe zusammengehörige threads seitenleiste rechner zur Gruppe hinzufügen in Gruppe verschieben organisieren nach Thema Projekte Forks Subagenten",
   "d15c3375b72fa1de": "Ordner-Threads in zwei Zeilen anzeigen: der Titel, darunter die Elemente, die du in „Darstellung“ auf der Thread-Karte der Seitenleiste platzierst.",
   "6601877529f4e924": "Zweizeilige Ordnerzeilen",
+  "ce10c93218c1a0df": "Eine Thread-Gruppe und ihre Threads in der Farbe des Gruppensymbols einfärben.",
+  "76d55f86413808ad": "Gruppenfarbe als Hintergrund",
+  "0fe6e693462795bc": "beta thread gruppe tönung farbe hintergrund hervorhebung seitenleiste tint colour background",
   "53d1365efb943e75": "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Melde dich bei T3 Connect an, um Gastlinks zu nutzen.",
   "8d64869059ad6f90": "Gastlinks",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
@@ -21558,7 +21559,6 @@
   "dd34a9899eea60c4": "Gruppe abschließen",
   "1a6b9a352e22522d": "Gruppe reaktivieren",
   "4f6d4b853f5e7adc": "Gruppe zurückstellen",
-  "9061c9db0c7c9863": "Gruppe umbenennen",
   "67f766e89d72d0c8": "Gruppierung aufheben",
   "fff4e0dabbb7668d": "Neuer Thread in Gruppe",
   "3054a3b9fe618eeb": ["In Gruppe ", ["name"]],
@@ -23566,5 +23566,88 @@
   "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
   "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
   "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
-  "6b499328e2821246": "Übersprungene Einträge laden"
+  "6b499328e2821246": "Übersprungene Einträge laden",
+  "8e13d7c081a05ceb": "Gruppe bearbeiten",
+  "4ee6b4e9f9d6e111": "Ändere Name, Symbol und Farbe der Gruppe.",
+  "6e2bc642c17e5d14": "Symbol entfernen",
+  "69d1141bccec3edb": "Gruppe bearbeiten",
+  "59ca3b2b117d0f54": "Arbeit",
+  "afbbef0baf3004c3": "Code",
+  "24d6ed67b6dcbe09": "Dateien",
+  "a3a314ba1c5a1eb1": "Status",
+  "ef680014dbe0b225": "Objekte",
+  "09836b4f20f745f2": "Orte",
+  "fa2be7d39b4fcad2": "Arbeit und Technik",
+  "a20c235845dc6f7e": "Ideen und Status",
+  "f98a3eced4876b0c": "Freizeit und Leben",
+  "99787fcc8906b220": "Emoji",
+  "9f218771174cc38d": "Monogramm",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " T3-Feedbackbericht verfasst"],
+        "other": [["count"], " T3-Feedbackberichte verfasst"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu verfassen"],
+        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu verfassen"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Feedback verfasst",
+        "declined": "Verfassen von T3-Feedback abgelehnt",
+        "failed": "T3-Feedback konnte nicht verfasst werden",
+        "inProgress": "T3-Feedback wird verfasst",
+        "other": "T3-Feedback wird verfasst",
+        "stopped": "Verfassen von T3-Feedback abgebrochen"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["T3-Tools ", ["count"], "-mal durchsucht"],
+        "other": ["T3-Tools ", ["count"], "-mal durchsucht"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"],
+        "other": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3-Tools durchsucht",
+        "declined": "Durchsuchen von T3-Tools abgelehnt",
+        "failed": "T3-Tools konnten nicht durchsucht werden",
+        "inProgress": "T3-Tools werden durchsucht",
+        "other": "T3-Tools werden durchsucht",
+        "stopped": "Durchsuchen von T3-Tools abgebrochen"
+      }
+    ]
+  ]
 }

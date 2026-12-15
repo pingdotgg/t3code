@@ -37,7 +37,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { type MessageResolver } from "~/i18n/messages";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -678,7 +678,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const openCheck = (url: string) => {
     void openLink(url).catch((error: unknown) => {
       console.error(error);
-      toastManager.add({ type: "error", title: m(msg("Unable to open check details")) });
+      toastManager.add({ type: "error", title: resolve(msg("Unable to open check details")) });
     });
   };
 
@@ -824,8 +824,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     } else if (failure !== null) {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not save the description")),
-        description: readableFailure(failure, m(SAVE_FAILURE_HINT)),
+        title: resolve(msg("Could not save the description")),
+        description: readableFailure(failure, resolve(SAVE_FAILURE_HINT)),
       });
     }
     // The server may still hold the description it read before the edit elsewhere, so a
@@ -866,8 +866,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       if (result._tag === "Failure") {
         toastManager.add({
           type: "error",
-          title: m(msg("Could not save the comment")),
-          description: readableFailure(squashAtomCommandFailure(result), m(SAVE_FAILURE_HINT)),
+          title: resolve(msg("Could not save the comment")),
+          description: readableFailure(
+            squashAtomCommandFailure(result),
+            resolve(SAVE_FAILURE_HINT),
+          ),
         });
         return;
       }

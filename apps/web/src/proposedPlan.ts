@@ -4,16 +4,16 @@ import {
   proposedPlanTitle,
   proposedPlanTitleMarkdown,
 } from "@t3tools/shared/proposedPlanText";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import type { MessageResolver } from "./i18n/messages";
 
 export function buildCollapsedProposedPlanPreviewMarkdown(
   planMarkdown: string,
   options?: {
     maxLines?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);

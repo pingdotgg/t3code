@@ -7,7 +7,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { PullRequestOperationError, type PullRequestComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useGT, select } from "gt-react-native";
+import { useMessages, useGT, select } from "gt-react-native";
 import { use, useRef, useState } from "react";
 import { View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -20,7 +20,6 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
-import { m } from "../../i18n/messages";
 
 export type PullRequestEditParams = PullRequestParams &
   (
@@ -37,6 +36,7 @@ export type PullRequestEditParams = PullRequestParams &
 const isPullRequestOperationError = Schema.is(PullRequestOperationError);
 
 export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEditParams>) {
+  const m = useMessages();
   const params = route.params;
   const navigation = useNavigation();
   const target = pullRequestTarget(params);
