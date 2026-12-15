@@ -103,6 +103,50 @@ describe("McpSignIn", () => {
       }),
   );
 
+  it.effect(
+    "a sign-in finishes in the session it started in when another thread reports the server, as apps/web (#54291)",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(McpSignIn, props);
+        s.loaded("grants", grants)
+          .loaded("gateway", gateway)
+          .loaded("signedInAt", null)
+          .click(HtmlLocator.role("button", { name: "Sign in" }))
+          .expectExact(StartSignIn.make({ ...signIn, attempt: 1 }))
+          .resolve(
+            StartSignIn,
+            McpSignInMessage.Started({ attempt: 1, url: "https://auth.example/authorize" }),
+          )
+          .props({
+            ...props,
+            threadId: ThreadId.make("thread-2"),
+            providerThreadId: ProviderThreadId.make("provider-thread-2"),
+          })
+          .loaded("signedInAt", null)
+          .type(
+            HtmlLocator.role("textbox", { name: "Address of the page your browser opened" }),
+            "http://127.0.0.1:4000/callback?code=1",
+          )
+          .click(HtmlLocator.role("button", { name: "Finish sign-in" }))
+          .expectExact(
+            CompleteSignIn.make({
+              ...signIn,
+              attempt: 1,
+              callbackUrl: "http://127.0.0.1:4000/callback?code=1",
+            }),
+          )
+          .resolve(CompleteSignIn, McpSignInMessage.Finished({ attempt: 1 }))
+          .sent(
+            Toast.Owner,
+            Toast.add({
+              id: "mcp-sign-in:linear",
+              variant: "success",
+              title: "Signed in to linear",
+            }),
+          );
+      }),
+  );
+
   it.effect("without the providers permission the card is a row that says where to sign in", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(McpSignIn, props);

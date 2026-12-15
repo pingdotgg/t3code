@@ -67,6 +67,7 @@ export const makeMemory = Effect.gen(function* () {
     mcpSignInComplete: (server) => Ref.update(signedIn, (names) => new Set([...names, server])),
     mcpSignOut: (server) =>
       Ref.update(signedIn, (names) => new Set([...names].filter((name) => name !== server))),
+    removeMcpServer: () => Effect.void,
   };
   return api;
 });

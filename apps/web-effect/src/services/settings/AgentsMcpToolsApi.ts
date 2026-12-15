@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isManagedSettingPath,
   McpServerConfig,
+  type ProjectId,
   WS_METHODS,
   type AgentMcpServers,
   type McpGatewayServers,
@@ -40,6 +41,7 @@ export class AgentsMcpToolsRequestError extends Schema.TaggedError<AgentsMcpTool
       "mcpSignInStart",
       "mcpSignInComplete",
       "mcpSignOut",
+      "removeMcpServer",
     ]),
     server: Schema.optional(Schema.String),
     cause: Schema.Defect(),
@@ -78,7 +80,19 @@ export interface AgentsMcpToolsApi {
     server: string,
     callbackUrl: string,
   ) => Effect.Effect<void, McpToolsError>;
-  readonly mcpSignOut: (server: string) => Effect.Effect<void, McpToolsError>;
+  /**
+   * With `removingFrom`, the sign-in stays while another config uses it: a project's, or the
+   * environment's when null.
+   */
+  readonly mcpSignOut: (
+    server: string,
+    removingFrom?: ProjectId | null,
+  ) => Effect.Effect<void, McpToolsError>;
+  /** Removes one project's server, or turns an agent's own off for agents in T3 Code. */
+  readonly removeMcpServer: (
+    name: string,
+    from: { readonly projectId: ProjectId } | "agent",
+  ) => Effect.Effect<void, McpToolsError>;
 }
 
 export const make = Effect.gen(function* () {
@@ -145,10 +159,22 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
-    mcpSignOut: Effect.fn("SettingsAgentsApi.mcpSignOut")(function* (server) {
+    mcpSignOut: Effect.fn("SettingsAgentsApi.mcpSignOut")(function* (server, removingFrom) {
       const client = yield* getClient;
-      yield* client[WS_METHODS.mcpGatewaySignOut]({ server }).pipe(
-        Effect.mapError(fail("mcpSignOut", server)),
+      yield* client[WS_METHODS.mcpGatewaySignOut]({
+        server,
+        ...(removingFrom === undefined ? {} : { removingFrom }),
+      }).pipe(Effect.mapError(fail("mcpSignOut", server)));
+    }),
+    removeMcpServer: Effect.fn("SettingsAgentsApi.removeMcpServer")(function* (name, from) {
+      const client = yield* getClient;
+      yield* serverConfig.saved(
+        client[WS_METHODS.serverUpdateSettings]({
+          patch:
+            from === "agent"
+              ? { setAgentMcpServerOff: { name, off: true } }
+              : { removeProjectMcpServer: { projectId: from.projectId, name } },
+        }).pipe(Effect.mapError(fail("removeMcpServer", name))),
       );
     }),
   };

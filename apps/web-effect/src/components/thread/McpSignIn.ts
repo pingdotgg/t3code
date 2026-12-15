@@ -325,7 +325,7 @@ const signInDialog = (h: H, m: M, server: string, model: DialogState) =>
       }),
   });
 
-const closed = { phase: "idle" as const, url: null, message: "", callbackUrl: "" };
+const closed = { phase: "idle" as const, url: null, message: "", callbackUrl: "", active: null };
 
 /** apps/web's done: the dialog closes and a toast says the server is signed in. */
 const signedInToast = (m: M, server: string) =>
@@ -350,6 +350,13 @@ export const McpSignIn = Html.component({
     message: Schema.String,
     callbackUrl: Schema.String,
     attempt: Schema.Number,
+    /**
+     * The session the open sign-in runs in. Another thread may report the same failure while the
+     * browser is open, so the dialog keeps finishing where it started.
+     */
+    active: Schema.NullOr(
+      Schema.Struct({ threadId: ThreadId, providerThreadId: ProviderThreadId }),
+    ),
     /** The latest copy of the link, while its check still shows; 0 when none does. */
     copied: Schema.Number,
   }),
@@ -397,13 +404,12 @@ export const McpSignIn = Html.component({
     update: {
       PressedSignIn: ($) => {
         const attempt = $.model.attempt + 1;
-        return $.evolve({ ...closed, phase: "starting" as const, attempt }).run(
-          StartSignIn.make({
-            server: $.props.server,
-            threadId: $.props.threadId,
-            providerThreadId: $.props.providerThreadId,
-            attempt,
-          }),
+        const active =
+          $.model.phase !== "idle" && $.model.active !== null
+            ? $.model.active
+            : { threadId: $.props.threadId, providerThreadId: $.props.providerThreadId };
+        return $.evolve({ ...closed, phase: "starting" as const, attempt, active }).run(
+          StartSignIn.make({ server: $.props.server, ...active, attempt }),
         );
       },
       Started: ($, { attempt, url }) => {
@@ -428,14 +434,19 @@ export const McpSignIn = Html.component({
       UpdatedCallbackUrl: ($, { value }) => $.evolve({ callbackUrl: () => value }),
       SubmittedCallbackUrl: ($) => {
         const callbackUrl = $.model.callbackUrl.trim();
-        if (callbackUrl.length === 0 || $.model.url === null || $.model.phase === "finishing") {
+        const active = $.model.active;
+        if (
+          active === null ||
+          callbackUrl.length === 0 ||
+          $.model.url === null ||
+          $.model.phase === "finishing"
+        ) {
           return $;
         }
         return $.evolve({ phase: () => "finishing" as const }).run(
           CompleteSignIn.make({
             server: $.props.server,
-            threadId: $.props.threadId,
-            providerThreadId: $.props.providerThreadId,
+            ...active,
             attempt: $.model.attempt,
             callbackUrl,
           }),

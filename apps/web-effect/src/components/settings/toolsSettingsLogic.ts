@@ -6,10 +6,11 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpStartupFailure,
+  type ProjectId,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
-import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
+import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { fileDisplayName } from "@t3tools/shared/path";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
@@ -281,4 +282,75 @@ export function mcpStartupFailureRows(
             provider: provider.displayName ?? provider.driver,
           })),
   );
+}
+
+/**
+ * apps/web ToolsSections under a project scope: the failures of the environment and of the
+ * projects in scope. `projectIds` is null under All projects.
+ */
+export function scopedMcpFailures(
+  failures: ReadonlyArray<McpStartupFailureRow>,
+  projectIds: ReadonlyArray<ProjectId> | null,
+): ReadonlyArray<McpStartupFailureRow> {
+  return projectIds === null
+    ? failures
+    : failures.filter(({ projectId }) => projectId === null || projectIds.includes(projectId));
+}
+
+/** What a failure's Remove takes away: a T3 config, a project's, or an agent's own server. */
+export type McpRemoveSource =
+  | { readonly kind: "agent" }
+  | {
+      readonly kind: "config";
+      readonly http: boolean;
+      readonly projectId: ProjectId | null;
+      /** The project's checkout, which the confirm names. */
+      readonly projectLabel: string | null;
+    };
+
+/**
+ * apps/web's Needs attention row: Remove for a server T3 configures, on the environment or in the
+ * failing project, or one an agent loads that T3 can turn off. None for the rest.
+ */
+export function mcpFailureRemoveSource(
+  failure: Pick<McpStartupFailure, "name" | "definedBy" | "projectId" | "canDisable">,
+  settings: Pick<ServerSettings, "mcpServers" | "projectSettingsOverrides">,
+  projectLabel: string | null,
+): McpRemoveSource | null {
+  const { name, definedBy, projectId } = failure;
+  const config = definedBy === "settings" ? settings.mcpServers[name] : undefined;
+  if (config !== undefined) {
+    return {
+      kind: "config",
+      http: config.transport.type === "http",
+      projectId: null,
+      projectLabel: null,
+    };
+  }
+  const projectTransport =
+    definedBy === "project" && projectId !== null
+      ? settings.projectSettingsOverrides[projectId]?.mcpServers?.[name]?.transport
+      : undefined;
+  if (projectId !== null && projectTransport !== undefined) {
+    return {
+      kind: "config",
+      http: projectTransport.type === "http",
+      projectId,
+      projectLabel: projectLabel ?? projectId,
+    };
+  }
+  return definedBy === "agent" && failure.canDisable && !isT3McpServer(settings, name)
+    ? { kind: "agent" }
+    : null;
+}
+
+/** The settings path a managed policy would lock for a failure's Remove. */
+export function mcpFailureSettingPath(
+  failure: Pick<McpStartupFailure, "name" | "definedBy" | "projectId">,
+): string {
+  return failure.definedBy === "agent"
+    ? "disabledAgentMcpServers"
+    : failure.definedBy === "project"
+      ? `projectSettingsOverrides.${failure.projectId}.mcpServers.${failure.name}`
+      : `mcpServers.${failure.name}`;
 }

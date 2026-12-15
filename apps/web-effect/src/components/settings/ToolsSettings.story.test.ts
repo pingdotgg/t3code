@@ -28,7 +28,7 @@ describe("ToolsSettings", () => {
         .keepPending("gateway")
         .keepPending("agents")
         .keepPending("grants")
-        .send({ _tag: "PickedRowMenu", server: "tracker", value: "edit" });
+        .send({ _tag: "PressedEdit", server: "tracker" });
       assert.strictEqual(s.model.form?.kind, "edit");
       s.loaded("settings", settingsWith([])).send({
         _tag: "NoticedEditedServerRemoved",

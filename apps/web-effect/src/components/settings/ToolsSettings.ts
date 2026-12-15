@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, isManagedSettingPath, ProjectId, ThreadId } from "@t3tools/contracts";
 import { AppRoute } from "../../routes.ts";
 import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -20,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Building, Check, Ellipsis, Globe, Plus, Terminal, X } from "lucide";
+import { Building, Check, Globe, Pencil, Plus, Terminal, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -40,7 +40,6 @@ import {
   InlineButton,
   Input,
   LucideIcon,
-  Menu,
   SegmentedControl,
   Select,
   Settings,
@@ -54,6 +53,7 @@ import { ProviderIcon } from "../composer/providerIcons.ts";
 import { CopyLink, McpSignIn, OpenPage } from "../thread/McpSignIn.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { projectScopeMembers } from "./DataProjectScope.ts";
+import { scopeProjectKey } from "./CoreScopeSentence.ts";
 import {
   configOf,
   draftOf,
@@ -73,7 +73,10 @@ import {
   classifyMcpServerGroup,
   isAgentMcpServerInT3,
   mcpServerNote,
+  mcpFailureRemoveSource,
+  mcpFailureSettingPath,
   mcpStartupFailureRows,
+  scopedMcpFailures,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
@@ -111,6 +114,18 @@ const SignIn = Schema.Struct({
   callbackUrl: Schema.String,
 });
 
+/** apps/web RemoveMcpServer's source: a T3 config, on the environment or a project, or an agent's. */
+const RemoveSource = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("agent") }),
+  Schema.Struct({
+    kind: Schema.Literal("config"),
+    http: Schema.Boolean,
+    projectId: Schema.NullOr(ProjectId),
+    projectLabel: Schema.NullOr(Schema.String),
+  }),
+]);
+type RemoveSource = typeof RemoveSource.Type;
+
 const ToolsSettingsMessage = UiSchema.TaggedEnum({
   PressedAddServer: {},
   PressedOpenFailureThread: { environmentId: EnvironmentId, threadId: ThreadId },
@@ -145,9 +160,8 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   CompletedSignOut: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRecheck: {},
   PressedRetryAgents: {},
-  OpenedRowMenu: { server: Schema.String },
-  ClosedRowMenu: {},
-  PickedRowMenu: { server: Schema.String, value: Schema.String },
+  PressedEdit: { server: Schema.String },
+  PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
   ConfirmedRemove: {},
   CompletedRemove: { server: Schema.String, error: Schema.NullOr(Schema.String) },
@@ -183,7 +197,7 @@ class SaveServer extends Command.Service<SaveServer>()("settings/ToolsSettings/S
 }
 
 class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettings/RemoveServer", {
-  args: { name: Schema.String, signOutFirst: Schema.Boolean },
+  args: { name: Schema.String, source: RemoveSource },
   success: Schema.Void,
   error: SettingsAgentsApi.SettingsAgentsError,
   mode: "queue",
@@ -192,12 +206,18 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      // The sign-in goes first: a removed server's grant would outlive it, unreachable.
-      return ({ name, signOutFirst }) =>
-        Effect.andThen(
-          signOutFirst ? api.mcpSignOut(name) : Effect.void,
-          api.saveMcpServer(name, null),
+      // The sign-in goes first: a removed server's grant would outlive it, unreachable. It stays
+      // while another config uses it.
+      return ({ name, source }) => {
+        if (source.kind === "agent") return api.removeMcpServer(name, "agent");
+        const { projectId } = source;
+        return Effect.andThen(
+          source.http ? api.mcpSignOut(name, projectId) : Effect.void,
+          projectId === null
+            ? api.saveMcpServer(name, null)
+            : api.removeMcpServer(name, { projectId }),
         );
+      };
     }),
   );
 }
@@ -1048,7 +1068,27 @@ const SignInDialog = (h: H, signIn: typeof SignIn.Type, m: M) =>
       }),
   });
 
-const RemoveDialog = (h: H, server: McpGatewayServer, busy: boolean, m: M) =>
+/** apps/web RemoveMcpServer's button: an icon on a server's row, labelled in Needs attention. */
+const RemoveButton = (
+  h: H,
+  m: M,
+  server: string,
+  source: RemoveSource,
+  disabled: boolean,
+  focusableWhenDisabled: boolean,
+  compact: boolean,
+) =>
+  Button(h, {
+    variant: compact ? "ghost" : "outline",
+    size: compact ? "icon-sm" : "sm",
+    disabled,
+    focusableWhenDisabled,
+    onPress: ToolsSettingsMessage.PressedRemove({ server, source }),
+  })
+    .attr("aria-label", m(msg`Remove ${{ server }} from T3 Code`))
+    .children(LucideIcon(h, Trash2, { size: 16 }), compact ? null : m(msg("Remove")));
+
+const RemoveDialog = (h: H, server: string, source: RemoveSource, busy: boolean, m: M) =>
   Dialog.AlertRoot(h, {
     key: "remove-mcp-server",
     props: { open: true },
@@ -1059,11 +1099,20 @@ const RemoveDialog = (h: H, server: McpGatewayServer, busy: boolean, m: M) =>
       Dialog.AlertContent(h, dialog, {
         children: [
           Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(m(msg`Remove ${{ server: server.name }}?`)),
+            Dialog.Title(h, dialog).children(m(msg`Remove ${{ server }}?`)),
             Dialog.Description(h, dialog).children(
-              server.signIn === "signed-in"
-                ? m(msg("Agents stop getting it from T3 Code, and T3 Code signs out of it."))
-                : m(msg("Agents stop getting it from T3 Code.")),
+              source.kind === "config" &&
+                source.projectLabel !== null &&
+                h.span.class("block break-all").children(source.projectLabel),
+              source.kind === "agent"
+                ? m(
+                    msg(
+                      "Agents in T3 Code will stop loading this server. The original config stays in place. You can turn it back on under Found in your agents.",
+                    ),
+                  )
+                : source.http
+                  ? m(msg("T3 Code signs out unless another configuration uses this sign-in."))
+                  : m(msg("Agents stop getting it from T3 Code.")),
             ),
           ),
           Dialog.Footer(h).children(
@@ -1089,9 +1138,10 @@ export const ToolsSettings = Html.component({
     form: Schema.NullOr(Form),
     signIn: Schema.NullOr(SignIn),
     signingOut: Schema.NullOr(Schema.String),
-    /** The server whose Remove confirm is open, and whether its removal is running. */
-    removing: Schema.NullOr(Schema.Struct({ server: Schema.String, busy: Schema.Boolean })),
-    menu: Schema.NullOr(Schema.String),
+    /** The server whose Remove confirm is open, what it removes, and whether that is running. */
+    removing: Schema.NullOr(
+      Schema.Struct({ server: Schema.String, source: RemoveSource, busy: Schema.Boolean }),
+    ),
     agentFilter: Schema.String,
     agentFilterOpen: Schema.Boolean,
   }),
@@ -1144,7 +1194,6 @@ export const ToolsSettings = Html.component({
       signIn: null,
       signingOut: null,
       removing: null,
-      menu: null,
       agentFilter: ALL_AGENTS,
       agentFilterOpen: false,
     }),
@@ -1361,15 +1410,13 @@ export const ToolsSettings = Html.component({
       },
       PressedRecheck: ($) => $.run(Recheck.make({})),
       PressedRetryAgents: ($) => $.run(RereadAgents.make({})),
-      OpenedRowMenu: ($, { server }) => $.evolve({ menu: server }),
-      ClosedRowMenu: ($) => $.evolve({ menu: null }),
-      PickedRowMenu: ($, { server, value }) => {
-        const closed = $.evolve({ menu: null });
-        if (value === "remove") return closed.evolve({ removing: { server, busy: false } });
+      PressedRemove: ($, { server, source }) =>
+        $.evolve({ removing: { server, source, busy: false } }),
+      PressedEdit: ($, { server }) => {
         const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
         const config = settings === null ? undefined : configOfName(settings.configs, server);
-        if (value !== "edit" || config === undefined) return closed;
-        return closed.evolve({
+        if (config === undefined) return $.model;
+        return $.evolve({
           form: {
             kind: "edit",
             name: server,
@@ -1387,13 +1434,9 @@ export const ToolsSettings = Html.component({
       ConfirmedRemove: ($) => {
         const removing = $.model.removing;
         if (removing === null || removing.busy) return $.model;
-        const settings = Option.getOrNull(AsyncResult.value($.queries.settings));
-        const config =
-          settings === null ? undefined : configOfName(settings.configs, removing.server);
-        const { server } = removing;
-        return $.evolve({ removing: { server, busy: true } }).run(
-          // Any HTTP server, since another client may have signed it in after this list was read.
-          RemoveServer.make({ name: server, signOutFirst: config?.transport.type === "http" }).pipe(
+        const { server, source } = removing;
+        return $.evolve({ removing: { server, source, busy: true } }).run(
+          RemoveServer.make({ name: server, source }).pipe(
             Command.match({
               onSuccess: () => ToolsSettingsMessage.CompletedRemove({ server, error: null }),
               onFailure: (error) =>
@@ -1460,23 +1503,74 @@ export const ToolsSettings = Html.component({
           : h.p
               .class("px-4 py-2 text-xs text-muted-foreground first:rounded-t-xl")
               .children(editDisabledReason);
+      const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+      const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
-        ? mcpStartupFailureRows(Option.getOrNull(AsyncResult.value(h.queries.config)))
+        ? scopedMcpFailures(mcpStartupFailureRows(config), projectScoped ? scopeMembers : null)
         : [];
+      // apps/web's checkout labels: a project's name, or its folder when it has several here.
+      const own = h.props.environmentId;
+      const checkoutOf = (projectId: ProjectId) => {
+        const project = h.props.projects.find(
+          (candidate) => candidate.id === projectId && candidate.environmentId === own,
+        );
+        if (project === undefined) return undefined;
+        const siblings = h.props.projects.filter(
+          (candidate) =>
+            candidate.environmentId === own &&
+            scopeProjectKey(candidate) === scopeProjectKey(project),
+        );
+        return {
+          label: siblings.length > 1 ? project.workspaceRoot : project.title,
+          workspaceRoot: project.workspaceRoot,
+        };
+      };
       return Settings.Page(h).children(
         failures.length > 0 &&
           Settings.Section(h, {
             id: "mcp-failures",
             title: m(msg("Needs attention")),
-            children: failures.map((failure) =>
-              Settings.Row(h, {
+            children: failures.map((failure) => {
+              const checkout =
+                failure.projectId === null ? undefined : checkoutOf(failure.projectId);
+              const source =
+                config === null
+                  ? null
+                  : mcpFailureRemoveSource(
+                      failure,
+                      config.settings,
+                      checkout?.workspaceRoot ?? null,
+                    );
+              const locked = isManagedSettingPath(
+                config?.managedPolicy,
+                mcpFailureSettingPath(failure),
+              )
+                ? managed
+                : undefined;
+              const removeReason =
+                locked ??
+                (failure.definedBy === "project" && canWriteSettings
+                  ? undefined
+                  : editDisabledReason);
+              const removeDisabled =
+                locked !== undefined ||
+                (failure.definedBy === "project" ? !canWriteSettings : !canEdit);
+              return Settings.Row(h, {
                 title: h.span
-                  .class("flex min-w-0 items-center gap-2")
+                  .class("flex min-w-0 flex-wrap items-center gap-x-2")
                   .children(
                     h.span
-                      .attr("aria-hidden", "true")
-                      .class("size-2 shrink-0 rounded-full bg-warning"),
-                    h.span.class("min-w-0 break-all").children(failure.name),
+                      .class("flex min-w-0 items-center gap-2")
+                      .children(
+                        h.span
+                          .attr("aria-hidden", "true")
+                          .class("size-2 shrink-0 rounded-full bg-warning"),
+                        h.span.class("min-w-0 break-all").children(failure.name),
+                      ),
+                    failure.projectId !== null &&
+                      h.span
+                        .class("min-w-0 break-all text-xs text-muted-foreground")
+                        .children(checkout?.label ?? failure.projectId),
                   ),
                 description: failure.signIn
                   ? h.span.class("flex flex-wrap gap-x-2").children(
@@ -1490,27 +1584,41 @@ export const ToolsSettings = Html.component({
                         }).children(m(msg("Open thread"))),
                     )
                   : m(msg`Failed to start in ${{ provider: failure.provider }}`),
-                controls: failure.signIn
-                  ? [
-                      McpSignIn(h, {
-                        key: `mcp-failure-sign-in:${failure.key}`,
-                        props: {
-                          server: failure.name,
-                          threadId: failure.signIn.threadId,
-                          providerThreadId: failure.signIn.providerThreadId,
-                          noticeAt: 0,
-                          requested: false,
-                          ...(h.props.environmentId === null
-                            ? {}
-                            : { environmentId: h.props.environmentId }),
-                          readOnly: false,
-                          dismissable: false,
-                        },
-                      }),
-                    ]
-                  : [],
-              }).key(failure.key),
-            ),
+                controls: [
+                  failure.signIn &&
+                    McpSignIn(h, {
+                      key: `mcp-failure-sign-in:${failure.key}`,
+                      props: {
+                        server: failure.name,
+                        threadId: failure.signIn.threadId,
+                        providerThreadId: failure.signIn.providerThreadId,
+                        noticeAt: 0,
+                        requested: false,
+                        ...(h.props.environmentId === null
+                          ? {}
+                          : { environmentId: h.props.environmentId }),
+                        readOnly: false,
+                        dismissable: false,
+                      },
+                    }),
+                  source !== null &&
+                    EditControl(
+                      h,
+                      `remove-failure:${failure.key}`,
+                      removeReason,
+                      RemoveButton(
+                        h,
+                        m,
+                        failure.name,
+                        source,
+                        removeDisabled,
+                        removeReason !== undefined,
+                        false,
+                      ),
+                    ),
+                ],
+              }).key(failure.key);
+            }),
           }),
         Settings.Section(h, {
           id: "mcp-servers",
@@ -1608,54 +1716,47 @@ export const ToolsSettings = Html.component({
                             .children(result.waiting ? m(msg("Checking…")) : m(msg("Check again")))
                         : null;
                 const menuReason = lockedReason ?? editDisabledReason;
+                // apps/web: Edit and Remove sit on the row, not behind a menu.
                 const menu =
                   config === undefined
                     ? h.span
                         .attr("aria-hidden", "true")
                         .class("inline-block size-8 shrink-0 sm:size-7")
-                    : Menu.Root(h, {
-                        key: `mcp-server-menu-${server.name}`,
-                        props: {
-                          open: model.menu === server.name,
-                          items: [
-                            { value: "edit", label: m(msg("Edit")) },
-                            { value: "remove", label: m(msg("Remove")) },
-                          ],
-                          side: "bottom",
-                          align: "end",
-                        },
-                        onEmit: Menu.events(h, {
-                          onOpen: () => ToolsSettingsMessage.OpenedRowMenu({ server: server.name }),
-                          onClose: () => ToolsSettingsMessage.ClosedRowMenu(),
-                          onPick: (value) =>
-                            ToolsSettingsMessage.PickedRowMenu({ server: server.name, value }),
-                        }),
-                        view: (rowMenu) =>
-                          h.div.class("contents").children(
-                            EditControl(
-                              h,
-                              `menu-reason:${server.name}`,
-                              menuReason,
-                              Button(h, {
-                                variant: "ghost",
-                                size: "icon-sm",
-                                disabled: !canEdit || locked,
-                                focusableWhenDisabled: menuReason !== undefined,
-                                element: rowMenu.trigger({ element: h.button }),
-                              })
-                                .attr("aria-label", m(msg`More for ${{ server: server.name }}`))
-                                .children(LucideIcon(h, Ellipsis, { size: 16 })),
-                            ),
-                            Menu.Popup(h, rowMenu).children(
-                              Menu.Item(h, rowMenu, { value: "edit" })
-                                .key("edit")
-                                .children(m(msg("Edit"))),
-                              Menu.Item(h, rowMenu, { value: "remove", variant: "destructive" })
-                                .key("remove")
-                                .children(m(msg("Remove"))),
-                            ),
+                    : h.span.class("inline-flex items-center gap-1").children(
+                        EditControl(
+                          h,
+                          `edit-reason:${server.name}`,
+                          menuReason,
+                          Button(h, {
+                            variant: "ghost",
+                            size: "icon-sm",
+                            disabled: !canEdit || locked,
+                            focusableWhenDisabled: menuReason !== undefined,
+                            onPress: ToolsSettingsMessage.PressedEdit({ server: server.name }),
+                          })
+                            .attr("aria-label", m(msg`Edit ${{ server: server.name }}`))
+                            .children(LucideIcon(h, Pencil, { size: 16 })),
+                        ),
+                        EditControl(
+                          h,
+                          `remove-reason:${server.name}`,
+                          menuReason,
+                          RemoveButton(
+                            h,
+                            m,
+                            server.name,
+                            {
+                              kind: "config",
+                              http: config.transport.type === "http",
+                              projectId: null,
+                              projectLabel: null,
+                            },
+                            !canEdit || locked,
+                            menuReason !== undefined,
+                            true,
                           ),
-                      });
+                        ),
+                      );
                 return h.div
                   .key(`server:${server.name}`)
                   .class(
@@ -1772,18 +1873,9 @@ export const ToolsSettings = Html.component({
           : null,
         model.form === null || !canEdit ? null : FormDialog(h, model.form, configs, m),
         model.signIn === null ? null : SignInDialog(h, model.signIn, m),
-        (() => {
-          const removing = model.removing;
-          const server =
-            removing === null
-              ? undefined
-              : Option.getOrNull(AsyncResult.value(h.queries.gateway))?.servers.find(
-                  (candidate) => candidate.name === removing.server,
-                );
-          return removing === null || server === undefined
-            ? null
-            : RemoveDialog(h, server, removing.busy, m);
-        })(),
+        model.removing === null
+          ? null
+          : RemoveDialog(h, model.removing.server, model.removing.source, model.removing.busy, m),
       );
     },
   })
