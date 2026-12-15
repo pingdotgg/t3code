@@ -8,8 +8,8 @@ import {
   ProviderRequestKind,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { readEncodedEventPayloadJson } from "../persistence/OrchestrationEventStore.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -1675,9 +1675,6 @@ const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undef
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
-const encodeThreadUpdatedAt = Schema.encodeEffect(
-  OrchestrationV2AppThreadJsonSchema.fields.updatedAt,
-);
 const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2RunJsonSchema));
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
@@ -1716,7 +1713,9 @@ export const encodeTurnItemPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
 // The codec every *Json payload schema uses for timestamps, so index columns match payload_json.
-const encodePayloadTimestamp = Schema.encodeEffect(Schema.DateTimeUtcFromString);
+function formatNullableTimestamp(value: DateTime.Utc | null | undefined): string | null {
+  return value === null || value === undefined ? null : DateTime.formatIso(value);
+}
 const encodeCheckpointScopePayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2CheckpointScopeJsonSchema),
 );
@@ -1826,11 +1825,6 @@ const isProjectionStoreReadError = Schema.is(ProjectionStoreReadError);
 
 function parseEncodedPayload(json: string): Record<string, unknown> {
   return JSON.parse(json) as Record<string, unknown>;
-}
-
-function stringField(payload: Record<string, unknown>, field: string): string {
-  const value = payload[field];
-  return typeof value === "string" ? value : String(value);
 }
 
 function nullableStringField(payload: Record<string, unknown>, field: string): string | null {
@@ -2721,13 +2715,12 @@ const isInlineWorkOutput = (payloadJson: string) => {
   );
 };
 
-type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
+type ProjectionStoreServices = SqlClient.SqlClient;
 
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const digests = yield* Digest.Digest;
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -2942,6 +2935,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.fnUntraced(
         function* (event, pending, ordinal, encoded) {
           const writes = pending ?? [];
+          const preEncoded = encoded ?? readEncodedEventPayloadJson(event);
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
           }
@@ -3014,9 +3008,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.model-selection-updated":
             case "thread.provider-switched":
             case "thread.guest-share-updated": {
-              const payloadJson = yield* encodeThreadPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
-              const settledAt = nullableStringField(payload, "settledAt");
+              const payloadJson = preEncoded ?? (yield* encodeThreadPayload(event.payload));
+              const settledAt = formatNullableTimestamp(event.payload.settledAt);
               if (
                 event.type === "thread.settled" &&
                 event.payload.settledOverride === "settled" &&
@@ -3074,10 +3067,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.runtimeMode},
                 ${event.payload.interactionMode},
                 ${event.payload.activeProviderThreadId},
-                ${stringField(payload, "createdAt")},
-                ${stringField(payload, "updatedAt")},
-                ${nullableStringField(payload, "archivedAt")},
-                ${nullableStringField(payload, "deletedAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
+                ${DateTime.formatIso(event.payload.updatedAt)},
+                ${formatNullableTimestamp(event.payload.archivedAt)},
+                ${formatNullableTimestamp(event.payload.deletedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(thread_id)
@@ -3117,8 +3110,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "run.created":
             case "run.updated": {
-              const payloadJson = yield* encodeRunPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeRunPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runs (
                 run_id,
@@ -3140,8 +3132,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.providerInstanceId},
                 ${event.payload.providerThreadId},
                 ${event.payload.status},
-                ${stringField(payload, "requestedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${DateTime.formatIso(event.payload.requestedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(run_id)
@@ -3194,7 +3186,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "run-attempt.created":
             case "run-attempt.updated": {
-              const payloadJson = yield* encodeRunAttemptPayload(event.payload);
+              const payloadJson = preEncoded ?? (yield* encodeRunAttemptPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_run_attempts (
                 attempt_id,
@@ -3238,8 +3230,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "node.updated": {
-              const payloadJson = encoded ?? (yield* encodeNodePayload(event.payload));
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeNodePayload(event.payload));
               // Node readers use the provider IDs in payload_json. Clear older writers' copies on update.
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_nodes (
@@ -3262,8 +3253,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.rootNodeId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${formatNullableTimestamp(event.payload.startedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
                 ${encoded === undefined ? payloadJson : insertedPayload}
               ${encoded === undefined ? sql`` : sql`WHERE changes() > 0`}
               ON CONFLICT(node_id)
@@ -3284,8 +3275,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "subagent.updated": {
-              const payloadJson = yield* encodeSubagentPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeSubagentPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_subagents (
                 subagent_id,
@@ -3317,9 +3307,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.childThreadId},
                 ${event.payload.origin},
                 ${event.payload.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
-                ${stringField(payload, "updatedAt")},
+                ${formatNullableTimestamp(event.payload.startedAt)},
+                ${formatNullableTimestamp(event.payload.completedAt)},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${event.payload.completionDelivery?.state ?? null},
                 ${payloadJson}
               )
@@ -3360,8 +3350,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "provider-session.attached":
             case "provider-session.updated": {
-              const payloadJson = yield* encodeProviderSessionPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeProviderSessionPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_sessions (
                 provider_session_id,
@@ -3380,7 +3370,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.driver},
                 ${event.payload.providerInstanceId},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(provider_session_id)
@@ -3427,16 +3417,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 : [];
               const existing = existingRows[0];
-              const payloadJson = yield* encodeProviderThreadPayload(
-                attributePendingBackgroundTasks(
-                  event.payload,
-                  existing === undefined
-                    ? undefined
-                    : yield* decodeProviderThreadPayload(existing.payload_json),
-                  event,
-                ),
+              const attributed = attributePendingBackgroundTasks(
+                event.payload,
+                existing === undefined
+                  ? undefined
+                  : yield* decodeProviderThreadPayload(existing.payload_json),
+                event,
               );
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = yield* encodeProviderThreadPayload(attributed);
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_threads (
                 provider_thread_id,
@@ -3463,7 +3451,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${event.payload.firstRunOrdinal},
                 ${event.payload.lastRunOrdinal},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(attributed.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(provider_thread_id)
@@ -3506,7 +3494,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   UPDATE orchestration_v2_projection_threads
                   SET
                     active_provider_thread_id = ${event.payload.id},
-                    updated_at = ${stringField(parseEncodedPayload(updatedThreadPayloadJson), "updatedAt")},
+                    updated_at = ${DateTime.formatIso(updatedThread.updatedAt)},
                     payload_json = ${updatedThreadPayloadJson}
                   WHERE thread_id = ${event.payload.appThreadId}
                 `);
@@ -3535,8 +3523,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       [yield* decodeProviderTurnPayload(existing.payload_json)],
                       event.payload,
                     );
-              const payloadJson = encoded ?? (yield* encodeProviderTurnPayload(providerTurn));
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                existing === undefined
+                  ? (preEncoded ?? (yield* encodeProviderTurnPayload(providerTurn)))
+                  : (encoded ?? (yield* encodeProviderTurnPayload(providerTurn)));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_provider_turns (
                 provider_turn_id,
@@ -3558,8 +3548,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${providerTurn.runAttemptId},
                 ${providerTurn.ordinal},
                 ${providerTurn.status},
-                ${nullableStringField(payload, "startedAt")},
-                ${nullableStringField(payload, "completedAt")},
+                ${formatNullableTimestamp(providerTurn.startedAt)},
+                ${formatNullableTimestamp(providerTurn.completedAt)},
                 ${encoded === undefined ? payloadJson : insertedPayload}
               )
               ON CONFLICT(provider_turn_id)
@@ -3577,8 +3567,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "runtime-request.updated": {
-              const payloadJson = yield* encodeRuntimeRequestPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeRuntimeRequestPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_runtime_requests (
                 runtime_request_id,
@@ -3598,8 +3587,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.providerTurnId},
                 ${event.payload.kind},
                 ${event.payload.status},
-                ${stringField(payload, "createdAt")},
-                ${nullableStringField(payload, "resolvedAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
+                ${formatNullableTimestamp(event.payload.resolvedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(runtime_request_id)
@@ -3616,9 +3605,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "message.updated": {
-              const payloadJson = encoded ?? (yield* encodeMessagePayload(event.payload));
-              const createdAt = yield* encodePayloadTimestamp(event.payload.createdAt);
-              const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
+              const payloadJson = preEncoded ?? (yield* encodeMessagePayload(event.payload));
+              const createdAt = DateTime.formatIso(event.payload.createdAt);
+              const updatedAt = DateTime.formatIso(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const insert = sql`
               INSERT INTO orchestration_v2_projection_messages (
@@ -3683,7 +3672,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "plan.updated": {
-              const payloadJson = encoded ?? (yield* encodePlanPayload(event.payload));
+              const payloadJson = preEncoded ?? (yield* encodePlanPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_plans (
                 plan_id,
@@ -3715,8 +3704,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "turn-item.updated": {
-              const payloadJson = encoded ?? (yield* encodeTurnItemPayload(event.payload));
-              const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
+              const payloadJson = preEncoded ?? (yield* encodeTurnItemPayload(event.payload));
+              const updatedAt = DateTime.formatIso(event.payload.updatedAt);
               const payload = encoded === undefined ? payloadJson : insertedPayload;
               const insert = sql`
               INSERT INTO orchestration_v2_projection_turn_items (
@@ -3792,8 +3781,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "checkpoint-scope.created": {
-              const payloadJson = yield* encodeCheckpointScopePayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeCheckpointScopePayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_checkpoint_scopes (
                 scope_id,
@@ -3816,7 +3805,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.kind},
                 ${event.payload.ordinalWithinParent},
                 ${booleanInt(event.payload.advancesAppRunCount)},
-                ${stringField(payload, "createdAt")},
+                ${DateTime.formatIso(event.payload.createdAt)},
                 ${payloadJson}
               )
               ON CONFLICT(scope_id)
@@ -3834,8 +3823,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "checkpoint.captured": {
-              const payloadJson = yield* encodeCheckpointPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeCheckpointPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_checkpoints (
                 checkpoint_id,
@@ -3858,7 +3846,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.ordinalWithinScope},
                 ${event.payload.appRunOrdinal},
                 ${event.payload.status},
-                ${stringField(payload, "capturedAt")},
+                ${DateTime.formatIso(event.payload.capturedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(checkpoint_id)
@@ -3878,8 +3866,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "checkpoint.rollback-requested":
               break;
             case "context-handoff.updated": {
-              const payloadJson = yield* encodeContextHandoffPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson = preEncoded ?? (yield* encodeContextHandoffPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_context_handoffs (
                 context_handoff_id,
@@ -3898,7 +3885,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.toProviderThreadId},
                 ${event.payload.strategy},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(context_handoff_id)
@@ -3915,8 +3902,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             }
             case "context-transfer.created":
             case "context-transfer.updated": {
-              const payloadJson = yield* encodeContextTransferPayload(event.payload);
-              const payload = parseEncodedPayload(payloadJson);
+              const payloadJson =
+                preEncoded ?? (yield* encodeContextTransferPayload(event.payload));
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_context_transfers (
                 context_transfer_id,
@@ -3935,7 +3922,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.targetRunId},
                 ${event.payload.type},
                 ${event.payload.status},
-                ${stringField(payload, "updatedAt")},
+                ${DateTime.formatIso(event.payload.updatedAt)},
                 ${payloadJson}
               )
               ON CONFLICT(context_transfer_id)
@@ -3985,7 +3972,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "provider-session.updated" &&
             event.type !== "provider-session.detached"
           ) {
-            const updatedAt = yield* encodeThreadUpdatedAt(event.occurredAt);
+            const updatedAt = DateTime.formatIso(event.occurredAt);
             if (batch !== undefined) batch.threadTouches.set(event.threadId, updatedAt);
             else {
               const touch = threadTouch(sql, event.threadId, updatedAt);
@@ -9064,6 +9051,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
+              INDEXED BY idx_orchestration_events_agent_stream_sequence
             WHERE application_event_version = 2
               AND aggregate_kind = 'thread'
               AND stream_id = ${threadId}
@@ -10022,7 +10010,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const revisions = yield* sql<{
               sequence: number;
             }>`SELECT COALESCE(MAX(sequence), 0) AS sequence
-          FROM orchestration_events WHERE application_event_version = 2
+          FROM orchestration_events
+            INDEXED BY idx_orchestration_events_agent_stream_sequence
+          WHERE application_event_version = 2
           AND aggregate_kind = 'thread' AND stream_id = ${threadId}`;
             const snapshotSequence = revisions[0]?.sequence ?? 0;
             const latestStartedRunId =
@@ -11101,6 +11091,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
               SELECT MAX(sequence) AS snapshot_sequence
               FROM orchestration_events
+                INDEXED BY idx_orchestration_events_agent_stream_sequence
               WHERE application_event_version = 2
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
@@ -11993,11 +11984,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload digest matches.
-    const textEncoder = new TextEncoder();
+    // The minute sweeps reread mostly unchanged rows; reuse a thread's decode while its payload matches.
     const decodedPullRequestThreads = new Map<
       string,
-      { readonly digest: string; readonly thread: ProjectionThreadPullRequests }
+      { readonly payloadJson: string; readonly thread: ProjectionThreadPullRequests }
     >();
     const pullRequestSweepIds = {
       active: new Set<string>(),
@@ -12016,35 +12006,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ORDER BY updated_at ASC, thread_id ASC
         `;
           let cacheHits = 0;
-          const threads = yield* Effect.forEach(rows, (row) =>
-            Effect.gen(function* () {
-              const digest = yield* digests.digestHex(
-                Digest.sha256,
-                textEncoder.encode(row.payload_json),
-              );
-              const cached = decodedPullRequestThreads.get(row.thread_id);
-              if (cached?.digest === digest) {
-                cacheHits++;
-                return cached.thread;
-              }
-              return yield* decodeThreadPayload(row.payload_json).pipe(
-                Effect.map((thread): ProjectionThreadPullRequests => ({
-                  id: thread.id,
-                  projectId: thread.projectId,
-                  lineage: thread.lineage,
-                  settledOverride: thread.settledOverride,
-                  settledAt: thread.settledAt,
-                  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
-                  pullRequests: thread.pullRequests ?? [],
-                })),
-                Effect.tap((thread) =>
-                  Effect.sync(() =>
-                    decodedPullRequestThreads.set(row.thread_id, { digest, thread }),
-                  ),
+          const threads = yield* Effect.forEach(rows, (row) => {
+            const cached = decodedPullRequestThreads.get(row.thread_id);
+            if (cached?.payloadJson === row.payload_json) {
+              cacheHits++;
+              return Effect.succeed(cached.thread);
+            }
+            return decodeThreadPayload(row.payload_json).pipe(
+              Effect.map((thread): ProjectionThreadPullRequests => ({
+                id: thread.id,
+                projectId: thread.projectId,
+                lineage: thread.lineage,
+                settledOverride: thread.settledOverride,
+                settledAt: thread.settledAt,
+                ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+                pullRequests: thread.pullRequests ?? [],
+              })),
+              Effect.tap((thread) =>
+                Effect.sync(() =>
+                  decodedPullRequestThreads.set(row.thread_id, {
+                    payloadJson: row.payload_json,
+                    thread,
+                  }),
                 ),
-              );
-            }),
-          );
+              ),
+            );
+          });
           yield* Effect.annotateCurrentSpan({
             "orchestration_v2.projection_row_count": rows.length,
             "orchestration_v2.decode_cache_hit_count": cacheHits,
@@ -12374,6 +12361,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence
         FROM orchestration_events
+          INDEXED BY idx_orchestration_events_application_sequence
         WHERE application_event_version = 2
           AND aggregate_kind = 'thread'
       `;
@@ -12433,6 +12421,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         `;
           const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
           SELECT MAX(sequence) AS snapshot_sequence FROM orchestration_events
+            INDEXED BY idx_orchestration_events_application_sequence
           WHERE application_event_version = 2 AND aggregate_kind = 'thread'
         `;
           return { rows, sequenceRows };

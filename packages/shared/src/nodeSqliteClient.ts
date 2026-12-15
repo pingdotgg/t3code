@@ -218,6 +218,8 @@ try {
     allowExtension: workerData.allowExtension,
   });
   next.exec("PRAGMA busy_timeout = 5000;");
+  next.exec("PRAGMA temp_store = MEMORY;");
+  next.exec(workerData.readOnly ? "PRAGMA cache_size = -8192;" : "PRAGMA cache_size = -16384;");
   // Reads the header, so a file that is not a database fails here rather than on first use.
   const mode = String(next.prepare("PRAGMA journal_mode").get().journal_mode).toLowerCase();
   // Without WAL a reader's shared lock blocks the writer's commits, so refuse.
@@ -230,12 +232,22 @@ try {
   parentPort.postMessage({ type: "unavailable", ...describe(error) });
 }
 const statements = new Map();
+let lastSql;
 const prepare = (sql, cached) => {
   if (!cached) return { statement: db.prepare(sql) };
-  const entry = statements.get(sql) ?? { statement: db.prepare(sql) };
-  statements.delete(sql);
+  let entry = statements.get(sql);
+  if (entry !== undefined) {
+    if (sql !== lastSql) {
+      statements.delete(sql);
+      statements.set(sql, entry);
+      lastSql = sql;
+    }
+    return entry;
+  }
+  entry = { statement: db.prepare(sql) };
   if (statements.size >= workerData.prepareCacheSize) statements.delete(statements.keys().next().value);
   statements.set(sql, entry);
+  lastSql = sql;
   return entry;
 };
 parentPort.on("message", (request) => {
@@ -468,9 +480,10 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readOnly,
         requireWal: options.role === "reader",
         allowExtension: false,
-        prepareCacheSize: 200,
+        prepareCacheSize: 1000,
       },
     });
+    const freeReceived: Int32Array[] = [];
     let announce: (startup: WorkerStartup) => void = () => {};
     const started = new Promise<WorkerStartup>((resolve) => {
       announce = resolve;
@@ -540,13 +553,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError>((resume) => {
           const id = nextRequestId++;
+          let settled = false;
           // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
-          const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          const received =
+            freeReceived.pop() ??
+            new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
+          Atomics.store(received, 0, 0);
+          Atomics.store(received, 1, 0);
           pending.set(id, {
             endsTransaction,
             received,
             rows: [],
             resume: (reply) => {
+              settled = true;
+              if (freeReceived.length < 32) freeReceived.push(received);
               if ("error" in reply)
                 return resume(Effect.fail(failedWith(reply.error, reply.error.operation)));
               if (!reply.counts) return resume(Effect.succeed(reply.rows));
@@ -584,7 +604,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
           pendingSavepoints.length = 0;
           if (options.role === "writer") return;
           return Effect.sync(() => {
-            Atomics.store(received, 1, 1);
+            if (!settled) Atomics.store(received, 1, 1);
           });
         });
         // A posted write runs to the end, as it did on the event loop; the caller and its lock
@@ -640,6 +660,16 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const statement = readOnly && /^\s*BEGIN\b/i.test(sql) ? "BEGIN" : sql;
         const effect = Effect.suspend(() => {
           if (!readOnly && /^SAVEPOINT effect_sql_\d+$/.test(statement)) {
+            pendingSavepoints.push(statement);
+            return Effect.succeed([]);
+          }
+          const release = !readOnly ? /^RELEASE SAVEPOINT (effect_sql_\d+)$/.exec(statement) : null;
+          if (release !== null) {
+            const pending = pendingSavepoints.lastIndexOf(`SAVEPOINT ${release[1]}`);
+            if (pending !== -1) {
+              pendingSavepoints.splice(pending);
+              return Effect.succeed([]);
+            }
             pendingSavepoints.push(statement);
             return Effect.succeed([]);
           }
@@ -966,7 +996,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       });
 
     const prepareCache = yield* Cache.makeWith(prepare, {
-      capacity: 200,
+      capacity: 1000,
       // A transient prepare failure must not outlive the lock or missing schema.
       timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
     });

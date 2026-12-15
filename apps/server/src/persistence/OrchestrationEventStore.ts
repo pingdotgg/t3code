@@ -208,8 +208,24 @@ const encodeV2EventJson = Schema.encodeEffect(OrchestrationV2DomainEventJson);
 const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
   OrchestrationV2StoredEvent.mapFields(({ event: _event, ...fields }) => fields),
 );
+// Avoid re-encoding the same domain event payload when ProjectionStore projects it right after append.
+const encodedEventPayloads = new WeakMap<OrchestrationV2DomainEvent, string>();
+
+export function readEncodedEventPayloadJson(event: OrchestrationV2DomainEvent): string | undefined {
+  return encodedEventPayloads.get(event);
+}
+
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+// Same result as encodeJson; only non-serializable input pays for the schema's error.
+const stringifyJson = (value: unknown) => {
+  try {
+    const serialized = JSON.stringify(value);
+    return serialized === undefined ? encodeJson(value) : Effect.succeed(serialized);
+  } catch {
+    return encodeJson(value);
+  }
+};
 // Same result as decodeJson; only malformed input pays for the schema's error.
 const parseJson = (json: string) => {
   if (typeof json !== "string") return decodeJson(json);
@@ -457,7 +473,9 @@ const makeEventStore = Effect.gen(function* () {
         input.commandId !== undefined
           ? sql`INDEXED BY idx_orch_events_command_id`
           : input.onlyAgentEvents === true
-            ? sql``
+            ? input.threadId !== undefined
+              ? sql`INDEXED BY idx_orchestration_events_agent_stream_sequence`
+              : sql`INDEXED BY idx_orchestration_events_application_sequence`
             : sql`INDEXED BY idx_orchestration_events_application_high_water`
       }
       WHERE sequence > ${input.afterSequence}
@@ -502,7 +520,8 @@ const makeEventStore = Effect.gen(function* () {
     }
     const encoded = yield* encodeV2EventJson(event);
     const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
-    const payloadJson = yield* encodeJson(encoded.payload);
+    const payloadJson = yield* stringifyJson(encoded.payload);
+    if (ordinal === undefined) encodedEventPayloads.set(event, payloadJson);
     // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
     const storedPayload =
       hint !== undefined && subagent !== undefined
@@ -557,7 +576,7 @@ const makeEventStore = Effect.gen(function* () {
         ${commandId ?? null},
         ${event.rawEventId === undefined ? "server" : "provider"},
         ${compareNode !== undefined ? sql`incoming.payload` : ordinal ? sql`json_set(${storedPayload}, '$.ordinal', ${ordinal})` : storedPayload},
-        ${yield* encodeJson(metadataForV2Event(event))},
+        ${yield* stringifyJson(metadataForV2Event(event))},
         2
       ${
         compareNode === undefined
