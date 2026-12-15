@@ -292,11 +292,9 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
-      // `systemctl set-property --runtime` immediately overwrites live values and writes
-      // `50-<Key>.conf` under `$XDG_RUNTIME_DIR/systemd/user.control/`, which shadows unit
-      // files and drop-ins sorting at or before `50-`. Ignore runtime `user.control` files
-      // so T3 still updates its own runtime defaults (including across live RAM/swap changes),
-      // while skipping any property configured elsewhere by the host.
+      // `set-property --runtime` overwrites live values and writes `50-<Key>.conf` under
+      // `$XDG_RUNTIME_DIR/systemd/user.control/`. Ignore runtime `user.control` so T3 still
+      // updates its own runtime defaults across live RAM/swap changes, but skip host-set keys.
       const runtimeControlDir = path.resolve(runtimeDir, "systemd", "user.control");
       const runtimeControlPrefix = `${runtimeControlDir}${path.sep}`;
       const readHostConfiguredProperties = Effect.fn("agentScope.readHostConfiguredProperties")(
