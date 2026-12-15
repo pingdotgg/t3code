@@ -973,39 +973,24 @@ const make = Effect.gen(function* () {
         const found = serve(onTracker);
         if (found !== null) return found.resolved;
         // A binding's host is the one its remote names, which a server may use for git alone and
-        // which stays the login its reads are made with. Only the server's own URL for the issue
-        // says its pages are on the link's host, so each such host is asked once, the link's
-        // repository first.
-        const everywhere = yield* listProjects({});
-        const elsewhere = [
-          ...new Set(
-            everywhere.supported
-              .filter((project) => project.tracker === tracker)
-              .map((project) => project.host),
-          ),
-        ]
-          .flatMap(
-            (host) =>
-              serve(
-                everywhere.supported.filter(
-                  (project) => project.tracker === tracker && project.host === host,
-                ),
-              ) ?? [],
-          )
-          .sort((left, right) => Number(right.served.writable) - Number(left.served.writable));
-        for (const candidate of elsewhere) {
-          const read = yield* candidate.lender.api
-            .getIssue({
-              cwd: candidate.lender.project.workspaceRoot,
-              host: candidate.lender.host,
-              scope: link.scope,
-              key: link.key,
-            })
-            .pipe(Effect.result);
-          if (read._tag === "Failure") continue;
-          if (parseUrl(read.success.url)?.host.toLowerCase() === authority) {
-            return { ...candidate.resolved, issue: toDetail(candidate.served, read.success) };
-          }
+        // which stays the login its reads are made with. Each such host is asked only where its
+        // own project's pages are, so the link's repository and key reach no server but its own.
+        const elsewhere = (yield* listProjects({})).supported.filter(
+          (project) => project.tracker === tracker,
+        );
+        for (const host of new Set(elsewhere.map((project) => project.host))) {
+          const onBinding = elsewhere.filter((project) => project.host === host);
+          const own = preferFirst(onBinding);
+          const read = own?.api.getScopeUrl;
+          if (own === undefined || read === undefined) continue;
+          const scopeUrl = yield* read({
+            cwd: own.project.workspaceRoot,
+            host,
+            scope: own.scope,
+          }).pipe(Effect.orElseSucceed(() => null));
+          if (scopeUrl === null || parseUrl(scopeUrl)?.host.toLowerCase() !== authority) continue;
+          const served = serve(onBinding);
+          if (served !== null) return served.resolved;
         }
         return yield* new IssueOperationError({
           operation: "resolveUrl",

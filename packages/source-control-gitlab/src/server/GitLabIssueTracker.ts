@@ -31,6 +31,7 @@ import {
   decodeLinkedMergeRequestsJson,
   decodeProjectLabelsJson,
   decodeProjectMembersJson,
+  decodeProjectUrlJson,
   decodeStateEventsJson,
   decodeTemplateEntriesJson,
   decodeTemplateJson,
@@ -474,6 +475,16 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       capabilities: CAPABILITIES,
 
       getViewer: (input) => viewer({ cwd: input.cwd, host: input.host, operation: "getViewer" }),
+
+      // A self-managed server may take git and glab logins on another hostname than its pages.
+      getScopeUrl: (input) =>
+        read({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "getScopeUrl",
+          path: `projects/${projectPath(input.scope)}`,
+          decode: decodeProjectUrlJson,
+        }),
 
       listIssues: Effect.fn("GitLabIssueTracker.listIssues")(function* (input) {
         const page = parsePage(input.cursor);

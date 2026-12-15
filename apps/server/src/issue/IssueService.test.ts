@@ -380,9 +380,15 @@ describe("IssueService", () => {
     "resolves a self-hosted GitLab issue URL whose web host differs from the SSH host",
     () =>
       Effect.gen(function* () {
-        const logins: string[] = [];
+        const requests: string[] = [];
         const service = yield* makeService({
           projects: [
+            project({
+              id: "public",
+              repository: "acme/web",
+              provider: "gitlab",
+              host: "gitlab.com",
+            }),
             {
               ...project({ id: "gitlab" }),
               repositoryIdentity: {
@@ -403,13 +409,12 @@ describe("IssueService", () => {
             fakeTracker({
               kind: IssueTrackerKind.make("gitlab"),
               // The login is the remote's host; the server names its pages on its web host.
-              getIssue: (input) => {
-                logins.push(input.host);
-                return Effect.succeed({
-                  ...issue(input.key),
-                  url: `https://gitlab.example.com/${input.scope}/-/work_items/${input.key}`,
-                });
+              getScopeUrl: (input) => {
+                requests.push(`${input.host} ${input.scope}`);
+                const web = input.host === "gitlab.com" ? input.host : "gitlab.example.com";
+                return Effect.succeed(`https://${web}/${input.scope}`);
               },
+              getIssue: (input) => Effect.die(new Error(`Unexpected read of ${input.scope}`)),
             }),
           ],
         });
@@ -429,16 +434,18 @@ describe("IssueService", () => {
         expect(
           yield* service.resolveUrl("https://gitlab.example.com/group/other/-/issues/4"),
         ).toMatchObject({ projectId: "gitlab", scope: "group/other", key: "4", writable: false });
-        expect(logins).toEqual(Array.from({ length: 3 }, () => "ssh.gitlab.example.com"));
 
-        // A namesake repository on a server the project's own does not name is not its issue.
-        const mirror = yield* service
-          .resolveUrl("https://gitlab.mirror.test/group/subgroup/project/-/issues/320")
+        // A server no project is on is refused, and no login hears of the link's repository.
+        const unknown = yield* service
+          .resolveUrl("https://gitlab.internal.test/confidential/acquisition/-/issues/320")
           .pipe(Effect.result);
-        expect(mirror).toMatchObject({
+        expect(unknown).toMatchObject({
           _tag: "Failure",
           failure: { detail: expect.stringContaining("No project in T3 Code is on") },
         });
+        expect(new Set(requests)).toEqual(
+          new Set(["gitlab.com acme/web", "ssh.gitlab.example.com group/subgroup/project"]),
+        );
       }).pipe(Effect.scoped),
   );
 

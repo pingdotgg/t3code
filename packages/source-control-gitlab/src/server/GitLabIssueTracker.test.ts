@@ -169,6 +169,24 @@ function tracker(
 }
 
 describe("GitLabIssueTracker", () => {
+  it.effect("reads where a project's pages are from the login its remote names", () =>
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const api = yield* tracker((args, input) => {
+        calls.push(`${input.host} ${args.join(" ")}`);
+        return encode({ web_url: "https://gitlab.example.com/group/subgroup/project" });
+      });
+      expect(
+        yield* api.getScopeUrl!({
+          cwd: "/w",
+          host: "ssh.gitlab.example.com",
+          scope: "group/subgroup/project",
+        }),
+      ).toBe("https://gitlab.example.com/group/subgroup/project");
+      expect(calls).toEqual(["ssh.gitlab.example.com api projects/group%2Fsubgroup%2Fproject"]);
+    }),
+  );
+
   it.effect("joins the detail's endpoints into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();

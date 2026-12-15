@@ -136,6 +136,12 @@ export interface IssueTrackerApi {
       },
   ) => Effect.Effect<TrackerIssuePage, IssueTrackerError>;
 
+  /**
+   * The address the tracker's server gives a scope's own pages, for a tracker whose server may be
+   * reached under another host than its pages name. Absent means `host` serves them.
+   */
+  readonly getScopeUrl?: (input: IssueScopeTarget) => Effect.Effect<string, IssueTrackerError>;
+
   /** Summaries for the requested keys only. Omit issues the viewer cannot read. */
   readonly getIssueSummaries?: (
     input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
