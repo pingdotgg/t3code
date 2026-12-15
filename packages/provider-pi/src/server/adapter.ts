@@ -353,6 +353,8 @@ interface PiStreamItemState {
   completed: boolean;
   flushScheduled: boolean;
   published: boolean;
+  /** The text of a message Pi ended with stopReason "stop": the model's answer, not narration. */
+  finalAnswer: boolean;
   readonly startedAt: DateTime.Utc;
 }
 
@@ -1421,6 +1423,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 messageId,
                 text: item.text,
                 streaming,
+                ...(item.finalAnswer ? { phase: "final_answer" as const } : {}),
               },
             });
             yield* emit({
@@ -1480,8 +1483,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           );
         });
 
+      const messageItemPrefix = (turn: ActivePiTurn) =>
+        `${turn.providerTurn.id}:m${turn.messageOrdinal}:c`;
+
       const streamItemId = (turn: ActivePiTurn, contentIndex: number) =>
-        `${turn.providerTurn.id}:m${turn.messageOrdinal}:c${contentIndex}`;
+        `${messageItemPrefix(turn)}${contentIndex}`;
 
       const streamItemFor = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
@@ -1499,6 +1505,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           completed: false,
           flushScheduled: false,
           published: false,
+          finalAnswer: false,
           startedAt,
         };
         turn.streamItems.set(nativeItemId, item);
@@ -2691,7 +2698,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             if (turn === null) return;
             if (recordString(message, "role") !== "assistant") return;
+            // Only the end of a message says whether its text was the answer or narration before
+            // a tool call. Clients keep Thinking below a finished reply until they know.
+            const answer =
+              recordString(message, "stopReason") === "stop"
+                ? Array.from(turn.streamItems.values()).findLast(
+                    (item) =>
+                      item.kind === "assistant_message" &&
+                      item.nativeItemId.startsWith(messageItemPrefix(turn)),
+                  )
+                : undefined;
+            const answerShown = answer?.completed === true && answer.published;
+            if (answer !== undefined) answer.finalAnswer = true;
             yield* completeOpenStreamItems(turn);
+            if (answer !== undefined && answerShown) yield* emitStreamItem(turn, answer, false);
             const reportedProvider = recordString(message, "provider");
             const reportedModelId = recordString(message, "model");
             if (reportedProvider && reportedModelId) {

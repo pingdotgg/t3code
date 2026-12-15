@@ -2225,6 +2225,52 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "marks the text of a message that stopped as the final answer, and narration not",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const toolUse = {
+        type: "message_end",
+        message: { role: "assistant", content: [], stopReason: "toolUse" },
+      };
+      yield* fake.emitAll(
+        pi.promptAck(),
+        pi.agentStart,
+        pi.assistantStart,
+        pi.textEnd("Let me look"),
+        toolUse,
+        pi.assistantStart,
+        pi.textEnd("Answer"),
+        pi.assistantEnd("Answer"),
+      );
+      // The tag has to arrive with the message, before Pi settles and answers the idle probe.
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.phase === "final_answer",
+      );
+      yield* fake.emit(pi.settled());
+      yield* turn.awaitTerminal();
+      const phases = new Map(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) =>
+            e.turnItem.type === "assistant_message"
+              ? [[e.turnItem.text, e.turnItem.phase] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        [...phases],
+        [
+          ["Let me look", undefined],
+          ["Answer", "final_answer"],
+        ],
+      );
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
