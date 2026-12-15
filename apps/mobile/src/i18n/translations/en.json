@@ -14148,5 +14148,6 @@
   "6310de4b0aa9e385": ["Started a chat in ", ["project"], "."],
   "af14d98ea14638ce": ["Started ", ["title"], "."],
   "96443cf98fb8d972": "T3 Code couldn't do that.",
-  "d1ff4e050cceab22": "That took too long, so T3 Code didn't do it. Try again."
+  "d1ff4e050cceab22": "That took too long, so T3 Code didn't do it. Try again.",
+  "62fbb03140bb2a52": "T3 Code couldn't read the project's branches. Try again."
 }

@@ -164,6 +164,13 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           (result) => (AsyncResult.isSuccess(result) ? result.value : null),
         ),
       );
+      // Like the composer, don't guess the workspace mode without the branches.
+      if (refs === null) {
+        return {
+          ok: false,
+          message: m(msg("T3 Code couldn't read the project's branches. Try again.")),
+        };
+      }
       if (expired()) return expiredReply();
       const threadId = ThreadId.make(randomUUID());
       const started = await startNewChat({
@@ -178,9 +185,8 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
         },
         text: request.text,
         attachments: [],
-        currentBranch:
-          refs?.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
-        isGitRepo: refs?.isRepo ?? null,
+        currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
+        isGitRepo: refs.isRepo,
         // As in the composer before it lists the folders: the server plans the worktree.
         tracksGitRepositories: (project.trackedFolders?.length ?? 0) > 0,
       });
