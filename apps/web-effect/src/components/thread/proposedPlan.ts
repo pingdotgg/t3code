@@ -1,6 +1,7 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import {
   displayedPlanMarkdown,
+  planCodeFenceOpenAfterLine,
   proposedPlanTitle,
   proposedPlanTitleMarkdown,
 } from "@t3tools/shared/proposedPlanText";
@@ -13,7 +14,6 @@ export function collapsedPlanPreview(planMarkdown: string, maxLines: number, res
   const preview: Array<string> = [];
   let visibleLines = 0;
   let hasMore = false;
-  let openFence: { marker: string; indent: string } | null = null;
   for (const [index, line] of lines.entries()) {
     const visible = index !== separatorLine && line.trim().length > 0;
     if (visible && visibleLines >= maxLines) {
@@ -22,25 +22,16 @@ export function collapsedPlanPreview(planMarkdown: string, maxLines: number, res
     }
     preview.push(line);
     if (visible) visibleLines += 1;
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
-    const fence = match?.[2] ?? match?.[3];
-    if (match === null || fence === undefined) continue;
-    if (openFence === null) {
-      openFence = { marker: fence, indent: match[1] ?? "" };
-    } else if (
-      fence[0] === openFence.marker[0] &&
-      fence.length >= openFence.marker.length &&
-      line.trim() === fence
-    ) {
-      openFence = null;
-    }
   }
   while (preview.length > 0 && preview.at(-1)?.trim().length === 0) preview.pop();
   if (preview.length === 0) {
     return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
-  if (openFence !== null) preview.push(openFence.indent + openFence.marker);
-  if (hasMore) preview.push("", "...");
+  if (hasMore) {
+    const closingFence = planCodeFenceOpenAfterLine(markdown, preview.length - 1);
+    if (closingFence !== null) preview.push(closingFence);
+    preview.push("", "...");
+  }
   return preview.join("\n");
 }
 
