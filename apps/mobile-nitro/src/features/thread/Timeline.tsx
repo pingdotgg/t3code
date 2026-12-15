@@ -119,6 +119,7 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
+  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -158,6 +159,7 @@ export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
     readonly pendingMediaLabel?: string;
+    readonly pendingFileLabel?: string;
   };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
@@ -749,6 +751,7 @@ const UserMessage = memo(function UserMessage(props: {
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
+    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
@@ -798,6 +801,16 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {props.entry.pendingFileLabel ? (
+              <Text
+                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
+                fontSize={16}
+                color={theme.userBubbleForeground}
+                numberOfLines={1}
+              >
+                {props.entry.pendingFileLabel}
+              </Text>
+            ) : null}
             {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
