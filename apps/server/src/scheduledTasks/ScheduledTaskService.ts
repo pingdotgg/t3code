@@ -261,6 +261,7 @@ interface ScheduledTaskRow {
   readonly last_run_status: string;
   readonly last_run_error: string | null;
   readonly last_run_queued: number;
+  readonly pending_outcome_message_id: MessageId | null;
   readonly run_count: number;
   readonly gate_script: string | null;
   readonly webhook_token: string | null;
@@ -470,6 +471,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
       ...(row.last_run_queued === 1 ? { lastRunQueued: true } : {}),
+      ...(row.pending_outcome_message_id === null ? {} : { lastRunInProgress: true }),
       runCount: row.run_count,
       ...(row.gate_script === null ? {} : { gateScript: row.gate_script }),
       ...(webhook === undefined ? {} : { webhook }),
@@ -621,6 +623,7 @@ export const layer = Layer.effect(
         last_run_status,
         last_run_error,
         last_run_queued,
+        pending_outcome_message_id,
         run_count,
         gate_script,
         webhook_token,
@@ -642,7 +645,7 @@ export const layer = Layer.effect(
     });
 
     const getRows = (id: ScheduledTaskId) =>
-      sql<ScheduledTaskRow & { readonly pending_outcome_message_id: MessageId | null }>`
+      sql<ScheduledTaskRow>`
       SELECT
         task_id,
         title,
@@ -1035,7 +1038,8 @@ export const layer = Layer.effect(
         UPDATE scheduled_tasks
         SET pending_outcome_thread_id = NULL, pending_outcome_message_id = NULL
         WHERE task_id = ${taskId} AND pending_outcome_message_id = ${messageId}
-      `;
+        RETURNING task_id
+      `.pipe(Effect.flatMap((rows) => (rows.length > 0 ? notifyChanged : Effect.void)));
       const shell = yield* threadManagement.getThreadShell(threadId);
       // A deleted thread's records cannot be read, so its outcome would be retried at every start.
       if (shell === null || shell.deletedAt !== null) return yield* finished;
@@ -1589,6 +1593,7 @@ export const layer = Layer.effect(
             lastRunStatus,
             lastRunError,
             lastRunQueued,
+            lastRunInProgress: threadId !== null,
             runCount: scheduleSource.runCount + 1,
           };
           if (current === null) return { recorded: completed, written: false };
@@ -2137,6 +2142,7 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         ...(existingTask?.lastRunQueued === true ? { lastRunQueued: true } : {}),
+        ...(existingTask?.lastRunInProgress === true ? { lastRunInProgress: true } : {}),
         runCount: existingTask?.runCount ?? 0,
         ...(gateScript == null ? {} : { gateScript }),
       };
