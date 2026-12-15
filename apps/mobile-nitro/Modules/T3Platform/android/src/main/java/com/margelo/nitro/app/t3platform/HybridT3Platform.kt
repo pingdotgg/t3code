@@ -27,6 +27,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -582,14 +583,24 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     T3AndroidIntentStore.setListener(listener)
   }
 
-  // Widget actions open the app; nothing waits for a reply.
-  override fun resolveIntent(id: String, replyJson: String) {}
+  // Widget actions open the app and nothing waits for a reply, but a failure still needs a word.
+  override fun resolveIntent(id: String, replyJson: String) {
+    val reply = runCatching { JSONObject(replyJson) }.getOrNull() ?: return
+    if (reply.optBoolean("ok", true)) return
+    val message = reply.optString("message").takeIf { it.isNotBlank() } ?: return
+    mainHandler.post { Toast.makeText(AndroidHost.context, message, Toast.LENGTH_LONG).show() }
+  }
 
   override fun readHomeWidgetEdits(): String =
     T3AndroidHomeWidgetEdits.read(AndroidHost.context).toString()
 
-  override fun removeHomeWidgetEdits(keys: Array<String>) {
-    T3AndroidHomeWidgetEdits.update(AndroidHost.context) { edits -> keys.forEach(edits::remove) }
+  override fun removeHomeWidgetEdits(keys: Array<String>, revs: DoubleArray) {
+    T3AndroidHomeWidgetEdits.update(AndroidHost.context) { edits ->
+      keys.forEachIndexed { index, key ->
+        val stored = edits.optJSONObject(key)?.optDouble("rev", 0.0) ?: return@forEachIndexed
+        if (stored == revs.getOrNull(index)) edits.remove(key)
+      }
+    }
   }
 
   private fun privateKey(scalar: ArrayBuffer) =

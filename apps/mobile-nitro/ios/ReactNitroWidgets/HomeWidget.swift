@@ -472,11 +472,9 @@ private struct HomeWidgetBody: View {
     switch button.action {
     case .url(let url):
       if small {
-        // Small widgets take no Link; the system opens URLs from an intent instead.
+        // Small widgets take no Link, and before iOS 18 nothing else opens a URL: hide the button.
         if #available(iOS 18.0, *) {
           Button(intent: OpenURLIntent(url)) { label }.buttonStyle(.plain)
-        } else {
-          label
         }
       } else {
         Link(destination: url) { label }

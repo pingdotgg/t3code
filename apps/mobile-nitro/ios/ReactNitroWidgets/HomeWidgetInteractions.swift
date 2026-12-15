@@ -49,20 +49,24 @@ struct HomeWidgetCounterElement: Decodable, Sendable, Hashable {
 struct HomeWidgetEdits: Codable, Sendable, Hashable {
   /// The widget's `updatedAt` when tapped. An agent rewrite changes it, which makes these stale.
   var base: String
+  /// Bumped on every tap, so the app's removal skips an entry tapped again while it synced.
+  var rev: Int
   var items: [String: Bool]
   var counters: [String: Int]
 
-  init(base: String) {
+  init(base: String, rev: Int) {
     self.base = base
+    self.rev = rev
     items = [:]
     counters = [:]
   }
 
-  private enum CodingKeys: String, CodingKey { case base, items, counters }
+  private enum CodingKeys: String, CodingKey { case base, rev, items, counters }
 
   init(from decoder: Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     base = try container.decode(String.self, forKey: .base)
+    rev = (try? container.decode(Int.self, forKey: .rev)) ?? 0
     items = (try? container.decode([String: Bool].self, forKey: .items)) ?? [:]
     counters = (try? container.decode([String: Int].self, forKey: .counters)) ?? [:]
   }
@@ -90,8 +94,15 @@ enum HomeWidgetEditStore {
   }
 
   static func update(key: String, base: String, _ change: (inout HomeWidgetEdits) -> Void) {
+    // A tap on a stale rendering would replace the taps made on the version the widget shows now.
+    let current = HomeWidgetStore.payload()?.widgets.values.first { $0.key == key }?.updatedAt
+    guard current == base else { return }
     var all = all()
-    var edits = all[key].flatMap { $0.base == base ? $0 : nil } ?? HomeWidgetEdits(base: base)
+    let previous = all[key]
+    var edits =
+      previous.flatMap { $0.base == base ? $0 : nil }
+      ?? HomeWidgetEdits(base: base, rev: previous?.rev ?? 0)
+    edits.rev += 1
     change(&edits)
     all[key] = edits
     guard let data = try? JSONEncoder().encode(all) else { return }
@@ -154,8 +165,10 @@ struct StepHomeWidgetCounterIntent: AppIntent {
 
   func perform() async throws -> some IntentResult {
     HomeWidgetEditStore.update(key: key, base: base) {
+      // The server keeps counters within JavaScript's safe integers.
+      let limit = 9_007_199_254_740_991
       let current = $0.counters[String(element)] ?? baseValue
-      $0.counters[String(element)] = current + delta
+      $0.counters[String(element)] = max(-limit, min(limit, current + delta))
     }
     WidgetCenter.shared.reloadTimelines(ofKind: HomeWidgetStore.kind)
     return .result()

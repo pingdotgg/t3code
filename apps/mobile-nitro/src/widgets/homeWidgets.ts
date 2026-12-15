@@ -14,8 +14,9 @@ import type { MessageResolver } from "../i18n/messages.ts";
 /** What the native Home Screen widget reads; see ios/ReactNitroWidgets/HomeWidget.swift. */
 export const HomeWidgetEntry = Schema.Struct({
   key: Schema.String,
-  widgetId: HomeWidgetId,
-  environmentId: EnvironmentId,
+  // Optional so caches written before interactive widgets still decode.
+  widgetId: Schema.optionalKey(HomeWidgetId),
+  environmentId: Schema.optionalKey(EnvironmentId),
   threadId: Schema.optionalKey(ThreadId),
   title: Schema.String,
   environmentLabel: Schema.String,
@@ -94,6 +95,8 @@ export const HomeWidgetEdits = Schema.Record(
   Schema.String,
   Schema.Struct({
     base: Schema.String,
+    /** Bumped on every tap, so removal can skip an entry tapped again since it was read. */
+    rev: Schema.optionalKey(Schema.Number),
     items: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
     counters: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
   }),

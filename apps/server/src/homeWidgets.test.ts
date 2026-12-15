@@ -94,11 +94,13 @@ it.layer(layer)("HomeWidgetService", (it) => {
       const edits = {
         id: created.id,
         baseUpdatedAt: created.updatedAt,
+        elementCount: 2,
         items: [{ element: 1, item: 0, done: true }],
         counters: [{ element: 0, value: 4 }],
       };
-      assert.deepStrictEqual(yield* widgets.applyEdits(edits), { applied: true });
+      const result = yield* widgets.applyEdits(edits);
       const [edited] = (yield* widgets.list()).widgets;
+      assert.deepStrictEqual(result, { applied: true, updatedAt: edited!.updatedAt });
       assert.deepStrictEqual(edited?.elements, [
         { type: "counter", label: "Home", value: 4 },
         {

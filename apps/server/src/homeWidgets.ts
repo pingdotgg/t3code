@@ -238,7 +238,7 @@ const make = Effect.gen(function* () {
 
   const applyEdits: HomeWidgetService["Service"]["applyEdits"] = Effect.fn(
     "HomeWidgetService.applyEdits",
-  )(function* ({ id, baseUpdatedAt, items, counters }) {
+  )(function* ({ id, baseUpdatedAt, elementCount, items, counters }) {
     const now = DateTime.formatIso(yield* DateTime.now);
     const write = Effect.gen(function* () {
       const rows = yield* sql`
@@ -248,26 +248,35 @@ const make = Effect.gen(function* () {
         WHERE widget_id = ${id}
       `;
       const [row] = yield* decodeRows(rows);
-      if (row === undefined || row.updatedAt !== baseUpdatedAt) return false;
+      // A phone that dropped unknown elements would point its indexes at the wrong ones.
+      if (
+        row === undefined ||
+        row.updatedAt !== baseUpdatedAt ||
+        row.elements.length !== elementCount
+      ) {
+        return undefined;
+      }
       const elementsJson = yield* encodeElements(
         applyPhoneEdits(row.elements, { items, counters }),
       );
+      const updatedAt = nextUpdatedAt(row.updatedAt, now);
       yield* sql`
         UPDATE home_widgets
-        SET elements_json = ${elementsJson}, updated_at = ${nextUpdatedAt(row.updatedAt, now)}
+        SET elements_json = ${elementsJson}, updated_at = ${updatedAt}
         WHERE widget_id = ${id}
       `;
-      return true;
+      return updatedAt;
     });
-    const applied = yield* sql
+    const updatedAt = yield* sql
       .withTransaction(write)
       .pipe(
         Effect.mapError((cause) =>
           fail("Could not save the widget's changes.", { widgetId: id, cause }),
         ),
       );
-    if (applied) yield* notifyChanged;
-    return { applied };
+    if (updatedAt === undefined) return { applied: false };
+    yield* notifyChanged;
+    return { applied: true, updatedAt };
   });
 
   return HomeWidgetService.of({ list, subscribeList, set, delete: remove, applyEdits });

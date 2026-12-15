@@ -129,7 +129,8 @@ struct CheckAgentsIntent: AppIntent {
     if let updatedAt, let date = ISO8601DateFormatter.t3.date(from: updatedAt),
       Date().timeIntervalSince(date) > 600
     {
-      text += " As of \(date.formatted(date: .omitted, time: .shortened))."
+      let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated
+      text += " As of \(date.formatted(date: day, time: .shortened))."
     }
     return text
   }

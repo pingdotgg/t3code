@@ -154,6 +154,9 @@ export type HomeWidgetDeleteResult = typeof HomeWidgetDeleteResult.Type;
 export const HomeWidgetApplyEditsInput = Schema.Struct({
   id: HomeWidgetId,
   baseUpdatedAt: IsoDateTime,
+  elementCount: Schema.Int.annotate({
+    description: "Elements the phone drew; an older app drops kinds it does not know.",
+  }),
   items: Schema.Array(
     Schema.Struct({ element: Schema.Int, item: Schema.Int, done: Schema.Boolean }),
   ),
@@ -161,8 +164,14 @@ export const HomeWidgetApplyEditsInput = Schema.Struct({
 });
 export type HomeWidgetApplyEditsInput = typeof HomeWidgetApplyEditsInput.Type;
 
-/** `applied: false` when an agent rewrote the widget after the taps; they are dropped. */
-export const HomeWidgetApplyEditsResult = Schema.Struct({ applied: Schema.Boolean });
+/**
+ * `applied: false` when an agent rewrote the widget after the taps; they are dropped. Otherwise
+ * `updatedAt` is the version the taps produced, which later taps on the same phone build on.
+ */
+export const HomeWidgetApplyEditsResult = Schema.Struct({
+  applied: Schema.Boolean,
+  updatedAt: Schema.optionalKey(IsoDateTime),
+});
 export type HomeWidgetApplyEditsResult = typeof HomeWidgetApplyEditsResult.Type;
 
 export class HomeWidgetError extends Schema.TaggedError<HomeWidgetError>()("HomeWidgetError", {

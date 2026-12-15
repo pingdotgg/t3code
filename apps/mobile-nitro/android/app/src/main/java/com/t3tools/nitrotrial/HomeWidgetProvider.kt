@@ -55,6 +55,10 @@ class HomeWidgetProvider : AppWidgetProvider() {
         .filter { it.optString("key").isNotBlank() }
     }
 
+    /** The `updatedAt` of the entry the widget currently draws for `key`. */
+    fun currentBase(context: Context, key: String): String? =
+      widgets(readPayload(context)).firstOrNull { it.optString("key") == key }?.optString("updatedAt")
+
     fun text(payload: JSONObject?, key: String): String? =
       payload?.optJSONObject("text")?.optString(key)?.takeIf { it.isNotBlank() }
 
@@ -259,8 +263,9 @@ class HomeWidgetProvider : AppWidgetProvider() {
       index: Int,
     ): RemoteViews {
       val view = RemoteViews(context.packageName, R.layout.widget_home_counter)
-      val value = target.counterValue(index, element.optInt("value", 0))
-      val step = element.optInt("step", 1).coerceAtLeast(1)
+      val stored = element.optLong("value", 0L)
+      val value = target.counterValue(index, stored)
+      val step = element.optLong("step", 1L).coerceAtLeast(1L)
       view.setTextViewText(R.id.home_counter_label, element.optString("label"))
       view.setTextColor(R.id.home_counter_label, colors.secondary)
       view.setTextViewText(R.id.home_counter_value, value.toString())
@@ -269,11 +274,11 @@ class HomeWidgetProvider : AppWidgetProvider() {
       view.setTextColor(R.id.home_counter_plus, colors.foreground)
       view.setOnClickPendingIntent(
         R.id.home_counter_minus,
-        HomeWidgetEditReceiver.counterIntent(context, target, index, value - step),
+        HomeWidgetEditReceiver.counterIntent(context, target, index, stored, -step),
       )
       view.setOnClickPendingIntent(
         R.id.home_counter_plus,
-        HomeWidgetEditReceiver.counterIntent(context, target, index, value + step),
+        HomeWidgetEditReceiver.counterIntent(context, target, index, stored, step),
       )
       return view
     }
@@ -400,9 +405,9 @@ class HomeWidgetProvider : AppWidgetProvider() {
       return if (items.has(path)) items.optBoolean(path) else stored
     }
 
-    fun counterValue(element: Int, stored: Int): Int {
+    fun counterValue(element: Int, stored: Long): Long {
       val counters = edits?.optJSONObject("counters") ?: return stored
-      return if (counters.has("$element")) counters.optInt("$element") else stored
+      return if (counters.has("$element")) counters.optLong("$element") else stored
     }
 
     companion object {

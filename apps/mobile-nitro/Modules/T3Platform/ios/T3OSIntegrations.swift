@@ -78,14 +78,17 @@ enum T3AppGroupStore {
     UserDefaults(suiteName: suiteName)?.string(forKey: homeWidgetEditsKey) ?? "{}"
   }
 
-  static func removeHomeWidgetEdits(_ keys: [String]) {
+  static func removeHomeWidgetEdits(_ keys: [String], revs: [Double]) {
     guard !keys.isEmpty, let defaults = UserDefaults(suiteName: suiteName) else { return }
     lock.withLock {
       guard
         let raw = defaults.string(forKey: homeWidgetEditsKey),
         var edits = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any]
       else { return }
-      for key in keys { edits.removeValue(forKey: key) }
+      for (key, rev) in zip(keys, revs) {
+        let stored = (edits[key] as? [String: Any])?["rev"] as? NSNumber
+        if (stored?.doubleValue ?? 0) == rev { edits.removeValue(forKey: key) }
+      }
       if let data = try? JSONSerialization.data(withJSONObject: edits) {
         defaults.set(String(decoding: data, as: UTF8.self), forKey: homeWidgetEditsKey)
       }

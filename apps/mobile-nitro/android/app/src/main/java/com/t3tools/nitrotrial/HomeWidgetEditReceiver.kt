@@ -19,10 +19,14 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
     val result = goAsync()
     Thread {
       try {
+        // A tap on a stale rendering would replace the taps made on the version shown now.
+        if (HomeWidgetProvider.currentBase(context, key) != base) return@Thread
         T3AndroidHomeWidgetEdits.update(context) { edits ->
-          // Taps made against an older version of the widget are dropped, as the server would.
-          val entry = edits.optJSONObject(key)?.takeIf { it.optString("base") == base }
+          val previous = edits.optJSONObject(key)
+          val entry = previous?.takeIf { it.optString("base") == base }
             ?: JSONObject().put("base", base)
+          // Bumped on every tap, so the app's removal skips an entry tapped again while it synced.
+          entry.put("rev", (previous?.optLong("rev") ?: 0L) + 1)
           when (intent.action) {
             ACTION_TOGGLE -> {
               val item = intent.getIntExtra(EXTRA_ITEM, -1).takeIf { it >= 0 } ?: return@update
@@ -32,7 +36,15 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
             }
             ACTION_COUNTER -> {
               val counters = entry.optJSONObject("counters") ?: JSONObject()
-              counters.put("$element", intent.getIntExtra(EXTRA_VALUE, 0))
+              val current = if (counters.has("$element")) {
+                counters.optLong("$element")
+              } else {
+                intent.getLongExtra(EXTRA_VALUE, 0L)
+              }
+              // The server keeps counters within JavaScript's safe integers.
+              val next = (current + intent.getLongExtra(EXTRA_DELTA, 0L))
+                .coerceIn(-MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)
+              counters.put("$element", next)
               entry.put("counters", counters)
             }
             else -> return@update
@@ -54,6 +66,8 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
     private const val EXTRA_ELEMENT = "element"
     private const val EXTRA_ITEM = "item"
     private const val EXTRA_VALUE = "value"
+    private const val EXTRA_DELTA = "delta"
+    private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
 
     fun toggleIntent(
       context: Context,
@@ -71,16 +85,17 @@ class HomeWidgetEditReceiver : BroadcastReceiver() {
       element,
     )
 
-    /** Carries the counter's next value, so a repeated or late tap cannot double count. */
+    /** Steps the latest stored value, not the rendered one, so quick taps add up. */
     fun counterIntent(
       context: Context,
       target: HomeWidgetProvider.Target,
       element: Int,
-      value: Int,
+      baseValue: Long,
+      delta: Long,
     ): PendingIntent = broadcast(
       context,
-      "${target.widgetId}:counter:$element:${value > 0}:$value".hashCode(),
-      Intent(ACTION_COUNTER).putExtra(EXTRA_VALUE, value),
+      "${target.widgetId}:counter:$element:${delta > 0}".hashCode(),
+      Intent(ACTION_COUNTER).putExtra(EXTRA_VALUE, baseValue).putExtra(EXTRA_DELTA, delta),
       target,
       element,
     )
