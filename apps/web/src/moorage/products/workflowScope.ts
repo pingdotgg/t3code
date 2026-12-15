@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { EnvironmentId, WorkflowRun, WorkflowRunsSnapshot } from "@t3tools/contracts";
 
-import { useThreadShells } from "~/state/entities";
+import { useThreadShells } from "../shared/threadShells";
 import { inScope, issueInScope, repositoryInScope, useProjectScope } from "./scope";
 
 /**

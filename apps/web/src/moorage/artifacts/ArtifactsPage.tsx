@@ -36,11 +36,8 @@ import { requestConfirmDialog } from "~/confirmDialog";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { cn } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import {
-  useAllEnvironmentShellsBootstrapped,
-  useProjects,
-  useThreadShells,
-} from "~/state/entities";
+import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
+import { useThreadShells } from "../shared/threadShells";
 import { useDebouncedValue } from "~/state/queries";
 import { setOpenMode } from "../panel/openMode";
 import { PagePanel, useItemPlace, type ItemPlace } from "../panel/PagePanel";

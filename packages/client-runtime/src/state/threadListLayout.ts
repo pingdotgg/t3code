@@ -13,7 +13,7 @@ import { isListedThreadLineage, isProviderNativeSubagentThread } from "@t3tools/
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import {
   threadRuntimeCanArchive,
@@ -91,7 +91,7 @@ export type ThreadListMenuGroup<A> =
 export function relativeTime(
   input: string,
   nowMs: number = Date.now(),
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const underAMinute = () =>
     resolve(msg({ context: "compact elapsed time, under one minute" })`<1m`);
@@ -194,7 +194,7 @@ export function resolveThreadListSnoozePresets(
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<SnoozePreset> {
   return input.secondary === "snooze"
     ? resolveSnoozePresets(new Date(input.now), presetOptions(input.presets), resolve)
@@ -221,7 +221,7 @@ export function resolveThreadListSnoozeMenuSelection(input: {
     id: input.event.slice("snooze:".length),
     now: input.now,
     ...presetOptions(input.presets),
-    resolve: input.resolve ?? mFallback,
+    resolve: input.resolve ?? mSource,
   });
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
 }
@@ -337,7 +337,7 @@ export function layoutThreadListRowMenuActions<A extends ThreadListMenuAction>(
     readonly trailing?: readonly A[];
     readonly destructive?: readonly A[];
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ThreadListMenuGroup<A>[] {
   const moreSubactions: ThreadListMenuGroup<A>[] = [
     ...(input.secondary ?? []),
@@ -1015,7 +1015,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
   readonly resolve?: M;
 }): ThreadListRowItem<P>[] {
-  const resolve = input.resolve ?? mFallback;
+  const resolve = input.resolve ?? mSource;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
   const headings = input.groupHeadings ?? [];
   // A Snoozed heading that shows one wake time for its rows replaces their own labels.

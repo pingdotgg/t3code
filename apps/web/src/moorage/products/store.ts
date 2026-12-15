@@ -19,8 +19,8 @@ import { useSyncExternalStore } from "react";
 import { toastManager } from "~/components/ui/toast";
 import { environmentStartingAtom } from "~/components/workflows/useWorkflowEnvironmentIds";
 import { environmentCatalog } from "~/connection/catalog";
+import { mSource } from "gt-react";
 import { connectionAtomRuntime } from "~/connection/runtime";
-import { m } from "~/i18n/messages";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "~/state/presentation";
@@ -174,7 +174,8 @@ const productsStateAtom = Atom.make((get): ProductsState => {
     };
   const result = get(productsEnvironment.list({ environmentId: home.server.id, input: {} }));
   const list = Option.getOrNull(AsyncResult.value(result));
-  const error = result._tag === "Failure" ? formatEnvironmentQueryError(result.cause) : null;
+  const error =
+    result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, mSource) : null;
   // A server from before Work was kept answers without it: its pages show no Work.
   const keepsWork = get(keepsWorkAtom(home.server.id));
   const workResult = keepsWork
@@ -184,7 +185,7 @@ const productsStateAtom = Atom.make((get): ProductsState => {
   // A read that failed with nothing kept from before says why, instead of waiting for ever.
   const workError =
     work === null && workResult?._tag === "Failure"
-      ? formatEnvironmentQueryError(workResult.cause)
+      ? formatEnvironmentQueryError(workResult.cause, mSource)
       : null;
   const products = list === null ? NONE : entriesOf(list, work);
   const next: ProductsState = {
@@ -295,7 +296,7 @@ export async function send<W, A, E>(
   return {
     error,
     problem:
-      (error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : null) ||
+      (error instanceof Error ? (errorDisplayMessage(error, mSource) ?? error.message) : null) ||
       "It was not kept. Try again in a moment.",
   };
 }
