@@ -837,7 +837,9 @@ describe("rendered Markdown selection", () => {
     let text = "";
     let html = "";
     const read = (event: ClipboardEvent) => {
-      text = event.clipboardData?.getData("text/plain") ?? "";
+      text = event.defaultPrevented
+        ? (event.clipboardData?.getData("text/plain") ?? "")
+        : (document.getSelection()?.toString() ?? "");
       html = event.clipboardData?.getData("text/html") ?? "";
     };
     window.addEventListener("copy", read);
@@ -846,12 +848,16 @@ describe("rendered Markdown selection", () => {
     return { text, html };
   };
 
-  it("copies the whole chunked file with its own line endings", async () => {
+  it("copies the whole file with its line endings and keeps surrounding text only for page selections", async () => {
     using _settings = setup();
     using _style = withAppCss();
     const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}## Start\r\r<a id="start">Anchor</a>\r\r![Diagram](./diagram.png)\r\r| Item |\r| --- |\r| **File end** |`;
     await using screen = await render(
-      <div className="flex h-[600px] flex-col">{markdownPreview(false, contents, "cr.md")}</div>,
+      <div className="flex h-[600px] flex-col">
+        <p>Before preview</p>
+        {markdownPreview(false, contents, "cr.md")}
+        <p>After preview</p>
+      </div>,
     );
     await userEvent.click(screen.getByRole("heading", { name: "Start" }));
     expect(screen.container.textContent).not.toContain("File end");
@@ -870,6 +876,13 @@ describe("rendered Markdown selection", () => {
     expect(
       pasted.content.querySelector("table[data-paste-markdown-skip] td strong")?.textContent,
     ).toBe("File end");
+
+    await userEvent.click(screen.getByText("Before preview"));
+    document.execCommand("selectAll");
+    const page = copy().text;
+    expect(page).toContain("Before preview");
+    expect(page).toContain(contents);
+    expect(page).toContain("After preview");
   });
 
   it("copies a backward drag across offscreen Markdown after scrolling away from both ends", async () => {
@@ -917,129 +930,45 @@ describe("rendered Markdown selection", () => {
 
   it("copies only a word selected inside the preview", async () => {
     using _settings = setup();
+    using _style = withAppCss();
     await using screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+      <div className="flex h-[600px] flex-col">
         {markdownPreview(false, "---\ntitle: Internal draft\n---\n\nHello\n", "draft.md")}
       </div>,
     );
     await userEvent.dblClick(screen.getByText("Hello"));
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      copied = event.defaultPrevented
-        ? event.clipboardData?.getData("text/plain")
-        : document.getSelection()?.toString();
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied?.trim()).toBe("Hello");
+    expect(copy().text.trim()).toBe("Hello");
   });
 
-  it("copies every section when the native Select All command runs", async () => {
+  it("keeps partial words when extending a selection across offscreen sections", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    const contents = Array.from(
-      { length: 500 },
-      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
-    ).join("\n");
-    await using _screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "long.md")}
-      </div>,
+    using _style = withAppCss();
+    const sections = Array.from(
+      { length: 100 },
+      (_, i) => `## Section ${i}\n\n${"More text. ".repeat(20).trim()}`,
     );
-    const heading = await vi.waitFor(() => {
-      const first = document.querySelector("h2");
-      expect(first).not.toBeNull();
-      return first!;
-    });
-    await userEvent.click(heading);
-    // The context menu's and Edit menu's Select All run this command, not a key event.
-    document.execCommand("selectAll");
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      // Unhandled, the browser copies the selection as the page renders it.
-      copied = event.defaultPrevented
-        ? event.clipboardData?.getData("text/plain")
-        : document.getSelection()?.toString();
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied).toContain("Section 0");
-    expect(copied).toContain("Section 250");
-    expect(copied).toContain("Section 499");
-  });
-
-  it("keeps a selection's start while it is dragged across offscreen sections", async () => {
-    using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    const contents = Array.from(
-      { length: 2000 },
-      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
-    ).join("\n");
-    await using _screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+    const contents = ["Paragraph one", ...sections, "Paragraph two"].join("\n\n");
+    await using screen = await render(
+      <div className="flex h-[600px] flex-col">
         {markdownPreview(false, contents, "dragged.md")}
       </div>,
     );
-    const paragraphText = (index: number) =>
-      [...document.querySelectorAll("p")].find(
-        (paragraph) => paragraph.textContent === `Paragraph ${index}.`,
-      )?.firstChild ?? null;
-    const start = await vi.waitFor(() => {
-      const text = paragraphText(1);
-      expect(text).not.toBeNull();
-      return text!;
-    });
-    await userEvent.click(start.parentElement!);
+    const first = screen.getByText("Paragraph one");
+    await userEvent.click(first);
+    const start = first.element().firstChild!;
     const selection = document.getSelection()!;
-    const selectionChange = () =>
-      new Promise((resolve) =>
-        document.addEventListener("selectionchange", resolve, { once: true }),
-      );
-    let changed = selectionChange();
+    const changed = new Promise((resolve) =>
+      document.addEventListener("selectionchange", resolve, { once: true }),
+    );
     selection.setBaseAndExtent(start, 5, start, 6);
     await changed;
-    const scroller = document.querySelector<HTMLElement>("[data-file-content-focus]")!;
-    // A drag that scrolls the list moves the selection's end onto each newly shown row.
-    let focus: Node = start;
-    let end = paragraphText(1000);
-    while (!end) {
-      scroller.scrollTop += 3000;
-      await vi.waitFor(() => {
-        const bottom = scroller.getBoundingClientRect().bottom;
-        const shown = [...document.querySelectorAll("p")].findLast(
-          (paragraph) =>
-            paragraph.textContent?.startsWith("Paragraph") &&
-            paragraph.getBoundingClientRect().top < bottom,
-        )?.firstChild;
-        expect(shown && shown !== focus).toBe(true);
-        focus = shown!;
-      });
-      changed = selectionChange();
-      selection.extend(focus, 4);
-      await changed;
-      end = paragraphText(1000);
-    }
-    selection.extend(end, 4);
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      copied = event.defaultPrevented
-        ? event.clipboardData?.getData("text/plain")
-        : document.getSelection()?.toString();
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied).toMatch(/^raph 1\./);
-    expect(copied).toContain("Section 600");
-    expect(copied).toMatch(/Section 1000\n+Para$/);
+    const scroller = screen.container.querySelector<HTMLElement>("[data-file-content-focus]")!;
+    scroller.scrollTop = scroller.scrollHeight;
+    const last = screen.getByText("Paragraph two");
+    await expect.element(last).toBeInViewport();
+    expect(scroller.textContent).not.toContain("Section 50");
+    selection.extend(last.element().firstChild!, 4);
+    expect(copy().text).toBe(["raph one", ...sections, "Para"].join("\n\n"));
   });
 });
 

@@ -375,6 +375,7 @@ function copyEnclosedMarkdown(
   if (!list || !event.clipboardData || selection?.rangeCount !== 1) return;
   const range = selection.getRangeAt(0);
   if (container.contains(range.startContainer) && container.contains(range.endContainer)) return;
+  if (!range.intersectsNode(list)) return;
   const listRange = ownerDocument.createRange();
   listRange.selectNode(list);
   type Point = readonly [Node, number];
@@ -392,11 +393,8 @@ function copyEnclosedMarkdown(
   const startsOutside = range.compareBoundaryPoints(Range.START_TO_START, listRange) <= 0;
   const endsOutside = range.compareBoundaryPoints(Range.END_TO_END, listRange) >= 0;
   // A page-wide Select All in Chromium can end in the last row's text instead of past the list,
-  // so a side inside the list counts only if it leaves none of the list's text out. A selection
-  // wholly inside the list is left to the rendered pieces.
+  // so a side inside the list counts only if it leaves none of the list's text out.
   if (
-    !(startsOutside || endsOutside) ||
-    !range.intersectsNode(list) ||
     (!startsOutside && span(listStart, selectionStart).toString().trim()) ||
     (!endsOutside && span(selectionEnd, listEnd).toString().trim())
   ) {
