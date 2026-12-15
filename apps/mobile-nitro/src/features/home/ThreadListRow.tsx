@@ -8,6 +8,12 @@ import {
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  countFinishedPipelineSegments,
+  mergePipelineParentStatus,
+  pipelineStepLabelWithoutAttempt,
+  type PipelineProgressStatus,
+} from "@t3tools/client-runtime/state/pipeline-nesting";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -15,7 +21,6 @@ import type {
 import {
   layoutThreadListV2RowMenuActions,
   resolveThreadListV2ProviderDrivers,
-  resolveThreadListV2RowStatus,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
@@ -25,11 +30,8 @@ import {
   hasDefaultThreadSwipes,
   type ThreadSwipePreferences,
   threadHasUnseenCompletion,
-  threadListV2ListItemsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
-  type ThreadListV2Status,
-  type ThreadListV2ThreadListItem,
   type ThreadListV2Variant,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
@@ -56,8 +58,9 @@ import {
   type ThreadGroup,
 } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
-import { msg, type Msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -95,6 +98,14 @@ import {
   joinThreadGroup,
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
+import {
+  pipelineThreadRowsAreEqual,
+  resolvePipelineRowStatus,
+  type PipelineSegment,
+  type PipelineThreadListItem,
+  type PipelineThreadRowListItem,
+  type ThreadRowStatus,
+} from "./threadListPipelines.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
@@ -288,6 +299,23 @@ const SLIM_WAKE_LAYOUT = {
   alignItems: "center" as const,
   gap: 4,
 };
+const ATTENTION_LABEL_LAYOUT = { marginLeft: 4, flexShrink: 1, maxWidth: 120 } as const;
+// Padding cancelled by negative margin grows the touch target without moving the bar.
+const PIPELINE_PROGRESS_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 6,
+  marginTop: -6,
+  marginBottom: -6,
+  paddingTop: 6,
+  paddingBottom: 6,
+};
+const PIPELINE_SEGMENTS_LAYOUT = { flex: 1, flexDirection: "row" as const, gap: 2 };
+const PIPELINE_SEGMENT_LAYOUT = { flex: 1, height: 4 } as const;
+const PIPELINE_CARD_PROGRESS_INSET_LAYOUT = { marginTop: 8, paddingLeft: TITLE_INSET } as const;
+const PIPELINE_CARD_PROGRESS_FLUSH_LAYOUT = { marginTop: 8 } as const;
+const PIPELINE_SLIM_PROGRESS_LAYOUT = { marginTop: 4 } as const;
+const STEP_TITLE_ROW_LAYOUT = { flexDirection: "row" as const } as const;
 
 /** A row's text and icon colors on its surface. */
 export interface ThreadRowTone {
@@ -379,6 +407,8 @@ export interface ThreadRowContext {
   readonly multiSelected: boolean;
   readonly onStartMultiSelect: (thread: EnvironmentThreadShell) => void;
   readonly onToggleMultiSelect: (thread: EnvironmentThreadShell) => void;
+  /** Shows or hides a pipeline's steps (`environmentId:threadId`) or its earlier attempts (`…#earlier`). */
+  readonly onTogglePipeline: (key: string) => void;
   /** The list is the sidebar of an expanded split view, on the drawer surface. */
   readonly sidebarPane: boolean;
   /** The thread's environment is checking in, so the row can be out of date. */
@@ -460,7 +490,7 @@ type StatusEntry = {
 
 const CONNECTION_STATUS = { icon: "wifi.slash", color: (theme: Theme) => theme.muted };
 
-const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
+const STATUS_BY_STATUS: Partial<Record<ThreadRowStatus, StatusEntry>> = {
   connecting: { ...CONNECTION_STATUS, label: msg({ context: "connection status" })`Connecting` },
   reconnecting: {
     ...CONNECTION_STATUS,
@@ -499,10 +529,20 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
     icon: "circle.dashed",
     color: (theme) => theme.working,
   },
+  queued: {
+    label: msg({ context: "thread status" })`Queued`,
+    icon: "clock",
+    color: (theme) => theme.muted,
+  },
   waiting: {
     label: msg({ context: "thread status" })`Waiting`,
     icon: "circle.dashed.inset.filled",
     color: (theme) => theme.muted,
+  },
+  stuck: {
+    label: msg({ context: "thread status" })`Possibly stuck`,
+    icon: "exclamationmark.circle",
+    color: (theme) => theme.warningForeground,
   },
   failed: {
     label: msg({ context: "thread status" })`Failed`,
@@ -557,26 +597,46 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   ]);
 }
 
-type StatusThread = Parameters<typeof resolveThreadListV2RowStatus>[0] &
+type StatusThread = Parameters<typeof resolvePipelineRowStatus>[0] &
   Pick<EnvironmentThreadShell, "goal" | "runtime" | "titleRegeneration">;
+
+/** What a list row adds to its thread's own state: a pipeline's steps, or stalled background work. */
+type RowPipelineState = Pick<
+  PipelineThreadListItem,
+  "possiblyStuck" | "stepStatus" | "suppressUnseenDone"
+>;
+
+function resolveRowStatus(thread: StatusThread, pipeline: RowPipelineState | undefined) {
+  return mergePipelineParentStatus(
+    resolvePipelineRowStatus(thread, pipeline?.possiblyStuck === true),
+    pipeline?.stepStatus ?? null,
+  );
+}
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
 function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
   { selected, syncing = false, multiSelected }: CardContext,
+  pipeline?: RowPipelineState,
 ) {
-  const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const status = resolveRowStatus(thread, pipeline);
+  const isUnread =
+    status === "ready" &&
+    pipeline?.suppressUnseenDone !== true &&
+    threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
-  const recede = shouldRecedeThreadListRow({
-    status,
-    isUnread,
-    isWoke: showsWoke,
-    isActive: false,
-    isSelected: selected,
-  });
+  // A stuck row asks for a look, so it never recedes.
+  const recede =
+    status !== "stuck" &&
+    shouldRecedeThreadListRow({
+      status,
+      isUnread,
+      isWoke: showsWoke,
+      isActive: false,
+      isSelected: selected,
+    });
   return {
     status,
     showsWoke,
@@ -725,6 +785,14 @@ interface ThreadCardLive {
   readonly onOpenPullRequest: (pr: ThreadPrBadge) => void;
   readonly onOpenIssues: (() => void) | undefined;
   readonly onAcknowledgeWoke: () => void;
+  /** On a pipeline's parent whose status is a step's: the badge opens that step. */
+  readonly attention: RowAttention | null;
+}
+
+interface RowAttention {
+  /** The step's name, shown after the status; unset when no step has a thread yet. */
+  readonly label: string | undefined;
+  readonly onPress: () => void;
 }
 
 interface ThreadCardProps {
@@ -740,6 +808,7 @@ interface ThreadCardProps {
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
+  readonly pipeline?: RowPipelineState;
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -790,7 +859,7 @@ function slimIssuesContent(
 
 function threadCardError(
   thread: EnvironmentThreadShell,
-  status: ThreadListV2Status,
+  status: ThreadRowStatus,
   theme: Theme,
   tone: ThreadRowTone,
 ) {
@@ -816,7 +885,8 @@ function threadCardError(
  */
 export function threadCardLines(props: ThreadCardProps, theme: Theme, m: MessageResolver) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, props.wokeAt, context, props.pipeline);
+  const attention = live?.attention ?? null;
   const pr = threadPrBadge(thread);
   const outline = props.outline;
   const provider = threadCardProvider(thread, context);
@@ -870,9 +940,10 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
       status={
         card.showsWoke || card.entry !== undefined ? (
           <Pressable
-            isUserInteractionEnabled={card.showsWoke && live !== undefined}
+            isUserInteractionEnabled={(card.showsWoke || attention !== null) && live !== undefined}
             onPress={() => {
               if (card.showsWoke) live?.onAcknowledgeWoke();
+              else attention?.onPress();
             }}
             layout={ROW_CENTER_LAYOUT}
           >
@@ -893,6 +964,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 ? m(msg({ context: "thread came back from snooze" })`Woke`)
                 : m(card.entry!.label)}
             </Text>
+            {attentionStepLabel(attention, tone)}
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
                 <Duration
@@ -943,6 +1015,104 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   );
 }
 
+/** Names the step a pipeline's attention badge opens, after its status. */
+function attentionStepLabel(attention: RowAttention | null, tone: ThreadRowTone) {
+  if (attention?.label === undefined) return null;
+  return (
+    <Text
+      fontSize={13}
+      color={tone.status ?? tone.muted}
+      numberOfLines={1}
+      layout={ATTENTION_LABEL_LAYOUT}
+    >
+      {`· ${attention.label}`}
+    </Text>
+  );
+}
+
+function pipelineSegmentColor(theme: Theme, status: PipelineProgressStatus): string {
+  switch (status) {
+    case "completed":
+      return theme.done;
+    case "running":
+      return theme.working;
+    case "attention":
+      return theme.input;
+    case "failed":
+      return theme.danger;
+    case "stopped":
+      return theme.muted;
+    case "skipped":
+      return themeColorWithAlpha(theme.muted, 0.35);
+    case "pending":
+      return themeColorWithAlpha(theme.muted, 0.15);
+  }
+}
+
+/** A pipeline parent's static progress: one segment per step and a done count. Tapping it shows or hides the steps. */
+function PipelineProgressLine(props: {
+  readonly segments: ReadonlyArray<PipelineSegment>;
+  /** Unset while no step has a row to show. */
+  readonly expanded: boolean | undefined;
+  readonly onToggle: () => void;
+  readonly tone: ThreadRowTone;
+  readonly theme: Theme;
+}) {
+  const { theme, tone, expanded } = props;
+  return (
+    <Pressable
+      isUserInteractionEnabled={expanded !== undefined}
+      onPress={props.onToggle}
+      layout={PIPELINE_PROGRESS_LAYOUT}
+    >
+      {expanded === undefined ? null : (
+        <Icon name={expanded ? "chevron.down" : "chevron.right"} size={10} color={tone.tertiary} />
+      )}
+      <View layout={PIPELINE_SEGMENTS_LAYOUT}>
+        {props.segments.map((segment) => (
+          <View
+            key={segment.stepId}
+            layout={PIPELINE_SEGMENT_LAYOUT}
+            style={{ background: pipelineSegmentColor(theme, segment.status), cornerRadius: 2 }}
+          />
+        ))}
+      </View>
+      <Text fontSize={11} color={tone.tertiary}>
+        {`${countFinishedPipelineSegments(props.segments)}/${props.segments.length}`}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A quiet rail under the parent's icon with a tick into each step; the last one closes it. */
+function PipelineStepConnector(props: {
+  readonly left: number;
+  readonly last: boolean;
+  readonly color: string;
+}) {
+  const background = { background: props.color };
+  return (
+    <>
+      <View
+        isUserInteractionEnabled={false}
+        layout={{
+          position: "absolute",
+          top: 0,
+          left: props.left,
+          width: 1,
+          ...(props.last ? { height: "50%" as const } : { bottom: 0 }),
+        }}
+        style={background}
+      />
+      <View
+        isUserInteractionEnabled={false}
+        layout={{ position: "absolute", top: "50%", left: props.left, width: 10, height: 1 }}
+        style={background}
+      />
+    </>
+  );
+}
+
 function renderStatusControl(input: {
   readonly card: ReturnType<typeof threadCardStatus>;
   readonly environmentId: EnvironmentId;
@@ -951,8 +1121,9 @@ function renderStatusControl(input: {
   readonly theme: Theme;
   readonly m: MessageResolver;
   readonly onAcknowledgeWoke: () => void;
+  readonly attention: RowAttention | null;
 }) {
-  const { card, theme, tone, m } = input;
+  const { card, theme, tone, m, attention } = input;
   const hasStatus = card.showsWoke || card.entry !== undefined;
   const color =
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
@@ -960,9 +1131,10 @@ function renderStatusControl(input: {
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
     <Pressable
-      isUserInteractionEnabled={card.showsWoke}
+      isUserInteractionEnabled={card.showsWoke || attention !== null}
       onPress={() => {
         if (card.showsWoke) input.onAcknowledgeWoke();
+        else attention?.onPress();
       }}
       layout={ROW_CENTER_LAYOUT}
     >
@@ -985,6 +1157,7 @@ function renderStatusControl(input: {
             ? input.timeLabel
             : m(card.entry.label)}
       </Text>
+      {attentionStepLabel(attention, tone)}
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
           <Duration
@@ -1009,7 +1182,7 @@ function defaultThreadCard(
   m: MessageResolver,
 ) {
   const { thread, context, live } = props;
-  const card = threadCardStatus(thread, props.wokeAt, context);
+  const card = threadCardStatus(thread, props.wokeAt, context, props.pipeline);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1071,6 +1244,7 @@ function defaultThreadCard(
             theme,
             m,
             onAcknowledgeWoke: live.onAcknowledgeWoke,
+            attention: live.attention,
           })}
         </View>
       </View>
@@ -1217,13 +1391,13 @@ function ThreadGroupRail(props: {
 }
 
 export interface ThreadRowData {
-  readonly item: ThreadListV2ThreadListItem;
+  readonly item: PipelineThreadRowListItem;
   readonly context: ThreadRowContext;
 }
 
 export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): boolean {
   return (
-    threadListV2ListItemsAreEqual(left.item, right.item) &&
+    pipelineThreadRowsAreEqual(left.item, right.item) &&
     threadRowContextsEqual(left.context, right.context)
   );
 }
@@ -1236,6 +1410,9 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item, context } = props;
   const { thread, variant } = item.item;
+  const pipelineRow = item.item;
+  // Steps follow their parent's shelf, so they offer none of the shelf actions.
+  const nested = pipelineRow.nested === true;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;
@@ -1446,6 +1623,7 @@ function ThreadListRowView(props: ThreadRowData) {
       ? listedThreadGroups(appAtomRegistry.get(environmentThreadShells.threadShellsAtom))
       : [];
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
+    if (nested) return triageOnly ? [] : nestedStepMenu(thread, context, regenerating, m);
     const menu = threadRowMenu({
       thread,
       variant,
@@ -1480,6 +1658,7 @@ function ThreadListRowView(props: ThreadRowData) {
         context.pinningSupported,
       );
   const canSwipe =
+    !nested &&
     (customButtons?.primary !== null || customButtons.secondary !== null) &&
     (canOperate || (triageOnly && TRIAGE_ACTION_IDS.has(resolveSwipeActions().actions.primary)));
   const swipeActionSpecs = (): SwipeActionSpec[] => {
@@ -1535,18 +1714,19 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
-  const openThread = () => {
+  const openThreadShell = (target: EnvironmentThreadShell) => {
     rememberActiveThreadSearch();
-    const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
+    const release = warmThread({ environmentId: target.environmentId, threadId: target.id });
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      title: thread.title,
+      environmentId: target.environmentId,
+      threadId: target.id,
+      title: target.title,
       subtitle: projectTitle,
     });
     // The thread screen's readers hold the subscription by then.
     setTimeout(release, 1000);
   };
+  const openThread = () => openThreadShell(thread);
   const firstIssue = thread.issues?.[0];
   // One linked issue opens it; several open the thread, which lists them.
   const openIssues =
@@ -1588,6 +1768,9 @@ function ThreadListRowView(props: ThreadRowData) {
     onAcknowledgeWoke: () => {
       if (!selectionMode) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
     },
+    attention: rowAttention(pipelineRow, resolveRowStatus(thread, pipelineRow), () => {
+      if (!selectionMode) openThreadShell(pipelineRow.attentionTarget ?? thread);
+    }),
   };
   const sidebarPane = context.sidebarPane;
   const rowSelected = context.selected || multiSelected;
@@ -1598,10 +1781,12 @@ function ThreadListRowView(props: ThreadRowData) {
       : rowStyles.sidebarTone;
   preloadRowIcons(theme, tone);
   const inFolder = variant === "folder";
-  const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
+  const folderCard = inFolder
+    ? threadCardStatus(thread, item.item.wokeAt, context, pipelineRow)
+    : null;
   const syncDimmed =
     context.syncing === true &&
-    (folderCard?.syncDimmed ?? resolveThreadListV2RowStatus(thread) === "ready");
+    (folderCard?.syncDimmed ?? resolveRowStatus(thread, pipelineRow) === "ready");
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
@@ -1620,6 +1805,46 @@ function ThreadListRowView(props: ThreadRowData) {
         ? SIDEBAR_CARD_CONTAINER_LAYOUT
         : CARD_CONTAINER_LAYOUT
       : null;
+  const progress =
+    pipelineRow.pipelineProgress === undefined ? null : (
+      <PipelineProgressLine
+        segments={pipelineRow.pipelineProgress}
+        expanded={pipelineRow.pipelineExpanded}
+        onToggle={() => context.onTogglePipeline(`${thread.environmentId}:${thread.id}`)}
+        tone={tone}
+        theme={theme}
+      />
+    );
+  const statusCard =
+    folderCard ?? (nested ? threadCardStatus(thread, null, context, pipelineRow) : null);
+  const slimLayout = sidebarPane ? SIDEBAR_SLIM_CONTAINER_LAYOUT : SLIM_CONTAINER_LAYOUT;
+  const stepInset = slimLayout.paddingLeft;
+  const slimRowLayout = inFolder
+    ? sidebarPane
+      ? SIDEBAR_FOLDER_ROW_LAYOUT
+      : FOLDER_ROW_LAYOUT
+    : nested
+      ? // Steps start where the parent's title does, with a rail under its icon.
+        { ...slimLayout, paddingLeft: stepInset + TITLE_INSET }
+      : slimLayout;
+  const earlierAttemptLabel =
+    pipelineRow.earlierAttempt === undefined
+      ? null
+      : pipelineStepLabelWithoutAttempt(pipelineRow.stepLabel ?? thread.title);
+  const slimTitle = (text: string, shrinks = false) => (
+    <Text
+      fontSize={16}
+      lineHeight={TITLE_LINE_HEIGHT}
+      fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+      color={tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)}
+      numberOfLines={1}
+      iosRenderer="core-text"
+      {...(shrinks ? { layout: FLEX_SHRINK_ONE_LAYOUT } : {})}
+      style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+    >
+      {text}
+    </Text>
+  );
   const body =
     cardLayout !== null ? (
       grouped ? (
@@ -1635,6 +1860,7 @@ function ThreadListRowView(props: ThreadRowData) {
               tone,
               live,
               outline,
+              pipeline: pipelineRow,
             },
             theme,
             m,
@@ -1656,6 +1882,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            pipeline: pipelineRow,
           },
           theme,
           m,
@@ -1663,19 +1890,18 @@ function ThreadListRowView(props: ThreadRowData) {
       )
     ) : (
       <View
-        layout={
-          inFolder
-            ? sidebarPane
-              ? SIDEBAR_FOLDER_ROW_LAYOUT
-              : FOLDER_ROW_LAYOUT
-            : sidebarPane
-              ? SIDEBAR_SLIM_CONTAINER_LAYOUT
-              : SLIM_CONTAINER_LAYOUT
-        }
-        style={syncStyle}
+        layout={slimRowLayout}
+        style={pipelineRow.earlierAttempt === undefined ? syncStyle : OPACITY_DIM_STYLE}
       >
+        {nested ? (
+          <PipelineStepConnector
+            left={stepInset + PROJECT_ICON_SIZE / 2}
+            last={pipelineRow.isLastStep === true}
+            color={sidebarPane ? theme.drawerBorder : theme.border}
+          />
+        ) : null}
         {selectionCheckbox}
-        {inFolder || project === null ? null : (
+        {nested || inFolder || project === null ? null : (
           <ProjectFavicon
             environmentId={thread.environmentId}
             projectTitle={projectTitle}
@@ -1690,19 +1916,18 @@ function ThreadListRowView(props: ThreadRowData) {
           />
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-            color={
-              tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-            }
-            numberOfLines={1}
-            iosRenderer="core-text"
-            style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-          >
-            {thread.title}
-          </Text>
+          {earlierAttemptLabel === null ? (
+            slimTitle(nested ? (pipelineRow.stepLabel ?? thread.title) : thread.title)
+          ) : (
+            // The step name truncates first so the attempt number stays readable.
+            <View layout={STEP_TITLE_ROW_LAYOUT}>
+              {slimTitle(earlierAttemptLabel, true)}
+              {slimTitle(` · ${m(msg`attempt ${{ attempt: pipelineRow.earlierAttempt }}`)}`)}
+            </View>
+          )}
+          {progress === null ? null : (
+            <View layout={PIPELINE_SLIM_PROGRESS_LAYOUT}>{progress}</View>
+          )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}
@@ -1728,15 +1953,16 @@ function ThreadListRowView(props: ThreadRowData) {
         {item.hasQueuedMessages ? (
           <Icon name="tray.and.arrow.up" size={12} color={tone.muted} />
         ) : null}
-        {folderCard !== null ? (
+        {statusCard !== null ? (
           renderStatusControl({
-            card: folderCard,
+            card: statusCard,
             environmentId: thread.environmentId,
             timeLabel: item.timeLabel,
             tone,
             theme,
             m,
             onAcknowledgeWoke: live.onAcknowledgeWoke,
+            attention: folderCard === null ? null : live.attention,
           })
         ) : snoozedRow && item.snoozeWakeLabelText !== undefined ? (
           <View layout={SLIM_WAKE_LAYOUT}>
@@ -1757,17 +1983,33 @@ function ThreadListRowView(props: ThreadRowData) {
       </View>
     );
 
+  const cardProgress =
+    progress === null ? null : (
+      <View
+        layout={
+          project === null && !grouped
+            ? PIPELINE_CARD_PROGRESS_FLUSH_LAYOUT
+            : PIPELINE_CARD_PROGRESS_INSET_LAYOUT
+        }
+      >
+        {progress}
+      </View>
+    );
   const bodyWithSelection =
     selectionMode && cardLayout ? (
       <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
-          <View layout={FLEX_ONE_LAYOUT}>{body}</View>
+          <View layout={FLEX_ONE_LAYOUT}>
+            {body}
+            {cardProgress}
+          </View>
         </View>
       </View>
     ) : cardLayout ? (
       <View layout={cardLayout} style={syncStyle}>
         {body}
+        {cardProgress}
       </View>
     ) : (
       body
@@ -1845,7 +2087,112 @@ function ThreadListRowView(props: ThreadRowData) {
   );
 }
 
-export const ThreadListRow = memo(ThreadListRowView, threadRowsEqual);
+/** The muted row ending a run's steps: how many earlier attempts there are, and a way to show them. */
+function EarlierAttemptsRow(props: {
+  readonly fold: NonNullable<PipelineThreadListItem["earlierFold"]>;
+  readonly isLastStep: boolean;
+  readonly context: ThreadRowContext;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const rowStyles = themeRowStyles(theme);
+  const { fold, context } = props;
+  const sidebarPane = context.sidebarPane;
+  const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
+  const slimLayout = sidebarPane ? SIDEBAR_SLIM_CONTAINER_LAYOUT : SLIM_CONTAINER_LAYOUT;
+  const count = fold.count;
+  return (
+    <Pressable
+      onPress={() => context.onTogglePipeline(fold.foldKey)}
+      style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
+      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}
+    >
+      <View layout={{ ...slimLayout, gap: 6, paddingLeft: slimLayout.paddingLeft + TITLE_INSET }}>
+        <PipelineStepConnector
+          left={slimLayout.paddingLeft + PROJECT_ICON_SIZE / 2}
+          last={props.isLastStep}
+          color={sidebarPane ? theme.drawerBorder : theme.border}
+        />
+        <Icon
+          name={fold.expanded ? "chevron.down" : "chevron.right"}
+          size={10}
+          color={tone.tertiary}
+        />
+        <Text fontSize={14} color={tone.tertiary} numberOfLines={1}>
+          {m(
+            msg`${plural({ count }, { one: part`${{ count }} earlier attempt`, other: part`${{ count }} earlier attempts` })}`,
+          )}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+function ThreadListRowOrFold(props: ThreadRowData) {
+  const fold = props.item.item.earlierFold;
+  return fold === undefined ? (
+    <ThreadListRowView {...props} />
+  ) : (
+    <EarlierAttemptsRow
+      fold={fold}
+      isLastStep={props.item.item.isLastStep === true}
+      context={props.context}
+    />
+  );
+}
+
+export const ThreadListRow = memo(ThreadListRowOrFold, threadRowsEqual);
+
+/** On a pipeline's parent whose status is a step's, the status opens the step that needs the user. */
+function rowAttention(
+  row: PipelineThreadListItem,
+  status: ThreadRowStatus,
+  onPress: () => void,
+): RowAttention | null {
+  const badge =
+    row.nested !== true &&
+    row.attentionTarget !== undefined &&
+    row.stepStatus != null &&
+    row.stepStatus !== "working" &&
+    status === row.stepStatus;
+  return badge ? { label: row.attentionLabel, onPress } : null;
+}
+
+/** A step is part of its run: no archive, delete, settle, snooze or pin of its own. */
+function nestedStepMenu(
+  thread: EnvironmentThreadShell,
+  context: ThreadRowContext,
+  regenerating: boolean,
+  m: MessageResolver,
+): MenuEntry[] {
+  const actions: RowMenuAction[] = [
+    ...(thread.branch
+      ? [
+          {
+            id: "new-thread-on-branch",
+            title: m(msg("New thread on branch")),
+            image: "square.and.pencil",
+          },
+        ]
+      : []),
+    { id: "copy-thread", title: m(msg("Copy thread")), image: "text.bubble" },
+    { id: "copy-thread-id", title: m(msg("Copy thread ID")), image: "doc.on.doc" },
+    ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
+      ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
+      : []),
+    ...(context.titleRegenerationSupported
+      ? [
+          {
+            id: "regenerate-title",
+            title: regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
+            image: "arrow.clockwise",
+            disabled: regenerating,
+          },
+        ]
+      : []),
+  ];
+  return actions.map(toMenuEntry);
+}
 
 const SWIPE_BUTTONS = {
   snooze: {
