@@ -685,8 +685,8 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
     /^[ \t]*![ \t]+\[rejected\][^\n]*\((?:non-fast-forward|fetch first)\)[\s\S]*^error: failed to push some refs/im,
     "push_rejected_non_fast_forward",
   ],
-  // A failed pre-push hook leaves this as Git's only diagnostic line (hence no m flag); every
-  // other push failure prints its own.
+  // A failed pre-push hook leaves Git's summary as the only diagnostic line, so this matches the
+  // whole diagnostic text (no m flag); every other push failure prints its own line first.
   [/^error: failed to push some refs.*$/, "push_hook_failed"],
 ];
 
