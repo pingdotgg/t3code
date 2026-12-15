@@ -295,12 +295,9 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
   });
   const orderedTests = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "test")
-    .sort((left, right) => {
-      return (
-        testedSourcePosition(left, sourcePositions, pathPositions) -
-          testedSourcePosition(right, sourcePositions, pathPositions) || left.localeCompare(right)
-      );
-    });
+    .map((path) => ({ path, position: testedSourcePosition(path, sourcePositions, pathPositions) }))
+    .sort((left, right) => left.position - right.position || left.path.localeCompare(right.path))
+    .map(({ path }) => path);
 
   const orderedGenerated = [...byPath.keys()]
     .filter((path) => tiers.get(path) === "generated")
