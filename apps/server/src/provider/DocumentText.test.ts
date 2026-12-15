@@ -213,6 +213,11 @@ describe("DocumentText", () => {
           "The fee is $700.",
         ],
         [
+          "placeholder",
+          String.raw`{\rtf1\ansi Name: {\field{\*\fldinst MACROBUTTON  None fill me}} {\v{\field{\*\fldinst MACROBUTTON None hidden}}}{\deleted{\field{\*\fldinst MACROBUTTON None old}}}{\field{\*\fldinst MACROBUTTON NoMacro other}{\fldrslt [shown]}}}`,
+          "Name: fill me [shown]",
+        ],
+        [
           "codepages",
           String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2 {\ansicpg1252 \'e9} \'cc\'ee\'f1\'ea\'e2\'e0}`,
           "Привет é Москва",

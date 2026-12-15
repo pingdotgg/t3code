@@ -1835,6 +1835,17 @@ function* rtfParts(
           continue;
         }
         yield* flushBytes();
+        if (control === "field" && !hidden()) {
+          // LibreOffice placeholders store their visible text in a MACROBUTTON with no field result.
+          const start = i + 1;
+          const button = /^\{\\\*\\fldinst +MACROBUTTON +[^\s\\{}]+ ([^\\{}]*)\}\}/.exec(
+            source.slice(start, start + 4096),
+          );
+          if (button) {
+            for (const byte of button[1]!.replace(/[\r\n]/g, "").replace(/^ +/, ""))
+              yield* emitByte(byte.charCodeAt(0));
+          }
+        }
         if (control === "upr") {
           const unicode = rtfUnicodeDestination(source, i + 1, stack.length, verifiedThrough);
           if (unicode) {
