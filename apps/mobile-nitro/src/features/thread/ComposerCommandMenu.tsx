@@ -83,6 +83,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
@@ -171,7 +172,6 @@ type CommandItem =
 /** Replaces the trigger's range of the draft with `replacement`. */
 export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
 
-const IDLE_REFRESH = Atom.make<unknown>(null);
 const NO_PROJECT = Atom.make(null);
 const NO_WORKTREE = Atom.make<string | null>(null);
 const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, never>(false));
@@ -948,9 +948,14 @@ function MenuPopover(props: {
 
 const NO_SHELL = Atom.make(null);
 
+const WORKSPACE_REFRESH_DEFER_MS = 500;
+
 /** The project a composer's thread belongs to and the checkout its files and skills come from. */
-export function useComposerWorkspace(threadRef: ScopedThreadRef, hasThread: boolean) {
-  const picks = useThreadPicks(threadRef);
+export function useComposerWorkspace(
+  threadRef: ScopedThreadRef,
+  hasThread: boolean,
+  picks: ReturnType<typeof useThreadPicks>,
+) {
   const environmentId = threadRef.environmentId;
   const project = useAtomValue(
     picks.projectId
@@ -980,21 +985,39 @@ export const ComposerCommandMenu = memo(
     readonly atPromptStart: boolean;
     /** Whether the composer is an existing thread's rather than a new-thread draft's. */
     readonly hasThread: boolean;
+    readonly picks: ReturnType<typeof useThreadPicks>;
+    readonly local: LocalCommands;
+    readonly project: ReturnType<typeof useComposerWorkspace>["project"];
+    readonly cwd: string | null;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
   }) {
-    const picks = useThreadPicks(props.threadRef);
-    const local = useComposerLocalCommands(props.threadRef, props.hasThread);
+    const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
-    const { project, cwd } = useComposerWorkspace(props.threadRef, props.hasThread);
     const providers = picks.config?.providers ?? [];
     const provider =
       providers.find((candidate) => candidate.instanceId === picks.selection?.instanceId) ?? null;
-    useAtomValue(
-      cwd && provider
-        ? providerWorkspaceSnapshotRefresh({ environmentId, instanceId: provider.instanceId, cwd })
-        : IDLE_REFRESH,
-    );
+    const instanceId = provider?.instanceId ?? null;
+    const open = props.trigger !== null;
+    // Defer pre-scanning checkout skills past the thread-open transition unless the menu is open.
+    useEffect(() => {
+      if (!cwd || !instanceId) return;
+      let unmount: (() => void) | null = null;
+      const start = () => {
+        unmount = appAtomRegistry.mount(
+          providerWorkspaceSnapshotRefresh({ environmentId, instanceId, cwd }),
+        );
+      };
+      if (open) {
+        start();
+        return () => unmount?.();
+      }
+      const timer = setTimeout(start, WORKSPACE_REFRESH_DEFER_MS);
+      return () => {
+        clearTimeout(timer);
+        unmount?.();
+      };
+    }, [environmentId, instanceId, cwd, open]);
     if (props.trigger === null) return null;
     return (
       <MenuPopover
@@ -1015,12 +1038,27 @@ export const ComposerCommandMenu = memo(
       />
     );
   },
-  (previous, next) =>
-    previous.trigger === next.trigger &&
-    previous.atPromptStart === next.atPromptStart &&
-    previous.hasThread === next.hasThread &&
-    previous.onEdit === next.onEdit &&
-    previous.draftKey === next.draftKey &&
-    previous.threadRef.environmentId === next.threadRef.environmentId &&
-    previous.threadRef.threadId === next.threadRef.threadId,
+  (previous, next) => {
+    if (previous.trigger === null && next.trigger === null) {
+      return (
+        previous.cwd === next.cwd &&
+        previous.picks.selection?.instanceId === next.picks.selection?.instanceId &&
+        previous.threadRef.environmentId === next.threadRef.environmentId &&
+        previous.threadRef.threadId === next.threadRef.threadId
+      );
+    }
+    return (
+      previous.trigger === next.trigger &&
+      previous.atPromptStart === next.atPromptStart &&
+      previous.hasThread === next.hasThread &&
+      previous.onEdit === next.onEdit &&
+      previous.draftKey === next.draftKey &&
+      previous.picks === next.picks &&
+      previous.local === next.local &&
+      previous.project === next.project &&
+      previous.cwd === next.cwd &&
+      previous.threadRef.environmentId === next.threadRef.environmentId &&
+      previous.threadRef.threadId === next.threadRef.threadId
+    );
+  },
 );
