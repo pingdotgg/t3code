@@ -73,6 +73,8 @@ export interface RuntimePolicyV2Shape {
     readonly thread: OrchestrationV2AppThread;
     readonly modelSelection: ModelSelection;
     readonly includeWorkspace?: boolean;
+    /** The thread's folders, when the caller has already discovered them for this turn. */
+    readonly workspace?: WorkspaceFolders.ThreadWorkspace | undefined;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -187,18 +189,20 @@ export const layerFromProjectStore: Layer.Layer<
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
-          .forThread({
-            projectId: input.thread.projectId,
-            worktreePath: input.thread.worktreePath,
-          })
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not resolve the thread's tracked folders.", cause).pipe(
-                Effect.as(undefined),
+        const workspace =
+          input.workspace ??
+          (yield* workspaceFolders
+            .forThread({
+              projectId: input.thread.projectId,
+              worktreePath: input.thread.worktreePath,
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not resolve the thread's tracked folders.", cause).pipe(
+                  Effect.as(undefined),
+                ),
               ),
-            ),
-          );
+            ));
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),

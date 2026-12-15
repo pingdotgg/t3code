@@ -214,6 +214,9 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
     assert.equal(lookups, 1);
     assert.equal(turn.cwd, checkpoint.cwd);
     assert.deepEqual(turn.workspace, trackedWorkspace);
+    const known = yield* policy.resolve({ thread, modelSelection, workspace: trackedWorkspace });
+    assert.equal(lookups, 1);
+    assert.deepEqual(known.workspace, trackedWorkspace);
   }).pipe(Effect.provide(layerWithPolicy(undefined, { workspaceFolders })));
 });
 

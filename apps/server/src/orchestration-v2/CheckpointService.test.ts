@@ -304,8 +304,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const scope = scopeFor("known-folders", "/wrapper");
-      const folders = [{ name: "notes", path: "/wrapper/notes", isGitRepository: false }];
-      const submoduleFolders = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      // A single repository's turn finds no tracked folders; that is still an answer.
+      const folders: ReadonlyArray<never> = [];
+      const submoduleFolders = yield* Ref.make<ReadonlyArray<unknown> | undefined>(undefined);
       const layerTest = CheckpointService.layer.pipe(
         Layer.provide(
           Layer.mergeAll(

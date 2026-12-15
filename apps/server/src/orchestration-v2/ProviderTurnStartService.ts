@@ -59,6 +59,7 @@ import {
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   backgroundCompactionApplyReason,
@@ -464,6 +465,7 @@ export const layer: Layer.Layer<
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | TaskFolders.TaskFolders
   | ThreadWorktreeRestore
+  | WorkspaceFolders.WorkspaceFolders
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -480,6 +482,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree(
       worktreeRestore.markSetupPending,
@@ -1407,10 +1410,15 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
+      // Walked once for the provider and the baseline. A failure leaves each to retry, as before.
+      const workspace = yield* workspaceFolders
+        .forThread(projection.thread)
+        .pipe(Effect.orElseSucceed(() => undefined));
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread: projection.thread,
           modelSelection: run.modelSelection,
+          workspace,
         })
         .pipe(Effect.result);
       if (resolvedPolicy._tag === "Failure") {
@@ -1500,14 +1508,12 @@ export const layer: Layer.Layer<
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
       // Opening a session does not prompt the provider, so the workspace is still unchanged.
-      const folders = resolvedRuntimePolicy.workspace?.folders;
       const baseline = yield* runExecution.forkBaseline({
         appThread: projection.thread,
         run,
         checkpointScope,
         sourceOrdinalWithinScope,
-        // Task-folder worktrees carry repositoryPath outside ProviderAdapterRuntimeWorkspace.
-        workspaceFolders: projection.thread.worktreePath === null ? folders : undefined,
+        workspaceFolders: workspace?.folders,
       });
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
