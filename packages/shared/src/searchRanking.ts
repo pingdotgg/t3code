@@ -69,26 +69,32 @@ function lengthPenalty(value: string, query: string): number {
   return Math.min(64, Math.max(0, value.length - query.length));
 }
 
+const DEFAULT_BOUNDARY_MARKERS = [" ", "-", "_", "/"] as const;
+
+let cachedTieBreakerCollator: Intl.Collator | undefined;
+function compareTieBreakers(left: string, right: string): number {
+  cachedTieBreakerCollator ??= new Intl.Collator();
+  return cachedTieBreakerCollator.compare(left, right);
+}
+
 function findBoundaryMatchIndex(
   value: string,
   query: string,
   boundaryMarkers: readonly string[],
+  firstIncludesIndex: number,
 ): number | null {
-  let bestIndex: number | null = null;
-
-  for (const marker of boundaryMarkers) {
-    const index = value.indexOf(`${marker}${query}`);
-    if (index === -1) {
-      continue;
+  let pos = firstIncludesIndex;
+  while (pos !== -1) {
+    for (let i = 0; i < boundaryMarkers.length; i += 1) {
+      const marker = boundaryMarkers[i]!;
+      const mLen = marker.length;
+      if (pos >= mLen && value.startsWith(marker, pos - mLen)) {
+        return pos;
+      }
     }
-
-    const matchIndex = index + marker.length;
-    if (bestIndex === null || matchIndex < bestIndex) {
-      bestIndex = matchIndex;
-    }
+    pos = value.indexOf(query, pos + 1);
   }
-
-  return bestIndex;
+  return null;
 }
 
 /** value and query must already be trimmed and lowercased. */
@@ -127,7 +133,8 @@ export function scoreQueryMatch(input: {
     const boundaryIndex = findBoundaryMatchIndex(
       value,
       query,
-      input.boundaryMarkers ?? [" ", "-", "_", "/"],
+      input.boundaryMarkers ?? DEFAULT_BOUNDARY_MARKERS,
+      includesIndex,
     );
     if (boundaryIndex !== null) {
       return input.boundaryBase + (ignorePosition ? 0 : boundaryIndex * 2) + penalty;
@@ -154,7 +161,7 @@ function compareRankedSearchResults<T>(
 ): number {
   const scoreDelta = left.score - right.score;
   if (scoreDelta !== 0) return scoreDelta;
-  return left.tieBreaker.localeCompare(right.tieBreaker);
+  return compareTieBreakers(left.tieBreaker, right.tieBreaker);
 }
 
 function findInsertionIndex<T>(
