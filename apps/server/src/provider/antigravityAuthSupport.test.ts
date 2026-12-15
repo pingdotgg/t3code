@@ -1,13 +1,16 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AcpErrors from "effect-acp/errors";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
@@ -23,6 +26,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  resolveAntigravityInstanceDirectories,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -598,3 +602,33 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 });
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest))(
+  "Antigravity instance directories",
+  (it) => {
+    it.effect("moves a profile named with the full digest to the short name agy prints", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const profiles = path.join(stateDir, "providers", "antigravity");
+        // sha256("antigravity-legacy")
+        const digest = "d6f6ac0f2e0f0452409aab45bfb721b2ed0e844a167e11a68d218cf1c8863855";
+        const token = path.join("antigravity-acp", "acp_token.json");
+        yield* fs.makeDirectory(path.join(profiles, digest, "antigravity-acp"), {
+          recursive: true,
+        });
+        yield* fs.writeFileString(path.join(profiles, digest, token), "{}");
+
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          stateDir,
+          ProviderInstanceId.make("antigravity-legacy"),
+        );
+
+        expect(directories.profile).toBe(path.join(profiles, digest.slice(0, 12)));
+        expect(yield* fs.readFileString(path.join(directories.profile, token))).toBe("{}");
+        expect(yield* fs.exists(path.join(profiles, digest))).toBe(false);
+      }),
+    );
+  },
+);

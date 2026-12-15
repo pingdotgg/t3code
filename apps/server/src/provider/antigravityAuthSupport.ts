@@ -181,15 +181,28 @@ export interface AntigravityInstanceDirectories {
   readonly runtimeTemp: string;
 }
 
-/** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
+/**
+ * Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems.
+ * agy repeats the profile path in every prompt, so the key is short; profiles under the old full
+ * digest are moved, and used in place while the move fails (a locked file on Windows).
+ */
 export const resolveAntigravityInstanceDirectories = Effect.fn(
   "resolveAntigravityInstanceDirectories",
 )(function* (stateDir: string, instanceId: ProviderInstanceId) {
   const digest = yield* Digest.Digest;
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
+  const profiles = path.join(stateDir, "providers", "antigravity");
+  const profile = path.join(profiles, key.slice(0, 12));
+  const legacyProfile = path.join(profiles, key);
+  const exists = (directory: string) =>
+    fs.exists(directory).pipe(Effect.orElseSucceed(() => false));
+  if ((yield* exists(legacyProfile)) && !(yield* exists(profile))) {
+    yield* fs.rename(legacyProfile, profile).pipe(Effect.ignore);
+  }
   return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
+    profile: (yield* exists(legacyProfile)) ? legacyProfile : profile,
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
   } satisfies AntigravityInstanceDirectories;
 });

@@ -435,6 +435,7 @@ export const AntigravityDriver: ProviderDriver<
       instanceId,
     ).pipe(
       Effect.provideService(Digest.Digest, digest),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.mapError(
         (cause) =>
