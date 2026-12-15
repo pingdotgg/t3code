@@ -23,7 +23,9 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as EventSink from "./EventSink.ts";
@@ -41,6 +43,7 @@ const layerTestEventSink = EventSink.layer.pipe(
 );
 const layerTest = Layer.mergeAll(
   layerTestEventSink,
+  layerTestStores,
   IdAllocator.layer,
   CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerTestEventSink, layerTestStores))),
 ).pipe(Layer.provide(NodeCrypto.layerSecureRandom));
@@ -320,6 +323,70 @@ layer("CommandOutputHub", (it) => {
       assert.deepInclude(yield* hub.withLiveOutput(running), { output: "first\nready\n" });
       const settled = { ...running, status: "completed" as const, output: "done\n" };
       assert.equal(yield* hub.withLiveOutput(settled), settled);
+    }),
+  );
+
+  it.effect("subscribing to a settled command skips event stream setup and reads sqlite once", () =>
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = yield* seedThread;
+      yield* writeCommandItem(threadId, { status: "completed", exitCode: 0, output: "done\n" });
+
+      let latestSequenceCalls = 0;
+      let streamCalls = 0;
+      let sqlStatements = 0;
+      const observed: Array<string> = [];
+      const hub = yield* CommandOutputHub.make.pipe(
+        Effect.provideService(EventSink.EventSinkV2, {
+          ...eventSink,
+          latestSequence: (input) => {
+            latestSequenceCalls += 1;
+            return eventSink.latestSequence(input);
+          },
+          stream: (input) => {
+            streamCalls += 1;
+            return eventSink.stream(input);
+          },
+        }),
+        Effect.provideService(HistoryReads.HistoryReads, (...args) => {
+          observed.push(args[0]);
+        }),
+      );
+      const tracer = Tracer.make({
+        span: (options) => {
+          if (options.kind === "client" && options.name === "sqlite") sqlStatements += 1;
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const readSettled = () =>
+        Stream.runCollect(hub.subscribe({ threadId, itemId: ITEM_ID })).pipe(
+          Effect.withTracer(tracer),
+        );
+
+      assert.deepEqual(yield* readSettled(), [
+        { kind: "replace", text: "done\n", truncated: false, running: false },
+      ]);
+      assert.deepEqual(
+        { latestSequenceCalls, streamCalls, sqlStatements, observed },
+        { latestSequenceCalls: 0, streamCalls: 0, sqlStatements: 1, observed: ["command"] },
+      );
+
+      yield* hub.append({ threadId, itemId: ITEM_ID, chunk: "retained tail\n" });
+      yield* hub.finish({ threadId, itemId: ITEM_ID });
+      yield* writeCommandItem(threadId, { status: "interrupted" });
+      sqlStatements = 0;
+      assert.deepEqual(yield* readSettled(), [
+        { kind: "replace", text: "retained tail\n", truncated: false, running: false },
+      ]);
+      assert.deepEqual(
+        { latestSequenceCalls, streamCalls, sqlStatements, observed },
+        {
+          latestSequenceCalls: 0,
+          streamCalls: 0,
+          sqlStatements: 1,
+          observed: ["command", "command"],
+        },
+      );
     }),
   );
 });

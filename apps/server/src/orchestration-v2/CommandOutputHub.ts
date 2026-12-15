@@ -175,6 +175,22 @@ export const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const key = commandKey(target);
+        if (!tails.has(key)) {
+          const initial = yield* projections.getTurnItem(target);
+          if (
+            initial?.type === "command_execution" &&
+            !isOrchestrationV2WorkActive(initial.status) &&
+            !tails.has(key)
+          ) {
+            const tail = finished.get(key);
+            const output =
+              initial.output === undefined && tail !== undefined
+                ? formatTerminalOutput(tail)
+                : persistedCommandOutput(commandItemOutput(initial));
+            observeRead?.("command", [{ ...initial, output: output.text }]);
+            return Stream.succeed({ kind: "replace" as const, ...output, running: false });
+          }
+        }
         const wake = yield* Queue.sliding<void>(1);
         const subscriber: Subscriber = {
           pendingAppend: "",
