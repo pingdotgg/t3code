@@ -77,6 +77,10 @@ export interface EnvironmentShellState {
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }
 
+/** The event sequence an environment's shell has applied through; undefined before its snapshot. */
+export const shellSnapshotSequence = (state: EnvironmentShellState): number | undefined =>
+  Option.getOrUndefined(state.snapshot)?.snapshotSequence;
+
 interface ShellCommandDispatch {
   readonly session: RpcSession;
   readonly history: EnvironmentShellState["commandHistory"];

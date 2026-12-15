@@ -52,6 +52,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -390,6 +391,7 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
   const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const promptCallbacks = yield* Queue.unbounded<void>();
   const inactivityChecks = yield* Queue.unbounded<"done" | "rearm" | "retired">();
+  const parkedPollerAsleep = yield* Latch.make(false);
   const controllers: Array<FakeAcpRuntimeController> = [];
   let spawnCount = 0;
 
@@ -459,6 +461,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
           afterPromptSettledWithBackgroundWork: () =>
             Queue.offer(promptSettledWithBackgroundWork, undefined),
           onPromptInactivityCheck: (outcome) => Queue.offer(inactivityChecks, outcome),
+          onParkedSubagentPollSleep: (asleep) =>
+            Effect.asVoid(asleep ? parkedPollerAsleep.open : parkedPollerAsleep.close),
         },
       })
     : yield* makeAntigravityAdapter(adapterOptions);
@@ -501,6 +505,8 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     promptSettledWithBackgroundWork,
     promptCallbacks,
     inactivityChecks,
+    /** Runs the parked-subagent poller's next read; advancing during a real file read would skip it. */
+    pollParkedSubagents: Effect.andThen(parkedPollerAsleep.await, TestClock.adjust("3 seconds")),
     continuation: { createdBy: "agent" as const, creationSource: "provider" as const },
   };
 });
@@ -2592,12 +2598,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const second = [...first, tStep(2, "PLANNER_RESPONSE", "Second.")];
         yield* profile.writeTranscript("worker-1", second);
         yield* profile.writeMembers("worker-1", "working");
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 1);
         assert.isTrue(Option.isSome(yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void)));
         yield* agy.offers[0]!.onRunEndedWithoutStarting!();
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.lengthOf(agy.offers, 2);
         assert.isTrue(Option.isSome(yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void)));
@@ -2633,7 +2639,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
         // The worker can reply and park again before its queued continuation starts.
         yield* profile.writeMembers("worker-1", "working");
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.isTrue(Option.isSome(yield* agy.offers[2]!.dispatchIfCurrent!(Effect.void)));
         yield* profile.writeTranscript("worker-1", [
@@ -2643,7 +2649,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeMembers("worker-1", "mentions");
         // If the offer is cancelled now, the parked worker still needs a turn for its reply.
         yield* agy.offers[2]!.onRunEndedWithoutStarting!();
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         yield* Queue.take(agy.offered);
         assert.isTrue(Option.isSome(yield* agy.offers[3]!.dispatchIfCurrent!(Effect.void)));
         const quick = yield* agy.thread.startTurn("quick", agy.continuation);
@@ -2661,7 +2667,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeJson(SESSION_ID, "swarm", "members.json", {
           members: { author: { conversation_id: "worker-1", role: "worker", killed: true } },
         });
-        yield* TestClock.adjust("3 seconds");
+        yield* agy.pollParkedSubagents;
         const killed = yield* agy.harness.awaitEventOf(
           "subagent.updated",
           (e) => e.sessionScoped === true && e.subagent.status === "idle" && !e.subagent.parked,
