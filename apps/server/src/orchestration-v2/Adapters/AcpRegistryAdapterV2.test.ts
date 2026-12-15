@@ -7334,4 +7334,238 @@ describe("AcpRegistryAdapterV2", () => {
         assert.include(fallbackText, "<external_note>Note A</external_note>");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "handles Copilot read-only shell permission metadata across auto-accept-edits and approval-required turns",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = "copilot-readonly-shell-session";
+        const sessionEvent = (type: string) => ({
+          type: "emit_inbound" as const,
+          frame: {
+            kind: "notification" as const,
+            method: "github.com/copilot/sessionEvent",
+            params: { sessionId, type, data: {} },
+          },
+        });
+        const readOnlyOptions = [
+          { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+          { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+        ];
+        const standardOptions = [
+          { optionId: "allow_once", kind: "allow_once", name: "Allow once" },
+          { optionId: "allow_always", kind: "allow_always", name: "Always allow" },
+          { optionId: "reject_once", kind: "reject_once", name: "Deny" },
+        ];
+
+        const session = yield* openClaudeReplaySession(
+          [
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "initialize", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "initialize",
+                result: {
+                  protocolVersion: 1,
+                  agentCapabilities: { loadSession: false },
+                  _meta: { "github.com/copilot": { approveReadOnlyShellCommands: false } },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/new", params: "<any>" },
+            },
+            {
+              type: "emit_inbound",
+              frame: { kind: "response", method: "session/new", result: { sessionId } },
+            },
+            // Turn 1: auto-accept-edits auto-allows read-only shell (even ID-only) and asks on mutating shell.
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            claudeFrames.update(sessionId, {
+              sessionUpdate: "tool_call",
+              toolCallId: "ro-1",
+              title: "pwd",
+              kind: "execute",
+              status: "pending",
+            }),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                params: {
+                  sessionId,
+                  toolCall: { toolCallId: "ro-1", title: "pwd" },
+                  options: readOnlyOptions,
+                  _meta: { "github.com/copilot": { readOnly: true } },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "allow_once" } },
+              },
+            },
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                params: {
+                  sessionId,
+                  toolCall: { toolCallId: "mut-1", title: "touch /tmp/x", kind: "execute" },
+                  options: standardOptions,
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "allow_always" } },
+              },
+            },
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+            // Turn 2: approval-required on the same runtime prompts without session-wide approval.
+            {
+              type: "expect_outbound",
+              frame: { kind: "request", method: "session/prompt", params: "<any>" },
+            },
+            sessionEvent("assistant.turn_start"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "request",
+                method: "session/request_permission",
+                params: {
+                  sessionId,
+                  toolCall: { toolCallId: "ro-2", title: "pwd", kind: "execute" },
+                  options: readOnlyOptions,
+                  _meta: { "github.com/copilot": { readOnly: true } },
+                },
+              },
+            },
+            {
+              type: "expect_outbound",
+              frame: {
+                kind: "response",
+                method: "session/request_permission",
+                result: { outcome: { outcome: "selected", optionId: "allow_once" } },
+              },
+            },
+            sessionEvent("assistant.idle"),
+            sessionEvent("session.idle"),
+            {
+              type: "emit_inbound",
+              frame: {
+                kind: "response",
+                method: "session/prompt",
+                result: { stopReason: "end_turn" },
+              },
+            },
+          ],
+          undefined,
+          false,
+          "github-copilot-cli",
+        );
+
+        const baseTurn1 = session.turnInput(1);
+        yield* session.runtime.startTurn({
+          ...baseTurn1,
+          appThread: { ...baseTurn1.appThread, runtimeMode: "auto-accept-edits" },
+          runtimePolicy: { ...baseTurn1.runtimePolicy, runtimeMode: "auto-accept-edits" },
+        });
+        const turn1ApprovalEvents = yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        const turn1ApprovalItem = turn1ApprovalEvents.at(-1)!;
+        if (
+          turn1ApprovalItem.type !== "turn_item.updated" ||
+          turn1ApprovalItem.turnItem.type !== "approval_request"
+        ) {
+          throw new Error("Missing mutating shell approval card");
+        }
+        assert.equal(turn1ApprovalItem.turnItem.nativeItemRef?.nativeId, "mut-1");
+        assert.isUndefined(turn1ApprovalItem.turnItem.options);
+        yield* session.runtime.respondToRuntimeRequest({
+          requestId: turn1ApprovalItem.turnItem.requestId,
+          decision: "acceptForSession",
+        });
+        assert.equal((yield* session.terminal).status, "completed");
+
+        const baseTurn2 = session.turnInput(2);
+        yield* session.runtime.startTurn({
+          ...baseTurn2,
+          appThread: { ...baseTurn2.appThread, runtimeMode: "approval-required" },
+          runtimePolicy: { ...baseTurn2.runtimePolicy, runtimeMode: "approval-required" },
+        });
+        const turn2ApprovalEvents = yield* session.until(
+          (event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+        );
+        const turn2ApprovalItem = turn2ApprovalEvents.at(-1)!;
+        if (
+          turn2ApprovalItem.type !== "turn_item.updated" ||
+          turn2ApprovalItem.turnItem.type !== "approval_request"
+        ) {
+          throw new Error("Missing read-only shell approval card");
+        }
+        assert.equal(turn2ApprovalItem.turnItem.nativeItemRef?.nativeId, "ro-2");
+        assert.deepEqual(
+          turn2ApprovalItem.turnItem.options?.map((option) => option.decision),
+          ["accept", "decline", "cancel"],
+        );
+        // Even a stale acceptForSession answer must downgrade to single-run allow_once.
+        yield* session.runtime.respondToRuntimeRequest({
+          requestId: turn2ApprovalItem.turnItem.requestId,
+          decision: "acceptForSession",
+        });
+        assert.equal((yield* session.terminal).status, "completed");
+
+        const outbound = yield* Queue.takeAll(session.outgoing);
+        const initialize = outbound.find(
+          (
+            frame,
+          ): frame is {
+            readonly method: string;
+            readonly params?: {
+              readonly clientCapabilities?: {
+                readonly _meta?: Record<string, Record<string, unknown>>;
+              };
+            };
+          } =>
+            typeof frame === "object" &&
+            frame !== null &&
+            "method" in frame &&
+            frame.method === "initialize",
+        );
+        assert.isUndefined(
+          initialize?.params?.clientCapabilities?._meta?.["github.com/copilot"]
+            ?.approveReadOnlyShellCommands,
+        );
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
