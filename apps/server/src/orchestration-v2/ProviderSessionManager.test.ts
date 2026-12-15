@@ -461,6 +461,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
     readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
     readonly instanceId?: ProviderInstanceId;
+    readonly beforeCapabilities?: Effect.Effect<void>;
   } = {},
 ) {
   const instanceId = options.instanceId ?? modelSelection.instanceId;
@@ -496,7 +497,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     driver: CODEX_DRIVER,
     viewedIdlePolicy: codexViewedIdlePolicy,
     requiresInstallationWhileRunning: true,
-    getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
+    getCapabilities: () =>
+      (options.beforeCapabilities ?? Effect.void).pipe(
+        Effect.as(options.capabilities ?? CodexCapabilities),
+      ),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -688,6 +692,7 @@ function layerTest(input: {
   readonly toolCallSweepGate?: ToolCallSweepGate;
   readonly mcpApps?: ProviderAdapter.ProviderAdapterMcpApps;
   readonly secondInstanceId?: ProviderInstanceId;
+  readonly secondBeforeCapabilities?: Effect.Effect<void>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -761,7 +766,12 @@ function layerTest(input: {
                   : { ...adapter, retired: Deferred.await(input.retired) },
               ),
             )
-          : makeProviderAdapter(input.state, { instanceId: input.secondInstanceId }).pipe(
+          : makeProviderAdapter(input.state, {
+              instanceId: input.secondInstanceId,
+              ...(input.secondBeforeCapabilities === undefined
+                ? {}
+                : { beforeCapabilities: input.secondBeforeCapabilities }),
+            }).pipe(
               Effect.map((second) => ProviderAdapterRegistry.layerFromAdapters([adapter, second])),
             ),
       ),
@@ -2839,6 +2849,114 @@ it.effect(
       }).pipe(
         Effect.provide(
           layerTest({ state, idleTimeoutMs: 60_000, mcpApps, secondInstanceId: otherInstanceId }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "an MCP app request from before a handoff does not revoke a credential the new instance is still opening",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const otherInstanceId = ProviderInstanceId.make("codex-other");
+      const holdCapabilities = yield* Ref.make(false);
+      const capabilitiesReached = yield* Deferred.make<void>();
+      const releaseCapabilities = yield* Deferred.make<void>();
+      // The new instance's first prepare reads its capabilities while holding the per-thread lock.
+      const secondBeforeCapabilities = Ref.get(holdCapabilities).pipe(
+        Effect.flatMap((hold) =>
+          hold
+            ? Deferred.succeed(capabilitiesReached, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCapabilities)),
+              )
+            : Effect.void,
+        ),
+      );
+      const mcpApps: ProviderAdapter.ProviderAdapterMcpApps = {
+        listTools: () => Effect.succeed([]),
+        callTool: () => unimplemented("callTool unused in test"),
+        readResource: () => unimplemented("readResource unused in test"),
+      };
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const appThreadId = ThreadId.make("thread-provider-session-manager-mcp-app-race-a");
+        const otherThreadId = ThreadId.make("thread-provider-session-manager-mcp-app-race-b");
+        const oldSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: appThreadId,
+        });
+        const newSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: otherInstanceId,
+          threadId: appThreadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: appThreadId, now }),
+            yield* makeThreadCreatedEvent({ idAllocator, threadId: otherThreadId, now }),
+          ],
+        });
+        yield* manager.open({
+          threadId: appThreadId,
+          providerSessionId: oldSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const oldRuntime = yield* manager.open({
+          threadId: otherThreadId,
+          providerSessionId: oldSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* manager.detach({ providerSessionId: oldSessionId, threadId: appThreadId });
+
+        yield* Ref.set(holdCapabilities, true);
+        const opening = yield* manager
+          .open({
+            threadId: appThreadId,
+            providerSessionId: newSessionId,
+            modelSelection: { ...modelSelection, instanceId: otherInstanceId },
+            runtimePolicy,
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(capabilitiesReached);
+        // The old card asks while the new instance holds the lock before reserving its credential.
+        const listing = yield* oldRuntime
+          .mcpApps!.listTools({
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId: appThreadId,
+              providerSessionId: oldSessionId,
+              now,
+            }),
+            server: "custom-mcp",
+          })
+          .pipe(Effect.forkScoped);
+        yield* Effect.yieldNow.pipe(Effect.repeat({ times: 20 }));
+        yield* Deferred.succeed(releaseCapabilities, undefined);
+        yield* Fiber.join(opening);
+        yield* Fiber.join(listing);
+
+        const active = yield* mcpSessions.read(appThreadId);
+        assert.isDefined(active);
+        const resolved = yield* registry.resolve(
+          active!.authorizationHeader.replace(/^Bearer\s+/, ""),
+        );
+        assert.equal(resolved?.thread.providerInstanceId, otherInstanceId);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            mcpApps,
+            secondInstanceId: otherInstanceId,
+            secondBeforeCapabilities,
+          }),
         ),
       );
     }),
