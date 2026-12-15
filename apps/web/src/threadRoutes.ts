@@ -90,6 +90,16 @@ export function buildDraftThreadRouteParams(draftId: DraftId): {
   return { draftId };
 }
 
+export function isDraftThreadRoutePathname(pathname: string, draftId: DraftId): boolean {
+  const parts = pathname.replace(/\/$/, "").split("/");
+  if (parts.length !== 3 || parts[0] !== "" || parts[1] !== "draft") return false;
+  try {
+    return decodeURIComponent(parts[2]!) === draftId;
+  } catch {
+    return false;
+  }
+}
+
 export function resolveThreadRouteRef(
   params: Partial<Record<"environmentId" | "threadId", string | undefined>>,
 ): ScopedThreadRef | null {

@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { scopeProject, scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
@@ -25,6 +29,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { environmentSummaries } from "~/state/presentation";
 import { environmentProjects } from "~/state/projects";
@@ -157,8 +162,37 @@ function createTestRouter(onStash: () => void) {
     component: () => <div>Settings</div>,
   });
 
+  const draftRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/draft/$draftId",
+    component: function DraftPage() {
+      const { draftId } = draftRoute.useParams();
+      const typedDraftId = DraftId.make(draftId);
+      const prompt = useComposerDraftStore(
+        (store) => store.draftsByThreadKey[typedDraftId]?.prompt ?? "",
+      );
+      return (
+        <div>
+          <p>{`Draft ${draftId}`}</p>
+          <textarea
+            data-testid="draft-composer"
+            value={prompt}
+            onChange={(event) =>
+              useComposerDraftStore.getState().setPrompt(typedDraftId, event.target.value)
+            }
+          />
+        </div>
+      );
+    },
+  });
+
   return createRouter({
-    routeTree: rootRoute.addChildren([threadRoute, settingsRoute, settingsGeneralRoute]),
+    routeTree: rootRoute.addChildren([
+      threadRoute,
+      draftRoute,
+      settingsRoute,
+      settingsGeneralRoute,
+    ]),
     history: createMemoryHistory({ initialEntries: [pathOf(threadA)] }),
     disableGlobalCatchBoundary: true,
   });
@@ -350,4 +384,75 @@ it("returns to the starting thread on two taps before the first switch resolves"
 
   await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("round-trips back to an unsent draft with its text intact and skips empty or promoted drafts", async () => {
+  const { router, app } = await renderAfterVisitingThreeThreads();
+  await using _app = app;
+  const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
+  const draftId = DraftId.make("draft-unsent");
+  const emptyDraftId = DraftId.make("draft-empty");
+  const draftStore = useComposerDraftStore.getState();
+  using _cleanupDrafts = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearDraftThread(draftId);
+      useComposerDraftStore.getState().clearDraftThread(emptyDraftId);
+    },
+  };
+  draftStore.setProjectDraftThreadId(projectRef, draftId);
+
+  // Visit B then A so A is the previous thread before opening the draft.
+  for (const thread of [threadB, threadA]) {
+    await act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      }),
+    );
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  }
+
+  // Open a new draft, type an unsent message, tap Ctrl+Tab to A, then tap Ctrl+Tab back.
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId } }));
+  const draftComposer = page.getByTestId("draft-composer");
+  await expect.element(draftComposer).toBeVisible();
+  await userEvent.click(draftComposer);
+  await userEvent.keyboard("Check the retry loop");
+  await expect.element(draftComposer).toHaveValue("Check the retry loop");
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadA)));
+
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(`/draft/${draftId}`));
+  await expect.element(draftComposer).toHaveValue("Check the retry loop");
+
+  // Holding Ctrl+Tab shows the draft row with its preview and Unsent draft label.
+  await userEvent.keyboard("{Control>}{Tab}{Tab}");
+  await expect.element(recentThreads()).toBeVisible();
+  const options = recentThreads().getByRole("option");
+  await expect.element(options.nth(0)).toHaveAccessibleName(/Check the retry loop.*Unsent draft/);
+  await userEvent.keyboard("{Escape}{/Control}");
+
+  // An empty draft is skipped: Ctrl+Tab from it goes to the non-empty draft, not back to empty.
+  useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, emptyDraftId);
+  await act(() => router.navigate({ to: "/draft/$draftId", params: { draftId: emptyDraftId } }));
+  await expect.element(page.getByText(`Draft ${emptyDraftId}`)).toBeVisible();
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(`/draft/${draftId}`));
+
+  // Once the draft is promoted, it leaves the switcher instead of duplicating the promoted thread.
+  await act(() =>
+    useComposerDraftStore
+      .getState()
+      .markDraftThreadPromoting(draftId, scopeThreadRef(ENVIRONMENT_ID, threadC.id)),
+  );
+  await act(() =>
+    router.navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: ENVIRONMENT_ID, threadId: threadA.id },
+    }),
+  );
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  await vi.waitFor(() => expect(router.history.location.pathname).toBe(pathOf(threadB)));
 });
