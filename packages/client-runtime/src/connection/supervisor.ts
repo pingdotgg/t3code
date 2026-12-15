@@ -99,6 +99,10 @@ const REMOTE_SILENT_SOCKET_AFTER = "2500 millis";
 const BACKUP_ROUTE_AFTER = "500 millis";
 const BACKOFF_RESET_AFTER_MS = 30_000;
 const BETTER_ROUTE_CHECK_INTERVAL_MS = 60_000;
+// A route a backup just took over from often answers again within seconds, so
+// it alone is checked this often until the regular check takes over.
+const RECOVERY_CHECK_INTERVAL_MS = 7_000;
+const RECOVERY_CHECKS = 7;
 // Each check of a dead route can wait out the full probe timeout, so a route
 // that keeps failing is checked half as often each time, until the network
 // changes and it may answer again.
@@ -132,6 +136,11 @@ interface PendingRetryTrace {
   readonly failureCount: number;
   readonly delayMs: number;
   readonly reason: ConnectionAttemptError["reason"];
+}
+
+interface BetterRouteCheck {
+  readonly lease: ConnectedLease;
+  readonly recoveringId?: string;
 }
 
 type ConnectedLease = ConnectionDriver.EnvironmentConnectionLease & {
@@ -626,7 +635,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
-  const checkBetterRoutes = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  // `recoveringId` names the one route a recovery check is for. Its misses are
+  // not backed off, or the first would put off the checks that follow it.
+  const checkBetterRoutes = Effect.fnUntraced(function* ({
+    lease,
+    recoveringId,
+  }: BetterRouteCheck) {
     const latest = yield* Ref.get(currentEntry);
     const current = yield* routeIndex(lease);
     if (current <= 0) return;
@@ -637,7 +651,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       .slice(0, current)
       .filter((route) => {
         const id = connectionRouteId(route.target);
-        return (cooldowns.get(id) ?? 0n) <= now && (silent.routes.get(id)?.until ?? 0n) <= now;
+        if ((cooldowns.get(id) ?? 0n) > now) return false;
+        return recoveringId === undefined
+          ? (silent.routes.get(id)?.until ?? 0n) <= now
+          : id === recoveringId;
       });
     const results = yield* Effect.forEach(
       better,
@@ -650,7 +667,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       for (const [position, route] of better.entries()) {
         const id = connectionRouteId(route.target);
         if (results[position] !== "silent") routes.delete(id);
-        else routes.set(id, backOffSilentRoute(previous.routes.get(id), now));
+        else if (recoveringId === undefined) {
+          routes.set(id, backOffSilentRoute(previous.routes.get(id), now));
+        }
       }
       return { generation: previous.generation, routes };
     });
@@ -743,12 +762,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     });
   });
 
-  const betterRouteChecks = yield* Queue.dropping<ConnectedLease>(1);
+  const betterRouteChecks = yield* Queue.dropping<BetterRouteCheck>(1);
   const httpOriginChecks = yield* Queue.sliding<ConnectedLease>(1);
   const requestBetterRouteCheck = (lease: ConnectedLease) =>
     routeIndex(lease).pipe(
       Effect.flatMap((index) =>
-        index > 0 ? Queue.offer(betterRouteChecks, lease).pipe(Effect.asVoid) : Effect.void,
+        index > 0 ? Queue.offer(betterRouteChecks, { lease }).pipe(Effect.asVoid) : Effect.void,
       ),
     );
   const retryHttpOriginCheck = (lease: ConnectedLease) =>
@@ -1239,7 +1258,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // all probe the live session instead of replacing it, so a healthy socket is
   // not torn down (the offline report is often wrong, for example for a
   // loopback server).
-  const monitorConnectedLease = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  const monitorConnectedLease = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    recoveringId: string | undefined,
+  ) {
     // A probe answers an explicit retry here, so the retry must not also reset
     // the backoff of a later, unrelated failure.
     const takeSignal = Queue.take(signals).pipe(
@@ -1247,6 +1269,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         next._tag === "RetryRequested" ? Ref.set(resetRetryState, false) : Effect.void,
       ),
     );
+    if (recoveringId !== undefined) {
+      yield* Effect.sleep(RECOVERY_CHECK_INTERVAL_MS).pipe(
+        Effect.andThen(Queue.offer(betterRouteChecks, { lease, recoveringId })),
+        Effect.repeat({ times: RECOVERY_CHECKS - 1 }),
+        Effect.forkScoped,
+      );
+    }
     // Ticks always run: the check skips the preferred route itself, and the
     // route list can grow while connected (learned routes).
     yield* Stream.tick(Duration.millis(BETTER_ROUTE_CHECK_INTERVAL_MS)).pipe(
@@ -1496,6 +1525,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (backupSinceFrames !== undefined && !replacementReady) yield* cancelLosingReplacement;
     const pending = replacement;
     const seamless = replacementReady;
+    // A backup that took over leaves the route it replaced to be checked early.
+    const recoveringId =
+      seamless && backupSinceFrames !== undefined
+        ? Option.getOrUndefined(yield* Ref.get(activeLease))?.prepared.target
+        : undefined;
+    backupSinceFrames = undefined;
     if (pending !== undefined) {
       yield* Effect.addFinalizer(() => closeReplacement(pending));
       replacement = undefined;
@@ -1671,7 +1706,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           attemptSpan: active.attemptSpan,
         })),
       ),
-      monitorConnectedLease(connectedLease).pipe(
+      monitorConnectedLease(connectedLease, recoveringId && connectionRouteId(recoveringId)).pipe(
         Effect.mapError((error): TracedAttemptFailure => ({
           error,
           attemptSpan: active.attemptSpan,

@@ -2002,8 +2002,18 @@ describe("EnvironmentSupervisor routes", () => {
     readonly checkHost?: Effect.Effect<ConnectionDriver.RouteCheck>;
     readonly prepareBackup?: (prepared: PreparedConnection) => Effect.Effect<PreparedConnection>;
     readonly firstRoute: ConnectionTarget["_tag"];
+    readonly firstRouteRestored?: Ref.Ref<boolean>;
   }) =>
     makeHarness({
+      preflight: (route) =>
+        (options.firstRouteRestored
+          ? Ref.get(options.firstRouteRestored)
+          : Effect.succeed(false)
+        ).pipe(
+          Effect.map((restored) =>
+            restored && route.target._tag === options.firstRoute ? "ready" : "silent",
+          ),
+        ),
       initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
       prepare: (_attempt, target) =>
         target._tag === options.firstRoute
@@ -2034,10 +2044,11 @@ describe("EnvironmentSupervisor routes", () => {
       silentMs: 2_500,
     },
   ] as const)(
-    "moves to a backup route when a $route socket and its host both stop answering",
+    "moves to a backup route and back when a $route socket and its host stop answering for a while",
     ({ entry, firstRoute, backupRoute, silentMs }) =>
       Effect.gen(function* () {
-        const harness = yield* makeStalledRouteHarness({ firstRoute });
+        const firstRouteRestored = yield* Ref.make(false);
+        const harness = yield* makeStalledRouteHarness({ firstRoute, firstRouteRestored });
         const supervisor = yield* EnvironmentSupervisor.make(entry, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -2054,6 +2065,21 @@ describe("EnvironmentSupervisor routes", () => {
         );
         expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
           backupRoute,
+        );
+
+        // No wakeup or network change announces the route's return, and a
+        // check it misses must not put off the next one.
+        yield* TestClock.adjust("7 seconds");
+        yield* Ref.set(firstRouteRestored, true);
+        yield* TestClock.adjust("6999 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 3,
+        );
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+          firstRoute,
         );
       }).pipe(Effect.provide(TestClock.layer())),
   );

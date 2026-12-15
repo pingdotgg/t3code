@@ -18,7 +18,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   device left stalls the socket and fresh requests to its host alike, so a probe that finds both
   silent races a connection over the other saved routes. That backup only wins by connecting
   while the session stays silent: once the host answers, the reconnect starts over on every
-  route, because the session's own route may be the only one that works. A successful probe keeps
+  route, because the session's own route may be the only one that works. After a backup takes
+  over, the route it replaced is checked every few seconds for under a minute, since no network
+  event may announce its return. A successful probe keeps
   the existing subscriptions because the socket has delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
