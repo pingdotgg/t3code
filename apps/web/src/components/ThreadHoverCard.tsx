@@ -37,17 +37,23 @@ export function ThreadHoverCardTrigger({
 
 export function ThreadHoverCard({
   title,
+  wrapTitle = false,
   children,
   footer,
 }: {
   title: string;
+  /** For rows that already truncate the title, so the card shows all of it. */
+  wrapTitle?: boolean;
   children: ReactNode;
   footer?: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
       <div
-        className="min-w-0 truncate text-xs leading-tight font-medium text-foreground"
+        className={cn(
+          "min-w-0 text-xs leading-tight font-medium text-foreground",
+          wrapTitle ? "wrap-break-word" : "truncate",
+        )}
         dir={textDirection(title)}
       >
         {title}

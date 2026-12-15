@@ -384,5 +384,10 @@ it.each([true, false])(
     expect(card?.textContent).toContain(connected ? "GPT-5.4 · high" : "GPT-5.2 · low");
     expect(card?.textContent).toContain("completed");
     expect(card?.textContent).toContain("2m 05s");
+    // The row truncates the title, so the card wraps all of it.
+    const cardTitle = [...(card?.querySelectorAll("div") ?? [])].find(
+      (element) => element.textContent === "Review changes",
+    );
+    expect(cardTitle?.classList.contains("truncate")).toBe(false);
   },
 );

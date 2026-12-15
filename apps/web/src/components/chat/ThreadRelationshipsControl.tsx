@@ -429,6 +429,7 @@ function RemoteSubagentRow(props: {
           <LineageSubagentTooltip
             childRef={connected ? childRef : null}
             title={title}
+            wrapTitle
             origin={props.agent.origin}
             model={props.agent.model}
             modelSelection={props.agent.modelSelection}
