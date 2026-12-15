@@ -15,7 +15,7 @@ import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 export function BranchStackControl({
   environmentId,
   cwd,
-  busy,
+  busy: actionBusy,
   onStart,
   canSwitch,
   hasWorkingTreeChanges,
@@ -40,9 +40,17 @@ export function BranchStackControl({
   const [splitting, setSplitting] = useState(false);
   const [split, setSplit] = useState<{ points: string[]; headSha: string } | null>(null);
   const [includeLatestBase, setIncludeLatestBase] = useState(false);
-  const workflow = useEnvironmentQuery(
-    gitEnvironment.workflowProgress({ environmentId, input: { cwd } }),
-  ).data;
+  const workflowQuery = useEnvironmentQuery(
+    gitEnvironment.workflowProgress({
+      environmentId,
+      input: { cwd: query.data?.operation?.cwd ?? cwd },
+    }),
+  );
+  const workflow = workflowQuery.data;
+  const busy =
+    actionBusy ||
+    (workflowQuery.isPending && !workflowQuery.isSuccess) ||
+    workflow?.state === "running";
   const workflowState = workflow?.state;
   const workflowStartedAt = workflow?.startedAtMs;
   const refreshStack = query.refresh;
@@ -60,7 +68,9 @@ export function BranchStackControl({
       input: {
         cwd,
         action,
-        expectedBranch: status?.layers.find((layer) => layer.current)?.branch ?? null,
+        ...(action === "continue" || action === "abort"
+          ? {}
+          : { expectedBranch: status?.layers.find((layer) => layer.current)?.branch ?? null }),
         ...(action === "adopt" || action === "edit"
           ? {
               base: base.trim(),
@@ -149,7 +159,7 @@ export function BranchStackControl({
       })}
       {!adopting ? (
         <>
-          {status.operation ? (
+          {status.operation && !busy ? (
             <>
               <Text className="text-warning-foreground">
                 Stack update paused at {status.operation.branch} ({status.operation.phase}).
