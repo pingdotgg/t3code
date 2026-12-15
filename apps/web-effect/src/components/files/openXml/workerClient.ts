@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { isElementOfAnyWindow } from "../../../lib/ownerWindow.ts";
 
 // The window's end of apps/web's office/worker-rpc.ts protocol, for its document, presentation and
 // spreadsheet workers: typed calls by method name, a key a newer queued call replaces, transfers,
@@ -181,13 +182,13 @@ export function selectAllWithin(node: HTMLElement, event: KeyboardEvent) {
     !(mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) ||
     event.shiftKey ||
     event.altKey ||
-    origin instanceof HTMLInputElement ||
-    origin instanceof HTMLTextAreaElement
+    (origin !== undefined && isElementOfAnyWindow(origin) && origin.matches("input, textarea"))
   ) {
     return;
   }
   event.preventDefault();
-  window.getSelection()?.selectAllChildren(node);
+  // A popped-out chat's preview selects in its own window's document.
+  node.ownerDocument.getSelection()?.selectAllChildren(node);
 }
 
 /** Cmd/Ctrl+A inside a rendered document selects only that document. */
