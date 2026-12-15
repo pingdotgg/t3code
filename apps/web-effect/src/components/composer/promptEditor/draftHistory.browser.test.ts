@@ -90,3 +90,25 @@ it("a draft changed while away starts a fresh history", async () => {
     second.remove();
   }
 });
+
+it("an unfocused composer ignores the page's shared undo, as apps/web", async () => {
+  const editor = mounted("thread-d-undo", "");
+  const other = document.createElement("input");
+  document.body.append(other);
+  try {
+    await editor.type("draft");
+    other.focus();
+    const dom = document.querySelector("[contenteditable]");
+    const undo = new InputEvent("beforeinput", {
+      inputType: "historyUndo",
+      bubbles: true,
+      cancelable: true,
+    });
+    dom?.dispatchEvent(undo);
+    assert.isTrue(undo.defaultPrevented);
+    assert.strictEqual(editor.controller.current().value, "draft");
+  } finally {
+    other.remove();
+    editor.remove();
+  }
+});

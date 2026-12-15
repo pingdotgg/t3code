@@ -1031,6 +1031,18 @@ export function createPromptEditor(
     editorProps: {
       attributes: editorAttributes(),
       handleDOMEvents: {
+        // Chromium shares one document undo stack across inputs, so undoing past another field's
+        // edits can fire historyUndo/historyRedo on an unfocused composer.
+        beforeinput: (view, event) => {
+          if (
+            (event.inputType === "historyUndo" || event.inputType === "historyRedo") &&
+            !view.hasFocus()
+          ) {
+            event.preventDefault();
+            return true;
+          }
+          return false;
+        },
         // The composer's own key handling runs first, on the document; a key it used is done.
         keydown: (_view, event) => {
           if (isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))) {
