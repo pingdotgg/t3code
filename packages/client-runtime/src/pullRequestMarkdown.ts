@@ -354,6 +354,8 @@ function mediaTableAt(
 // below, so a table with either is left to the Markdown parser. So is an indented row: it may
 // belong to a list item, which lifting the table would cut in two.
 const PIPE_ROW_PATTERN = /^\|([^`\\]*)\|[ \t]*\r?$/u;
+// A header cell becomes a document of its own, where `# Before` or `- iOS` would open a block.
+const PIPE_HEADER_CELL_PATTERN = /^(?!\d+[.)](?:\s|$))[\p{L}\p{N}]/u;
 const PIPE_DELIMITER_CELL_PATTERN = /^[ \t]*:?-+:?[ \t]*$/u;
 
 /**
@@ -386,6 +388,7 @@ function pipeMediaTableAt(
       const text = cell.trim();
       const media = end > start && text.length > 0;
       if (media && attachmentFromLine(text) === null) return null;
+      if (end === start && text.length > 0 && !PIPE_HEADER_CELL_PATTERN.test(text)) return null;
       hasMedia ||= media;
       row.push({
         header: end === start,

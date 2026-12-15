@@ -439,6 +439,7 @@ describe("media tables", () => {
       `| Demo | Score |\n| --- | ---: |\n| ${ios} | 12 |`,
       `| Demo | Note |\n| --- | --- |\n| ${ios} | \`a|b\` |`,
       `Text\n| iOS |\n| --- |\n| ${ios} |`,
+      `| # Before |\n| --- |\n| ${ios} |`,
       `1. Check demo\n\n   | Demo |\n   | --- |\n   | ${ios} |\n\n1. Verify result`,
       `| iOS |\n| --- |\n| ${ios} |\ntrailing`,
       `| iOS | Android |\n| --- |\n| ${ios} |`,
