@@ -33,6 +33,8 @@ const REPLAY_SETTINGS = Schema.decodeSync(AcpRegistrySettings)({
   authMethodId: "replay",
 });
 
+const unusedCatalogMethod = () => Effect.die("ACP registry catalog must not run during replay");
+
 export function layerAcpRegistryProviderAdapterRegistryReplay(
   transcript: AcpReplayTranscript,
   options: {
@@ -87,9 +89,18 @@ export function layerAcpRegistryProviderAdapterRegistryReplay(
       Layer.mergeAll(
         layerHost,
         IdAllocator.layer,
-        Layer.mock(AcpRegistrySupport.AcpRegistryCatalog)({
-          resolve: () => Effect.die("ACP registry resolver must not run during replay"),
-        }),
+        Layer.succeed(
+          AcpRegistrySupport.AcpRegistryCatalog,
+          AcpRegistrySupport.AcpRegistryCatalog.of({
+            search: unusedCatalogMethod,
+            prepare: unusedCatalogMethod,
+            refreshIndex: unusedCatalogMethod,
+            invalidateIndex: unusedCatalogMethod,
+            inspect: unusedCatalogMethod,
+            resolve: () => Effect.die("ACP registry resolver must not run during replay"),
+            uninstallManagedBinary: unusedCatalogMethod,
+          }),
+        ),
       ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     ),
     // Held inbound lines must not outlive the scenario and wedge teardown.

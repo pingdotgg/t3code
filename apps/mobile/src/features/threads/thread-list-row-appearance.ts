@@ -1,7 +1,7 @@
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 import type { ViewStyle } from "react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import type { MobileThemeVariables } from "../../lib/mobileTheme";
 
 export const THREAD_LIST_ROW_CONTENT_CLASS_NAME = "px-5 py-2.5";
@@ -34,7 +34,10 @@ export const selectedThreadRowColors = {
   mutedIconTintClassName: "accent-thread-selected-foreground-muted",
 };
 
-export function getThreadListNewBranchMenuTitle(_branch: string, resolve: MessageResolver = m) {
+export function getThreadListNewBranchMenuTitle(
+  _branch: string,
+  resolve: MessageResolver = mSource,
+) {
   return resolve(msg("New thread on branch"));
 }
 
