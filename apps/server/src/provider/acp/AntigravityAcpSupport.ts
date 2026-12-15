@@ -86,6 +86,8 @@ export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands a leading `~` in skills.json paths; older runtimes resolve it against the file.
+const CONFIG_HOME_EXPANSION_RELEASE = [1, 5, 30] as const;
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -98,6 +100,12 @@ export const antigravitySteersWithPrompt = (
 export const antigravityServesT3Code = (version: string) => {
   const parsed = parseAntigravityVersion(version);
   return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+};
+
+/** Whether skills.json `~/` paths mean the home folder; an unknown version counts as current. */
+export const antigravityExpandsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, CONFIG_HOME_EXPANSION_RELEASE) >= 0;
 };
 
 export const antigravityAppendsSystemPrompt = (

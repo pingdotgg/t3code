@@ -14,6 +14,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
+  antigravityExpandsConfigHome,
   antigravityPermissionDisposition,
   antigravityServesT3Code,
   antigravitySessionMeta,
@@ -67,6 +68,16 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("antigravityExpandsConfigHome", () => {
+  it.each([
+    ["1.5.29", false],
+    ["1.5.30", true],
+    [null, true],
+  ] as const)("%s → %s", (version, expands) => {
+    expect(antigravityExpandsConfigHome(version)).toBe(expands);
   });
 });
 

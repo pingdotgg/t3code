@@ -258,14 +258,17 @@ function narrowSkillFilter(
   return { includeGroups, excludeNames };
 }
 
-// agy 1.5.30+ expands a leading ~, ~/ (and ~\ on Windows) to the home folder.
+// agy 1.5.30+ expands a leading ~, ~/ (and ~\ on Windows) to the home folder; older agy does not.
 function resolveSkillsConfigPath(
   path: Path.Path,
   rawPath: string,
   baseDir: string,
-  userHome: string,
+  userHome: string | undefined,
 ): string {
-  if (rawPath === "~" || rawPath.startsWith("~/") || rawPath.startsWith(`~${path.sep}`)) {
+  if (
+    userHome !== undefined &&
+    (rawPath === "~" || rawPath.startsWith("~/") || rawPath.startsWith(`~${path.sep}`))
+  ) {
     return path.resolve(userHome, rawPath.slice(2));
   }
   return path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(baseDir, rawPath);
@@ -277,6 +280,8 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   readonly userHome: string;
   /** The instance's GEMINI_HOME, where agy loads plugins from. */
   readonly profileDirectory: string;
+  /** Whether the agy in use reads a leading `~` in skills.json as the home folder (1.5.30+). */
+  readonly expandConfigHome?: boolean;
 }): Effect.fn.Return<
   ReadonlyArray<ServerProviderSkill>,
   AntigravitySkillsProbeError,
@@ -284,6 +289,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
 > {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const tildeHome = input.expandConfigHome === false ? undefined : input.userHome;
   const [configSkills, cliSkills] = antigravityUserSkillDirectories(
     path,
     path.join(input.userHome, ".gemini"),
@@ -430,7 +436,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     const nextVisited = new Set(visitedConfigs);
     nextVisited.add(resolvedConfigPath);
     for (const inherited of parsed.value.inherits ?? []) {
-      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, input.userHome);
+      const inheritedPath = resolveSkillsConfigPath(path, inherited.path, baseDir, tildeHome);
       yield* scanSkillsConfig(
         inheritedPath,
         path.dirname(inheritedPath),
@@ -441,7 +447,7 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       );
     }
     for (const entry of parsed.value.entries ?? []) {
-      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, input.userHome);
+      const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, tildeHome);
       yield* scanDirectory(entryDirectory, scope, "manifest", narrowSkillFilter(filter, entry));
     }
   });

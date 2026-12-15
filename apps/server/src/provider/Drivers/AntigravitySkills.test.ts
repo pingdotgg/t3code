@@ -342,7 +342,6 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         yield* writeSkill(path.join(explicitRoot, "child"), "---\nname: not-discovered\n---\n");
         yield* fileSystem.writeFileString(path.join(explicitRoot, "SKILL.MD"), "---\n---\n");
 
-        // agy >= 1.5.30 expands a leading ~/ to the home folder.
         const tildePath = yield* writeSkill(
           path.join(input.userHome, "tilde-skills", "tilde"),
           "---\nname: tilde\n---\n",
@@ -391,7 +390,7 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
           }),
         );
 
-        assert.deepEqual(yield* discoverAntigravitySkills(input), [
+        const expected = [
           { name: "deploy", path: projectPath, scope: "project", enabled: true },
           {
             name: "experimental-draft",
@@ -409,7 +408,16 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
             scope: "user",
             enabled: true,
           },
-        ]);
+        ];
+        assert.deepEqual(
+          yield* discoverAntigravitySkills({ ...input, expandConfigHome: true }),
+          expected,
+        );
+        // Older agy resolves ~/ against the config file's folder, so the entry loads nothing.
+        assert.deepEqual(
+          yield* discoverAntigravitySkills({ ...input, expandConfigHome: false }),
+          expected.filter(({ name }) => name !== "tilde"),
+        );
       }),
   );
 });
