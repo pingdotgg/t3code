@@ -881,6 +881,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PickedMenuItem: { id: Schema.String },
   DismissedMenu: {},
   DismissedPanels: {},
+  /** A composer menu closed; one closed by Escape or a pick hands focus back to the prompt. */
+  ClosedComposerMenu: { refocus: Schema.Boolean },
   PressedModelSearchEscape: {},
   ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   /** `selection` is the prompt text that pasting only files replaces with their chips. */

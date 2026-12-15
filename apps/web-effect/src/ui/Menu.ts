@@ -1,6 +1,11 @@
 import { Component, Mount, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
-import { Menu as KitMenu, MenuEvents, type MenuHighlightReason } from "effect/ui/kit";
+import {
+  Menu as KitMenu,
+  type MenuChangeReason,
+  MenuEvents,
+  type MenuHighlightReason,
+} from "effect/ui/kit";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
@@ -104,7 +109,8 @@ export const events =
     _h: Html.H<M>,
     handlers: {
       readonly onOpen?: ((triggerId: string | null) => M | undefined) | undefined;
-      readonly onClose: () => M | undefined;
+      /** `reason`: how it closed, such as `"escape-key"` or `"item-press"`. */
+      readonly onClose: (reason: MenuChangeReason) => M | undefined;
       readonly onPick?:
         | ((value: string, checked: boolean | undefined) => M | undefined)
         | undefined;
@@ -119,7 +125,7 @@ export const events =
       case "RequestedOpen":
         return handlers.onOpen?.(event.triggerId);
       case "RequestedClose":
-        return handlers.onClose();
+        return handlers.onClose(event.reason);
       case "Picked":
         return handlers.onPick?.(event.value, event.checked);
       case "Highlighted":

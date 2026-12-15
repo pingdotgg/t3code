@@ -1957,6 +1957,20 @@ it.effect("the picker's Permissions menu opens on the checked mode and Tab close
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("Escape on a composer menu hands focus back to the prompt, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      runtimeMode: "approval-required",
+    });
+    const trigger = HtmlLocator.role("button", { name: /^Permissions:/ });
+    yield* play.click(trigger);
+    yield* play.keydown(HtmlLocator.role("menuitemradio", { name: /^Supervised/ }), "Escape");
+    yield* play.expect(trigger).toHaveAttribute("aria-expanded", "false");
+    yield* play.expect(Locator.attr("data-composer-prompt", "true")).toBeFocused();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("typing saves the draft once it pauses", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);

@@ -8333,6 +8333,16 @@ export const ComposerNoDeps = ComposerDef.make({
       $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt()),
     DismissedPanels: ($) =>
       $.evolve({ panel: "none", modelQuery: "", modelIndex: -1, pickerPermissionsOpen: false }),
+    // apps/web's composer menu finalFocus: the prompt in the composer's own window takes focus.
+    ClosedComposerMenu: ($, { refocus }) => {
+      const step = $.evolve({
+        panel: "none",
+        modelQuery: "",
+        modelIndex: -1,
+        pickerPermissionsOpen: false,
+      });
+      return refocus ? step.run(focusPrompt()) : step;
+    },
     HoveredMenuItem: ($, { index }) =>
       index === $.model.menuIndex ? $.model : $.evolve({ menuIndex: index, menuHovered: true }),
     RequestedOpenPanel: ($, { panel }) =>

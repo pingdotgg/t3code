@@ -601,7 +601,10 @@ export const PermissionsChip = (
         ComposerMessage.RequestedOpenPanel({
           panel: options.overflow === true ? "overflow" : "runtime",
         }),
-      onClose: () => ComposerMessage.DismissedPanels(),
+      onClose: (reason) =>
+        ComposerMessage.ClosedComposerMenu({
+          refocus: reason === "escape-key" || reason === "item-press",
+        }),
       onPick: pickRuntimeMode,
     }),
     view: (menu) =>
