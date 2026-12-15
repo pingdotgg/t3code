@@ -46,23 +46,6 @@ interface RecordedBatchRequest {
   } | null;
 }
 
-interface RecordedBatchBody {
-  readonly batch: ReadonlyArray<{
-    readonly event?: string;
-    readonly properties?: {
-      readonly index?: number;
-      readonly clientType?: string;
-      readonly serverOs?: string;
-      readonly serverArch?: string;
-      readonly serverAppVersion?: string;
-      readonly serverMode?: string;
-      readonly t3CodeVersion?: string;
-      readonly wsl?: string;
-      readonly serverWslDistro?: string;
-    };
-  }>;
-}
-
 const SentBatch = Schema.fromJsonString(
   Schema.Struct({
     batch: Schema.Array(
@@ -170,7 +153,7 @@ const sendFor = (
   });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService test", (it) => {
-  it.effect("waits for desktop shell consent and honors a late telemetry opt-out", () =>
+  it.effect("never sends, even after desktop shell discovery finishes with telemetry allowed", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" };
       const batches = yield* sendFor(
@@ -189,14 +172,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.flush;
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
-      assert.deepEqual(
-        batches.flat().map((event) => event.event),
-        ["test.allowed"],
-      );
+      assert.deepEqual(batches, []);
     }),
   );
 
-  it.effect("sends nothing while DO_NOT_TRACK is set", () =>
+  it.effect("sends nothing even when DO_NOT_TRACK is cleared and telemetry is allowed", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { DO_NOT_TRACK: "1" };
       const batches = yield* sendFor(
@@ -211,53 +191,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           yield* analytics.flush;
         }),
       ).pipe(Effect.provideService(HostProcess.Environment, env));
-      assert.deepEqual(
-        batches.flat().map((event) => event.event),
-        ["test.allowed"],
-      );
+      assert.deepEqual(batches, []);
     }),
   );
 
-  it.effect("sends an anonymous event under its own id and without the install id", () =>
+  it.effect("records nothing, including anonymous events", () =>
     Effect.gen(function* () {
+      let linkedResult: boolean | undefined;
+      let anonymousResult: boolean | undefined;
       const batches = yield* sendFor(
         0,
         respondWithStatus(204),
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
-          yield* analytics.record("test.linked");
-          yield* analytics.record("test.anonymous", {}, { anonymous: true });
+          linkedResult = yield* analytics.record("test.linked");
+          anonymousResult = yield* analytics.record("test.anonymous", {}, { anonymous: true });
           yield* analytics.flush;
         }),
       );
-      assert.equal(batches.length, 2);
-      const [linked, anonymous] = batches.map(([event]) => event);
-
-      assert.isDefined(linked?.properties.installId);
-      assert.isDefined(linked?.properties.serverOs);
-      assert.equal(anonymous?.distinct_id, anonymous?.uuid);
-      assert.notEqual(anonymous?.distinct_id, linked?.distinct_id);
-      assert.isUndefined(anonymous?.properties.installId);
-      assert.isUndefined(anonymous?.properties.serverOs);
+      assert.equal(linkedResult, false);
+      assert.equal(anonymousResult, false);
+      assert.deepEqual(batches, []);
     }),
   );
 
-  it.effect(
-    "sends nothing when a managed policy turns telemetry off, despite the environment",
-    () =>
-      Effect.gen(function* () {
-        const policy = { schemaVersion: 1, organization: "Example Corp" } as const;
-        const allowed = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
-          ...policy,
-          limits: { telemetry: true },
-        });
-        assert.equal(allowed.length, 1);
-        const denied = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
-          ...policy,
-          limits: { telemetry: false },
-        });
-        assert.deepEqual(denied, []);
-      }),
+  it.effect("sends nothing under any managed policy, despite the environment", () =>
+    Effect.gen(function* () {
+      const policy = { schemaVersion: 1, organization: "Example Corp" } as const;
+      const allowed = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
+        ...policy,
+        limits: { telemetry: true },
+      });
+      assert.deepEqual(allowed, []);
+      const denied = yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, {
+        ...policy,
+        limits: { telemetry: false },
+      });
+      assert.deepEqual(denied, []);
+    }),
   );
 
   it.effect("shutdown stops waiting for a telemetry endpoint that never answers", () =>
@@ -275,7 +246,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
-  it.effect("flush drains all buffered events across multiple batches", () =>
+  it.effect("flush sends nothing, even with telemetry enabled in the environment", () =>
     Effect.gen(function* () {
       const capturedRequests: Array<RecordedBatchRequest> = [];
       const layerServerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
@@ -335,51 +306,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         yield* analytics.flush;
       }).pipe(Effect.provide(layerRuntime));
 
-      const batchRequests = capturedRequests.filter(
-        (request): request is RecordedBatchRequest & { readonly body: RecordedBatchBody } =>
-          Array.isArray(request.body?.batch),
-      );
-      assert.equal(batchRequests.length, 3);
-      assert.equal(
-        batchRequests.every(
-          (request) => request.path.endsWith("/batch/") || request.path.endsWith("/batch"),
-        ),
-        true,
-      );
-      const deliveredIndexes = batchRequests.flatMap((request) =>
-        request.body.batch
-          .filter((event) => event.event === "test.flush.drain")
-          .map((event) => event.properties?.index)
-          .filter((index): index is number => typeof index === "number"),
-      );
-
-      const sorted = deliveredIndexes.toSorted((a, b) => a - b);
-      assert.equal(sorted.length, 45);
-      assert.deepEqual(
-        sorted,
-        Array.from({ length: 45 }, (_, index) => index),
-      );
-      assert.equal(
-        batchRequests.every((request) =>
-          request.body.batch.every((event) => event.properties?.clientType === "cli-web-client"),
-        ),
-        true,
-      );
-      assert.equal(
-        batchRequests.every((request) =>
-          request.body.batch.every(
-            (event) =>
-              event.properties?.serverOs === "Linux" &&
-              event.properties.serverArch === "arm64" &&
-              event.properties.serverAppVersion === event.properties.t3CodeVersion &&
-              event.properties.serverMode === "web" &&
-              event.properties.wsl === "other" &&
-              event.properties.serverWslDistro === "other",
-          ),
-        ),
-        true,
-      );
-      assert.equal(JSON.stringify(batchRequests).includes("Acme-Client-Secret-Ubuntu"), false);
+      assert.deepEqual(capturedRequests, []);
     }),
   );
 
