@@ -736,6 +736,8 @@ const SSH_TRANSPORT_REFUSAL_PATTERN =
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
+    // `color.ui`/`color.push` set to always put color codes before Git's diagnostic prefixes.
+    .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
     .filter(
       (line) =>
