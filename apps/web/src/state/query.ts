@@ -4,10 +4,10 @@ import * as Cause from "effect/Cause";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useContext } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 const EMPTY_ASYNC_RESULT_ATOM = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
   Atom.withLabel("web-environment-query:empty"),
@@ -25,7 +25,7 @@ export interface EnvironmentQueryView<A, E = unknown> {
 
 export function formatEnvironmentQueryError(
   cause: Cause.Cause<unknown>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver,
 ): string {
   const error = Cause.squash(cause);
   return (
@@ -44,8 +44,10 @@ function queryUpdatedAt(result: AsyncResult.AsyncResult<unknown, unknown>): numb
 
 export function useEnvironmentQuery<A, E>(
   atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ): EnvironmentQueryView<A, E> {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const selectedAtom = atom ?? EMPTY_ASYNC_RESULT_ATOM;
   const result = useAtomValue(selectedAtom);
   const refresh = useAtomRefresh(selectedAtom);

@@ -280,10 +280,24 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
+  const [profileConfigSkills, profileCliSkills] = antigravityUserSkillDirectories(
+    path,
+    input.profileDirectory,
+  );
+  // Profile setup links the global roots over empty placeholders but preserves nonempty directories.
+  const userSkillRoot = Effect.fn("antigravityUserSkillRoot")(function* (
+    profile: string,
+    global: string,
+  ) {
+    const info = yield* readIfPresent(fileSystem.lstat(profile), profile);
+    if (info?.type !== "Directory") return global;
+    const entries = yield* readIfPresent(fileSystem.readDirectory(profile), profile);
+    return entries?.length ? profile : global;
+  });
   const roots = [
-    { directory: configSkills, scope: "user" },
+    { directory: yield* userSkillRoot(profileConfigSkills, configSkills), scope: "user" },
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
-    { directory: cliSkills, scope: "user" },
+    { directory: yield* userSkillRoot(profileCliSkills, cliSkills), scope: "user" },
     { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
     { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
   ];

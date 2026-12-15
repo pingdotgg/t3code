@@ -1,5 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, RuntimeRequestId, ScheduledTaskId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -735,6 +740,94 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.when(Thread.promoteQueued(t1, 0)),
         Story.call(Provider.steerTurn, { threadId: t1 }),
         Story.succeed(Provider.steerTurn),
+      );
+    },
+  );
+
+  it.effect(
+    "requeues an unread steer between older and newer queued messages, preserving its model even when promoted again",
+    () => {
+      const t1 = Thread.ref("unread-steer-order");
+      const codex = ProviderInstanceId.make("codex");
+      const altModel = { instanceId: codex, model: "alt-model" };
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "before")),
+        Story.when(Thread.steer(t1, "steer")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
+
+        // Turn 1 ends without consuming the steer: "before" runs first, "steer" waits behind it on its own model.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "before"),
+        Story.projection(t1, (p) => {
+          const queued = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            );
+          assert.deepEqual(
+            queued.map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text),
+            ["steer", "after"],
+          );
+          assert.equal(queued[0]?.modelSelection.model, "test-model");
+          assert.equal(queued[1]?.modelSelection.model, "alt-model");
+        }),
+
+        // Promoting the requeued steer into "before" and leaving it unread again still runs it before "after".
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "steer"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "after", { model: "alt-model" }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
+
+  it.effect(
+    "holds queued messages including an unread steer in order when the provider stream ends",
+    () => {
+      const t1 = Thread.ref("unread-steer-stream-exit");
+      const codex = ProviderInstanceId.make("codex");
+      const altModel = { instanceId: codex, model: "alt-model" };
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "before")),
+        Story.when(Thread.steer(t1, "steer")),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "steer" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(t1, { status: "pending" })),
+        Story.when(Thread.queue(t1, "after", { modelSelection: altModel })),
+
+        Story.emit(Provider.streamEnded(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.succeed(Provider.interruptTurn),
+        Story.projection(t1, (p) => {
+          const queued = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            );
+          assert.deepEqual(
+            queued.map((run) => [
+              p.messages.find((m) => m.id === run.userMessageId)?.text,
+              run.queueHeld === true,
+            ]),
+            [
+              ["before", true],
+              ["steer", true],
+              ["after", true],
+            ],
+          );
+        }),
       );
     },
   );
