@@ -61,8 +61,6 @@ import { useAppearanceTypography } from "./ui/fonts.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
 import { installComposeTab, setAlertButtonTitles, setAndroidNavigationStyle } from "./ui/uikit.ts";
 
-declare function require(id: string): unknown;
-
 const getForgeListScreen = lazyScreen(
   () =>
     (require("./features/forge/forgeList.tsx") as typeof import("./features/forge/forgeList.tsx"))

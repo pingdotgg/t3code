@@ -21,8 +21,6 @@ import {
 } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environmentCatalog.ts";
 
-declare function require(id: string): unknown;
-
 type WelcomeRoutes = { Welcome: undefined; AddEnvironment: SettingsRoutes["AddEnvironment"] };
 const Stack = createStackNavigator<WelcomeRoutes>();
 

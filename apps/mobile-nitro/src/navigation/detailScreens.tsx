@@ -7,8 +7,6 @@ import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
 import { lazyScreen } from "./lazyScreen.ts";
 
-declare function require(id: string): unknown;
-
 const getBrowserPreviewScreen = lazyScreen(
   () =>
     (

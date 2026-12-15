@@ -32,8 +32,6 @@ import {
   presentCloudAccount,
   relayEnvironmentDiscovery,
 } from "../../state/cloud.ts";
-
-export { accountSheetOpenAtom } from "../../state/cloud.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";

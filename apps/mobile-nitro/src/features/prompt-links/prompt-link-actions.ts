@@ -12,8 +12,6 @@ import {
 import { alert, copyText, showAlert } from "../../ui/uikit.ts";
 import { linkedThreadDraftAction } from "./prompt-link-model.ts";
 
-declare function require(id: string): unknown;
-
 export function showPromptLinkNotice(notice: string): void {
   alert(m(msg("Prompt from a link")), notice);
 }

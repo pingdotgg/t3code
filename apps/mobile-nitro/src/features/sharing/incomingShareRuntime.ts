@@ -22,8 +22,6 @@ import {
   type ParsedIncomingShare,
 } from "./incomingShareModel.ts";
 
-declare function require(id: string): unknown;
-
 const INITIAL_SHARE_CHECK_DELAY_MS = 350;
 
 let installed = false;

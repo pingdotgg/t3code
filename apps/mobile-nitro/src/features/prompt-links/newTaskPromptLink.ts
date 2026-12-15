@@ -54,8 +54,6 @@ import {
   stepPendingPromptLink,
 } from "./prompt-link-model.ts";
 
-declare function require(id: string): unknown;
-
 type LinkedDraftRequest = {
   readonly prompt: LinkedPrompt | null;
   readonly provider: string | null;

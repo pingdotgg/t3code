@@ -15,8 +15,6 @@ import { HomeScreen } from "../home/HomeScreen.tsx";
 import { SERVER_SETTINGS_TITLES } from "./serverSettingsTitles.ts";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 
-declare function require(id: string): unknown;
-
 const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();

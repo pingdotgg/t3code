@@ -9,8 +9,6 @@ import type { MessageResolver } from "../../i18n/messages.ts";
 import { lazyScreen } from "../../navigation/lazyScreen.ts";
 import type { AddProjectRoutes } from "../../routes.ts";
 
-declare function require(id: string): unknown;
-
 type AddProjectScreensModule = typeof import("./AddProjectScreens.tsx");
 const loadAddProjectScreens = () => require("./AddProjectScreens.tsx") as AddProjectScreensModule;
 

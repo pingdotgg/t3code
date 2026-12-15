@@ -563,8 +563,8 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
-  // Phone HomeScreen stays mounted under a pushed ThreadScreen; iPad split sidebars stay live.
-  const visible = focused || inSidebar;
+  // Home stays mounted under a pushed Thread and behind other tabs; an expanded sidebar counts as focused.
+  const visible = focused;
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&

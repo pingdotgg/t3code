@@ -59,8 +59,6 @@ import {
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 import { SERVER_SETTINGS_TITLES } from "./serverSettingsTitles.ts";
 
-export { SERVER_SETTINGS_TITLES } from "./serverSettingsTitles.ts";
-
 const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
     "defaultThreadEnvMode",
