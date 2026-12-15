@@ -10198,6 +10198,9 @@
     " tokens"
   ],
   "5e304d3afa0b58f1": "Interrompido por um redirecionamento",
+  "4e3942af3dfcf2dc": "Sincronizar o minimapa com o áudio do sistema",
+  "73b77a70fe8f8de2": "Quando visível, o minimapa acompanha automaticamente todo o áudio deste dispositivo, incluindo chamadas e alertas. É preciso acessar a tela para iniciar. O vídeo para imediatamente. O áudio fica neste dispositivo e nunca é salvo.",
+  "823d3d690f50920d": "Não foi possível iniciar a sincronização com o áudio do sistema. Verifique as permissões de acesso à tela e ao áudio do sistema.",
   "a060187e70ab99ff": "Novo modelo",
   "9c02cb24883723b8": "Novo",
   "6be60e9733a1cef6": "Remover dos favoritos",
@@ -15453,6 +15456,7 @@
   "7b11edc242a29002": "Revisando",
   "5fdab46eb9ca236f": "De sua autoria",
   "bfe64d19a9ab2aa8": "Pronto para merge",
+  "414c9ade40857df8": "Número",
   "b6edb2d330721604": "Aguardando você",
   "331f9006b4859f9c": "Mais recentes",
   "982b7558f3bba684": "Mais antigos",
@@ -16468,9 +16472,6 @@
   "c4e68ca143d1cb28": "Trocar de conta",
   "d356add77d113720": "Desconectar",
   "ad6392ce4488c5dc": "Usar o CLI existente",
-  "40459170f73c5307": "Escolher voz",
-  "31eb69645eac3883": "A nova voz será usada na sua próxima conversa no ChatGPT e no Codex.",
-  "4db216e8eeaf1205": "Esta voz será usada na sua próxima chamada com este provedor.",
   "a7c971fa72a5be93": "Dispositivos do T3 Connect",
   "9cadf972da80c2d7": ["Revogar ", ["name"], "?"],
   "495adccdce09ec07": "Não foi possível revogar o dispositivo",
@@ -18233,7 +18234,6 @@
   "2ae162803828606a": "Status",
   "c2beebce85252a36": "Nome de exibição",
   "502e1de56ce98af5": "Rótulo da instância",
-  "70e5ce15191878be": "Para conversar por voz ao vivo, adicione o Codex, escolha «Entrar no Codex» e use sua conta do ChatGPT.",
   "9cd256a649ccf009": "Acesso ao uso",
   "8b47a54db7cec7b7": ["Acesso ao uso de ", ["provider"]],
   "35ec87449559ba42": "Configuração",
@@ -23642,6 +23642,91 @@
       }
     ]
   ],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
+        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "c9dfe145a351c5d0": "Widget da Tela de Início",
+  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
+  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
+  "6bfbb7478e35f0f6": "dicionário",
+  "08af79b31299d04c": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "40459170f73c5307": "Escolher voz",
+  "31eb69645eac3883": "A nova voz será usada na sua próxima conversa no ChatGPT e no Codex.",
+  "4db216e8eeaf1205": "Esta voz será usada na sua próxima chamada com este provedor.",
+  "70e5ce15191878be": "Para conversar por voz ao vivo, adicione o Codex, escolha «Entrar no Codex» e use sua conta do ChatGPT.",
   "e0587bbec55de44f": "A conversa por voz foi transferida para outra janela ou dispositivo.",
   "3c8aa837223a0d3a": "A conversa por voz foi encerrada.",
   "dcd5cf44ea41835c": ["A conversa por voz foi encerrada: ", ["_gt_1"], "."],

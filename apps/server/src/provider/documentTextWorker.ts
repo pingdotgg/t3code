@@ -1543,11 +1543,13 @@ function* notebook(source: string): Generator<TextPart, void> {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
-        yield* line(
-          "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
-            ? outputText(output.data["text/markdown"])
-            : plain,
-        );
+        const placeholder = plain === "<IPython.core.display.Markdown object>";
+        if ("text/markdown" in output.data && (placeholder || !NOTEBOOK_OUTPUT_TEXT.test(plain))) {
+          const markdown = outputText(output.data["text/markdown"]);
+          yield* line(placeholder && !NOTEBOOK_OUTPUT_TEXT.test(markdown) ? plain : markdown);
+        } else {
+          yield* line(plain);
+        }
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
@@ -1867,6 +1869,19 @@ function* rtfParts(
           ].includes(control)
         )
           state.skip = true;
+        if (control === "fldinst") {
+          // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
+          // Match only the header, so the reader decodes the text's escapes; (?![ \r\n]) keeps a failed match linear.
+          const button =
+            /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/.exec(
+              source.slice(i + 1, i + 4097),
+            );
+          const field = stack.at(-1);
+          if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+            state.skip = false;
+            i += button[0].length;
+          }
+        }
         if (control === "fonttbl") state.fontTable = true;
         else if (control === "fontfile") state.fontFile = true;
         else if (control === "deff") state.font = defaultFont = value;
