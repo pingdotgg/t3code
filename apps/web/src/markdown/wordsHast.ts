@@ -25,6 +25,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { addWorkMentions } from "../moorage/mentions/workMention";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -1539,6 +1540,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   if (extensions.inert) makeInert(hast);
   if (extensions.preview) return flattenPreview(hast, extensions.preview);
   addHeadingIds(hast);
+  if (!extensions.inert && !extensions.changeRequest) addWorkMentions(hast);
   addTextDirection(hast as never);
   groupChipPunctuation(hast as never);
   return hast;

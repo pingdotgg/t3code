@@ -8,6 +8,8 @@ import {
   type WordsHastOptions,
 } from "./wordsHast";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+import { readAddress } from "../moorage/mentions/address";
+import { workMentionInLabel } from "../moorage/mentions/workMention";
 
 const ASSISTANT: WordsHastOptions = {
   math: false,
@@ -376,6 +378,31 @@ describe("wordsHast", () => {
         },
       ),
     ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
+  });
+
+  it("marks only the Work Items prose names by their capitalised word and whole number", () => {
+    const marked = (markdown: string) =>
+      [...wordsHtml(markdown).matchAll(/<a data-moorage-work="">([^<]*)<\/a>/g)].map(
+        ([, text]) => text,
+      );
+    expect(
+      marked(
+        "Bug 233, Story #12, Task#7 and Work Item 9. Not task 2, story1, bug233.ts, Task 1.2, " +
+          "Bug 233.ts, feature3.example.com, [Bug 4](https://x.dev) or `Bug 5`.",
+      ),
+    ).toEqual(["Bug 233", "Story #12", "Task#7", "Work Item 9"]);
+    expect(workMentionInLabel(" Story 12. ")).toEqual({ kind: "story", number: 12 });
+    expect(workMentionInLabel("Story 12 and its tests")).toBeNull();
+  });
+
+  it("reads only the app's own addresses, and never throws on one", () => {
+    const web = { href: "https://app.dev/t/1", protocol: "https:", host: "app.dev" };
+    expect(readAddress("/products/shop?item=12", web)).toMatchObject({ slug: "shop", item: 12 });
+    expect(readAddress("https://app.dev/products/%FF?item=1", web)).toBeNull();
+    expect(readAddress("https://shop.example/products/shop?item=1", web)).toBeNull();
+    expect(readAddress("//shop.example/products/shop?item=1", web)).toBeNull();
+    const desktop = { href: "t3code://app/t/1", protocol: "t3code:", host: "app" };
+    expect(readAddress("/products/shop?item=12", desktop)).toMatchObject({ item: 12 });
   });
 
   it("links a change request's references and resolves its root-relative media", () => {

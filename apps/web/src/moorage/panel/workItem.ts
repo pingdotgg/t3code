@@ -2,7 +2,7 @@
 import type { ProductEntry, ProjectEntry } from "../products/data";
 import type { WorkRowView } from "../products/model";
 
-export const KIND_LABEL = { story: "Story", bug: "Bug", feature: "Feature" } as const;
+export const KIND_LABEL = { story: "Story", bug: "Bug", feature: "Feature", task: "Task" } as const;
 
 export const itemName = (row: Pick<WorkRowView, "kind" | "number">) =>
   `${KIND_LABEL[row.kind]} ${row.number}`;
@@ -20,6 +20,24 @@ export function keyOfNumber(products: ReadonlyArray<ProductEntry>, number: numbe
     .flatMap((product) => product.projects)
     .find((entry) => entry.items.some((row) => row.number === number));
   return `${project?.slug ?? ""}:${number}`;
+}
+
+const rowsByNumber = new WeakMap<
+  ReadonlyArray<ProductEntry>,
+  ReadonlyMap<number, NonNullable<ReturnType<typeof projectItem>>>
+>();
+
+/** The item with this number, in any Project, read from one lookup per list. */
+export function itemOfNumber(products: ReadonlyArray<ProductEntry>, number: number) {
+  let rows = rowsByNumber.get(products);
+  if (rows === undefined) {
+    const made = new Map<number, NonNullable<ReturnType<typeof projectItem>>>();
+    for (const project of products.flatMap((product) => product.projects))
+      for (const row of project.items)
+        if (!made.has(row.number)) made.set(row.number, { ...row, project });
+    rowsByNumber.set(products, (rows = made));
+  }
+  return rows.get(number);
 }
 
 /** An item by its key, in any Project. */

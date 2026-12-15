@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { nextStep } from "../panel/workItem";
+import type { MoorageWorkState } from "@t3tools/contracts";
 import type { WorkRowView } from "../products/model";
 
 /** One icon per kind of thing, the same on every Moorage page. */
@@ -76,4 +77,12 @@ export function itemStatus(row: WorkRowView): ItemStatus {
   );
   if (needsYou) return { key: "needs-you", label: "Needs your yes" };
   return { key: STATUS_OF_STATE[row.state], label: row.stateLabel };
+}
+
+/** A Task's status as its Story or Bug lists it. */
+export function taskStatus(state: MoorageWorkState): ItemStatus {
+  if (state === "to_do") return { key: "not-started", label: "To do" };
+  if (state === "dropped") return { key: "rejected", label: "Dropped" };
+  if (state === "landed") return { key: "merged", label: "Merged" };
+  return { key: "done", label: "Done" };
 }

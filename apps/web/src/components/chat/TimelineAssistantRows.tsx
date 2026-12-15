@@ -85,6 +85,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                   : []
               }
               threadRef={ctx.threadRef ?? undefined}
+              moorageMentions
               isStreaming={Boolean(row.message.streaming)}
               streamingId={row.message.id}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
@@ -145,6 +146,7 @@ export function SentMessageTimelineRow({
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
+          moorageMentions
           lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
           skills={ctx.skills}
           headingLevelOffset={MESSAGE_HEADING_LEVEL}

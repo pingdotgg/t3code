@@ -129,19 +129,29 @@ describe("T3 device instructions", () => {
 
 describe("Moorage Next's Work rules", () => {
   it("reach the first ACP prompt only when the session holds the Work tools", () => {
-    const first = (hasWorkTools: boolean) =>
+    const prompt = (
+      hasWorkTools: boolean,
+      orchestrationDelivered = false,
+      workDelivered?: boolean,
+    ) =>
       t3OrchestrationPrompt({
         prompt: "File a bug for the share link.",
         hasT3Mcp: true,
         hasDeviceTools: false,
         hasBrowserTools: false,
         hasWorkTools,
-        orchestrationDelivered: false,
+        orchestrationDelivered,
         deviceInstructionsDelivered: false,
         browserInstructionsDelivered: false,
+        ...(workDelivered === undefined ? {} : { workInstructionsDelivered: workDelivered }),
       });
-    assert.include(first(true), "## Work Items");
-    assert.notInclude(first(false), "## Work Items");
+    assert.include(prompt(true), "## Work Items");
+    assert.notInclude(prompt(false), "## Work Items");
+    // A conversation told before it had the Work tools gets their rules on their own.
+    const late = prompt(true, true, false);
+    assert.include(late, "## Work Items");
+    assert.notInclude(late, "## T3 Code orchestration");
+    assert.equal(prompt(true, true, true), "File a bug for the share link.");
 
     const state = {
       interactionMode: "default",
