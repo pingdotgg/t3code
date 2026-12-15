@@ -4742,15 +4742,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
           : Effect.succeed(0),
         options?.includeBranchChanges && !untrackedTotalsBackingOff
-          ? readBranchChangeTotals(totalsCwd, refName, {
-              untrackedRoots,
-              untrackedRootsGeneration: rootsGeneration.generation,
-              headOid,
-              ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
-                ? { workingTreeTotals: { insertions, deletions } }
-                : {}),
-              ...(index ? { indexPath: index } : {}),
-            }).pipe(Effect.orElseSucceed(() => undefined))
+          ? withPrivateLfs((env) =>
+              readBranchChangeTotals(totalsCwd, refName, {
+                untrackedRoots,
+                untrackedRootsGeneration: rootsGeneration.generation,
+                headOid,
+                ...(cwd === repositoryPaths?.worktreeRoot && pinnedHead === headOid
+                  ? { workingTreeTotals: { insertions, deletions } }
+                  : {}),
+                ...(index ? { indexPath: index } : {}),
+                ...(env ? { env } : {}),
+              }),
+            ).pipe(Effect.orElseSucceed(() => undefined))
           : Effect.undefined,
       ],
       { concurrency: "unbounded" },
@@ -6507,6 +6510,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly headOid: string | null;
       readonly workingTreeTotals?: { readonly insertions: number; readonly deletions: number };
       readonly indexPath?: string;
+      readonly env?: NodeJS.ProcessEnv;
     },
   ) {
     const resolved = yield* resolveReviewMergeBase(cwd, branch);
@@ -6618,7 +6622,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-          env: untracked.env,
+          env: { ...options?.env, ...untracked.env },
         },
       );
     let result = yield* readNumstat(mergeBase).pipe(
