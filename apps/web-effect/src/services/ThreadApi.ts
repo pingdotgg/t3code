@@ -15,6 +15,7 @@ import {
   EnvironmentThreads,
   type EnvironmentThreadState,
   makeRunStopSelector,
+  makeThreadStructureSelector,
   resolveThreadSyncPhase,
   selectThreadShell,
   ThreadCommandQueue,
@@ -1350,9 +1351,18 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.map(refOf(threadId), (ref) => {
         const select = makeRunStopSelector();
+        // Read from the structure, which holds through streamed text, so a chunk skips the check.
+        const structure = makeThreadStructureSelector();
         return Stream.zipLatest(
           threads.changes(ref).pipe(
-            Stream.map((state) => select(Option.getOrNull(state.data))),
+            Stream.map((state) => {
+              const projection = Option.getOrNull(state.data);
+              return select(
+                structure(
+                  projection === null ? null : { environmentId: ref.environmentId, projection },
+                )?.projection ?? null,
+              );
+            }),
             Stream.changes,
           ),
           backgroundWork(threadId).pipe(
