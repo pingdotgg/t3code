@@ -4,17 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type { CheckpointStoreError } from "./Errors.ts";
-import type { VcsCheckpointOps, VcsCheckpointRange } from "../vcs/VcsDriver.ts";
+import type {
+  VcsCaptureCheckpointInput,
+  VcsCheckpointOps,
+  VcsCheckpointRange,
+} from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
-export interface CaptureCheckpointInput {
-  readonly cwd: string;
-  readonly checkpointRef: CheckpointRef;
-  /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
-  readonly previousCheckpointRef?: CheckpointRef;
-  /** Folders below `cwd` (relative, `/`-separated) that have their own checkpoints. */
-  readonly excludePaths?: ReadonlyArray<string>;
-}
+export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
 export type CheckpointRange = VcsCheckpointRange;
 
@@ -93,6 +90,10 @@ export class CheckpointStore extends Context.Service<
       input: Omit<RestoreCheckpointInput, "fallbackToHead">,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
+    readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
+
+    readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
+
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
@@ -160,6 +161,19 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.hasCheckpointRef(input);
   });
 
+  const copyCheckpointRef: CheckpointStore["Service"]["copyCheckpointRef"] = Effect.fn(
+    "CheckpointStore.copyCheckpointRef",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    return yield* checkpoints.copyCheckpointRef(input);
+  });
+
+  const copyCheckpointRefIfUnchanged: CheckpointStore["Service"]["copyCheckpointRefIfUnchanged"] =
+    Effect.fn("CheckpointStore.copyCheckpointRefIfUnchanged")(function* (input) {
+      const checkpoints = yield* resolveCheckpoints(input.cwd);
+      return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
+    });
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
@@ -194,6 +208,8 @@ export const make = Effect.gen(function* () {
     resolveCleanHead,
     captureHeadCheckpoint,
     hasCheckpointRef,
+    copyCheckpointRef,
+    copyCheckpointRefIfUnchanged,
     restoreCheckpoint,
     diffCheckpoints,
     listAuthoredPaths,

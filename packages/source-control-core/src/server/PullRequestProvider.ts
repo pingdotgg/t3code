@@ -5,6 +5,7 @@ import type {
   PullRequestStackMembership,
   PullRequestAction,
   PullRequestStackHead,
+  PullRequestActivity,
   PullRequestActor,
   PullRequestReferenceCandidate,
   PullRequestReferenceSigil,
@@ -13,9 +14,7 @@ import type {
   PullRequestChecksState,
   PullRequestCheck,
   PullRequestChecks,
-  PullRequestComment,
   PullRequestFileViewed,
-  PullRequestCommit,
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
@@ -23,14 +22,12 @@ import type {
   PullRequestMergeCapabilities,
   PullRequestMergeMethod,
   PullRequestMergeQueueRemoval,
+  PullRequestMergeQueueEntry,
   PullRequestMergeability,
   PullRequestOmittedFileStat,
-  PullRequestReaction,
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
-  PullRequestOverviewThread,
-  PullRequestReviewThread,
   PullRequestThreadCommentsResult,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
@@ -60,6 +57,8 @@ export class PullRequestProviderError extends Schema.TaggedError<PullRequestProv
     ]),
     detail: Schema.String,
     retryAt: Schema.optional(Schema.Number),
+    /** The provider already enforces this quota for the credential that spent it. */
+    rateLimitResource: Schema.optional(Schema.String),
     /**
      * Why the host would not return a repository and what to change, in the reader's terms.
      * Shown beside that repository in the list; `detail` is about the failed call instead.
@@ -83,6 +82,7 @@ export interface ProviderChangeRequestWatchFingerprint {
 export interface PullRequestProviderFailure {
   readonly reason: PullRequestProviderError["reason"];
   readonly retryAt?: number | undefined;
+  readonly rateLimitResource?: string | undefined;
   readonly accessHint?: string | undefined;
 }
 
@@ -138,6 +138,7 @@ export interface ProviderChangeRequestSummary {
   /** Absent means the read did not report auto-merge state, not that it is off. */
   readonly autoMergeEnabled?: boolean | undefined;
   readonly autoMergeMethod?: PullRequestMergeMethod | undefined;
+  readonly mergeQueue?: PullRequestMergeQueueEntry | undefined;
 }
 
 export interface ProviderChangeRequestStackLayer {
@@ -207,11 +208,15 @@ export interface ProviderBatchedChangeRequestPage {
   readonly unresolved?: ReadonlyArray<string>;
 }
 
-/** A check as the change request's checks name it; the host finds its log or run from the URL. */
+/** A check as the change request's checks name it, with its host-specific identity when available. */
 export interface ProviderCheckReference {
   readonly name: string;
   readonly url: string | null;
+  /** Opaque provider identity obtained from the host, not from the caller or the display URL. */
+  readonly nativeId?: string;
 }
+
+export type ProviderCheck = PullRequestCheck & ProviderCheckReference;
 
 export interface ProviderCheckLog {
   readonly name: string;
@@ -248,9 +253,10 @@ export function tailLogLines(
 ): { readonly log: string; readonly truncated: boolean } {
   const all = text.replace(/\n$/, "").split("\n");
   const log = all.slice(-lines).join("\n");
-  return log.length > LOG_TAIL_MAX_CHARS
-    ? { log: log.slice(-LOG_TAIL_MAX_CHARS), truncated: true }
-    : { log, truncated: all.length > lines };
+  if (log.length <= LOG_TAIL_MAX_CHARS) return { log, truncated: all.length > lines };
+  const start = log.length - LOG_TAIL_MAX_CHARS;
+  const splitsPair = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(log.slice(start - 1, start + 1));
+  return { log: log.slice(splitsPair ? start + 1 : start), truncated: true };
 }
 
 export interface ProviderChangeRequestStat {
@@ -270,28 +276,28 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergedBy?: PullRequestActor | null;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   readonly mergeCapabilities: PullRequestMergeCapabilities;
   readonly viewerPermissions: PullRequestViewerPermissions;
   readonly baseComparison?: PullRequestBaseComparison;
   readonly behindBy?: number;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+  readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 
-export interface ProviderChangeRequestActivity {
-  readonly author?: PullRequestActor | null;
-  readonly reviewers?: ReadonlyArray<PullRequestActor>;
-  readonly comments: ReadonlyArray<PullRequestComment>;
-  readonly commentCount: number;
-  readonly commentsTruncated: boolean;
-  readonly reviewThreadsTruncated?: boolean;
-  readonly reviewThreads: ReadonlyArray<PullRequestReviewThread>;
-  readonly overviewThreads?: ReadonlyArray<PullRequestOverviewThread>;
-  readonly commits: ReadonlyArray<PullRequestCommit>;
-  readonly reactions?: ReadonlyArray<PullRequestReaction>;
+export interface ProviderRemarkCursor {
+  readonly commentsAfter: string | null;
+  readonly reviewsAfter: string | null;
+}
+
+export interface ProviderChangeRequestActivity extends PullRequestActivity {
+  /** Host time in milliseconds at the first page, independent of the watch machine's clock. */
+  readonly remarksReadAt?: number;
+  /** Watches finish top-level remarks before advancing their watermark. */
+  readonly nextRemarks?: ProviderRemarkCursor;
 }
 
 export interface ProviderDiffSlice {
@@ -372,11 +378,12 @@ export interface PullRequestProviderApi {
   readonly capabilities: PullRequestCapabilities;
   /**
    * What a reader is told when this host cannot be read on the server: `missing` for no tool or
-   * credential, `unauthenticated` for one the host refused. Absent means a generic sentence.
+   * credential, `unauthenticated` for one the host refused (absent: the provider error's own
+   * detail). No `unavailableRequirement` at all means a generic sentence.
    */
   readonly unavailableRequirement?: {
     readonly missing: string;
-    readonly unauthenticated: string;
+    readonly unauthenticated?: string;
   };
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */
@@ -438,7 +445,12 @@ export interface PullRequestProviderApi {
 
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
-  ) => Effect.Effect<Omit<PullRequestChecks, "observedAt">, PullRequestProviderError>;
+  ) => Effect.Effect<
+    Omit<PullRequestChecks, "observedAt" | "checks"> & {
+      readonly checks: ReadonlyArray<ProviderCheck>;
+    },
+    PullRequestProviderError
+  >;
 
   readonly getChangeRequest: (
     input: ProviderRepositoryRef & { readonly number: number },
@@ -482,8 +494,10 @@ export interface PullRequestProviderApi {
     input: ProviderRepositoryRef & { readonly includeDetails?: boolean; readonly number: number },
   ) => Effect.Effect<ProviderChangeRequestStack | null, PullRequestProviderError>;
 
+  /** Conversation readers only use remarks and threads. Hosts may omit timeline metadata. */
   readonly getChangeRequestActivity: (
     input: ProviderRepositoryRef & { readonly number: number },
+    mode?: "conversation" | ProviderRemarkCursor,
   ) => Effect.Effect<ProviderChangeRequestActivity, PullRequestProviderError>;
 
   readonly getReviewThreadComments?: (
@@ -492,6 +506,7 @@ export interface PullRequestProviderApi {
       readonly threadId: string;
       readonly cursor: string;
     },
+    mode?: "conversation",
   ) => Effect.Effect<PullRequestThreadCommentsResult, PullRequestProviderError>;
 
   /** Read fresh before writes; client permissions may be stale or bypassed. */

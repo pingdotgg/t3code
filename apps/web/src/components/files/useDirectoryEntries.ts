@@ -3,15 +3,16 @@ import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
-import { m } from "~/i18n/messages";
+
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
+  const m = useMessages();
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
@@ -195,12 +196,13 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     ...entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
   ]);
 
-  // Reads the root again and leaves every other listed folder to `revalidate`, so a refresh costs
-  // what is on screen rather than every folder the tree has listed.
+  // Reads the root and every failed folder with its ancestors, so Retry reaches collapsed folders.
+  // Every other listed folder waits for `revalidate`, so a refresh costs what is on screen.
   const refresh = () => {
     if (!active.current) return;
     for (const path of requested.current) if (path !== "") stale.current.add(path);
     void load("", true);
+    for (const path of errors.keys()) revalidate(path);
   };
 
   /** Reads again the stale listings that put a row on screen: `directoryPath` and its ancestors. */

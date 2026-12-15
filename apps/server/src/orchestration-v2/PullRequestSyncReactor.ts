@@ -9,6 +9,7 @@ import {
   type ThreadPullRequestSnapshot,
   type ThreadPullRequestStack,
 } from "@t3tools/contracts";
+import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import {
@@ -84,11 +85,9 @@ const PUSH_COMMAND = new RegExp(
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
-// Heredoc bodies, quoted strings and comments are text a command carries, not commands it runs.
-const HEREDOC_BODY =
-  /<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n(?:(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?=\n|$)|[\s\S]*$)/gu;
-const QUOTED_OR_COMMENT = /'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|[\s;&|(])#[^\n]*/gmu;
+const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
+const COMMAND_SEPARATORS = new RegExp(COMMAND_SEPARATOR, "gu");
 // Commands that print other change requests' URLs, so output beside them proves nothing.
 const LISTS_CHANGE_REQUESTS =
   /\b(?:gh\s+(?:pr\s+(?:list|status)|search\s+prs|api)|glab\s+(?:mr\s+list|api))\b/u;
@@ -106,40 +105,172 @@ function shellScript(input: string): string {
       ).join("");
 }
 
-/** A script split at command separators that sit outside quotes. */
-function shellSegments(script: string): ReadonlyArray<string> {
-  const segments: Array<string> = [];
-  let current = "";
-  let quote: string | null = null;
-  for (let index = 0; index < script.length; index++) {
-    const char = script[index] ?? "";
-    if (quote !== null) {
-      current += char;
-      if (char === "\\" && quote === '"') current += script[++index] ?? "";
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (char === "'" || char === '"') quote = char;
-    if (char === "\\") {
-      current += char + (script[++index] ?? "");
-      continue;
-    }
-    const pair = script.slice(index, index + 2);
-    if (pair === "&&" || pair === "||" || char === ";" || char === "|" || char === "\n") {
-      segments.push(current);
-      current = "";
-      if (pair === "&&" || pair === "||") index++;
-      continue;
-    }
-    current += char;
+function heredocOpener(script: string, at: number) {
+  HEREDOC_OPENER.lastIndex = at;
+  const [, , tag] = HEREDOC_OPENER.exec(script) ?? [];
+  return tag === undefined ? undefined : { end: HEREDOC_OPENER.lastIndex, tag };
+}
+
+/** Where a heredoc body starting after the newline at `lineStart` ends, or at EOF. */
+function heredocBodyEnd(script: string, lineStart: number, tag: string): number {
+  while (lineStart !== -1) {
+    const lineEnd = script.indexOf("\n", lineStart + 1);
+    const end = lineEnd === -1 ? script.length : lineEnd;
+    if (script.slice(lineStart + 1, end).trim() === tag) return end;
+    lineStart = lineEnd;
   }
-  segments.push(current);
-  return segments;
+  return script.length;
+}
+
+/** Where a heredoc opened at `at` ends: after its terminator line, or at the end of the script. */
+function heredocEnd(script: string, at: number): number | undefined {
+  const heredoc = heredocOpener(script, at);
+  if (heredoc === undefined) return undefined;
+  const lineStart = script.indexOf("\n", heredoc.end);
+  return lineStart === -1 ? undefined : heredocBodyEnd(script, lineStart, heredoc.tag);
+}
+
+/** Where a double-quoted string opened at `at` ends. A heredoc that `$(` opens inside it is read first. */
+function doubleQuoteEnd(script: string, at: number): number {
+  let index = at + 1;
+  while (index < script.length) {
+    const char = script[index];
+    if (char === '"') return index + 1;
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (script.startsWith("$(", index)) {
+      let opener = index + 2;
+      while (opener < script.length && !'"()'.includes(script[opener] ?? "")) {
+        if (script.startsWith("<<", opener)) break;
+        opener++;
+      }
+      const end = heredocEnd(script, opener);
+      index = end ?? index + 2;
+      continue;
+    }
+    index++;
+  }
+  return script.length;
+}
+
+type CarriedText = {
+  readonly start: number;
+  readonly end: number;
+  readonly kind: "escape" | "text" | "heredoc";
+  readonly opener?: number;
+};
+
+/**
+ * The text a script carries rather than runs: escapes, quoted strings, comments and heredoc
+ * bodies, read in one left-to-right scan as the shell does. A `#` opens a comment only where an
+ * unquoted, unescaped separator comes before it. An unclosed quote carries the rest of the script.
+ */
+function carriedText(script: string): ReadonlyArray<CarriedText> {
+  const pieces: Array<CarriedText> = [];
+  const pending: Array<{ readonly opener: number; readonly tag: string }> = [];
+  let wordStart = true;
+  let index = 0;
+  const carry = (end: number, kind: CarriedText["kind"]) => {
+    pieces.push({ start: index, end: Math.min(end, script.length), kind });
+    index = end;
+    wordStart = false;
+  };
+  while (index < script.length) {
+    const char = script[index] ?? "";
+    if (char === "\n" && pending.length > 0) {
+      for (const { opener, tag } of pending) {
+        if (index >= script.length) break;
+        const end = heredocBodyEnd(script, index, tag);
+        pieces.push({ start: index, end, kind: "heredoc", opener });
+        index = end;
+      }
+      pending.length = 0;
+    } else if (char === "\\") carry(index + 2, "escape");
+    else if (script.startsWith("$'", index)) {
+      let end = index + 2;
+      while (end < script.length && script[end] !== "'") end += script[end] === "\\" ? 2 : 1;
+      carry(end + 1, "text");
+    } else if (char === "'") {
+      const close = script.indexOf("'", index + 1);
+      carry(close === -1 ? script.length : close + 1, "text");
+    } else if (char === '"') carry(doubleQuoteEnd(script, index), "text");
+    else if (char === "#" && wordStart) {
+      const lineEnd = script.indexOf("\n", index);
+      carry(lineEnd === -1 ? script.length : lineEnd, "text");
+    } else if (script.startsWith("<<<", index)) {
+      // A here-string, not a heredoc whose tag starts after its second `<`.
+      index += 3;
+      wordStart = false;
+    } else {
+      const heredoc = char === "<" ? heredocOpener(script, index) : undefined;
+      if (heredoc !== undefined) {
+        pending.push({ opener: index, tag: heredoc.tag });
+        index = heredoc.end;
+        wordStart = false;
+      } else {
+        wordStart = /[\s;&|(]/u.test(char);
+        index++;
+      }
+    }
+  }
+  return pieces;
+}
+
+/** The script with each piece of text it carries replaced. */
+function replaceCarriedText(
+  script: string,
+  replace: (piece: CarriedText) => string,
+  pieces = carriedText(script),
+): string {
+  let result = "";
+  let index = 0;
+  for (const piece of pieces) {
+    result += script.slice(index, piece.start) + replace(piece);
+    index = piece.end;
+  }
+  return result + script.slice(index);
 }
 
 /** The commands a script runs, without the text it carries. */
 const shellCode = (script: string) =>
-  script.replace(HEREDOC_BODY, "<<").replace(QUOTED_OR_COMMENT, "''");
+  replaceCarriedText(script, ({ start, end, kind }) =>
+    kind === "escape" ? script.slice(start, end) : kind === "heredoc" ? "" : "''",
+  );
+
+/**
+ * A script split at the command separators in its code, leaving carried text intact and keeping
+ * each heredoc body with the segment that opened it.
+ */
+function shellSegments(script: string): ReadonlyArray<string> {
+  const pieces = carriedText(script);
+  const masked = replaceCarriedText(script, ({ start, end }) => "_".repeat(end - start), pieces);
+  const heredocs = pieces.filter((piece) => piece.kind === "heredoc");
+  let body = 0;
+  let owner = 0;
+  const slice = (from: number, to: number) => {
+    let text = "";
+    let pos = from;
+    for (let h = heredocs[body]; h !== undefined && h.start < to; h = heredocs[++body]) {
+      text += script.slice(pos, h.start);
+      pos = h.end;
+    }
+    text += script.slice(pos, to);
+    for (let h = heredocs[owner]; h?.opener !== undefined && h.opener < to; h = heredocs[++owner]) {
+      text += script.slice(h.start, h.end);
+    }
+    return text;
+  };
+  const segments: Array<string> = [];
+  let start = 0;
+  for (const separator of masked.matchAll(COMMAND_SEPARATORS)) {
+    segments.push(slice(start, separator.index));
+    start = separator.index + separator[0].length;
+  }
+  segments.push(slice(start, script.length));
+  return segments;
+}
 
 const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
 
@@ -217,6 +348,15 @@ function siblingChangeRequestUrl(url: string, number: number): string | null {
     number,
     webUrl: link.repositoryUrl,
   });
+}
+
+/** The host's address for the pull request, when it differs from the one the link was given. */
+function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
+  const url = canonicalizeGitCafePullRequestUrl(summary.url);
+  if (url === link.url) return null;
+  return sourceControlDefinitions.parseChangeRequestUrl(url)?.link.number === link.number
+    ? url
+    : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
@@ -454,12 +594,14 @@ export const make = Effect.gen(function* () {
       entry: LinkEntry,
       hostFields: SnapshotFields,
       fetchedStack: { readonly stack: ThreadPullRequestStack | null } | null,
-      provider: PullRequestSummary["provider"],
+      summary: PullRequestSummary,
     ) {
       const { thread, link } = entry;
-      const fields = withKnownMergeability(link.snapshot, hostFields, provider);
+      const fields = withKnownMergeability(link.snapshot, hostFields, summary.provider);
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
+      const url = hostUrlFor(link, summary);
       const changed =
+        url !== null ||
         link.snapshot === null ||
         !snapshotFieldsEqual(link.snapshot, fields) ||
         !stacksEqual(link.stack, nextStack);
@@ -480,15 +622,15 @@ export const make = Effect.gen(function* () {
         ) {
           continue;
         }
-        const url = siblingChangeRequestUrl(link.url, layer.number);
-        if (url === null) continue;
+        const layerUrl = siblingChangeRequestUrl(url ?? link.url, layer.number);
+        if (layerUrl === null) continue;
         const uuid = yield* random.uuidV4();
         yield* engine.dispatch({
           type: "thread.pull-request.link",
           commandId: CommandId.make(`server:pr-stack-link:${thread.id}:${uuid}`),
           threadId: thread.id,
           ...layerKey,
-          url,
+          url: layerUrl,
           source: "stack",
         });
         linkedThisSweep.add(dedupeKey);
@@ -502,6 +644,7 @@ export const make = Effect.gen(function* () {
           host: normalizeThreadPullRequestKey(link).host,
           repository: link.repository,
           number: link.number,
+          ...(url !== null && { url }),
           snapshot: { ...fields, syncedAt: nowIso },
           stack: nextStack,
         });
@@ -612,7 +755,7 @@ export const make = Effect.gen(function* () {
       yield* Effect.forEach(
         entries,
         (entry) =>
-          syncEntry(entry, fields, fetchedStack, summary.provider).pipe(
+          syncEntry(entry, fields, fetchedStack, summary).pipe(
             persistence.withPermits(1),
             Effect.catchCause((cause) => {
               if (!Cause.hasInterruptsOnly(cause)) retryStacks.add(key);

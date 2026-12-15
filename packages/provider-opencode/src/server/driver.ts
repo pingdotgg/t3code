@@ -32,12 +32,13 @@ import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareSemverVersions } from "@t3tools/shared/semver";
-import * as OpenCodeAdapterV2 from "./adapter.ts";
-import * as OpenCode2AdapterV2 from "./v2/adapter.ts";
+import * as OpenCodeAdapter from "./adapter.ts";
+import * as OpenCode2Adapter from "./v2/adapter.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
+import { withUsageAccess } from "@t3tools/provider-core/server/usageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
@@ -96,7 +97,7 @@ const DRIVER_KIND = ProviderDriverKind.make("opencode");
 
 // A loopback server runs on this environment, but can outlive its CLI installation.
 // Its reported version may therefore differ from the installed executable after an update.
-export function isLocalOpenCodeServerUrl(serverUrl: string): boolean {
+function isLocalOpenCodeServerUrl(serverUrl: string): boolean {
   const url = URL.parse(serverUrl.trim());
   if (url?.protocol !== "http:" && url?.protocol !== "https:") return false;
   return (
@@ -174,9 +175,9 @@ function workspaceModelsFor(
 function selectOpenCodeRuntimeAdapter(input: {
   readonly probe: OpenCodeRuntimeProbe;
   readonly resolve: Effect.Effect<ProbedOpenCode, OpenCodeRuntime.OpenCodeRuntimeError>;
-  readonly v1: ProviderAdapter.ProviderAdapterV2["Service"];
-  readonly v2: ProviderAdapter.ProviderAdapterV2["Service"];
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+  readonly v1: ProviderAdapter.ProviderAdapter["Service"];
+  readonly v2: ProviderAdapter.ProviderAdapter["Service"];
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const pick = <PE>(probed: Effect.Effect<ProbedOpenCode | undefined, PE>) =>
     byOpenCodeRuntime(probed, { v1: Effect.succeed(input.v1), v2: Effect.succeed(input.v2) });
   const hot = pick(Effect.map(input.probe.lastSuccess, Option.getOrUndefined));
@@ -244,7 +245,7 @@ function selectOpenCodeRuntimeTextGeneration(
 }
 
 export type OpenCodeDriverEnv =
-  | OpenCodeAdapterV2.OpenCodeAdapterV2DriverEnv
+  | OpenCodeAdapter.OpenCodeAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | Digest.Digest
@@ -274,6 +275,7 @@ export const OpenCodeDriver: ProviderDriver<
     accentColor,
     environment,
     enabled,
+    usageAccess = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -368,7 +370,7 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.andThen(cachedMaintenance({ fresh: true })),
             )
           : cachedMaintenance();
-    const openCodeV1Adapter = yield* OpenCodeAdapterV2.OpenCodeAdapterV2Driver.create({
+    const openCodeV1Adapter = yield* OpenCodeAdapter.OpenCodeAdapterDriver.create({
       instanceId,
       displayName,
       accentColor,
@@ -392,6 +394,15 @@ export const OpenCodeDriver: ProviderDriver<
       serverPassword: effectiveConfig.serverPassword,
       directory: host.paths.cwd,
       environment: processEnv,
+      // Read at spawn, including after idle expiry. A shared server keeps its
+      // setting until it exits so a toggle cannot interrupt another thread.
+      disableBackgroundCompaction: Effect.gen(function* () {
+        const runtime = yield* runtimeProbe.lastSuccess;
+        if (Option.isNone(runtime) || compareSemverVersions(runtime.value.version, "2.3.1") < 0) {
+          return false;
+        }
+        return !(yield* host.settings.get).backgroundCompactionEnabled;
+      }).pipe(Effect.orElseSucceed(() => true)),
     }).pipe(
       Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
       Effect.provideService(
@@ -403,7 +414,7 @@ export const OpenCodeDriver: ProviderDriver<
       probe: runtimeProbe,
       resolve: resolveRuntime,
       v1: openCodeV1Adapter,
-      v2: yield* OpenCode2AdapterV2.make(instanceId).pipe(
+      v2: yield* OpenCode2Adapter.make(instanceId).pipe(
         Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
       ),
     });
@@ -561,11 +572,15 @@ export const OpenCodeDriver: ProviderDriver<
       ),
     );
 
-    const legacyUsageLimits = readOpenCodeGoUsageLimits({
-      enabled: effectiveConfig.enabled,
-      serverUrl: effectiveConfig.serverUrl,
-      environment: processEnv,
-    }).pipe(
+    // Reads OpenCode's auth.json and credential table for the Go key.
+    const legacyUsageLimits = withUsageAccess(
+      usageAccess,
+      readOpenCodeGoUsageLimits({
+        enabled: effectiveConfig.enabled,
+        serverUrl: effectiveConfig.serverUrl,
+        environment: processEnv,
+      }),
+    ).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, pathService),
       Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -586,7 +601,8 @@ export const OpenCodeDriver: ProviderDriver<
       const legacy = yield* legacyUsageLimits;
       return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
     }).pipe(
-      Effect.timeout("10 seconds"),
+      // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
+      // so cold starts and T3CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.
       Effect.catch(() =>
         Effect.map(DateTime.now, (now) => ({
           checkedAt: DateTime.formatIso(now),
@@ -756,9 +772,17 @@ export const OpenCodeDriver: ProviderDriver<
         makePendingOpenCodeProvider(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
       checkUsageLimits,
-      enrichSnapshot: ({ settings, snapshot, publishSnapshot }) => {
+      recoverUsageOnInterval: true,
+      awaitEnrichmentOnRefresh: true,
+      enrichSnapshot: Effect.fn("enrichSnapshot")(function ({
+        settings,
+        snapshot,
+        publishSnapshot,
+        signalEnriched,
+      }) {
         let enriched = snapshot;
         let catalog: ReadonlyArray<OpenCode2Model> | undefined;
+        let advisoryReady = false;
         // Each publication replaces the whole snapshot, so both sources publish their combination.
         const publishing = Semaphore.makeUnsafe(1);
         const publish = publishing.withPermit(
@@ -782,17 +806,29 @@ export const OpenCodeDriver: ProviderDriver<
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
               Effect.flatMap((enrichedSnapshot) => {
                 enriched = enrichedSnapshot;
+                advisoryReady = true;
                 return publish;
               }),
+              Effect.onExit((exit) =>
+                Exit.hasInterrupts(exit)
+                  ? Effect.void
+                  : Effect.suspend(() => {
+                      const shouldPublishCatalog = !advisoryReady && catalog !== undefined;
+                      advisoryReady = true;
+                      return shouldPublishCatalog
+                        ? publish.pipe(Effect.andThen(signalEnriched))
+                        : signalEnriched;
+                    }),
+              ),
             ),
             Stream.runForEach(catalogWatch.changes, (listed) => {
               catalog = listed;
-              return publish;
+              return advisoryReady ? publish : Effect.void;
             }),
           ],
           { concurrency: "unbounded", discard: true },
         );
-      },
+      }),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -918,6 +954,11 @@ export const OpenCodeDriver: ProviderDriver<
             ),
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
+      // On Windows a running server locks the executable the installer must replace.
+      beforeUpdate: Effect.all([serverOwner.closeIdle, openCode2Server.closeIdle], {
+        concurrency: "unbounded",
+        discard: true,
+      }),
       afterUpdate,
       orchestrationAdapter,
       textGeneration,

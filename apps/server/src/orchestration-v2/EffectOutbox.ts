@@ -6,6 +6,7 @@ import {
   ModelSelection,
   NodeId,
   NonNegativeInt,
+  OrchestrationV2ProviderThread,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
@@ -45,6 +46,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerSessionId: ProviderSessionId,
     detail: Schema.optional(Schema.String),
     revokeMcpCredential: Schema.optional(Schema.Boolean),
+    handoffProviderThread: Schema.optional(Schema.toCodecJson(OrchestrationV2ProviderThread)),
+    handoffRunId: Schema.optional(RunId),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-session.apply-model-selection"),
@@ -229,6 +232,14 @@ export interface EffectOutboxV2Shape {
   readonly get: (
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  /** With a message id, only the steers that deliver that message. */
+  readonly listUnsettledSteerEffectIds: (
+    threadId: ThreadId,
+    messageId?: MessageId,
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly listByCommandId: (
     commandId: CommandId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -239,6 +250,7 @@ export interface EffectOutboxV2Shape {
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
+    readonly threadIds?: ReadonlyArray<ThreadId>;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
@@ -360,6 +372,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
           WHERE active.thread_id = candidate.thread_id
+            AND active.status IN ('running', 'pending')
             AND (
               active.status = 'running'
               OR (
@@ -382,6 +395,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 candidate.effect_type != 'thread-title.generate'
                 AND active.effect_type != 'thread-title.generate'
               )
+            )
+            -- A conversation-only rewind touches no files, and a capture that commits after it
+            -- finds its run rolled back and discards itself.
+            AND NOT (
+              candidate.effect_type = 'provider-thread.rollback'
+              AND COALESCE(json_extract(candidate.payload_json, '$.restoreFiles'), 1) = 0
+              AND active.effect_type = 'checkpoint.capture'
+            )
+            -- A provider can hold a steer for minutes (Cursor while subagents run); Stop must
+            -- not wait for it. A steer the interrupt overtakes is requeued as unread.
+            AND NOT (
+              candidate.effect_type = 'provider-turn.interrupt'
+              AND active.effect_type = 'provider-turn.steer'
             )
         )
         AND ${
@@ -466,6 +492,46 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           }),
           Effect.mapError((cause) => new EffectOutboxError({ operation: "get", effectId, cause })),
         ),
+      hasUnsettledCheckpointCapture: Effect.fn("EffectOutbox.hasUnsettledCheckpointCapture")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'checkpoint.capture'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      listUnsettledSteerEffectIds: Effect.fn("EffectOutbox.listUnsettledSteerEffectIds")(
+        (threadId, messageId) =>
+          sql<{ readonly effect_id: string }>`
+            SELECT effect_id
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-turn.steer'
+              ${messageId === undefined ? sql`` : sql`AND json_extract(payload_json, '$.messageId') = ${messageId}`}
+            ORDER BY created_at ASC, effect_id ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.map(({ effect_id }) => effect_id)),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-unsettled-steers", cause }),
+            ),
+          ),
+      ),
       awaitAvailable: Queue.take(available),
       notifyAvailable,
       listByCommandId: (commandId) =>
@@ -503,8 +569,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, effectTypes, reason }) {
-          if (effectTypes.length === 0) return [];
+        function* ({ threadId, threadIds, effectTypes, reason }) {
+          const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
+          if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -514,7 +581,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${reason}
-            WHERE thread_id = ${threadId}
+            WHERE thread_id IN ${sql.in(targetThreadIds)}
               AND status IN ('pending', 'running')
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
@@ -588,6 +655,24 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
+          const eligible = sql`
+            FROM orchestration_v2_effect_outbox AS candidate
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, maxRunningTitleGenerations)}
+              AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
+          `;
+          const deletedThreadCleanup = sql`
+            candidate.effect_type IN (
+              'scheduled-tasks.cleanup', 'terminal.cleanup', 'preview.cleanup',
+              'attachment.cleanup', 'thread-content.purge'
+            )
+            AND EXISTS (
+              SELECT 1 FROM orchestration_v2_effect_outbox AS purge
+              WHERE purge.thread_id = candidate.thread_id
+                AND purge.status IN ('pending', 'running')
+                AND purge.effect_type = 'thread-content.purge'
+            )
+          `;
+          const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
           const claimStatement = sql<EffectRow>`
             UPDATE orchestration_v2_effect_outbox
@@ -597,17 +682,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = ${workerId},
               updated_at = ${nowIso},
               last_error = NULL
+            -- Only look past the first eligible job when it is deletion cleanup.
+            -- Sorting by this priority would scan the entire backlog on every claim.
             WHERE effect_id = (
-              SELECT candidate.effect_id
-              FROM orchestration_v2_effect_outbox AS candidate
-              WHERE ${claimableCandidatePredicate(
-                nowIso,
-                excludeRestartContinuations,
-                maxRunningTitleGenerations,
-              )}
-                AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
-              ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
-              LIMIT 1
+              SELECT COALESCE((
+                SELECT candidate.effect_id ${eligible}
+                  AND oldest.cleanup AND NOT (${deletedThreadCleanup})
+                ${first}
+              ), oldest.effect_id)
+              FROM (
+                SELECT candidate.effect_id, (${deletedThreadCleanup}) AS cleanup
+                ${eligible} ${first}
+              ) AS oldest
             )
             RETURNING *
           `;
@@ -642,9 +728,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           maxRunningTitleGenerations,
         }: { readonly maxRunningTitleGenerations?: number } = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
-            SELECT MIN(candidate.available_at) AS available_at
+            SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
             WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
+            LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();

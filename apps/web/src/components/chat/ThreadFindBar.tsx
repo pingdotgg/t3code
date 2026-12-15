@@ -3,6 +3,7 @@ import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { findStepFromShortcut } from "~/keybindings";
 import { cn } from "~/lib/utils";
 import {
   formatThreadFindCount,
@@ -53,8 +54,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   if (hasQuery) {
     label = props.counting ? "1/…" : formatThreadFindCount(props.activeIndex, props.matchCount);
   }
-  if (props.status === "loading") label = gt("Searching…");
-  if (props.status === "error") label = gt("Search failed");
+  if (props.status === "loading") label = gt`Searching…`;
+  if (props.status === "error") label = gt`Search failed`;
   const [storedAnnouncement, setAnnouncement] = useState<ThreadFindAnnouncement | null>(null);
   const announcement = nextThreadFindAnnouncement(storedAnnouncement, {
     navigationId: props.navigationId,
@@ -70,12 +71,13 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.shiftKey) props.onPrevious();
-      else props.onNext();
-    }
+    const step =
+      event.key === "Enter" ? (event.shiftKey ? -1 : 1) : findStepFromShortcut(event.nativeEvent);
+    if (step === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (step === -1) props.onPrevious();
+    else props.onNext();
   };
 
   return (
@@ -88,7 +90,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
         size="lg"
         onContextMenu={(event) => event.stopPropagation()}
         role="search"
-        aria-label={gt("Find in thread")}
+        aria-label={gt`Find in thread`}
         aria-busy={props.status === "loading" || props.counting === true}
         className="w-full"
       >
@@ -97,8 +99,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           type="search"
           size="sm"
           value={props.query}
-          aria-label={gt("Find in thread")}
-          placeholder={gt("Find in thread")}
+          aria-label={gt`Find in thread`}
+          placeholder={gt`Find in thread`}
           maxLength={200}
           spellCheck={false}
           autoComplete="off"
@@ -126,7 +128,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Previous match")}
+            aria-label={gt`Previous match`}
             disabled={navigationDisabled}
             onClick={props.onPrevious}
           >
@@ -135,7 +137,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Next match")}
+            aria-label={gt`Next match`}
             disabled={navigationDisabled}
             onClick={props.onNext}
           >
@@ -144,7 +146,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={gt("Close find")}
+            aria-label={gt`Close find`}
             onClick={props.onClose}
           >
             <XIcon />

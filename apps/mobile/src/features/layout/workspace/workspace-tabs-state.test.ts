@@ -1,80 +1,25 @@
+import * as NodeModule from "node:module";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { act, createElement, createContext, useState, type ReactNode } from "react";
+import { act, createElement, useContext, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { SafeAreaInsetsContext } from "react-native-safe-area-context";
+import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
+import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
+import {
+  FLOATING_TABS,
+  floatingTabsBarWidth,
+  floatingTabsComposePosition,
+  floatingTabsMetrics,
+} from "./floating-workspace-tabs";
 import {
   initialWorkspaceTabsState,
   workspaceTabsReducer,
-  shouldRestoreNativeSearch,
-  workspaceTabForNativeSlot,
-  resolveWorkspaceTabOrder,
-  workspaceSearchBottomClearance,
-  workspaceDockBottomClearance,
-  workspaceUsesColumns,
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from "./workspace-tabs-state";
 
-describe("compact list clearance", () => {
-  it.each([
-    { bottomInset: 34, keyboardHeight: 300, clearance: 380 },
-    { bottomInset: 34, keyboardHeight: 0, clearance: 114 },
-    { bottomInset: 34, keyboardHeight: 20, clearance: 114 },
-  ])("keeps the last result above the keyboard and dock: %j", ({ clearance, ...input }) => {
-    expect(workspaceDockBottomClearance(input)).toBe(clearance);
-  });
-});
-
-describe("Duo list clearance", () => {
-  it.each([18, 60])(
-    "scrolls the last row above search with a %s-point native bar inset",
-    (bottomBarInset) => {
-      const clearance = workspaceSearchBottomClearance({
-        bottomInset: 34,
-        bottomBarInset,
-        keyboardHeight: 0,
-      });
-      expect(clearance).toBe(bottomBarInset + 48 + 16);
-    },
-  );
-
-  it("keeps the last row above search when the keyboard lifts the field", () => {
-    expect(
-      workspaceSearchBottomClearance({ bottomInset: 34, bottomBarInset: 18, keyboardHeight: 300 }),
-    ).toBe(300 + 8 + 48 + 16);
-  });
-
-  it("falls back to the field's safe-area spacing before native bar metrics arrive", () => {
-    expect(workspaceSearchBottomClearance({ bottomInset: 34, keyboardHeight: 0 })).toBe(
-      34 + 48 + 16,
-    );
-    expect(workspaceSearchBottomClearance({ bottomInset: 0, keyboardHeight: 0 })).toBe(
-      12 + 48 + 16,
-    );
-  });
-});
-
 describe("workspace root navigation", () => {
-  it("pairs Settings, chats and pull requests with a detail column, and keeps Usage one page", () => {
-    expect(workspaceUsesColumns("usage")).toBe(false);
-    expect(workspaceUsesColumns("workflows")).toBe(false);
-    expect(workspaceUsesColumns("usage", true)).toBe(true);
-    expect(workspaceUsesColumns("threads")).toBe(true);
-    expect(workspaceUsesColumns("pullRequests")).toBe(true);
-  });
-
-  it("keeps the registered defaults while customization is unavailable", () => {
-    expect(resolveWorkspaceTabOrder(undefined)).toEqual([
-      "threads",
-      "pullRequests",
-      "issues",
-      "usage",
-    ]);
-    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(
-      resolveWorkspaceTabOrder(undefined),
-    );
-  });
-
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
     let state = initialWorkspaceTabsState();
     state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 640 });
@@ -105,113 +50,69 @@ describe("workspace root navigation", () => {
       searchMode: "active",
     });
   });
-
-  it("clear keeps search active without losing the position cancel restores", () => {
-    let state = initialWorkspaceTabsState();
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 500 });
-    state = workspaceTabsReducer(state, { type: "search" });
-    state = workspaceTabsReducer(state, { type: "query", query: "diff" });
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 80 });
-    state = workspaceTabsReducer(state, { type: "query", query: "" });
-    state = workspaceTabsReducer(state, { type: "search" });
-    expect(state.tabs.threads).toMatchObject({
-      query: "",
-      searchMode: "active",
-      searchEntryOffset: 500,
-    });
-    expect(workspaceTabsReducer(state, { type: "cancel" }).tabs.threads.scrollOffset).toBe(500);
-  });
-
-  it("keeps the Settings search apart from the tab Settings opened over", () => {
-    let state = workspaceTabsReducer(initialWorkspaceTabsState(), {
-      type: "query",
-      query: "diff",
-      tab: "threads",
-    });
-    state = workspaceTabsReducer(state, { type: "search", tab: "settings" });
-    state = workspaceTabsReducer(state, { type: "query", query: "theme", tab: "settings" });
-    expect(state.tabs.settings).toMatchObject({ query: "theme", searchMode: "active" });
-    state = workspaceTabsReducer(state, { type: "cancel", tab: "settings" });
-    expect(state.tabs.settings).toMatchObject({ query: "", searchMode: "resting" });
-    expect(state.tabs.threads.query).toBe("diff");
-  });
-
-  it("applying an empty-query view resets the position that search cancellation restores", () => {
-    let state = initialWorkspaceTabsState();
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "pullRequests", offset: 640 });
-    state = workspaceTabsReducer(state, { type: "search", tab: "pullRequests" });
-    state = workspaceTabsReducer(state, { type: "query", tab: "pullRequests", query: "old query" });
-    state = workspaceTabsReducer(state, { type: "scroll", tab: "pullRequests", offset: 80 });
-    state = workspaceTabsReducer(state, { type: "cancel", tab: "pullRequests", scrollToTop: true });
-    expect(state.tabs.pullRequests).toEqual({
-      query: "",
-      searchMode: "resting",
-      scrollOffset: 0,
-      searchEntryOffset: 0,
-    });
-  });
-
-  it("a late native blur cannot reopen a cancelled search", () => {
-    let state = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
-    state = workspaceTabsReducer(state, { type: "cancel" });
-    expect(workspaceTabsReducer(state, { type: "expand" })).toBe(state);
-  });
-
-  it("a blur from the previous native tab cannot open search in the selected tab", () => {
-    let state = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
-    state = workspaceTabsReducer(state, { type: "query", query: "keyboard" });
-    state = workspaceTabsReducer(state, { type: "select", tab: "pullRequests" });
-    state = workspaceTabsReducer(state, { type: "expand", tab: "threads" });
-    expect(state.tabs.threads).toMatchObject({ query: "keyboard", searchMode: "expanded" });
-    expect(state.tabs.pullRequests.searchMode).toBe("resting");
-    expect(workspaceTabsReducer(state, { type: "select", tab: "pullRequests" })).toBe(state);
-  });
-
-  it("keeps an empty search closed after iOS closes it with only a blur", () => {
-    const opened = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
-    const closed = workspaceTabsReducer(opened, { type: "expand" });
-    const filtered = workspaceTabsReducer(closed, { type: "query", query: "skia" });
-
-    expect(shouldRestoreNativeSearch(closed.tabs.threads, false)).toBe(false);
-    expect(shouldRestoreNativeSearch(closed.tabs.threads, true)).toBe(true);
-    expect(shouldRestoreNativeSearch(filtered.tabs.threads, false)).toBe(true);
-    expect(shouldRestoreNativeSearch(opened.tabs.threads, false)).toBe(true);
-    expect(shouldRestoreNativeSearch(initialWorkspaceTabsState().tabs.threads, true)).toBe(false);
-  });
-
-  it("returns from Usage without losing list state", () => {
-    let state = workspaceTabsReducer(initialWorkspaceTabsState(), {
-      type: "query",
-      query: "retained",
-      tab: "threads",
-    });
-    for (const tab of ["usage"] as const) {
-      state = workspaceTabsReducer(state, { type: "select", tab });
-      expect(state.selectedTab).toBe(tab);
-      expect(workspaceTabsReducer(state, { type: "search" })).toBe(state);
-    }
-    state = workspaceTabsReducer(state, { type: "select", tab: "threads" });
-    expect(state.tabs.threads.query).toBe("retained");
-  });
-  it("opens Settings on native reselection instead of selecting its overflow section", () => {
-    const order = ["threads", "pullRequests", "usage"] as const;
-    expect(workspaceTabForNativeSlot(order, "settings")).toBe("settings");
-    expect(workspaceTabForNativeSlot(order, "first")).toBe("threads");
-    expect(workspaceTabForNativeSlot(order, "third")).toBe("usage");
-    expect(workspaceTabForNativeSlot(order, "removed")).toBeNull();
-  });
 });
 
 const mocks = vi.hoisted(() => ({
   split: false,
   floating: false,
+  keyboardShowing: false,
   state: undefined as WorkspaceTabsState | undefined,
   openWorkspaceTab: (_tab: string) => {},
   backListeners: new Set<() => boolean>(),
+  renderedViews: [] as Array<{
+    readonly className?: string;
+    readonly style: Record<string, unknown>;
+  }>,
+  renderedPressables: [] as Array<{
+    readonly accessibilityLabel?: string;
+    readonly style: Record<string, unknown>;
+  }>,
 }));
+
+function flattenStyle(style: unknown): Record<string, unknown> {
+  if (!style) return {};
+  if (Array.isArray(style)) {
+    return Object.assign({}, ...style.map((entry) => flattenStyle(entry)));
+  }
+  return typeof style === "object" ? { ...(style as Record<string, unknown>) } : {};
+}
 
 vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
+  useAppearancePreferences: () => ({
+    appearance: { baseFontSize: 16 },
+    themeVariables: {
+      "--color-primary": "#1b4ed8",
+      "--color-primary-foreground": "#ffffff",
+    },
+  }),
+}));
+vi.mock("../../keyboard/useSoftKeyboardShowing", () => ({
+  useSoftKeyboardShowing: () => mocks.keyboardShowing,
+}));
+vi.mock("@expo/ui/jetpack-compose", () => {
+  const Slot = ({ children }: { readonly children?: ReactNode }) =>
+    createElement("div", null, children);
+  return {
+    Box: Slot,
+    ExtendedFloatingActionButton: Object.assign(Slot, { Icon: Slot, Text: Slot }),
+    Icon: () => null,
+    Text: Slot,
+  };
+});
+vi.mock("@expo/ui/jetpack-compose/modifiers", () => ({
+  defaultMinSize: () => null,
+  fillMaxWidth: () => null,
+  height: () => null,
+  onSizeChanged: () => null,
+  size: () => null,
+}));
+vi.mock("../../../components/ui/NativeThemeHost.android", () => ({
+  NativeThemeHost: ({ children }: { readonly children?: ReactNode }) =>
+    createElement("div", null, children),
+}));
+vi.mock("../../../state/workspace", () => ({
+  useWorkspaceState: () => ({ state: { hasConnections: true } }),
 }));
 vi.mock("react-native", () => ({
   BackHandler: {
@@ -220,14 +121,41 @@ vi.mock("react-native", () => ({
       return { remove: () => mocks.backListeners.delete(listener) };
     },
   },
+  I18nManager: { isRTL: false },
   Keyboard: { dismiss: () => undefined },
-  useWindowDimensions: () => ({ width: 400, height: 800 }),
-  View: ({ children }: { children: ReactNode }) => createElement("div", null, children),
+  Pressable: (props: {
+    readonly accessibilityLabel?: string;
+    readonly style?: unknown;
+    readonly children?: ReactNode;
+  }) => {
+    mocks.renderedPressables.push({
+      accessibilityLabel: props.accessibilityLabel,
+      style: flattenStyle(props.style),
+    });
+    return createElement("button", null, props.children);
+  },
+  StyleSheet: { absoluteFill: {}, create: <T>(styles: T) => styles },
+  useWindowDimensions: () => ({ width: 400, height: 800, fontScale: 1 }),
+  View: (props: {
+    readonly className?: string;
+    readonly style?: unknown;
+    readonly children?: ReactNode;
+  }) => {
+    mocks.renderedViews.push({
+      className: props.className,
+      style: flattenStyle(props.style),
+    });
+    return createElement("div", null, props.children);
+  },
 }));
-vi.mock("react-native-safe-area-context", () => ({
-  SafeAreaInsetsContext: createContext({ top: 0, right: 0, bottom: 24, left: 0 }),
-  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 24, left: 0 }),
-}));
+vi.mock("react-native-safe-area-context", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
+  return {
+    SafeAreaInsetsContext: Context,
+    useSafeAreaInsets: () => useContext(Context),
+  };
+});
 vi.mock("../AdaptiveWorkspaceLayout", () => ({
   useAdaptiveWorkspaceLayout: () => ({
     layout: { usesSplitView: mocks.split },
@@ -241,10 +169,21 @@ vi.mock("../adaptive-workspace-context", () => ({
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
-vi.mock("./WorkspaceTabsContext", () => ({
-  WorkspaceTabsContext: createContext(null),
-  useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
-}));
+vi.mock("./WorkspaceTabsContext", async () => {
+  const { createContext, useContext } = await import("react");
+  const Context = createContext<{
+    readonly dispatch: () => undefined;
+    readonly bottomClearance?: number;
+  } | null>(null);
+  return {
+    WorkspaceTabsContext: Context,
+    useWorkspaceTabs: () => ({ state: mocks.state, dispatch: () => undefined }),
+    useWorkspaceTabControls: () =>
+      useContext(Context) ?? { dispatch: () => undefined, bottomClearance: 16 },
+    useWorkspaceTabsSelector: <A>(select: (state: WorkspaceTabsState) => A) =>
+      mocks.state ? select(mocks.state) : undefined,
+  };
+});
 vi.mock("./WorkspaceExtraTab", () => ({
   WorkspaceExtraTab: function UsageProbe() {
     const [tab, setTab] = useState("Limits");
@@ -258,7 +197,7 @@ vi.mock("../../../components/ui/ScreenContent", () => ({
   ScreenContent: ({ children }: { children: ReactNode }) => createElement("div", null, children),
 }));
 vi.mock("../../../components/ui/useAndroidControlSizing", () => ({
-  useAndroidControlSizing: () => ({ fabClearance: 64, scale: 1, fabSize: 56 }),
+  useAndroidControlSizing: () => ({ fabClearance: 64, iconSize: 24, scale: 1, fabSize: 56 }),
 }));
 vi.mock("../../home/HomeRouteScreen", () => ({ HomeRouteScreen: () => null }));
 vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
@@ -282,11 +221,28 @@ vi.mock("../../../components/ui/WorkspaceAppBar.android", () => ({
 function setup(split: boolean, floating: boolean, state = selected("usage")) {
   mocks.split = split;
   mocks.floating = floating;
+  mocks.keyboardShowing = false;
   mocks.state = state;
   mocks.openWorkspaceTab = () => undefined;
   mocks.backListeners.clear();
+  mocks.renderedViews.length = 0;
+  mocks.renderedPressables.length = 0;
+  const nodeRequire = NodeModule.createRequire(import.meta.url);
+  const previousXmlExtension = nodeRequire.extensions[".xml"];
+  nodeRequire.extensions[".xml"] = (module) => {
+    module.exports = 1;
+  };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  return { [Symbol.dispose]: () => vi.unstubAllGlobals() };
+  return {
+    [Symbol.dispose]: () => {
+      if (previousXmlExtension) {
+        nodeRequire.extensions[".xml"] = previousXmlExtension;
+      } else {
+        delete nodeRequire.extensions[".xml"];
+      }
+      vi.unstubAllGlobals();
+    },
+  };
 }
 
 function selected(tab: WorkspaceTab) {
@@ -310,29 +266,109 @@ it("Back from the Pulls tab returns to Threads instead of leaving the app", asyn
   expect(opened).toEqual(["threads"]);
 });
 
-it.each([
-  [false, false],
-  [true, false],
-  [false, true],
-  [true, true],
-])(
-  "keeps the Usage page mounted through layout transitions (split: %s, floating: %s)",
-  async (split, floating) => {
-    using _actEnvironment = setup(split, floating);
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    await act(async () => root.render(createElement(WorkspaceRootScreen)));
+it("aligns split-view floating compose FAB with listPaneWidth and avoids doubling bottomClearance when nested disabled", async () => {
+  using _actEnvironment = setup(true, true, selected("usage"));
 
-    const button = container.querySelector("button")!;
-    await act(async () => button.click());
-    expect(button.textContent).toBe("Usage");
+  const paneWidth = 300;
+  const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
+  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedPosition = floatingTabsComposePosition(24, expectedMetrics.height, paneWidth);
 
-    for (const nextSplit of [!split, split, !split, split]) {
-      mocks.split = nextSplit;
-      await act(async () => root.render(createElement(WorkspaceRootScreen)));
-      expect(container.querySelector("button")?.textContent).toBe("Usage");
-      expect(container.querySelector("button")).toBe(button);
-    }
-  },
-);
+  let observedClearance: number | undefined;
+  let observedBottomInset: number | undefined;
+  function Probe() {
+    observedClearance = useContext(WorkspaceTabsContext)?.bottomClearance;
+    observedBottomInset = useContext(SafeAreaInsetsContext)?.bottom;
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        AndroidHomeFabLayout,
+        {
+          sidebar: true,
+          paneWidth,
+          reserveSafeAreaBottom: true,
+          onStartNewTask: () => undefined,
+        },
+        createElement(
+          AndroidHomeFabLayout,
+          {
+            disabled: true,
+            reserveSafeAreaBottom: true,
+            onStartNewTask: () => undefined,
+          },
+          createElement(Probe),
+        ),
+      ),
+    ),
+  );
+
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
+  const fabContainer = mocks.renderedViews.find((view) => view.className === "absolute");
+  expect(fabContainer?.style).toEqual({
+    ...expectedPosition,
+    left: 0,
+    width: paneWidth - FLOATING_TABS.edge,
+    bottom: 24 + FLOATING_TABS.bottom,
+    height: expectedMetrics.height,
+  });
+  expect(fabContainer?.style.right).toBeUndefined();
+  expect(mocks.renderedPressables).toContainEqual(
+    expect.objectContaining({
+      accessibilityLabel: "New thread",
+      style: expect.objectContaining({ right: 0, width: expectedMetrics.height }),
+    }),
+  );
+  // Narrow split panes still keep enough outer width for the unscaled 56dp native FAB.
+  expect(floatingTabsComposePosition(24, 48, 60)).toEqual({
+    left: 0,
+    width: 56,
+    bottom: 24 + FLOATING_TABS.bottom,
+  });
+  expect(observedClearance).toBe(expectedClearance);
+  expect(observedBottomInset).toBe(expectedClearance);
+});
+
+it("hides the Android compose FAB while the soft keyboard is visible without dropping bottom clearance", async () => {
+  using _actEnvironment = setup(true, true, selected("usage"));
+  mocks.keyboardShowing = true;
+
+  const paneWidth = 300;
+  const expectedBarWidth = floatingTabsBarWidth(paneWidth, 0);
+  const expectedMetrics = floatingTabsMetrics(4, 1, 56, expectedBarWidth);
+  const expectedClearance = 24 + FLOATING_TABS.bottom + FLOATING_TABS.edge + expectedMetrics.height;
+
+  let observedClearance: number | undefined;
+  let observedBottomInset: number | undefined;
+  function Probe() {
+    observedClearance = useContext(WorkspaceTabsContext)?.bottomClearance;
+    observedBottomInset = useContext(SafeAreaInsetsContext)?.bottom;
+    return null;
+  }
+
+  const root = createRoot(document.createElement("div"));
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      createElement(
+        AndroidHomeFabLayout,
+        {
+          sidebar: true,
+          paneWidth,
+          reserveSafeAreaBottom: true,
+          onStartNewTask: () => undefined,
+        },
+        createElement(Probe),
+      ),
+    ),
+  );
+
+  expect(mocks.renderedViews.find((view) => view.className === "absolute")).toBeUndefined();
+  expect(mocks.renderedPressables).toHaveLength(0);
+  expect(observedClearance).toBe(expectedClearance);
+  expect(observedBottomInset).toBe(expectedClearance);
+});

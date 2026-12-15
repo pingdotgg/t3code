@@ -5,7 +5,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { GitRefName, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedGitLabMergeRequestRecord {
@@ -46,7 +46,7 @@ const GitLabMergeRequestSchema = Schema.Struct({
   title: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
   source_branch: TrimmedNonEmptyString,
-  target_branch: TrimmedNonEmptyString,
+  target_branch: GitRefName,
   sha: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
@@ -74,7 +74,7 @@ function normalizeGitLabMergeRequestState(
 }
 
 function projectPathWithNamespace(
-  project: Schema.Schema.Type<typeof GitLabProjectReferenceSchema> | null | undefined,
+  project: typeof GitLabProjectReferenceSchema.Type | null | undefined,
 ): string | null {
   const explicit =
     trimOptionalString(project?.path_with_namespace) ??
@@ -96,7 +96,7 @@ function ownerLoginFromPathWithNamespace(pathWithNamespace: string | null): stri
 }
 
 function normalizeGitLabMergeRequestRecord(
-  raw: Schema.Schema.Type<typeof GitLabMergeRequestSchema>,
+  raw: typeof GitLabMergeRequestSchema.Type,
 ): NormalizedGitLabMergeRequestRecord {
   const sourceProjectPath = projectPathWithNamespace(raw.source_project);
   const targetProjectPath = projectPathWithNamespace(raw.target_project);

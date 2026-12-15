@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 const CITATION_PROTOCOL = "t3-citation:";
 const CITATION_HREF_PREFIX = `${CITATION_PROTOCOL}//v1/`;
 // Percent encoding needs up to nine characters per UTF-16 code unit; 1k covers keys and offsets.
-const MAX_CITATION_HREF_LENGTH =
+export const MAX_CITATION_HREF_LENGTH =
   9 *
     (ASSISTANT_CITATION_MAX_TEXT_LENGTH +
       ASSISTANT_CITATION_MAX_COMMENT_LENGTH +
@@ -61,7 +61,8 @@ export function parseAssistantCitationHref(href: string): AssistantCitation | nu
   }
   try {
     const url = new URL(href);
-    const parts = url.pathname.slice(1).split("/");
+    // URL canonicalizes "." and ".." path segments, which are valid IDs.
+    const parts = href.slice(CITATION_HREF_PREFIX.length).split("?", 1)[0]!.split("/");
     if (
       url.protocol !== CITATION_PROTOCOL ||
       url.hostname !== "v1" ||
