@@ -38,8 +38,6 @@ export interface PullRequestWatchReport {
 const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
-// Graphite keeps this pending above the base of a stack. Moving to the base turns it green
-// without running CI, so neither state should trigger a watch update.
 const isGraphiteStackStatus = (check: PullRequestCheck) =>
   check.required === false &&
   check.name === "Graphite / mergeability_check" &&
