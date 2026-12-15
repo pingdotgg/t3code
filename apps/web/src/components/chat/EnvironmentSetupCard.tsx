@@ -1,6 +1,6 @@
 import { cloudEnvironmentLabel } from "@t3tools/client-runtime/cloud";
 import type { ProvisionProvider } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { mSource, msg, useGT, useMessages } from "gt-react";
 import { CloudIcon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -8,7 +8,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 
 export type CloudEnvironmentSetupPhase =
@@ -45,7 +45,7 @@ function useNowWhile(active: boolean): number {
 
 export function environmentSetupHeader(
   snapshot: CloudEnvironmentSetupSnapshot,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (snapshot.phase) {
     case "creating":
@@ -63,7 +63,7 @@ export function environmentSetupHeader(
 
 export function environmentSetupDescription(
   snapshot: CloudEnvironmentSetupSnapshot,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (snapshot.phase === "failed") {
     return snapshot.error ?? resolve(msg("Could not prepare the environment."));

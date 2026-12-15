@@ -683,6 +683,55 @@ it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   expect(readComposerDraftPrompt(threadRef)).toBe(prompt);
 });
 
+it("returns focus to the pop-out composer when one of its menus closes", async () => {
+  const thread = threadWithHistory("menu-focus-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  const popout = popoutWindow.document;
+  const trigger = await vi.waitFor(() => {
+    const button = popout.querySelector<HTMLButtonElement>('button[aria-label="GPT-5.4"]');
+    expect(button).not.toBeNull();
+    return button!;
+  });
+  // The main window keeps focus on its own field while the user works in the pop-out.
+  const mainInput = document.body.appendChild(document.createElement("input"));
+  using _mainInput = { [Symbol.dispose]: () => mainInput.remove() };
+  mainInput.focus();
+
+  await act(async () => {
+    trigger.focus();
+    trigger.click();
+  });
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+  const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+  await act(async () => {
+    popout.activeElement?.dispatchEvent(
+      new PopoutKeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+  });
+
+  await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  await vi.waitFor(() =>
+    expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
+  );
+});
+
 it("copies the Markdown selected in a thread pop-out", async () => {
   const thread = threadWithHistory("copy-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);

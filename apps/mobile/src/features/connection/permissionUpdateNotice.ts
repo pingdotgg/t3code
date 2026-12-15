@@ -3,9 +3,8 @@ import { connectionBox } from "@t3tools/client-runtime/connection";
 import { sessionHasLegacyPermissions } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as SecureStore from "expo-secure-store";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironmentPresentation } from "../../state/environments";
@@ -52,8 +51,10 @@ export function installPermissionUpdateNotice(): () => void {
   let showing = false;
   let disposed = false;
 
-  const presentNext = () => {
+  const presentNext = async () => {
     if (disposed || dismissed === null || showing) return;
+    const m = await getMessages();
+    if (disposed || showing) return;
     const known = dismissed;
     const environment = appAtomRegistry
       .get(legacyPermissionEnvironmentsAtom)
@@ -67,7 +68,7 @@ export function installPermissionUpdateNotice(): () => void {
       known.add(environment.environmentId);
       showing = false;
       void SecureStore.setItemAsync(storageKey, JSON.stringify([...known])).catch(() => {});
-      presentNext();
+      void presentNext();
     };
     Dialog.alert(
       m(msg`Permissions have changed for ${{ environment: environment.label }}`),
@@ -86,7 +87,7 @@ export function installPermissionUpdateNotice(): () => void {
   });
   void loadDismissedEnvironmentIds().then((ids) => {
     dismissed = ids;
-    presentNext();
+    void presentNext();
   });
   return () => {
     disposed = true;

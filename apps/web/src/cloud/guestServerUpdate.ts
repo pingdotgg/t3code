@@ -8,11 +8,11 @@ import type {
   EnvironmentProvisionUpgradeResult,
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { ServerUpdateOutcome } from "../components/ServerUpdateAction";
 import { toastManager } from "../components/ui/toast";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { provisionedSandboxOwnedByEnvironment } from "./provisionedSandboxLeases";
@@ -70,7 +70,7 @@ export function isRemoteServerUpdate(target: {
 export function guestServerUpdateLabel(
   environmentId: EnvironmentId,
   selfUpdate: ServerSelfUpdateCapability | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   return resolveEnvironmentServerUpdatePath(environmentId, selfUpdate).kind === "manager-upgrade"
     ? resolve(msg("Update via manager"))
@@ -86,7 +86,7 @@ export interface UpgradeResultToast {
 export function describeUpgradeResult(
   result: EnvironmentProvisionUpgradeResult,
   serverLabel: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): UpgradeResultToast {
   switch (result.kind) {
     case "upgraded":

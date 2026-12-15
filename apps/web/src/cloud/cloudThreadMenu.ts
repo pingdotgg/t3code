@@ -1,11 +1,11 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
 /** The thread menu entry that stops a thread's cloud machine for good. */
 export function stopProvisionedCloudMachineMenuItem(
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ContextMenuItem<"stop-cloud-machine"> {
   return {
     id: "stop-cloud-machine",

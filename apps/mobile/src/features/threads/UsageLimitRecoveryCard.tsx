@@ -18,8 +18,7 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { T, useGT } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { useMessages, T, useGT } from "gt-react-native";
 import { useCallback, useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -39,6 +38,7 @@ export function UsageLimitRecoveryCard({
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const switchAccount = useAtomCommand(serverEnvironment.switchProvisionedAccount, {
@@ -158,7 +158,7 @@ export function UsageLimitRecoveryCard({
       setError(errorDisplayMessage(cause, m) ?? gt`Could not switch accounts.`);
       return;
     }
-    const { switched, title, description } = describeAccountSwitch(result.value);
+    const { switched, title, description } = describeAccountSwitch(result.value, m);
     if (switched) setSwitchedNotice(`${title}. ${description}`);
     else setError(description);
   }

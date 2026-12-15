@@ -10,11 +10,11 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId, ProvisionProvider, ScopedProjectRef } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 import { useCallback, useRef, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { connectBoxPairing } from "../../connection/box-onboarding";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -38,7 +38,7 @@ const IDLE: CreateCloudMachineState = { kind: "idle" };
 export function createCloudMachineProgressText(
   phase: CloudProvisioningProgressPhase,
   provider: ProvisionProvider,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   const label = cloudEnvironmentLabel(provider);
   switch (phase) {

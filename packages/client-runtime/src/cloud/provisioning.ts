@@ -16,7 +16,7 @@ import {
   type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentConnectionPresentation } from "../connection/presentation.ts";
@@ -401,7 +401,7 @@ export function cloudProviderVendor(provider: ProvisionProvider): string {
 /** What a client tells the user after asking a host to move a cloud chat onto another account. */
 export function describeAccountSwitch(
   result: EnvironmentProvisionSwitchAccountResult,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly switched: boolean;
   readonly title: string;
@@ -476,7 +476,7 @@ export type CloudProvisionOutcome =
 export async function provisionCloudEnvironment(
   draft: CloudProvisionDraft,
   ports: CloudProvisionPorts,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Promise<CloudProvisionOutcome> {
   const { requests, leases } = ports;
   const label = cloudEnvironmentLabel(draft.input.provider);

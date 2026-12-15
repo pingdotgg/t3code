@@ -12,7 +12,7 @@ import { useState } from "react";
 
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { m } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import {
   getCustomModelOptionsByInstance,
   resolveAppModelSelectionForInstance,
@@ -72,11 +72,11 @@ export function HomeSettings() {
   );
 }
 
-function reportHomeFailure(title: string, error: unknown) {
+function reportHomeFailure(title: string, error: unknown, resolve: MessageResolver) {
   toastManager.add({
     type: "error",
     title,
-    description: error instanceof Error ? error.message : m(msg("An error occurred.")),
+    description: error instanceof Error ? error.message : resolve(msg("An error occurred.")),
   });
 }
 
@@ -122,7 +122,11 @@ function HomeOffRows({ environmentId }: { environmentId: EnvironmentId }) {
     setPending(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
-        reportHomeFailure(m(msg("Could not turn on Home")), squashAtomCommandFailure(result));
+        reportHomeFailure(
+          messages(msg("Could not turn on Home")),
+          squashAtomCommandFailure(result),
+          messages,
+        );
       }
       return;
     }
@@ -209,7 +213,11 @@ function HomeOnRows(props: {
     setPending(false);
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
-        reportHomeFailure(m(msg("Could not start a fresh Home")), squashAtomCommandFailure(result));
+        reportHomeFailure(
+          messages(msg("Could not start a fresh Home")),
+          squashAtomCommandFailure(result),
+          messages,
+        );
       }
       return;
     }
@@ -221,7 +229,11 @@ function HomeOnRows(props: {
     const result = await disable({ environmentId, input: {} });
     setPending(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportHomeFailure(m(msg("Could not turn off Home")), squashAtomCommandFailure(result));
+      reportHomeFailure(
+        messages(msg("Could not turn off Home")),
+        squashAtomCommandFailure(result),
+        messages,
+      );
     }
   };
 
@@ -232,7 +244,11 @@ function HomeOnRows(props: {
       `${homeWorkspaceRoot.replace(/[\\/]+$/, "")}${separator}AGENTS.md`,
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportHomeFailure(m(msg("Could not open instructions")), squashAtomCommandFailure(result));
+      reportHomeFailure(
+        messages(msg("Could not open instructions")),
+        squashAtomCommandFailure(result),
+        messages,
+      );
     }
   };
 

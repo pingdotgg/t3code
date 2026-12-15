@@ -172,6 +172,16 @@ const expectedUpstreamAbove51: ReadonlyArray<readonly [number, string]> = [
   [135, "ScheduledTaskGateScript"],
   [136, "DropUnusedNodeAndTurnItemIndexes"],
   [137, "EffectClaimIndex"],
+  [138, "ActiveShellIndexDelegatedFrom"],
+  [139, "TurnItemFoldPlanningIndexes"],
+  [140, "LimitRecoveryWakeIndex"],
+  [141, "PendingHandoffIndex"],
+  [142, "ThreadWorktreeLookupIndex"],
+  [143, "IssueThreadIndex"],
+  [144, "ScheduledTaskSendMode"],
+  [145, "SubagentResultTransferIndex"],
+  [146, "EffectOutboxPruneIndex"],
+  [147, "WorkflowStepThreadIndex"],
 ];
 /** Upstream migrations newer than any fork-era ledger, which a moved ledger still runs. */
 const upstreamAfterForkEra = expectedUpstreamAbove51.filter(([id]) => id > 56);

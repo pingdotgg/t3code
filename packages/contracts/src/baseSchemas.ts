@@ -398,5 +398,11 @@ export const ContextTransferId = makeEntityId("ContextTransferId");
 export type ContextTransferId = typeof ContextTransferId.Type;
 export const RawEventId = makeEntityId("RawEventId");
 export type RawEventId = typeof RawEventId.Type;
+
+export const AssetImageDimensions = Schema.Struct({
+  width: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
+  height: NonNegativeInt.check(Schema.isGreaterThanOrEqualTo(1)),
+});
+export type AssetImageDimensions = typeof AssetImageDimensions.Type;
 export const PlanId = makeEntityId("PlanId");
 export type PlanId = typeof PlanId.Type;

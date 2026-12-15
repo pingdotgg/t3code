@@ -65,7 +65,7 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     "[file](C:\\work\\a.ts) and C:\\Users\\me\\.t3\\shot.png and \\*kept\\*",
-    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and C:\\Users\\me\\.t3\\shot.png and *kept*</p>',
+    '<p dir="ltr"><a href="file:///C:/work/a.ts">file</a> and <a href="file:///C:/Users/me/.t3/shot.png" data-bare-drive-path="">C:\\Users\\me\\.t3\\shot.png</a> and *kept*</p>',
   ],
   [
     '```ts title="a.ts"\nconst a = 1;\n```',
@@ -215,6 +215,13 @@ describe("wordsHast", () => {
     },
   );
 
+  it.each([
+    ["Line one</br>line two", "Line one<br>line two"],
+    ['<p>Fast</br class="x">notes</p>', "<p>Fast<br>notes</p>"],
+  ])("reads a </br> end tag in %j as a line break, as an HTML parser does", (markdown, opened) => {
+    expect(wordsHtml(markdown)).toBe(wordsHtml(opened));
+  });
+
   it("breaks soft lines as remark-breaks did", () => {
     const markdown = "one\ntwo **three\nfour**\n\n- item\n  next\n  - sub\n\n```\nkept\nlines\n```";
     expect(wordsHtml(markdown, { breaks: true })).toBe(
@@ -288,7 +295,8 @@ describe("wordsHast", () => {
     visit(tree);
     expect(slices).toEqual(["[a](u)", "- [ ] task", "```sh\nls\n```", "-      [b](./b.ts)"]);
 
-    const withInsight = "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter $z$.";
+    const withInsight =
+      "★ Insight ─────\nInside $x^2$ and\n\n$$\ny = 1\n$$\n─────\n\nAfter [a/$b.ts](/r/a/$b.ts) and $z$.";
     const mathSlices: string[] = [];
     const visitMath = (node: Root | Element) => {
       for (const child of node.children) {
@@ -476,6 +484,12 @@ describe("wordsHast", () => {
         `${real} <span data-directive="codex-file-citation" data-attributes='{"path":"/etc/passwd"}' data-sourcepos="0-${real.length}">x</span>`,
       ),
     ).not.toContain("/etc/passwd");
+  });
+
+  it("loosens a list for the wide items after a directive becomes a paragraph", () => {
+    expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
+      '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',
+    );
   });
 
   it.each([["# Title\n[a]: https://x.dev", ["[a]: <https://x.dev>"]]])(

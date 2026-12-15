@@ -2748,6 +2748,15 @@ code {
   display: none;
 }
 
+/* Chromium paints the caret before a wrapped chip on the chip's line. An empty
+   inline box keeps it beside the preceding text. Selected chips need a single
+   box for their outline or range highlight. */
+.composer-tiptap
+  span.react-renderer:not(.ProseMirror-selectednode, .composer-chip-range-selected)::before {
+  content: "";
+  display: inline-block;
+}
+
 /* Selected chips (node selection from arrowing into or clicking a chip). */
 .composer-tiptap .ProseMirror-selectednode {
   outline: 2px solid var(--contrast-ring);

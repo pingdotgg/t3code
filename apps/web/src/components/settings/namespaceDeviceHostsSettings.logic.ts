@@ -4,15 +4,15 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 const decodeNamespaceDeviceHost = Schema.decodeUnknownOption(NamespaceDeviceHostConfig);
 
 export const newNamespaceDeviceHost = (
   id: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): NamespaceDeviceHostConfigType => ({
   kind: "namespace",
   id,
@@ -40,7 +40,7 @@ export const namespaceDeviceHostDraft = (
 export function parseNamespaceDeviceHostDraft(
   id: string,
   draft: NamespaceDeviceHostDraft,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { readonly host: NamespaceDeviceHostConfigType } | { readonly problem: string } {
   const optional = (field: "instanceId" | "labelFilter" | "nscBinary") =>
     draft[field].trim() ? { [field]: draft[field].trim() } : {};
@@ -71,7 +71,7 @@ export function updateNamespaceDeviceHosts(
 /** Which running Macs the host opens. */
 export function namespaceHostScope(
   host: NamespaceDeviceHostConfigType,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   if (host.instanceId) return resolve(msg`Instance ${{ instanceId: host.instanceId }}`);
   if (host.labelFilter)

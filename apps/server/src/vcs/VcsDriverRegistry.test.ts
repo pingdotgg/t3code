@@ -9,7 +9,6 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsProcess from "./VcsProcess.ts";
-import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
 
 const processOutput = (stdout: string): VcsProcess.VcsProcessOutput => ({
@@ -27,45 +26,42 @@ const DETECT_COMMAND = "rev-parse --is-inside-work-tree --show-toplevel --git-co
 
 describe("VcsDriverRegistry", () => {
   const makeDiskBackedLayer = (rootDir: string, calls: string[]) =>
-    Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
+    VcsDriverRegistry.layer.pipe(
       Layer.provide(ServerConfig.layerTest(rootDir, { prefix: "t3-vcs-registry-config-" })),
+      Layer.provide(
+        Layer.effect(
+          VcsProcess.VcsProcess,
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            return VcsProcess.VcsProcess.of({
+              run: (input) =>
+                Effect.gen(function* () {
+                  const command = normalizeGitArgs(input.args).join(" ");
+                  calls.push(command);
+                  let repoDir: string | null = input.cwd;
+                  while (repoDir !== null && !(yield* fs.exists(path.join(repoDir, ".git")))) {
+                    repoDir = repoDir === rootDir ? null : path.dirname(repoDir);
+                  }
+                  if (repoDir === null) {
+                    return {
+                      ...processOutput(""),
+                      exitCode: ChildProcessSpawner.ExitCode(128),
+                      stderr: "fatal: not a git repository",
+                    };
+                  }
+                  if (command === DETECT_COMMAND) {
+                    return processOutput(
+                      `true\n${repoDir}\n${path.relative(input.cwd, path.join(repoDir, ".git"))}\n`,
+                    );
+                  }
+                  return processOutput("");
+                }).pipe(Effect.orDie),
+            });
+          }),
+        ),
+      ),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-      Layer.provide(
-        Layer.mock(VcsProjectConfig.VcsProjectConfig)({
-          resolveKind: (input) => Effect.succeed(input.requestedKind ?? "auto"),
-        }),
-      ),
-      Layer.provide(
-        Layer.mock(VcsProcess.VcsProcess)({
-          run: (input) =>
-            Effect.gen(function* () {
-              const fs = yield* FileSystem.FileSystem;
-              const path = yield* Path.Path;
-              const command = normalizeGitArgs(input.args).join(" ");
-              calls.push(command);
-              let repoDir: string | null = input.cwd;
-              while (repoDir !== null && !(yield* fs.exists(path.join(repoDir, ".git")))) {
-                repoDir = repoDir === rootDir ? null : path.dirname(repoDir);
-              }
-              if (repoDir === null) {
-                return {
-                  ...processOutput(""),
-                  exitCode: ChildProcessSpawner.ExitCode(128),
-                  stderr: "fatal: not a git repository",
-                };
-              }
-              if (command === DETECT_COMMAND) {
-                return processOutput(
-                  `true\n${repoDir}\n${path.relative(input.cwd, path.join(repoDir, ".git"))}\n`,
-                );
-              }
-              return processOutput("");
-            }).pipe(
-              Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-              Effect.orDie,
-            ),
-        }),
-      ),
     );
 
   it.effect("detects a repository created after a negative lookup", () =>

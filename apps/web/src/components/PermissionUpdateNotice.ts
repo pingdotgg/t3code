@@ -7,7 +7,7 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { getLocalStorageItem, setLocalStorageItem } from "../hooks/useLocalStorage";
-import { m } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
@@ -50,6 +50,7 @@ const dismissalKey = (environmentId: EnvironmentId) =>
 function showPermissionNotice(
   router: AnyRouter,
   { environmentId, label }: LegacyPermissionEnvironment,
+  m: MessageResolver,
 ) {
   const key = dismissalKey(environmentId);
   let withdrawn = false;
@@ -95,7 +96,7 @@ function showPermissionNotice(
  * Asks once per environment, until dismissed, to re-pair a connection that predates scoped
  * permissions. Removing it, or pairing it again with scoped permissions, withdraws its notice.
  */
-export function startPermissionUpdateNotices(router: AnyRouter): () => void {
+export function startPermissionUpdateNotices(router: AnyRouter, m: MessageResolver): () => void {
   const shown = new Map<EnvironmentId, () => void>();
   const stopShowing = appAtomRegistry.subscribe(
     legacyPermissionEnvironmentsAtom,
@@ -106,7 +107,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
           if (getLocalStorageItem(dismissalKey(environment.environmentId), Schema.Boolean))
             continue;
         } catch {}
-        shown.set(environment.environmentId, showPermissionNotice(router, environment));
+        shown.set(environment.environmentId, showPermissionNotice(router, environment, m));
       }
     },
     { immediate: true },

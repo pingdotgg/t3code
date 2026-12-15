@@ -1,5 +1,5 @@
 import type { CloudMachineKind, CloudMachineState } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { cloudProviderVendor } from "../cloud/provisioning.ts";
@@ -67,7 +67,7 @@ const PROVIDER_BY_MACHINE: Record<CloudMachineKind, string> = {
 export function cloudWakeNotice(
   state: Exclude<CloudMachineStatus, "asleep">,
   cloudMachine: CloudMachine | null | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly title: string; readonly description: string; readonly eta: string | null } {
   const machine = cloudMachine?.machine;
   if (state === "unavailable") {

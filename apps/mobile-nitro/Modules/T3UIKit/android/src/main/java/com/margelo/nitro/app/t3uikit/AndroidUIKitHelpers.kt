@@ -450,7 +450,8 @@ internal object CacheFilePreviewer {
     var currentIndex = startIndex.coerceIn(0, files.lastIndex)
     val initialFile = files[currentIndex]
     val initialExt = initialFile.extension.lowercase(Locale.ROOT)
-    val isMedia = initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "mp4", "mov", "webm", "mkv")
+    val playable = setOf("mp4", "mov", "webm", "mkv", "wav")
+    val isMedia = initialExt in playable || initialExt in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 
     if (!isMedia) {
       openExternally(activity, initialFile)
@@ -518,13 +519,17 @@ internal object CacheFilePreviewer {
       shareBtn.setOnClickListener { shareExistingFile(activity, file) }
 
       val ext = file.extension.lowercase(Locale.ROOT)
-      if (ext in setOf("mp4", "mov", "webm", "mkv")) {
+      if (ext in playable) {
         val video = VideoView(activity).apply {
           setVideoURI(Uri.fromFile(file))
           val controller = MediaController(activity)
           controller.setAnchorView(this)
           setMediaController(controller)
-          setOnPreparedListener { it.isLooping = false; start() }
+          setOnPreparedListener {
+            it.isLooping = false
+            start()
+            if (ext == "wav") controller.show(0)
+          }
         }
         stage.addView(
           video,

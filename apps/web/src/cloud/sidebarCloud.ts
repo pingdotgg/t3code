@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import {
   type ComposerThreadDraftState,
@@ -15,7 +15,7 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { environmentCatalog } from "../connection/catalog";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "../state/presentation";
@@ -89,7 +89,7 @@ export function isCloudSendThreadListed(
 export function sidebarDraftStatusLabel(
   session: DraftSessionState,
   isOpen: boolean,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (session.pendingEnvironmentSend?.phase) {
     case "creating":

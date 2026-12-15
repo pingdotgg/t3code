@@ -35,7 +35,7 @@ import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitation
 import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@t3tools/shared/model";
 import { truncate } from "@t3tools/shared/String";
 import { AsyncResult } from "effect/reactivity";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { SendIcon } from "lucide-react";
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -52,7 +52,6 @@ import {
   collectUserMessageBlobPreviewUrls,
 } from "../components/ChatView.logic";
 import { Button } from "../components/ui/button";
-import { m } from "../i18n/messages";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { collapseExpandedComposerCursor, type ComposerSubmissionIntent } from "../composer-logic";
 import {
@@ -329,6 +328,7 @@ export function useCloudChat(input: {
   ) => Promise<void>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const {
     draftId,
     threadId,

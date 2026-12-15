@@ -107,6 +107,7 @@ const legacyTask: ScheduledTask = {
   projectId: ProjectId.make("project"),
   threadId: null,
   target: "local",
+  sendMode: "queue",
   workspaceStrategy: { type: "worktree", baseRef: "release" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",

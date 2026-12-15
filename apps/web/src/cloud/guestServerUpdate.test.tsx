@@ -32,7 +32,7 @@ vi.mock("gt-react", async (importOriginal) => {
   const original = await importOriginal<typeof import("gt-react")>();
   // GT's testing entry renders the English source with no provider and no React.
   const sourceGT = await (await import("gt-react/testing")).getGT();
-  return { ...original, useGT: () => sourceGT, useMessages: () => original.mFallback };
+  return { ...original, useGT: () => sourceGT, useMessages: () => original.mSource };
 });
 vi.mock("~/state/server", () => ({
   serverEnvironment: testState.commands,

@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import {
@@ -50,13 +51,21 @@ export function rateLimitResumeText(
   retryAt: number | undefined,
   now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
 ): string {
-  if (retryAt === undefined || !Number.isFinite(retryAt)) {
+  // An error read after its limit reset names now, not a time already gone.
+  const resumeAt =
+    retryAt === undefined || !Number.isFinite(retryAt)
+      ? Option.none()
+      : DateTime.make(Math.ceil(Math.max(retryAt, now) / 1_000) * 1_000);
+  if (Option.isNone(resumeAt)) {
     return "Retrying before the limit resets fails the same way.";
   }
-  // An error read after its limit reset names now, not a time already gone.
-  const resumeAt = Math.max(retryAt, now);
-  const at = DateTime.formatIso(DateTime.makeUnsafe(Math.ceil(resumeAt / 1_000) * 1_000));
+  const at = DateTime.formatIso(resumeAt.value);
   return `Requests resume at ${at.slice(11, 19)} UTC (${at.slice(0, 10)}); retrying sooner fails the same way.`;
+}
+
+export function retryHint(retryAt: number): string {
+  const time = DateTime.make(retryAt);
+  return Option.isSome(time) ? `Retry at ${DateTime.formatIso(time.value)}.` : "Retry later.";
 }
 
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
@@ -65,6 +74,7 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   get detail(): string {

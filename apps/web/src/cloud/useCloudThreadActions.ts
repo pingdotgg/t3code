@@ -12,11 +12,10 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { environmentCatalog } from "../connection/catalog";
-import { m } from "../i18n/messages";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
@@ -34,6 +33,7 @@ type PauseOutcome = { readonly kind: "absent" } | EnvironmentProvisionPauseResul
  * here and replays when the machine reconnects.
  */
 export function useCloudThreadActions() {
+  const m = useMessages();
   const retryEnvironment = useAtomCommand(environmentCatalog.retryNow, { reportFailure: false });
   const disposeProvisionedEnvironment = useAtomCommand(
     serverEnvironment.disposeProvisionedEnvironment,
