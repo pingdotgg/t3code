@@ -783,6 +783,16 @@ export function useThreadComposerState(input: {
         );
         startingSideChatRef.current = false;
         if (AsyncResult.isSuccess(started) && started.value) {
+          // Edits made while the side chat started stay in the draft for the user to send.
+          if (getComposerDraftSnapshot(threadKey).text !== draft.text) {
+            Dialog.alert(
+              resolve(msg("Side chat started")),
+              resolve(
+                msg`Your draft changed meanwhile, so it was not sent. Remove the ${{ command: "/side" }} part and send it again.`,
+              ),
+            );
+            return null;
+          }
           setComposerDraftText(threadKey, sideChatCommand.mainText);
           return onSendMessage(followUpOverride, beforeDispatch, onWillEnqueue);
         }

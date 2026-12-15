@@ -867,12 +867,16 @@ export function useComposerSend(input: ComposerSendInput) {
     if (warnStrandedThreadContext(promptForSend, composerThreadContexts)) return;
     // A `/side` line after the thread's text starts a side chat with the lines from it; the text
     // above it then sends here with the attachments and context.
-    const sideChatSplit = parsedSideChat ? parseSideChatCommand(promptAtSend) : null;
+    // A dictation sent after leaving the thread has no draft to split, so its text sends as is.
+    const sideChatSplit =
+      parsedSideChat && !detachedOverride ? parseSideChatCommand(promptAtSend) : null;
     if (onSideChat && sideChatSplit && sideChatSplit.mainText !== "") {
-      const fullPrompt = promptAtSend;
+      // `onSideChat` forks the thread on screen, which may have changed while images prepared.
+      if (!isCurrentRouteThread()) return;
       const { mainText, prompt: sidePrompt } = sideChatSplit;
+      const readPrompt = () =>
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
       const showPrompt = (prompt: string) => {
-        if (detachedOverride) return;
         setComposerDraftPrompt(composerDraftTarget, prompt);
         if (!isCurrentRouteThread()) return;
         promptRef.current = prompt;
@@ -901,10 +905,18 @@ export function useComposerSend(input: ComposerSendInput) {
             error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
           );
         }
-        const livePrompt = useComposerDraftStore
-          .getState()
-          .getComposerDraft(composerDraftTarget)?.prompt;
-        if (livePrompt === mainText) showPrompt(fullPrompt);
+        // Puts the question back after whatever the draft holds now, so no edit is lost.
+        const livePrompt = readPrompt();
+        if (livePrompt === mainText) showPrompt(promptAtSend);
+        else showPrompt(`${livePrompt.trimEnd()}\n\n/side ${sidePrompt}`.trim());
+        return;
+      }
+      // Edits made while the side chat started stay in the draft for the user to send.
+      if (readPrompt() !== mainText) {
+        setThreadError(
+          activeThread.id,
+          m(msg("Draft changed while preparing this message. Review it and send again.")),
+        );
         return;
       }
       promptAtSend = mainText;

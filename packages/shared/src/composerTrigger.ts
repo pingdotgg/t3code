@@ -227,12 +227,11 @@ export function isClearComposerCommand(text: string): boolean {
  * after it are the side chat's; `mainText`, the lines before it, still goes to the thread.
  */
 export function parseSideChatCommand(text: string): { prompt: string; mainText: string } | null {
-  const trimmed = text.trim();
-  const match = /^[^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/im.exec(trimmed);
+  const match = /^[^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*([\s\S]*)$/im.exec(text);
   return match
     ? {
         prompt: trimMessageText(match[1] ?? ""),
-        mainText: trimMessageText(trimmed.slice(0, match.index)),
+        mainText: trimMessageText(text.slice(0, match.index)),
       }
     : null;
 }

@@ -216,6 +216,10 @@ describe("parseSideChatCommand", () => {
       parseSideChatCommand("add the utm to the agent link\n\n  /side what was that\nabout?"),
     ).toEqual({ prompt: "what was that\nabout?", mainText: "add the utm to the agent link" });
     expect(parseSideChatCommand("fix it\n/btw")).toEqual({ prompt: "", mainText: "fix it" });
+    expect(parseSideChatCommand("    if ready:\n        go()\n/side why?")).toEqual({
+      prompt: "why?",
+      mainText: "    if ready:\n        go()",
+    });
   });
 
   it("ignores /side inside a line", () => {

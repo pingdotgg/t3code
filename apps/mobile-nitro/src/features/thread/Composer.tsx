@@ -982,6 +982,17 @@ export function Composer(props: {
           return;
         }
         armLiveActivityForThread(started.ref);
+        // Edits made while the side chat started stay in the draft for the user to send.
+        if (trimMessageText(draftRef.current) !== text) {
+          setError(
+            m(
+              msg(
+                "Side chat started. Your draft changed meanwhile, so it was not sent. Remove the /side part and send it again.",
+              ),
+            ),
+          );
+          return;
+        }
         splitSideChat = started.ref;
         text = sideChat.mainText;
         records = composerDraftContext(composerKey, text);
