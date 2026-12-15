@@ -366,6 +366,22 @@ describe("chat/editor shortcuts", () => {
   });
 });
 
+describe("history shortcuts from a focused terminal", () => {
+  // Cmd+[ and Cmd+] are not shell keys on macOS; unresolved, the terminal types "[" or "]".
+  it.each([
+    ["[", "navigation.back"],
+    ["]", "navigation.forward"],
+  ] as const)("resolves MacIntel Cmd+%s to %s", (key, command) => {
+    assert.strictEqual(
+      resolveShortcutCommand(event({ key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: true },
+      }),
+      command,
+    );
+  });
+});
+
 describe("cross-command precedence", () => {
   it("uses when + order so a later focused rule overrides a global rule", () => {
     const keybindings = compile([
