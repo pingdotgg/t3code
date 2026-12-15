@@ -1,8 +1,10 @@
 import type {
   ProviderUsageLimitsUpdate,
+  ServerProvider,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import { planUsageWindows } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -49,6 +51,32 @@ export function makeUnavailableUsageLimits(input: {
   };
 }
 
+// A token tick advances the display timestamp for the whole snapshot. Keep
+// the actual probe and window times server-side, including across metadata refreshes.
+const probes = new WeakMap<
+  ServerProviderUsageLimits["windows"],
+  ServerProviderUsageLimits | null
+>();
+const updateTimes = new WeakMap<ServerProviderUsageWindow, string>();
+
+export type UsageReport = ServerProvider & { readonly partial?: boolean };
+
+export function usageReports(provider: ServerProvider): UsageReport[] {
+  const limits = provider.usageLimits;
+  if (!limits) return [provider];
+  const probe = probes.get(limits.windows);
+  if (probe === undefined) return [provider];
+  const reports: UsageReport[] = probe ? [{ ...provider, usageLimits: probe }] : [];
+  for (const [checkedAt, windows] of Map.groupBy(
+    planUsageWindows(provider.driver, limits.windows),
+    (w) => updateTimes.get(w),
+  )) {
+    if (checkedAt && (!probe || checkedAt > probe.checkedAt))
+      reports.push({ ...provider, partial: true, usageLimits: { checkedAt, windows } });
+  }
+  return reports;
+}
+
 export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
@@ -74,6 +102,7 @@ export function applyUsageLimitsUpdate(input: {
         : {}),
     };
     if (existing === undefined || !usageWindowEquals(existing, next)) {
+      updateTimes.set(next, input.checkedAt);
       merged.set(window.id, next);
       changed = true;
     }
@@ -83,8 +112,11 @@ export function applyUsageLimitsUpdate(input: {
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
+  const limits = makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() });
+  const probe = previous && probes.get(previous.windows);
+  probes.set(limits.windows, probe === undefined ? (previous ?? null) : probe);
   return {
-    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+    ...limits,
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),

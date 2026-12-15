@@ -114,9 +114,11 @@ it.effect(
     Effect.gen(function* () {
       const launches = yield* DelegateLaunches.DelegateLaunches;
       const instance = ProviderInstanceId.make("codex");
-      const context = { timedRetries: new Map<TurnItemId, number>() };
+      const context = { timedRetries: new Map<string, number>() };
       const limit = {
         id: TurnItemId.make("retry"),
+        providerThreadId,
+        startedAt: yield* DateTime.now,
         failure: {
           class: "transport_error",
           code: "responseStreamDisconnected",
@@ -153,7 +155,11 @@ it.effect(
       // A failed continuation emits both a failed retry item and the turn terminal.
       const failed = { ...limit, status: "failed", updatedAt: yield* DateTime.now } as const;
       yield* launches.observe(instance, failed, context);
-      yield* launches.observe(instance, failed, context);
+      yield* launches.observe(
+        instance,
+        { ...failed, id: TurnItemId.make("continuation") },
+        context,
+      );
       yield* launches
         .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
         .pipe(Effect.scoped);

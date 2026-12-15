@@ -1965,7 +1965,7 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
-        const timedRetries = new Map<TurnItemId, number>();
+        const timedRetries = new Map<string, number>();
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2046,6 +2046,7 @@ export const layer: Layer.Layer<
                     : cooldown?.resetAt;
                 yield* launches.observe(input.run.providerInstanceId, stored.payload, {
                   timedRetries,
+                  model: input.run.modelSelection.model,
                   rateLimited: "rateLimited" in event && event.rateLimited === true,
                   modelCooldown: resetAt
                     ? { ...cooldown, resetAt, model: input.run.modelSelection.model }

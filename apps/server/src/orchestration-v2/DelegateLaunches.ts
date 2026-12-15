@@ -4,9 +4,9 @@ import type {
   RunAttemptId,
   ServerProvider,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { type UsageReport, usageReports } from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -41,7 +41,7 @@ type Pressure =
 
 type FailureItem = Pick<
   Extract<OrchestrationV2TurnItem, { type: "error" }>,
-  "id" | "status" | "retry" | "failure" | "updatedAt"
+  "id" | "providerThreadId" | "startedAt" | "status" | "retry" | "failure" | "updatedAt"
 >;
 
 const pressureCodes = new Set([
@@ -54,13 +54,18 @@ const pressureCodes = new Set([
 
 type LimitSignal = FailureItem | { readonly resetAt: string; readonly updatedAt: DateTime.Utc };
 
-function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<TurnItemId, number>) {
+function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<string, number>) {
   if ("resetAt" in item) {
     const at = DateTime.toEpochMillis(item.updatedAt);
     return { at, reset: Date.parse(item.resetAt), until: at };
   }
-  // A failed retry row and its terminal can report the same attempt twice.
-  if (item.status !== "failed") timedRetries?.delete(item.id);
+  // A Codex continuation's failed retry row and terminal can have different
+  // native turn IDs. The provider thread and retry start survive both.
+  const key =
+    item.providerThreadId && item.startedAt
+      ? `${item.providerThreadId}\0${DateTime.toEpochMillis(item.startedAt)}`
+      : item.id;
+  if (item.status !== "failed") timedRetries?.delete(key);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
   if (
@@ -78,10 +83,10 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<Tur
   // fallback if this run already applied the same retry's pressure deadline.
   if (item.retry?.retryDelayMs != null) {
     if (item.status === "running") {
-      timedRetries?.set(item.id, item.retry.attempt);
+      timedRetries?.set(key, item.retry.attempt);
       return { at, reset, until: at + item.retry.retryDelayMs };
     }
-    if (timedRetries?.get(item.id) === item.retry.attempt) return { at, reset, until: at };
+    if (timedRetries?.get(key) === item.retry.attempt) return { at, reset, until: at };
   }
   return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
@@ -155,16 +160,16 @@ function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["au
   );
 }
 
-function checkedAt(provider: ServerProvider) {
+function checkedAt(provider: UsageReport) {
   return Math.max(
     Date.parse(provider.checkedAt),
-    Date.parse(provider.usageLimits?.checkedAt ?? "") || 0,
+    provider.partial ? 0 : Date.parse(provider.usageLimits?.checkedAt ?? "") || 0,
   );
 }
 
 function reconcileQuota(
   hold: QuotaHold,
-  reports: readonly ServerProvider[],
+  reports: readonly UsageReport[],
   now: number,
 ): QuotaHold | undefined {
   const { model } = hold;
@@ -172,6 +177,7 @@ function reconcileQuota(
     const { auth, usageLimits } = provider;
     if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
     if (!usageLimits?.windows.length || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
+    const confirmed = !provider.partial && !usageLimits.unavailable;
     const window =
       model === undefined
         ? exhaustedUsageWindow(provider, now, null)
@@ -184,10 +190,10 @@ function reconcileQuota(
     if (model !== undefined && !window) continue;
     const reset = Date.parse(window?.resetsAt ?? "");
     if (!window || window.usedPercent < 100 || reset <= now) {
-      if (usageLimits.unavailable) continue;
+      if (!confirmed) continue;
       return;
     }
-    if (!Number.isFinite(reset) || (usageLimits.unavailable && reset <= hold.reset)) return hold;
+    if (!Number.isFinite(reset) || (!confirmed && reset <= hold.reset)) return hold;
     return {
       at: Date.parse(usageLimits.checkedAt),
       auth,
@@ -204,6 +210,14 @@ interface Account {
   readonly modelResets: Map<string, QuotaHold>;
   readonly pending: Map<ThreadId, Set<Job>>;
   readonly launches: Map<RunAttemptId, { launchedAt: number; acceptedAt?: number }>;
+}
+
+// OpenCode routes provider/model names to separate upstream credentials.
+// Its Console usage snapshot cannot lift another provider's deadline.
+function launchKey(binding: string, model: string | undefined) {
+  if (!binding.startsWith("opencode:") || !model?.includes("/")) return binding;
+  const upstream = model.slice(0, model.indexOf("/"));
+  return upstream === "opencode" ? binding : `${binding}\0${upstream}`;
 }
 
 function enqueue(parent: ThreadId, job: Job) {
@@ -255,7 +269,8 @@ export class DelegateLaunches extends Context.Service<
       instanceId: ProviderInstanceId,
       item: LimitSignal,
       context?: {
-        readonly timedRetries: Map<TurnItemId, number>;
+        readonly timedRetries: Map<string, number>;
+        readonly model?: string;
         readonly rateLimited?: boolean;
         readonly modelCooldown?:
           | {
@@ -286,8 +301,9 @@ const make = Effect.gen(function* () {
     const instance = yield* instances.getInstance(id);
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
+    if (instance?.driverKind === "opencode") return `opencode:\0${id}`;
     if (!instance || !binding) return individual;
-    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${binding.key}`;
+    const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
     if (binding.owner === "t3") return shared;
     let { auth } = yield* instance.snapshot.getSnapshot;
     // A failed probe omits the auth type. Keep the last known override for
@@ -332,7 +348,9 @@ const make = Effect.gen(function* () {
     const keys = new Map<ProviderInstanceId, string>();
     for (const snapshot of snapshots)
       keys.set(snapshot.instanceId, yield* accountKey(snapshot.instanceId, snapshot));
-    const latest = Map.groupBy(snapshots, (snapshot) => keys.get(snapshot.instanceId)!);
+    const latest = Map.groupBy(snapshots.flatMap(usageReports), (snapshot) =>
+      keys.get(snapshot.instanceId)!,
+    );
     for (const [key, reports] of latest) {
       if (reports.length === 1) continue;
       const login = reports
@@ -346,7 +364,7 @@ const make = Effect.gen(function* () {
           (b.usageLimits?.checkedAt ?? "").localeCompare(a.usageLimits?.checkedAt ?? ""),
         );
       const full = current.findIndex(
-        (p) => p.usageLimits?.windows.length && !p.usageLimits.unavailable,
+        (p) => p.usageLimits?.windows.length && !p.partial && !p.usageLimits.unavailable,
       );
       if (full >= 0) current.length = full + 1;
       latest.set(key, current);
@@ -356,7 +374,7 @@ const make = Effect.gen(function* () {
 
   const reconcileModels = (
     account: Account,
-    reports: readonly ServerProvider[],
+    reports: readonly UsageReport[],
     now: number,
     since: number,
   ) => {
@@ -364,7 +382,10 @@ const make = Effect.gen(function* () {
     for (const [key, hold] of modelResets) {
       const next = reconcileQuota(hold, reports, now);
       if (next) modelResets.set(key, next);
-      else modelResets.delete(key);
+      else {
+        modelResets.delete(key);
+        if (account.pending.size) limit(account, now);
+      }
     }
     // Startup has the failed instance and deadline but no reliable model.
     // Recover the actual scope from the current login's named allowances.
@@ -398,8 +419,10 @@ const make = Effect.gen(function* () {
           for (const [key, account] of accounts) {
             for (const [parent, jobs] of account.pending) {
               for (const job of jobs) {
-                const next = keys.get(job.instanceId);
-                if (!next || next === key) continue;
+                const binding = keys.get(job.instanceId);
+                if (!binding) continue;
+                const next = launchKey(binding, job.model);
+                if (next === key) continue;
                 jobs.delete(job);
                 job.account = accountFor(next);
                 enqueue(parent, job);
@@ -518,7 +541,7 @@ const make = Effect.gen(function* () {
     acquire: Effect.fn("DelegateLaunches.acquire")(
       function* (instanceId, parent, attemptId, slot, model) {
         const ready = yield* Deferred.make<void>();
-        const key = yield* accountKey(instanceId);
+        const key = launchKey(yield* accountKey(instanceId), model);
         const capacity = slot.capacity;
         yield* Effect.acquireRelease(
           Effect.sync(() => {
@@ -566,12 +589,15 @@ const make = Effect.gen(function* () {
         modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       if (!checkQuota && !modelCooldown) {
-        limit(accountFor(yield* accountKey(instanceId)), now, until);
+        limit(accountFor(launchKey(yield* accountKey(instanceId), context?.model)), now, until);
         return yield* signal;
       }
       const snapshots = providers ? yield* providers.getProviders : [];
       const { keys, latest } = yield* accountSnapshots(snapshots);
-      const key = keys.get(instanceId) ?? (yield* accountKey(instanceId));
+      const key = launchKey(
+        keys.get(instanceId) ?? (yield* accountKey(instanceId)),
+        context?.model,
+      );
       const current = latest.get(key);
       const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
       // Persisted failures identify an instance, not its current login. After a
