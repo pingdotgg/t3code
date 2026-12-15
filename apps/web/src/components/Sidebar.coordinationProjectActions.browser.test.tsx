@@ -42,11 +42,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 async function renderProjectSidebar(stack: AsyncDisposableStack) {
   await page.viewport(1400, 900);
   const effort = (id: string, title: string) => ({

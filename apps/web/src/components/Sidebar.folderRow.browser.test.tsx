@@ -31,11 +31,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("pins the project conversation first and offers snooze on an ordinary thread inside a folder", async () => {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("snoozable", 1);

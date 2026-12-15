@@ -1007,8 +1007,8 @@ export function HomeScreen(props: HomeScreenProps) {
           }
         />
       ) : null}
-      {v2ScopedProjectGroup !== null ? (
-        <OpenProjectCoordinatorButton projects={v2ScopedProjectGroup.projects} />
+      {scopedProjectGroup !== null ? (
+        <OpenProjectCoordinatorButton projects={scopedProjectGroup.projects} />
       ) : null}
     </>
   );

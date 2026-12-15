@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "./i18n/messages";
+import { msg, type Msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 export const isPrivateClient =
@@ -9,14 +8,14 @@ type Status = {
   hydrated: boolean;
   dirty: boolean;
   unavailableServers: number;
-  message: string;
+  message: string | Msg;
 };
 let status: Status = {
   phase: isPrivateClient ? "loading" : "ready",
   hydrated: !isPrivateClient,
   dirty: false,
   unavailableServers: 0,
-  message: m(msg("Connect to the server to load drafts.")),
+  message: msg("Connect to the server to load drafts."),
 };
 const listeners = new Set<() => void>();
 
@@ -40,13 +39,11 @@ export function usePrivateClientStatus() {
 
 export function settledPrivateClientStatus(): Pick<Status, "phase" | "message"> {
   return status.unavailableServers === 0
-    ? { phase: "ready", message: m(msg("Drafts saved on the server.")) }
+    ? { phase: "ready", message: msg("Drafts saved on the server.") }
     : {
         phase: "error",
-        message: m(
-          msg(
-            "Some servers could not load drafts. Their drafts stay in this window only. Retry to load them.",
-          ),
+        message: msg(
+          "Some servers could not load drafts. Their drafts stay in this window only. Retry to load them.",
         ),
       };
 }

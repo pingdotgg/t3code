@@ -103,6 +103,7 @@ export function gitManagerTestLayer(
     resolvePullRequest: unused("GitManager.resolvePullRequest"),
     preparePullRequestThread: unused("GitManager.preparePullRequestThread"),
     runStackedAction: unused("GitManager.runStackedAction"),
+    runGuestStackedAction: unused("GitManager.runGuestStackedAction"),
     createPullRequest: unused("GitManager.createPullRequest"),
     subscribePullRequestStateChanges: Effect.succeed(Stream.empty),
     ...overrides,

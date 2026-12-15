@@ -195,7 +195,7 @@ export function BackgroundWorkDetails(props: {
       const evidence = delegatedTaskEvidence(
         findDelegatedTaskRow(props.subagents ?? [], {
           subagentId: agent?.subagentId,
-          childThreadId: task.kind === "subagent" ? childThreadId : undefined,
+          childThreadId: task.kind === "subagent" ? (childThreadId ?? undefined) : undefined,
         }),
       );
       const addsToLine =

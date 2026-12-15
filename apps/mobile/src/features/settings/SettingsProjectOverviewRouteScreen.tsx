@@ -523,6 +523,7 @@ function ProjectInstructionsEditor({
   instructions,
 }: ScopedProjectRef & { instructions: string }) {
   const gt = useGT();
+  const m = useMessages();
   const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [draft, setDraft] = useState<string | null>(null);

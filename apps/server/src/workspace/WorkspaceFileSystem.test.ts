@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as ManagedGuestWorkspace from "./ManagedGuestWorkspace.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";

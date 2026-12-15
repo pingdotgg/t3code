@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import { m } from "./i18n/messages";
 import {
   isPrivateClient,
   getPrivateClientStatus,
@@ -294,7 +293,7 @@ export async function retryPrivateDraftSave() {
   setPrivateClientStatus({
     phase: "saving",
     dirty: true,
-    message: m(msg("Saving drafts on the server.")),
+    message: msg("Saving drafts on the server."),
   });
   try {
     const { savePrivateClientDrafts } = await import("./privateClientDrafts");
@@ -310,7 +309,7 @@ export async function retryPrivateDraftSave() {
       message:
         error instanceof Error
           ? error.message
-          : m(msg("Drafts were not saved. Keep this window open and reconnect.")),
+          : msg("Drafts were not saved. Keep this window open and reconnect."),
     });
   }
 }
@@ -345,7 +344,7 @@ const composerPersistStorage: PersistStorage<ComposerPersistState> = {
     setPrivateClientStatus({
       phase: "saving",
       dirty: true,
-      message: m(msg("Saving drafts on the server.")),
+      message: msg("Saving drafts on the server."),
     });
     privateDebouncedStorage.setItem(name, value);
   },
@@ -4835,8 +4834,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           setPrivateClientStatus({
             phase: "error",
             hydrated: false,
-            message:
-              error instanceof Error ? error.message : m(msg("Could not load server drafts.")),
+            message: error instanceof Error ? error.message : msg("Could not load server drafts."),
           });
         else
           setPrivateClientStatus({

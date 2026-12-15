@@ -1,5 +1,4 @@
 import { msg } from "gt-react";
-import { m } from "./i18n/messages";
 import { EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appAtomRegistry } from "./rpc/atomRegistry";
@@ -65,7 +64,7 @@ const storage = createPrivateDraftStorage({
 });
 
 export async function readPrivateClientDrafts(): Promise<string | null> {
-  setPrivateClientStatus({ phase: "loading", message: m(msg("Loading drafts from the server.")) });
+  setPrivateClientStatus({ phase: "loading", message: msg("Loading drafts from the server.") });
   const content = await storage.read();
   setPrivateClientStatus({ unavailableServers: storage.unavailableCount() });
   return content;

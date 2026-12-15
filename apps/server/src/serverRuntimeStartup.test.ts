@@ -415,6 +415,8 @@ const layerStartupDependencies = (options: {
             }),
           ),
         prepareRun: () => Effect.void,
+        createCoordinationProject: () => Effect.die("unexpected createCoordinationProject"),
+        openProjectCoordinator: () => Effect.die("unexpected openProjectCoordinator"),
       }),
     ),
     Layer.succeed(

@@ -202,7 +202,7 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedM
 
 // Only explicit file annotations and file-scoped review findings count. A code sample
 // or a user's own instructions may contain exactly the same text.
-export function hasAgentReviewComment(event: ProviderAdapter.ProviderAdapterV2Event): boolean {
+export function hasAgentReviewComment(event: ProviderAdapter.ProviderAdapterEvent): boolean {
   const message =
     event.type === "message.updated" && event.message.role === "assistant"
       ? event.message

@@ -1062,7 +1062,7 @@ it.effect("a project conversation records each successful worker launch exactly 
       coordinatorRun: { threadId, runId: RunId.make("missing") },
     };
     assert.isTrue(Result.isFailure(yield* service.launch(invalid).pipe(Effect.result)));
-    assert.isNull(yield* threads.getThreadShell(invalid.threadId));
+    assert.isNull(yield* threads.getThreadShell(ThreadId.make("failed-worker")));
     const parent = yield* threads.getThreadProjection(threadId);
     assert.lengthOf(
       parent.turnItems.filter((item) => item.type === "thread_created"),

@@ -2742,7 +2742,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       reading = true;
       yield* thread.resume();
       const resume = controller.requests().findLast((r) => r.method === "thread/resume");
-      assert.equal((resume?.params as { readonly modelProvider?: string }).modelProvider, expected);
+      assert.equal(
+        (resume?.params as { readonly modelProvider?: string } | undefined)?.modelProvider,
+        expected,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

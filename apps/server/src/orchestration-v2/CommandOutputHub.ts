@@ -165,31 +165,34 @@ export const make = Effect.gen(function* () {
       { discard: true },
     );
 
-  const append: CommandOutputHubShape["append"] = ({ chunk, replace, ...target }) =>
-    Effect.gen(function* () {
-      if (chunk.length === 0) return;
-      const key = commandKey(target);
-      setBounded(
-        latestByThread,
-        target.threadId,
-        { atMs: yield* Clock.currentTimeMillis, itemId: target.itemId },
-        MAX_OUTPUT_THREADS,
-      );
-      const tail = appendTerminalOutputScreen(
-        replace === true
-          ? EMPTY_TERMINAL_OUTPUT_SCREEN
-          : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
-        chunk,
-      );
-      setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
-        // Eviction invalidates viewers' state; resync on their next frame.
-        for (const subscriber of subscribers.get(oldest) ?? []) {
-          subscriber.needsReplace = true;
-          subscriber.pendingAppend = "";
-        }
-      });
-      yield* wakeAll(key, chunk, replace === true);
+  const append: CommandOutputHubShape["append"] = Effect.fn("CommandOutputHub.append")(function* ({
+    chunk,
+    replace,
+    ...target
+  }) {
+    if (chunk.length === 0) return;
+    const key = commandKey(target);
+    setBounded(
+      latestByThread,
+      target.threadId,
+      { atMs: yield* Clock.currentTimeMillis, itemId: target.itemId },
+      MAX_OUTPUT_THREADS,
+    );
+    const tail = appendTerminalOutputScreen(
+      replace === true
+        ? EMPTY_TERMINAL_OUTPUT_SCREEN
+        : (tails.get(key) ?? EMPTY_TERMINAL_OUTPUT_SCREEN),
+      chunk,
+    );
+    setBounded(tails, key, tail, MAX_LIVE_COMMANDS, (oldest) => {
+      // Eviction invalidates viewers' state; resync on their next frame.
+      for (const subscriber of subscribers.get(oldest) ?? []) {
+        subscriber.needsReplace = true;
+        subscriber.pendingAppend = "";
+      }
     });
+    yield* wakeAll(key, chunk, replace === true);
+  });
 
   const finish: CommandOutputHubShape["finish"] = (target) =>
     Effect.sync(() => {

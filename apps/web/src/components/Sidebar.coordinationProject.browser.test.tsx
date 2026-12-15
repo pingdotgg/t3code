@@ -31,11 +31,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
-
 it("opens coordination tasks alongside their coordinator in either sidebar layout", async () => {
   await page.viewport(1400, 900);
   const coordinator = threadWithHistory("effort-coordinator", 1);

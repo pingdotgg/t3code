@@ -364,7 +364,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly guest?: {
-    readonly launch: ProviderAdapter.ProviderAdapterV2GuestLaunch;
+    readonly launch: ProviderAdapter.ProviderAdapterGuestLaunch;
     readonly threadId: ThreadId;
   };
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;

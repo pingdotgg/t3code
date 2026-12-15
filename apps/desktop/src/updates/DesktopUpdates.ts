@@ -1486,18 +1486,16 @@ export const make = Effect.gen(function* () {
       }),
     ),
     emitState,
-    canCheckReleaseDownload: hasUpdateFeedConfig.pipe(
-      Effect.map(
-        (hasFeed) =>
-          desktopFork !== undefined &&
-          environment.platform === "darwin" &&
-          environment.runtimeInfo.appArch === "arm64" &&
-          environment.isPackaged &&
-          !environment.isDevelopment &&
-          !config.disableAutoUpdate &&
-          policy.mode !== "off" &&
-          !hasFeed,
-      ),
+    canCheckReleaseDownload: Effect.sync(
+      () =>
+        desktopFork !== undefined &&
+        environment.platform === "darwin" &&
+        environment.runtimeInfo.appArch === "arm64" &&
+        environment.isPackaged &&
+        !environment.isDevelopment &&
+        !config.disableAutoUpdate &&
+        policy.mode !== "off" &&
+        !(Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined),
     ),
     disabledReason: Ref.get(updateStateRef).pipe(
       Effect.flatMap((state) => resolveStateDisabledReason(state.channel)),

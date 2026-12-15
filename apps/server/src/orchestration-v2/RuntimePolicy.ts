@@ -221,7 +221,7 @@ export const layerFromProjectStore: Layer.Layer<
                 ),
               );
         if (guestLaunch !== null) {
-          return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
             runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
             interactionMode: input.thread.interactionMode,
             cwd,
