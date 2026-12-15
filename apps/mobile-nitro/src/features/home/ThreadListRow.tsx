@@ -1843,6 +1843,12 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
+  const trailingDivider =
+    ((variant === "card" && !grouped) || item.item.groupEnd === true) &&
+    item.showTrailingDivider &&
+    !sidebarPane ? (
+      <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
+    ) : null;
   const rowContent = (
     <>
       {grouped ? (
@@ -1854,17 +1860,13 @@ function ThreadListRowView(props: ThreadRowData) {
         />
       ) : null}
       {bodyWithSelection}
-      {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
-      item.showTrailingDivider &&
-      !sidebarPane ? (
-        <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
-      ) : null}
     </>
   );
   if (selectionMode) {
     return (
       <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
+        {trailingDivider}
         <MenuOverlay
           items={[]}
           onSelect={() => {}}
@@ -1886,7 +1888,7 @@ function ThreadListRowView(props: ThreadRowData) {
 
   // The swipe view stays mounted while the row cannot swipe: swiping becomes available once the
   // host answers, and a row whose root changed then would be built a second time.
-  return (
+  const swipeable = (
     <SwipeActions
       actions={swipeActionSpecs}
       hasActions={canSwipe}
@@ -1905,6 +1907,13 @@ function ThreadListRowView(props: ThreadRowData) {
         {row}
       </ContextMenu>
     </SwipeActions>
+  );
+  if (sidebarPane) return swipeable;
+  return (
+    <View style={background}>
+      {swipeable}
+      {trailingDivider}
+    </View>
   );
 }
 

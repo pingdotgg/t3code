@@ -1204,6 +1204,11 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     />
   );
 
+  const trailingDivider =
+    !sidebarPane && THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+      <View className="ml-5 h-px bg-border-subtle" />
+    ) : null;
+
   return (
     <>
       {props.showPendingDivider ? (
@@ -1217,6 +1222,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
         threadKey={pendingTask.key}
         backgroundColor={rowAppearance.swipeBackgroundColor}
         containerStyle={rowAppearance.swipeContainerStyle}
+        divider={trailingDivider}
         enableTrackpadSwipe
         fullSwipeAction="primary"
         fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}
@@ -1260,12 +1266,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
               {sidebarPane ? (
                 rowContent
               ) : (
-                <View>
-                  <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
-                  {THREAD_LIST_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
-                    <View className="ml-5 h-px bg-border-subtle" />
-                  ) : null}
-                </View>
+                <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{rowContent}</View>
               )}
             </RowPressable>
           </Menu>
@@ -2458,14 +2459,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         {sidebarPane ? (
           selectableCardContent
         ) : (
-          <View>
-            <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
-            {THREAD_LIST_ROW_DIVIDERS &&
-            props.showTrailingDivider !== false &&
-            (!grouped || props.groupEnd) ? (
-              <View className="ml-5 h-px bg-border-subtle" />
-            ) : null}
-          </View>
+          <View className={THREAD_LIST_ROW_CONTENT_CLASS_NAME}>{selectableCardContent}</View>
         )}
       </RowPressable>
     ) : (
@@ -2633,8 +2627,22 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       </RowPressable>
     );
 
+  const trailingDivider =
+    (variant === "card" || Boolean(props.outline)) &&
+    !sidebarPane &&
+    THREAD_LIST_ROW_DIVIDERS &&
+    props.showTrailingDivider !== false &&
+    (!grouped || props.groupEnd) ? (
+      <View className="ml-5 h-px bg-border-subtle" />
+    ) : null;
+
   if (props.preview || selectionMode || !canUseMenu)
-    return <View style={swipeContainerStyle}>{rowContent(() => {})}</View>;
+    return (
+      <View style={swipeContainerStyle}>
+        {rowContent(() => {})}
+        {trailingDivider}
+      </View>
+    );
 
   const withMenu = (close: () => void) => (
     <Menu
@@ -2656,7 +2664,10 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
       {!primaryAction ? (
-        <View style={swipeContainerStyle}>{withMenu(() => {})}</View>
+        <View style={swipeContainerStyle}>
+          {withMenu(() => {})}
+          {trailingDivider}
+        </View>
       ) : (
         <ThreadSwipeable
           dormant={dormant}
@@ -2664,6 +2675,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           backgroundColor={rowAppearance.swipeBackgroundColor}
           compactActions={variant !== "card"}
           containerStyle={swipeContainerStyle}
+          divider={trailingDivider}
           enableTrackpadSwipe
           fullSwipeAction={buttons.primary === null ? "none" : "primary"}
           fullSwipeWidth={props.fullSwipeWidth ?? windowWidth - 32}

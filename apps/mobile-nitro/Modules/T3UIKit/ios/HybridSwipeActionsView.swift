@@ -52,9 +52,12 @@ private enum Metrics {
   static let circle: CGFloat = 36
   static let icon: CGFloat = 15
   static let compactCircle: CGFloat = 28
+  static let minCircle: CGFloat = 22
   static let compactIcon: CGFloat = 13
   static let labelHeight: CGFloat = 14
+  static let compactLabelHeight: CGFloat = 12
   static let labelOffset: CGFloat = 2
+  static let verticalInset: CGFloat = 2
 }
 
 /// apps/mobile's thread row swipe (thread-swipe-actions.tsx). The React children are this view's
@@ -256,11 +259,28 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
   private func layoutButtons(height: CGFloat) {
     let width = actionsWidth
     let threshold = fullSwipeThreshold
-    let isCompact = compact || height < Metrics.circle + Metrics.labelOffset * 2 + Metrics.labelHeight
-    let circle = isCompact ? Metrics.compactCircle : Metrics.circle
-    let showsLabel = !isCompact || height >= circle + 12
-    let stackHeight = circle + (showsLabel ? Metrics.labelHeight : 0)
-    let circleTop = ((height - stackHeight) / 2).rounded()
+    let fullHeight =
+      Metrics.circle + Metrics.labelOffset * 2 + Metrics.labelHeight + Metrics.verticalInset * 2
+    let isCompact = compact || height < fullHeight
+    let available = max(height - Metrics.verticalInset * 2, 0)
+    let compactLabelHeight = min(
+      Metrics.labelHeight, max(Metrics.compactLabelHeight, available - Metrics.compactCircle))
+    let showsLabel = !isCompact || available - compactLabelHeight >= Metrics.minCircle
+    let labelHeight = isCompact ? compactLabelHeight : Metrics.labelHeight
+    let circle: CGFloat
+    if !isCompact {
+      circle = Metrics.circle
+    } else if showsLabel {
+      circle = min(Metrics.compactCircle, floor(available - labelHeight))
+    } else {
+      circle = min(Metrics.compactCircle, max(Metrics.minCircle, floor(available)))
+    }
+    let iconSize =
+      isCompact
+      ? (circle * (Metrics.compactIcon / Metrics.compactCircle)).rounded()
+      : Metrics.icon
+    let stackHeight = circle + (showsLabel ? labelHeight : 0)
+    let circleTop = max(Metrics.verticalInset, ((height - stackHeight) / 2).rounded())
     let stretch = max(reveal - width, 0)
     let fullProgress = progress(reveal, from: width, to: threshold + 20)
     let armedProgress = progress(reveal, from: threshold, to: threshold + 20)
@@ -286,14 +306,14 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
         x: circleLeft - pillStretch, y: circleTop, width: circle + pillStretch, height: circle)
       button.pill.layer.cornerRadius = circle / 2
       button.icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
-        pointSize: isCompact ? Metrics.compactIcon : Metrics.icon, weight: .semibold)
+        pointSize: iconSize, weight: .semibold)
       button.icon.frame = CGRect(
         x: circleLeft - pillStretch * (0.5 + armedProgress * 0.5), y: circleTop,
         width: circle, height: circle)
       button.label.isHidden = !showsLabel
       button.label.frame = CGRect(
         x: -pillStretch * 0.5, y: circleTop + circle + (isCompact ? 0 : Metrics.labelOffset),
-        width: Metrics.slotWidth, height: Metrics.labelHeight)
+        width: Metrics.slotWidth, height: labelHeight)
       button.label.alpha =
         primary
         ? 1 - progress(reveal, from: threshold - 24, to: threshold)

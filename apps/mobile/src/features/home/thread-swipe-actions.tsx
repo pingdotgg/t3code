@@ -55,7 +55,9 @@ const ACTION_ITEM_WIDTH = 58;
 const ACTION_CIRCLE_SIZE = 36;
 const ACTION_ICON_SIZE = 15;
 const COMPACT_ACTION_CIRCLE_SIZE = 28;
+const MIN_ACTION_CIRCLE_SIZE = 22;
 const COMPACT_ACTION_ICON_SIZE = 13;
+const ACTION_VERTICAL_INSET = 2;
 // At the default app text size, "Unarchive", the longest label, fills its slot at about 1.12x.
 const ACTION_LABEL_MAX_FONT_SCALE = 1.1;
 const ACTION_LABEL_MIN_HEIGHT = 14;
@@ -90,12 +92,87 @@ function swipeActionsWidth(hasSecondaryAction: boolean) {
   return hasSecondaryAction ? THREAD_SWIPE_ACTIONS_WIDTH : ACTION_ITEM_WIDTH;
 }
 
-function fullActionStackHeight(labelLineHeight: number, fontScale: number) {
-  const labelHeight = labelLineHeight * Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+interface SwipeActionLayout {
+  readonly circleSize: number;
+  readonly iconSize: number;
+  readonly showLabel: boolean;
+  readonly labelLineHeight: number;
+  readonly labelMinHeight: number;
+  readonly labelOffset: number;
+}
+
+function resolveSwipeActionLayout(input: {
+  readonly compact: boolean;
+  readonly rowHeight: number;
+  readonly labelFontSize: number;
+  readonly labelLineHeight: number;
+  readonly fontScale: number;
+}): SwipeActionLayout {
+  const effectiveFontScale = Math.min(input.fontScale, ACTION_LABEL_MAX_FONT_SCALE);
+  const scaledLabelHeight = input.labelLineHeight * effectiveFontScale;
+  const fullLabelHeight = Math.max(ACTION_LABEL_MIN_HEIGHT, scaledLabelHeight);
   // The offset shifts the label after centering, so it needs room on both sides.
-  return (
-    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + Math.max(ACTION_LABEL_MIN_HEIGHT, labelHeight)
+  const fullStackHeight =
+    ACTION_CIRCLE_SIZE + ACTION_LABEL_OFFSET * 2 + fullLabelHeight + ACTION_VERTICAL_INSET * 2;
+  const isCompact = input.compact || (input.rowHeight > 0 && input.rowHeight < fullStackHeight);
+
+  if (!isCompact) {
+    return {
+      circleSize: ACTION_CIRCLE_SIZE,
+      iconSize: ACTION_ICON_SIZE,
+      showLabel: true,
+      labelLineHeight: input.labelLineHeight,
+      labelMinHeight: ACTION_LABEL_MIN_HEIGHT,
+      labelOffset: ACTION_LABEL_OFFSET,
+    };
+  }
+
+  if (input.rowHeight <= 0) {
+    return {
+      circleSize: COMPACT_ACTION_CIRCLE_SIZE,
+      iconSize: COMPACT_ACTION_ICON_SIZE,
+      showLabel: true,
+      labelLineHeight: input.labelLineHeight,
+      labelMinHeight: 0,
+      labelOffset: 0,
+    };
+  }
+
+  const availableHeight = Math.max(input.rowHeight - ACTION_VERTICAL_INSET * 2, 0);
+  const minRenderedLabelHeight = Math.min(
+    scaledLabelHeight,
+    Math.round(input.labelFontSize * 1.1 * effectiveFontScale),
   );
+  const renderedLabelHeight = Math.min(
+    scaledLabelHeight,
+    Math.max(minRenderedLabelHeight, availableHeight - COMPACT_ACTION_CIRCLE_SIZE),
+  );
+  const roomForCircle = availableHeight - renderedLabelHeight;
+
+  if (roomForCircle >= MIN_ACTION_CIRCLE_SIZE) {
+    const circleSize = Math.min(COMPACT_ACTION_CIRCLE_SIZE, Math.floor(roomForCircle));
+    return {
+      circleSize,
+      iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
+      showLabel: true,
+      labelLineHeight: renderedLabelHeight / effectiveFontScale,
+      labelMinHeight: 0,
+      labelOffset: 0,
+    };
+  }
+
+  const circleSize = Math.min(
+    COMPACT_ACTION_CIRCLE_SIZE,
+    Math.max(MIN_ACTION_CIRCLE_SIZE, Math.floor(availableHeight)),
+  );
+  return {
+    circleSize,
+    iconSize: Math.round(circleSize * (COMPACT_ACTION_ICON_SIZE / COMPACT_ACTION_CIRCLE_SIZE)),
+    showLabel: false,
+    labelLineHeight: input.labelLineHeight,
+    labelMinHeight: 0,
+    labelOffset: 0,
+  };
 }
 
 function resolveSecondaryAction(input: {
@@ -266,6 +343,8 @@ interface ThreadSwipeableProps {
   readonly children: (close: () => void) => ReactNode;
   readonly compactActions?: boolean;
   readonly containerStyle?: StyleProp<ViewStyle>;
+  /** Rendered below the swipeable so row dividers stay anchored while content slides. */
+  readonly divider?: ReactNode;
   readonly enabled?: boolean;
   readonly enableTrackpadSwipe?: boolean;
   /** Omitted uses Delete only with the built-in Delete secondary action; otherwise it uses primary. */
@@ -501,24 +580,32 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     if (swipeableRef.current) onSwipeableClose?.(swipeableRef.current);
   }, [onSwipeableClose]);
   const { fontScale } = useWindowDimensions();
-  const fullActionsHeight = fullActionStackHeight(useScaledTextRole("micro").lineHeight, fontScale);
+  const microTextRole = useScaledTextRole("micro");
   const [measuredRowHeight, setMeasuredRowHeight] = useState(0);
   // A shared value write from JS schedules UI work even when the dimension is unchanged.
   const lastLayout = useRef({ height: 0, width: props.fullSwipeWidth });
+  const lastSwipeableHeight = useRef(0);
   const onRowLayout = useCallback(
     ({ nativeEvent: { layout } }: LayoutChangeEvent) => {
-      if (layout.height !== lastLayout.current.height) {
-        rowHeight.set(layout.height);
-        setMeasuredRowHeight(layout.height);
-      }
+      if (layout.height !== lastLayout.current.height) rowHeight.set(layout.height);
       if (layout.width !== lastLayout.current.width) rowWidth.set(layout.width);
       lastLayout.current = layout;
     },
     [rowHeight, rowWidth],
   );
-  const compactActions =
-    props.compactActions === true ||
-    (measuredRowHeight > 0 && measuredRowHeight < fullActionsHeight);
+  const onSwipeableLayout = useCallback(({ nativeEvent: { layout } }: LayoutChangeEvent) => {
+    if (layout.height !== lastSwipeableHeight.current) {
+      lastSwipeableHeight.current = layout.height;
+      setMeasuredRowHeight(layout.height);
+    }
+  }, []);
+  const actionLayout = resolveSwipeActionLayout({
+    compact: props.compactActions === true,
+    rowHeight: measuredRowHeight,
+    labelFontSize: microTextRole.fontSize,
+    labelLineHeight: microTextRole.lineHeight,
+    fontScale,
+  });
   const { secondaryAction, threadTitle } = props;
   const actionSlotStyle = useMemo(
     () => ({ width: actionsWidth, height: "100%" as const }),
@@ -540,9 +627,9 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
             translation={translation}
           >
             <ThreadSwipeActions
+              actionLayout={actionLayout}
               backgroundColor={backgroundColor}
-              compact={compactActions}
-              rowHeight={measuredRowHeight}
+              fontScale={fontScale}
               fullSwipeAction={fullSwipeAction}
               fullSwipeThreshold={fullSwipeThreshold}
               onFullSwipeArmedChange={handleFullSwipeArmedChange}
@@ -571,35 +658,40 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
     <View style={collapsedInList ? COLLAPSED_ROW_STYLE : undefined}>
       <Animated.View style={dismissStyle}>
         <View onLayout={onRowLayout}>
-          <ReanimatedSwipeable
-            ref={swipeableRef}
-            animationOptions={THREAD_SWIPE_SPRING}
-            childrenContainerStyle={childrenContainerStyle}
-            containerStyle={swipeableContainerStyle}
-            dragOffsetFromRight={-8}
-            enabled={gateEnabled && !isDismissing && props.enabled !== false}
-            enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
-            // Reject vertical pans via patched RNGH failOffsetY; simultaneous trackpad scrolls otherwise open rows on horizontal drift.
-            failOffsetY={FAIL_OFFSET_Y}
-            friction={1}
-            onSwipeableClose={handleSwipeableClose}
-            onSwipeableRelease={handleRelease}
-            onSwipeableOpenStartDrag={handleWillOpen}
-            onSwipeableWillOpen={handleWillOpen}
-            overshootFriction={1}
-            overshootRight={fullSwipeAction !== "none"}
-            renderRightActions={renderRightActions}
-            rightThreshold={actionsWidth * 0.42}
-            // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
-            // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
-            simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
-          >
-            {
-              /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
-              props.children(close)
-              /* oxlint-enable react/refs */
-            }
-          </ReanimatedSwipeable>
+          <View style={swipeableContainerStyle}>
+            <View onLayout={onSwipeableLayout}>
+              <ReanimatedSwipeable
+                ref={swipeableRef}
+                animationOptions={THREAD_SWIPE_SPRING}
+                childrenContainerStyle={childrenContainerStyle}
+                containerStyle={childrenContainerStyle}
+                dragOffsetFromRight={-8}
+                enabled={gateEnabled && !isDismissing && props.enabled !== false}
+                enableTrackpadTwoFingerGesture={props.enableTrackpadSwipe ?? true}
+                // Reject vertical pans via patched RNGH failOffsetY; simultaneous trackpad scrolls otherwise open rows on horizontal drift.
+                failOffsetY={FAIL_OFFSET_Y}
+                friction={1}
+                onSwipeableClose={handleSwipeableClose}
+                onSwipeableRelease={handleRelease}
+                onSwipeableOpenStartDrag={handleWillOpen}
+                onSwipeableWillOpen={handleWillOpen}
+                overshootFriction={1}
+                overshootRight={fullSwipeAction !== "none"}
+                renderRightActions={renderRightActions}
+                rightThreshold={actionsWidth * 0.42}
+                // Only iPad trackpad pans need rows to swipe while the list scrolls; on Android touch it
+                // lets a diagonal swipe scroll the list, which the scroll gate turns into a closed row.
+                simultaneousWith={Platform.OS === "ios" ? props.simultaneousWith : undefined}
+              >
+                {
+                  /* oxlint-disable react/refs -- The render callback receives a close/open handler; only invoking that handler accesses the ref. */
+                  props.children(close)
+                  /* oxlint-enable react/refs */
+                }
+              </ReanimatedSwipeable>
+            </View>
+            {props.divider}
+          </View>
         </View>
       </Animated.View>
     </View>
@@ -634,41 +726,36 @@ function SwipeActionSlot({
 
 function SwipeActionButton(props: {
   readonly accessibilityLabel: string;
+  readonly actionLayout: SwipeActionLayout;
   readonly actionsWidth: number;
+  readonly fontScale: number;
   readonly tone: "primary" | "secondary" | "danger";
-  readonly compact: boolean;
   readonly entryRange: readonly [number, number];
   readonly fullSwipeThreshold: number;
   readonly icon: ComponentProps<typeof SymbolView>["name"];
   readonly label: string;
   readonly menu?: ThreadSwipeAction["menu"];
   readonly onPress: () => void;
-  readonly rowHeight: number;
   /** A trailing action slides left under the stretching action's pill on a full swipe. */
   readonly slidesUnderStretch: boolean;
   readonly stretchesOnFullSwipe: boolean;
   readonly translation: SharedValue<number>;
 }) {
   const {
+    actionLayout,
     actionsWidth,
     entryRange: [entryRangeStart, entryRangeEnd],
+    fontScale,
     fullSwipeThreshold,
     slidesUnderStretch,
     stretchesOnFullSwipe,
     translation,
   } = props;
-  const circleSize = props.compact ? COMPACT_ACTION_CIRCLE_SIZE : ACTION_CIRCLE_SIZE;
-  const iconSize = props.compact ? COMPACT_ACTION_ICON_SIZE : ACTION_ICON_SIZE;
-  const { fontScale } = useWindowDimensions();
-  // Even compact actions can outgrow a short row at large app text sizes; shrink the label's
-  // leading to the room left under the circle.
-  const labelRoom =
-    props.compact && props.rowHeight > 0
-      ? (props.rowHeight - circleSize) / Math.min(fontScale, ACTION_LABEL_MAX_FONT_SCALE)
-      : Infinity;
-  const labelLineHeight = Math.min(useScaledTextRole("micro").lineHeight, labelRoom);
+  const { circleSize, iconSize, labelLineHeight, labelMinHeight, labelOffset, showLabel } =
+    actionLayout;
   // Android scales lineHeight by the full font scale, past maxFontSizeMultiplier.
   const labelTextStyle = {
+    ...(Platform.OS === "android" && labelMinHeight === 0 ? { includeFontPadding: false } : {}),
     lineHeight:
       Platform.OS === "android" && fontScale > ACTION_LABEL_MAX_FONT_SCALE
         ? (labelLineHeight * ACTION_LABEL_MAX_FONT_SCALE) / fontScale
@@ -809,26 +896,28 @@ function SwipeActionButton(props: {
           />
         </Animated.View>
       </View>
-      {/* An offset, not padding: padding would grow the box and move the circle at 1x. */}
-      <Animated.View
-        style={[
-          {
-            justifyContent: "center",
-            minHeight: ACTION_LABEL_MIN_HEIGHT,
-            top: props.compact ? 0 : ACTION_LABEL_OFFSET,
-          },
-          labelStyle,
-        ]}
-      >
-        <Text
-          className="text-3xs font-t3-medium text-foreground-muted"
-          maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
-          numberOfLines={1}
-          style={labelTextStyle}
+      {showLabel ? (
+        /* An offset, not padding: padding would grow the box and move the circle at 1x. */
+        <Animated.View
+          style={[
+            {
+              justifyContent: "center",
+              minHeight: labelMinHeight,
+              top: labelOffset,
+            },
+            labelStyle,
+          ]}
         >
-          {props.label}
-        </Text>
-      </Animated.View>
+          <Text
+            className="text-3xs font-t3-medium text-foreground-muted"
+            maxFontSizeMultiplier={ACTION_LABEL_MAX_FONT_SCALE}
+            numberOfLines={1}
+            style={labelTextStyle}
+          >
+            {props.label}
+          </Text>
+        </Animated.View>
+      ) : null}
     </Pressable>
   );
 
@@ -862,13 +951,13 @@ function SwipeActionButton(props: {
 }
 
 function ThreadSwipeActions(props: {
+  readonly actionLayout: SwipeActionLayout;
   readonly backgroundColor: ColorValue;
-  readonly compact: boolean;
+  readonly fontScale: number;
   readonly fullSwipeAction?: "delete" | "primary" | "none";
   readonly fullSwipeThreshold: number;
   readonly onFullSwipeArmedChange: (armed: boolean) => void;
   readonly primaryAction: ThreadSwipeAction;
-  readonly rowHeight: number;
   readonly secondaryAction: ThreadSwipeSecondaryAction | null;
   readonly translation: SharedValue<number>;
 }) {
@@ -896,7 +985,9 @@ function ThreadSwipeActions(props: {
     >
       <SwipeActionButton
         accessibilityLabel={props.primaryAction.accessibilityLabel}
+        actionLayout={props.actionLayout}
         actionsWidth={actionsWidth}
+        fontScale={props.fontScale}
         tone={
           props.fullSwipeAction === "none"
             ? "secondary"
@@ -904,7 +995,6 @@ function ThreadSwipeActions(props: {
               ? "danger"
               : "primary"
         }
-        compact={props.compact}
         entryRange={
           secondaryAction === null
             ? [8, ACTION_ITEM_WIDTH * 0.72]
@@ -914,7 +1004,6 @@ function ThreadSwipeActions(props: {
         icon={props.primaryAction.icon}
         label={props.primaryAction.label}
         onPress={props.primaryAction.onPress}
-        rowHeight={props.rowHeight}
         slidesUnderStretch={false}
         stretchesOnFullSwipe={fullSwipeIsPrimary}
         translation={props.translation}
@@ -922,16 +1011,16 @@ function ThreadSwipeActions(props: {
       {secondaryAction === null ? null : (
         <SwipeActionButton
           accessibilityLabel={secondaryAction.accessibilityLabel}
+          actionLayout={props.actionLayout}
           actionsWidth={actionsWidth}
+          fontScale={props.fontScale}
           tone={secondaryAction.tone}
-          compact={props.compact}
           entryRange={[8, ACTION_ITEM_WIDTH * 0.72]}
           fullSwipeThreshold={props.fullSwipeThreshold}
           icon={secondaryAction.icon}
           label={secondaryAction.label}
           menu={secondaryAction.menu}
           onPress={secondaryAction.onPress}
-          rowHeight={props.rowHeight}
           slidesUnderStretch={fullSwipeIsPrimary}
           stretchesOnFullSwipe={!fullSwipeIsPrimary}
           translation={props.translation}
