@@ -934,8 +934,11 @@ const make = Effect.gen(function* () {
         if (provider?.resolveRemoteWebHost === undefined) continue;
       }
       const host = sourceControlDefinitions.changeRequestHost(identity, "unknown");
+      // A GitHub checkout's `insteadOf` rewrite can serve it from another host, known only once
+      // resolved; the listing filters it by that host.
       if (
         filter.host !== undefined &&
+        identity.provider !== "github" &&
         host !== "unknown" &&
         host !== filter.host.toLowerCase() &&
         httpRemoteHost(identity.locator.remoteUrl) !== filter.host.toLowerCase() &&

@@ -1123,17 +1123,34 @@ export const make = Effect.gen(function* () {
     kind: SourceControlProviderKind.make("github"),
     refineRepositoryIdentity,
     // The context keeps the remote's configured URL. Git fetches from its `url.<base>.insteadOf`
-    // rewrite, which can be a proxy holding the credential, so pull requests are read there. An SSH
-    // rewrite (e.g. ssh.github.com:443) only changes transport and never names an API host.
+    // rewrite, which can be a proxy holding the credential, so pull requests are read there. Only
+    // an HTTP(S) rewrite names an API host; SSH ones (ssh.github.com:443) only change transport.
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(function* ({
       cwd,
       context,
     }) {
       const fetched = yield* Cache.get(fetchedRemoteUrls, `${cwd}\u0000${context.remoteName}`);
-      return (
-        (fetched === "" || isSshRemoteUrl(fetched) ? null : gitHubApiHostForRemote(fetched)) ??
-        gitHubApiHostForRemote(context.remoteUrl)
-      );
+      const fetchedHost = /^https?:\/\//iu.test(fetched)
+        ? URL.parse(fetched)?.host.toLowerCase()
+        : undefined;
+      if (fetchedHost) {
+        const recognized = gitHubApiHostForRemote(fetched);
+        if (recognized !== null) return recognized;
+        // A proxy on a custom domain is GitHub when the user holds a credential for it.
+        const known = yield* api.credential(fetchedHost).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            GitHubCliMissingError: () => Effect.succeed(false),
+            GitHubHostDisabledError: () => Effect.succeed(true),
+            GitHubNotSignedInError: () => Effect.succeed(false),
+          }),
+          Effect.mapError((error) =>
+            providerError("resolveRemoteWebHost", cwd)(fromGitHubApiError(error)),
+          ),
+        );
+        if (known) return fetchedHost;
+      }
+      return gitHubApiHostForRemote(context.remoteUrl);
     }),
     // GitHub matches bare heads; read a full page to disambiguate forks by owner. A default branch
     // collides with most forks, so its owner-qualified lookup has GitHub filter by owner instead.

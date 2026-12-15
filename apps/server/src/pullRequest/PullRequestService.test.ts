@@ -1334,6 +1334,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen: Array<{ cwd: string; host: string }> = [];
+      const listed: string[] = [];
       const service = yield* makeService({
         sourceControlRegistrations: [
           {
@@ -1357,6 +1358,11 @@ it.effect(
               Effect.sync(() => {
                 seen.push({ cwd: input.cwd, host: input.host });
                 return changeRequest(input.number, "2026-07-02T00:00:00Z");
+              }),
+            listChangeRequests: (input) =>
+              Effect.sync(() => {
+                listed.push(`${input.host} ${input.repository}`);
+                return { items: [], truncated: false, continues: true };
               }),
           }),
         ],
@@ -1384,6 +1390,10 @@ it.effect(
         { cwd: "/app", host: "github.proxy.example" },
         { cwd: "/lib", host: "github.com" },
       ]);
+
+      // The Host filter offers the proxy, and selecting it lists the rewritten project.
+      yield* service.list({ state: "open", host: "github.proxy.example" });
+      assert.deepStrictEqual(listed, ["github.proxy.example acme/app"]);
     }),
 );
 

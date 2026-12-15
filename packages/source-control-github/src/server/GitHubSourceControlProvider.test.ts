@@ -371,7 +371,17 @@ describe("GitHubSourceControlProvider repository resolution", () => {
 describe("GitHubSourceControlProvider remote web host", () => {
   const remoteUrl = "https://github.com/acme/web.git";
   const resolveWith = (fetchedUrl: string) => {
-    const { layer } = harness({ remotes: remotesOutput(["origin", remoteUrl]), fetchedUrl });
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", remoteUrl]),
+      fetchedUrl,
+      api: {
+        // Signed in to github.com and to one proxy whose name does not say GitHub.
+        credential: (host) =>
+          host === "github.com" || host === "git.acme.test:8443"
+            ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` })
+            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+      },
+    });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const resolveWebHost = gh.resolveRemoteWebHost;
@@ -384,21 +394,27 @@ describe("GitHubSourceControlProvider remote web host", () => {
     }).pipe(Effect.provide(layer));
   };
 
-  it.effect("reads a remote rewritten by insteadOf through the host git fetches from", () =>
+  it.effect("reads a remote rewritten by insteadOf through the HTTPS host git fetches from", () =>
     Effect.gen(function* () {
-      assert.strictEqual(
-        yield* resolveWith("https://github.proxy.example/acme/web.git\n"),
-        "github.proxy.example",
-      );
+      for (const [fetched, host] of [
+        ["https://github.proxy.example/acme/web.git\n", "github.proxy.example"],
+        ["https://git.acme.test:8443/acme/web.git\n", "git.acme.test:8443"],
+        // No credential for an unrecognised host: it is not GitHub's.
+        ["https://mirror.acme.test/acme/web.git\n", "github.com"],
+      ] as const) {
+        assert.strictEqual(yield* resolveWith(fetched), host, fetched);
+      }
     }),
   );
 
   it.effect("keeps the configured host when insteadOf only switches to SSH", () =>
     Effect.gen(function* () {
-      assert.strictEqual(
-        yield* resolveWith("ssh://git@ssh.github.com:443/acme/web.git\n"),
-        "github.com",
-      );
+      for (const fetched of [
+        "ssh://git@ssh.github.com:443/acme/web.git\n",
+        "git+ssh://git@ssh.github.com:443/acme/web.git\n",
+      ]) {
+        assert.strictEqual(yield* resolveWith(fetched), "github.com", fetched);
+      }
     }),
   );
 });
