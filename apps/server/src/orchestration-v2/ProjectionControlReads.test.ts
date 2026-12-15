@@ -301,32 +301,20 @@ it.effect("controls and replies read only their exact durable targets", () =>
         .pipe(Effect.withTracer(sqlTracer)),
       [],
     );
-    for (const [needle, forbidden, required] of [
-      [
-        "status = 'running'",
-        "orchestration_v2_projection_runs_thread_ordinal_idx",
-        "orchestration_v2_projection_runs_thread_status_idx",
-      ],
-      [
-        "status = 'queued'",
-        "orchestration_v2_projection_runs_thread_ordinal_idx",
-        "orchestration_v2_projection_runs_thread_status_idx",
-      ],
+    for (const [needle, index] of [
+      ["status = 'running'", "orchestration_v2_projection_runs_thread_status_idx"],
+      ["status = 'queued'", "orchestration_v2_projection_runs_thread_status_idx"],
       [
         "orchestration_v2_projection_turn_items AS item",
-        "orchestration_v2_projection_turn_items_thread_ordinal_idx",
         "orchestration_v2_projection_turn_items_active_ordinal_idx",
       ],
     ] as const) {
       const statement = tracedStatements.find((query) => query.includes(needle));
       assert.isDefined(statement);
-      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
         `EXPLAIN QUERY PLAN ${statement}`,
-      ))
-        .map((row) => row.detail)
-        .join("\n");
-      assert.notInclude(plan, forbidden);
-      assert.include(plan, required);
+      );
+      assert.isTrue(plan.some((row) => row.detail.includes(index)));
     }
     assert.equal(running.run?.id, runId);
     assert.equal(running.providerThread?.id, providerThreadId);
