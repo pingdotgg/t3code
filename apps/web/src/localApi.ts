@@ -12,6 +12,11 @@ import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallba
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
 
 let cachedApi: LocalApi | undefined;
+let inAppContextMenus = false;
+
+export function setInAppContextMenus(enabled: boolean): void {
+  inAppContextMenus = enabled;
+}
 
 export function createLocalApi(): LocalApi {
   return {
@@ -65,16 +70,14 @@ export function createLocalApi(): LocalApi {
         source?: ContextMenuSource,
       ): Promise<T | null> => {
         const m = await getMessages();
-        if (window.desktopBridge) {
+        if (window.desktopBridge && !inAppContextMenus) {
           return window.desktopBridge.showContextMenu(items, position, source) as Promise<T | null>;
         }
         return showContextMenuFallback(items, position, source, m);
       },
       // Unlike native menus, the DOM fallback needs dismissal when underlying state disappears.
       close: async () => {
-        if (!window.desktopBridge) {
-          dismissContextMenu();
-        }
+        dismissContextMenu();
       },
     },
     persistence: {

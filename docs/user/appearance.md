@@ -39,6 +39,7 @@ Open **Custom CSS** in the theme editor for styling beyond palette colors. Custo
 - Use `.dark` or `:root:not(.dark)` to target one appearance.
 - Target `data-slot` and other `data-` attributes (such as `[data-chat-header]` or `[data-slot="button"]`) rather than class names, which change between releases.
 - External resource loading (`@import`, `image-set()`, and non-`data:`/`#id` `url()`) is blocked for security. Use a [background image](#background-image) for full-size images.
+- On desktop, right-click menus are your system's menus, which themes and CSS cannot reach. Turn on **Settings → Labs → In-app right-click menus** to use T3 Code's own menus, as on web.
 - **Recovery**: If custom CSS hides something you need, run `t3 theme set t3-chat` on the server or press `Cmd+Option+A` / `Ctrl+Alt+A` to switch themes.
 
 ### Ask an agent
