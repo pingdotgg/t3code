@@ -63,6 +63,7 @@ export function buildCommitMessagePrompt(input: CommitMessagePromptInput) {
     "Rules:",
     "- subject must be imperative, <= 72 chars, and no trailing period",
     "- body can be empty string or short bullet points",
+    "- trailers an instruction asks for go in a final block after a blank line, as unbulleted `Key: value` lines, never as bullet points",
     ...(wantsBranch
       ? ["- branch must be a short semantic git branch fragment for this change"]
       : []),

@@ -3425,7 +3425,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     readonly runs: ReadonlyArray<{
       readonly modelSelection: ModelSelection;
       readonly text: string;
-      readonly status?: "rolled_back";
+      readonly status?: "rolled_back" | "queued";
     }>;
   }) {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -3484,8 +3484,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           activeAttemptId: null,
           status: spec.status ?? "completed",
           requestedAt: createdAt,
-          startedAt: createdAt,
-          completedAt: createdAt,
+          startedAt: spec.status === "queued" ? null : createdAt,
+          completedAt: spec.status === "queued" ? null : createdAt,
           checkpointId: null,
           contextHandoffId: null,
         },
@@ -3711,6 +3711,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const { commit } = yield* commitPrompt({ action: "commit" });
 
       expect(commit).not.toContain("Implementation metadata");
+      expect(commit).not.toContain("attribution");
+    }),
+  );
+
+  it.effect("commit does not credit the selected model when no run has started", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:commit-no-started-run");
+      const { commit } = yield* commitPrompt({
+        action: "commit",
+        threadId,
+        seed: (worktreePath) =>
+          seedPrThread({
+            threadId,
+            worktreePath,
+            runs: [
+              {
+                modelSelection: {
+                  instanceId: claudeWorkProvider.instanceId,
+                  model: "claude-opus-5-5",
+                },
+                text: "Add the file",
+                status: "queued",
+              },
+            ],
+          }),
+      });
+
+      expect(commit).not.toContain("Implementation metadata");
+      expect(commit).not.toContain("claude-opus-5-5");
       expect(commit).not.toContain("attribution");
     }),
   );

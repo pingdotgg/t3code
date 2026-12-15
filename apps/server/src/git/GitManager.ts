@@ -344,10 +344,17 @@ interface ThreadContext {
   readonly producedBy:
     | ReadonlyArray<{ readonly model: string; readonly harness?: string | undefined }>
     | undefined;
+  // Unlike producedBy, never falls back to the thread's selected model: a commit message
+  // should not credit a model that has not run.
+  readonly startedProducedBy: ThreadContext["producedBy"];
   // Rendered on demand: only the PR description uses the digest.
   readonly history: () => string | undefined;
 }
-const NO_THREAD_CONTEXT: ThreadContext = { producedBy: undefined, history: () => undefined };
+const NO_THREAD_CONTEXT: ThreadContext = {
+  producedBy: undefined,
+  startedProducedBy: undefined,
+  history: () => undefined,
+};
 // One action reads its thread once; the commit and the PR description share the result.
 type ThreadContextRead = Effect.Effect<ThreadContext>;
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
@@ -1049,6 +1056,7 @@ export const make = Effect.gen(function* () {
       );
       return {
         producedBy,
+        startedProducedBy: runSelections.length > 0 ? producedBy : undefined,
         history: () => {
           const selected = selectHistory({
             messages: visibleTurnItems.flatMap(
@@ -2939,7 +2947,9 @@ export const make = Effect.gen(function* () {
       }
 
       const policy = yield* resolveStylePolicy(input.cwd, input.settings);
-      const { producedBy } = input.threadContext ? yield* input.threadContext : NO_THREAD_CONTEXT;
+      const { startedProducedBy: producedBy } = input.threadContext
+        ? yield* input.threadContext
+        : NO_THREAD_CONTEXT;
 
       const generated = yield* textGeneration
         .generateCommitMessage({

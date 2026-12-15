@@ -19,6 +19,14 @@ describe("buildCommitMessagePrompt", () => {
     expect(prompt).not.toContain("Co-authored-by");
   });
 
+  it("asks for requested trailers as unbulleted lines in a final block", () => {
+    const { prompt } = buildCommitMessagePrompt(staged);
+
+    expect(prompt).toContain(
+      "- trailers an instruction asks for go in a final block after a blank line, as unbulleted `Key: value` lines, never as bullet points",
+    );
+  });
+
   it("adds nothing without producers", () => {
     for (const producedBy of [undefined, []]) {
       const { prompt } = buildCommitMessagePrompt({ ...staged, producedBy });
