@@ -1667,27 +1667,23 @@ function IssueCreateFormBody({
     destination && platformSelected
       ? sourceControlEnvironment.issueMetadata({
           environmentId: target.environmentId,
-          input: { ...target, type, subtype, query: personQuery },
+          input: { ...target, type, subtype: "", query: "" },
         })
       : null,
   );
-  const effectiveSubtype =
-    subtypeTouched || subtype
-      ? subtype
-      : baseMetadata.data?.subtypes.length === 1
-        ? baseMetadata.data.subtypes[0]!.value
-        : "";
-  const autoSubtypeMetadata = useEnvironmentQuery(
-    destination && platformSelected && effectiveSubtype && effectiveSubtype !== subtype
+  const subtypes = baseMetadata.data?.subtypes ?? [];
+  const effectiveSubtype = subtypeTouched || subtype ? subtype : (subtypes[0]?.value ?? "");
+  const subtypeMetadata = useEnvironmentQuery(
+    destination && platformSelected && effectiveSubtype
       ? sourceControlEnvironment.issueMetadata({
           environmentId: target.environmentId,
           input: { ...target, type, subtype: effectiveSubtype, query: personQuery },
         })
       : null,
   );
-  const metadata =
-    effectiveSubtype && effectiveSubtype !== subtype ? autoSubtypeMetadata : baseMetadata;
-  const subtypes = baseMetadata.data?.subtypes ?? [];
+  const metadata = effectiveSubtype ? subtypeMetadata : baseMetadata;
+  const metadataFields = metadata.data?.fields ?? [];
+  const hasAssignedField = metadataFields.some((field) => field.variable === "assigned");
   const effectiveAssignee =
     assigneeTouched || assignee
       ? assignee
@@ -1699,7 +1695,32 @@ function IssueCreateFormBody({
       ? (fields[variable] ?? "")
       : target.provider === "meituan" && variable === MEITUAN_DEV_END_DATE_FIELD
         ? (defaultDevEndDate ?? "")
-        : "";
+        : target.provider === "meituan" && variable === "assigned"
+          ? effectiveAssignee
+          : "";
+  const metadataLoading = baseMetadata.isPending || subtypeMetadata.isPending;
+  const metadataError = subtypeMetadata.error ?? baseMetadata.error;
+  const missingRequiredFields = metadataFields
+    .filter((field) => field.required && !fieldValue(field.variable).trim())
+    .map((field) => field.label);
+  const submitBlockReason =
+    busy || uncertain || Boolean(metadataError)
+      ? null
+      : metadataLoading
+        ? t("Loading fields...")
+        : !platformSelected || !projectId || !destination
+          ? t("Select a destination first.")
+          : target.provider === "meituan" && !effectiveSubtype
+            ? subtypes.length === 0
+              ? t("No subtypes available.")
+              : t("Select a subtype to continue.")
+            : !title.trim()
+              ? t("Enter a title to create.")
+              : missingRequiredFields.length > 0
+                ? t("Required: {fields}", {
+                    fields: missingRequiredFields.join(uiLanguage === "zh-CN" ? "、" : ", "),
+                  })
+                : null;
   const people = useEnvironmentQuery(
     destination && platformSelected
       ? sourceControlEnvironment.issuePeople({
@@ -1761,9 +1782,13 @@ function IssueCreateFormBody({
       target.provider === "meituan" &&
       !(MEITUAN_DEV_END_DATE_FIELD in resolvedFields) &&
       defaultDevEndDate &&
-      metadata.data?.fields.some((field) => field.variable === MEITUAN_DEV_END_DATE_FIELD)
+      metadataFields.some((field) => field.variable === MEITUAN_DEV_END_DATE_FIELD)
     ) {
       resolvedFields[MEITUAN_DEV_END_DATE_FIELD] = defaultDevEndDate;
+    }
+    const assignedFieldValue = hasAssignedField ? fieldValue("assigned").trim() : "";
+    if (hasAssignedField && assignedFieldValue && !("assigned" in resolvedFields)) {
+      resolvedFields.assigned = assignedFieldValue;
     }
     const result = await command({
       environmentId: target.environmentId,
@@ -1773,7 +1798,7 @@ function IssueCreateFormBody({
         body,
         type,
         subtype: effectiveSubtype,
-        assignees: effectiveAssignee ? [effectiveAssignee] : [],
+        assignees: hasAssignedField ? [] : effectiveAssignee ? [effectiveAssignee] : [],
         fields: resolvedFields,
       },
     });
@@ -1829,9 +1854,11 @@ function IssueCreateFormBody({
             setProjectId(ProjectId.make(value));
             setProvider(null);
             setAssignee("");
+            setAssigneeTouched(false);
             setPersonQuery("");
             setSelectedSourceKey("");
             setSubtype("");
+            setSubtypeTouched(false);
             setFields({});
           }}
         />
@@ -1848,9 +1875,11 @@ function IssueCreateFormBody({
           onChange={(value) => {
             setProvider(value === "github" ? "github" : "meituan");
             setAssignee("");
+            setAssigneeTouched(false);
             setPersonQuery("");
             setSelectedSourceKey("");
             setSubtype("");
+            setSubtypeTouched(false);
             setFields({});
           }}
         />
@@ -1952,26 +1981,41 @@ function IssueCreateFormBody({
         returnKeyType="search"
         editable={!busy}
       />
-      <IssuePicker
-        label={t("Assignee")}
-        value={effectiveAssignee}
-        options={[{ value: "", label: t("Unassigned") }, ...peopleOptions]}
-        onChange={(value) => {
-          setAssignee(value);
-          setAssigneeTouched(true);
-        }}
-        disabled={busy}
-      />
-      {metadata.data?.fields.map((field) => {
+      {!hasAssignedField ? (
+        <IssuePicker
+          label={t("Assignee")}
+          value={effectiveAssignee}
+          options={[{ value: "", label: t("Unassigned") }, ...peopleOptions]}
+          onChange={(value) => {
+            setAssignee(value);
+            setAssigneeTouched(true);
+          }}
+          disabled={busy}
+        />
+      ) : null}
+      {metadataFields.map((field) => {
         const value = fieldValue(field.variable);
+        const selectOptions =
+          field.variable === "assigned" &&
+          field.options.length > 0 &&
+          value &&
+          !field.options.some((option) => option.value === value)
+            ? [
+                {
+                  value,
+                  label: peopleOptions.find((option) => option.value === value)?.label ?? value,
+                },
+                ...field.options,
+              ]
+            : field.options;
         return (
           <View key={field.variable} className="gap-2">
             <Text>
               {field.label}
               {field.required ? " *" : ""}
             </Text>
-            {field.options.length && field.multiple ? (
-              field.options.map((option) => (
+            {selectOptions.length && field.multiple ? (
+              selectOptions.map((option) => (
                 <ListToggleRow
                   key={option.value}
                   label={option.label}
@@ -1989,11 +2033,11 @@ function IssueCreateFormBody({
                   }}
                 />
               ))
-            ) : field.options.length ? (
+            ) : selectOptions.length ? (
               <IssuePicker
                 label={field.label}
                 value={value}
-                options={field.options}
+                options={selectOptions}
                 onChange={(nextValue) => setFields({ ...fields, [field.variable]: nextValue })}
                 disabled={busy}
               />
@@ -2008,8 +2052,11 @@ function IssueCreateFormBody({
           </View>
         );
       })}
-      {error || metadata.error ? (
-        <Text className="text-danger">{error ?? metadata.error}</Text>
+      {error || metadataError ? (
+        <Text className="text-danger">{error ?? metadataError}</Text>
+      ) : null}
+      {submitBlockReason ? (
+        <Text className="text-xs text-foreground-muted">{submitBlockReason}</Text>
       ) : null}
       <Button
         label={t("Create issue")}
@@ -2021,11 +2068,9 @@ function IssueCreateFormBody({
           !allowed ||
           !title.trim() ||
           uncertain ||
-          metadata.isPending ||
-          Boolean(metadata.error) ||
-          metadata.data?.fields.some(
-            (field) => field.required && !fieldValue(field.variable).trim(),
-          ) ||
+          metadataLoading ||
+          Boolean(metadataError) ||
+          missingRequiredFields.length > 0 ||
           (target.provider === "meituan" && !effectiveSubtype)
         }
         onPress={() => void submit()}

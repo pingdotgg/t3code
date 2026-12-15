@@ -253,3 +253,99 @@ it("keeps the form editable and does not clobber manual input while auto-fill is
   });
   await expect.element(title).toHaveValue("Manual title");
 });
+
+it("defaults to the first Meituan subtype when multiple exist, pre-fills required assigned, and explains missing required fields", async () => {
+  resetState();
+  state.meituanMis = "zhangsan";
+  state.sources = [{ provider: "meituan", host: "mep.sankuai.com", scope: "space-1" }];
+  state.metadataResult = {
+    subtypes: [
+      { value: "TECH_REQ", label: "Technical Requirement" },
+      { value: "PRODUCT_REQ", label: "Product Requirement" },
+    ],
+    fields: [
+      {
+        variable: "assigned",
+        label: "Assignee",
+        required: true,
+        type: "person",
+        multiple: false,
+        options: [{ value: "zhangsan", label: "Zhang San" }],
+      },
+      {
+        variable: "priority",
+        label: "Priority",
+        required: true,
+        type: "select",
+        multiple: false,
+        options: [{ value: "2", label: "Medium" }],
+      },
+    ],
+  };
+  const issue = {
+    id: "100",
+    url: "https://mep.sankuai.com/ones/space-1/100",
+    title: "Multi subtype issue",
+  };
+  state.create.mockResolvedValue({ _tag: "Success", value: issue });
+  const created = vi.fn();
+  await using screen = await render(
+    <IssueCreateDialog
+      environmentId={environmentId}
+      provider="meituan"
+      projects={[{ id: projectId, title: "Example" }]}
+      initialProjectId={projectId}
+      lockProject
+      close={vi.fn()}
+      created={created}
+    />,
+  );
+  await userEvent.fill(screen.getByRole("textbox", { name: /Title/ }), "Multi subtype issue");
+  await expect.element(screen.getByRole("button", { name: "Create issue" })).toBeDisabled();
+  await expect.element(screen.getByText("Required: Priority")).toBeVisible();
+  await userEvent.click(screen.getByRole("combobox", { name: "Priority" }));
+  await userEvent.click(screen.getByRole("option", { name: "Medium" }));
+  await expect.element(screen.getByRole("button", { name: "Create issue" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Create issue" }));
+  expect(state.create).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({
+      subtype: "TECH_REQ",
+      assignees: [],
+      fields: { priority: "2", assigned: "zhangsan" },
+    }),
+  });
+  expect(created).toHaveBeenCalledTimes(1);
+});
+
+it("renders a prefilled textbox instead of a combobox when assigned options are empty", async () => {
+  resetState();
+  state.meituanMis = "zhangsan";
+  state.sources = [{ provider: "meituan", host: "mep.sankuai.com", scope: "space-1" }];
+  state.metadataResult = {
+    subtypes: [{ value: "TECH_REQ", label: "Technical Requirement" }],
+    fields: [
+      {
+        variable: "assigned",
+        label: "Assignee",
+        required: true,
+        type: "person",
+        multiple: false,
+        options: [],
+      },
+    ],
+  };
+  await using screen = await render(
+    <IssueCreateDialog
+      environmentId={environmentId}
+      provider="meituan"
+      projects={[{ id: projectId, title: "Example" }]}
+      initialProjectId={projectId}
+      lockProject
+      close={vi.fn()}
+      created={vi.fn()}
+    />,
+  );
+  await expect.element(screen.getByRole("textbox", { name: /Assignee/ })).toHaveValue("zhangsan");
+  await expect.element(screen.getByRole("combobox", { name: "Assignee" })).not.toBeInTheDocument();
+});

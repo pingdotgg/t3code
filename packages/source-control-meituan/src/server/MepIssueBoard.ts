@@ -5,7 +5,12 @@ import {
   type IssueOption,
   type IssueSource,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
+import * as Exit from "effect/Exit";
+import * as Hash from "effect/Hash";
 import * as Schema from "effect/Schema";
 import * as Host from "@t3tools/source-control-core/server/SourceControlHost";
 import type * as Provider from "@t3tools/source-control-core/server/SourceControlProvider";
@@ -62,6 +67,9 @@ const encodeAssignee = Schema.encodeSync(
       fieldType: Schema.String,
     }),
   ),
+);
+const encodeCacheKey = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Array(Schema.Union([Schema.String, Schema.Array(Schema.String)]))),
 );
 
 export function mepIssueJson(stdout: string): string {
@@ -157,6 +165,23 @@ function fromRow(row: typeof Row.Type, scope: string): Issue {
     ...(row.createdAt?.value == null ? {} : { createdAt: String(row.createdAt.value) }),
     updatedAt: String(row.updatedAt?.value ?? ""),
   };
+}
+
+const METADATA_CACHE_TTL = Duration.minutes(5);
+
+class MepMetadataKey<Payload> {
+  readonly key: string;
+  readonly payload: Payload;
+  constructor(key: string, payload: Payload) {
+    this.key = key;
+    this.payload = payload;
+  }
+  [Equal.symbol](that: unknown): boolean {
+    return that instanceof MepMetadataKey && this.key === that.key;
+  }
+  [Hash.symbol](): number {
+    return Hash.string(this.key);
+  }
 }
 
 export const make = Effect.gen(function* () {
@@ -255,6 +280,104 @@ export const make = Effect.gen(function* () {
         ...(row.extra?.category ? { category: row.extra.category } : {}),
       }));
   });
+  const subtypesCache = yield* Cache.makeWith(
+    ({ payload }: MepMetadataKey<{ cwd: string; scope: string; type: string }>) =>
+      run(payload.cwd, [
+        "filter-options",
+        "query",
+        "--type",
+        "subtype",
+        "--space",
+        payload.scope,
+        "--workitem-types",
+        payload.type,
+      ]).pipe(Effect.map(mepSubtypeOptions)),
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+    },
+  );
+  const containerFieldsCache = yield* Cache.makeWith(
+    ({ payload }: MepMetadataKey<{ cwd: string; scope: string; type: string }>) =>
+      json(
+        payload.cwd,
+        ["container-fields", "--space", payload.scope, "--workitem-types", payload.type, "--json"],
+        FieldMenus,
+      ).pipe(Effect.map((menus) => Object.values(menus).flat())),
+    {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+    },
+  );
+  const requiredFieldsCache = yield* Cache.makeWith(
+    ({ payload }: MepMetadataKey<{ cwd: string; scope: string; type: string; subtype: string }>) =>
+      Effect.gen(function* () {
+        // An empty title makes ones2 --yes exit before writing, even when all other fields have defaults.
+        const probe = yield* execute(payload.cwd, [
+          "workitem-create",
+          "--type",
+          payload.type,
+          "--project-id",
+          payload.scope,
+          "--subtype",
+          payload.subtype,
+          "--title",
+          "",
+          "--yes",
+        ]);
+        const required = mepRequiredFields(probe.stdout);
+        if (probe.exitCode === 0 || !required.length || !/标题|无法创建/u.test(probe.stderr))
+          return yield* new RequirementIssueError({ operation: "metadata", reason: "unavailable" });
+        return required;
+      }),
+    {
+      capacity: 128,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+    },
+  );
+  const fieldOptionsCache = yield* Cache.makeWith(
+    ({
+      payload,
+    }: MepMetadataKey<{
+      cwd: string;
+      scope: string;
+      type: string;
+      variable: string;
+      issueType: string;
+      extra: ReadonlyArray<string>;
+    }>) =>
+      options(
+        payload.cwd,
+        payload.scope,
+        payload.type,
+        payload.variable,
+        payload.issueType,
+        payload.extra,
+      ),
+    {
+      capacity: 256,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? METADATA_CACHE_TTL : Duration.zero),
+    },
+  );
+  const cachedOptions = (
+    cwd: string,
+    scope: string,
+    type: string,
+    variable: string,
+    issueType: string,
+    extra: ReadonlyArray<string> = [],
+  ) =>
+    Cache.get(
+      fieldOptionsCache,
+      new MepMetadataKey(encodeCacheKey([cwd, scope, type, variable, issueType, extra]), {
+        cwd,
+        scope,
+        type,
+        variable,
+        issueType,
+        extra,
+      }),
+    );
   const readRow = Effect.fn("MepIssueBoard.readRow")(function* ({
     source,
     cwd,
@@ -361,23 +484,19 @@ export const make = Effect.gen(function* () {
     }),
     read,
     people: Effect.fn("MepIssueBoard.people")(function* ({ cwd, source, query }) {
-      return yield* options(cwd, source.scope, "component_user", "assigned", "REQUIREMENT", [
+      return yield* cachedOptions(cwd, source.scope, "component_user", "assigned", "REQUIREMENT", [
         "--keyword",
         query,
       ]);
     }),
     metadata: Effect.fn("MepIssueBoard.metadata")(function* (input) {
-      const subtypes = mepSubtypeOptions(
-        yield* run(input.cwd, [
-          "filter-options",
-          "query",
-          "--type",
-          "subtype",
-          "--space",
-          input.source.scope,
-          "--workitem-types",
-          input.type,
-        ]),
+      const subtypes = yield* Cache.get(
+        subtypesCache,
+        new MepMetadataKey(encodeCacheKey([input.cwd, input.source.scope, input.type]), {
+          cwd: input.cwd,
+          scope: input.source.scope,
+          type: input.type,
+        }),
       );
       if (!input.subtype) return { subtypes, fields: [] };
       if (!subtypes.some((option) => option.value === input.subtype))
@@ -386,35 +505,31 @@ export const make = Effect.gen(function* () {
           reason: "validation",
           fields: [{ variable: "subtypeId", message: "Select a work item subtype." }],
         });
-      // An empty title makes ones2 --yes exit before writing, even when all other fields have defaults.
-      const probe = yield* execute(input.cwd, [
-        "workitem-create",
-        "--type",
-        input.type,
-        "--project-id",
-        input.source.scope,
-        "--subtype",
-        input.subtype,
-        "--title",
-        "",
-        "--yes",
-      ]);
-      const required = mepRequiredFields(probe.stdout);
-      if (probe.exitCode === 0 || !required.length || !/标题|无法创建/u.test(probe.stderr))
-        return yield* new RequirementIssueError({ operation: "metadata", reason: "unavailable" });
-      const menus = yield* json(
-        input.cwd,
+      const [required, allFields] = yield* Effect.all(
         [
-          "container-fields",
-          "--space",
-          input.source.scope,
-          "--workitem-types",
-          input.type,
-          "--json",
+          Cache.get(
+            requiredFieldsCache,
+            new MepMetadataKey(
+              encodeCacheKey([input.cwd, input.source.scope, input.type, input.subtype]),
+              {
+                cwd: input.cwd,
+                scope: input.source.scope,
+                type: input.type,
+                subtype: input.subtype,
+              },
+            ),
+          ),
+          Cache.get(
+            containerFieldsCache,
+            new MepMetadataKey(encodeCacheKey([input.cwd, input.source.scope, input.type]), {
+              cwd: input.cwd,
+              scope: input.source.scope,
+              type: input.type,
+            }),
+          ),
         ],
-        FieldMenus,
+        { concurrency: 2 },
       );
-      const allFields = Object.values(menus).flat();
       const fields = yield* Effect.forEach(
         required.filter((name) => name !== "标题"),
         (name) =>
@@ -427,6 +542,7 @@ export const make = Effect.gen(function* () {
                 operation: "metadata",
                 reason: "unavailable",
               });
+            const isPersonField = field.type.includes("user");
             const choices = field.possibleValues?.length
               ? field.possibleValues
                   .filter((option) => !option.disabled)
@@ -434,7 +550,7 @@ export const make = Effect.gen(function* () {
               : /user|list|priority|classify|module|version|iteration|label|parent|org|cascader/u.test(
                     field.type,
                   )
-                ? yield* options(
+                ? yield* cachedOptions(
                     input.cwd,
                     input.source.scope,
                     field.type,
@@ -446,14 +562,14 @@ export const make = Effect.gen(function* () {
                       "--field-id",
                       String(field.id),
                       "--keyword",
-                      input.query ?? "",
+                      isPersonField ? (input.query ?? "") : "",
                     ],
                   )
                 : [];
             return {
               variable: field.variable,
               label: field.name,
-              type: field.type.includes("user")
+              type: isPersonField
                 ? ("person" as const)
                 : field.type.includes("time")
                   ? ("date" as const)

@@ -160,6 +160,19 @@ describe("MEP issue board", () => {
       ]);
       expect(metadata.fields.every((field) => field.required)).toBe(true);
       expect(calls.find((args) => args[0] === "field-opt")).toContain("--field-id");
+      expect(calls.filter((args) => args[0] === "filter-options")).toHaveLength(1);
+      // Searching people reuses cached subtypes, required-field probe, and container fields.
+      yield* board.metadata({ ...input, subtype: "267596", query: "alice" });
+      expect(calls.filter((args) => args[0] === "filter-options")).toHaveLength(1);
+      expect(calls.filter((args) => args[0] === "workitem-create")).toHaveLength(1);
+      expect(calls.filter((args) => args[0] === "container-fields")).toHaveLength(1);
+      expect(calls.filter((args) => args[0] === "field-opt")).toHaveLength(2);
+      // Different working directories must not share cached metadata or option entries.
+      yield* board.metadata({ ...input, cwd: "/other-repo", subtype: "267596", query: "alice" });
+      expect(calls.filter((args) => args[0] === "filter-options")).toHaveLength(2);
+      expect(calls.filter((args) => args[0] === "workitem-create")).toHaveLength(2);
+      expect(calls.filter((args) => args[0] === "container-fields")).toHaveLength(2);
+      expect(calls.filter((args) => args[0] === "field-opt")).toHaveLength(3);
     }),
   );
   it.effect(
