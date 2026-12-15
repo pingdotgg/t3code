@@ -1076,6 +1076,39 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("reconnects directly at the deadline when the host recovers during a slow backup", () =>
+    Effect.gen(function* () {
+      const hostUp = yield* Ref.make(false);
+      const harness = yield* makeHarness({
+        prepare: (_, target) =>
+          target === RELAY_TARGET ? Effect.never : Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        probe: () => Effect.never,
+        checkHost: () =>
+          Ref.get(hostUp).pipe(
+            Effect.map((up): ConnectionDriver.RouteCheck => (up ? "answered" : "silent")),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const original = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("800 millis");
+      yield* harness.setNetworkStatus("offline");
+      yield* TestClock.adjust("200 millis");
+      yield* Ref.set(hostUp, true);
+      yield* TestClock.adjust("1 second");
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session))).toBe(original);
+      yield* TestClock.adjust("3 seconds");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+        LAN_TARGET,
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("keeps the live session visible when HTTP recovers during backup sync", () =>
     Effect.gen(function* () {
       const checks = yield* Ref.make(0);

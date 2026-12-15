@@ -18,7 +18,8 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   system wake a slow probe races a replacement connection. A direct route whose socket and HTTP
   checks both go silent races a dial over the environment's other usable routes; any frame on the
   original socket cancels it, and a remote candidate is adopted only after the usual remote
-  silence window. A successful probe keeps the existing subscriptions because the socket has
+  silence window. Host checks continue meanwhile: if the host answers again and the backup has not
+  landed by the probe deadline, the client reconnects over the direct route. A successful probe keeps the existing subscriptions because the socket has
   delivered all earlier updates. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.

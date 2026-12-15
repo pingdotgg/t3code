@@ -1263,18 +1263,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             Effect.orElseSucceed(() => "silent" as const),
           )
         : yield* check;
-      if (stalled && result === "silent") {
-        // Once a backup races the socket, only frames or the session probe
-        // should decide its fate. A later HTTP answer must not clear the lease.
-        if (yield* socketSilent)
-          yield* Deferred.succeed(stalled, {
-            frames: framesBefore,
-            handoverAfter: answersQuickly(routeKind)
-              ? startedAt
-              : startedAt + Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER),
-          });
-        return yield* Effect.never;
-      }
+      // Checks go on while the backup dials, so a host that recovers can
+      // still replace the socket directly if the backup does not land.
+      if (stalled && result === "silent" && (yield* socketSilent))
+        yield* Deferred.succeed(stalled, {
+          frames: framesBefore,
+          handoverAfter: answersQuickly(routeKind)
+            ? startedAt
+            : startedAt + Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER),
+        });
       while (result !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
         result = yield* check;
@@ -1384,6 +1381,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let resuming = isResume(next);
       let stalled: Deferred.Deferred<StalledRoute> | undefined;
       let stalledFrames: number | undefined;
+      let hostRecovered = false;
       let tryBackup = false;
       const startSilentSocketCheck = Effect.gen(function* () {
         stalled =
@@ -1462,14 +1460,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementFailed") {
           replacement = undefined;
-          if (stalledFrames !== undefined) {
-            stalledFrames = undefined;
-            // The stalled check parked to let the backup decide. Without one,
-            // ordinary host checks decide again, with no second backup dial.
-            yield* stopSilentSocketCheck;
-            tryBackup = false;
-            yield* startSilentSocketCheck;
-          }
+          stalledFrames = undefined;
+          if (hostRecovered) return true;
           continue;
         }
         if (probeEvent._tag === "ReplacementDue" || probeEvent._tag === "RouteStalled") {
@@ -1535,12 +1527,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "SocketSilent") {
+          if (stalledFrames !== undefined && replacement !== undefined) {
+            // Keep the live lease on screen while the backup synchronizes, and
+            // reconnect directly at the deadline if it has not landed by then.
+            hostRecovered = true;
+            silentSocket = undefined;
+            continue;
+          }
           // The host is reachable, so replace the socket at once, even while
           // the network reports offline.
           yield* stopSilentSocketCheck;
           return true;
         }
         if (probeEvent._tag === "TimedOut") {
+          if (hostRecovered) {
+            yield* cancelLosingReplacement;
+            return true;
+          }
           if (toleratesMiss) {
             toleratesMiss = false;
             yield* Fiber.interrupt(probe);
