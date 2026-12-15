@@ -52,6 +52,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const threadFamilyAtom = (familyEnvironmentId: EnvironmentId, threadId: ThreadId) =>
     familyAtom(JSON.stringify([familyEnvironmentId, threadId]));
   const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const hiddenThreadTagsAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<ReadonlyArray<string> | null>(null),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -78,13 +81,14 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     shellStateAtom,
     threadFamilyAtom,
     threadGroupsEnabledAtom,
+    hiddenThreadTagsAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
       connectionPhaseAtom,
       shellStateAtom,
       threadFamilyAtom,
-      hiddenThreadTagsAtom: () => Atom.make(null),
+      hiddenThreadTagsAtom,
       threadGroupsEnabledAtom,
     }),
   };
@@ -204,10 +208,14 @@ describe("v2 thread shell lists", () => {
   });
 
   it("hides a moved thread's copy where its settled continuation is on the list's Settled shelf", () => {
-    const { registry, threads, snapshotAtom, shellStateAtom, threadFamilyAtom } = makeHarness([
-      environmentId,
-      remoteEnvironmentId,
-    ]);
+    const {
+      registry,
+      threads,
+      snapshotAtom,
+      shellStateAtom,
+      threadFamilyAtom,
+      hiddenThreadTagsAtom,
+    } = makeHarness([environmentId, remoteEnvironmentId]);
     const continuationId = ThreadId.make("thread-continues");
     const copy: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
@@ -258,6 +266,12 @@ describe("v2 thread shell lists", () => {
         "thread-left-behind",
       ]);
       expect(listed(new Set([`${remoteEnvironmentId}:${v2ThreadShell.projectId}`]))).toEqual([]);
+
+      // The destination's tag filter keeps it off the shelf, so the copy stays.
+      registry.set(hiddenThreadTagsAtom(remoteEnvironmentId), ["private"]);
+      family({ ...settledContinuation, tags: ["private"] });
+      expect(listed()).toEqual(["thread-left-behind"]);
+      registry.set(hiddenThreadTagsAtom(remoteEnvironmentId), null);
 
       // Settled after the cut, or not settled, it would be in the shell, so the copy stays.
       family({

@@ -6,6 +6,7 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  filterVisibleThreadListThreads,
   getThreadListOrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -240,8 +241,8 @@ export function ThreadArrangementSheet() {
     const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
     const active = getThreadListOrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
-    const parked = threads.filter(
-      (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
+    const parked = filterVisibleThreadListThreads(threads).filter(
+      (thread) => !visible.has(keyOf(thread)),
     );
     return {
       pinned,

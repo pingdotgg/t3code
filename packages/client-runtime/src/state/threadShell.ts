@@ -1058,10 +1058,17 @@ export function createEnvironmentThreadShellAtoms(input: {
       const continuation = family.value.threads.find((thread) => thread.id === threadId);
       if (continuation === undefined) return { gone: true };
       const cut = get(input.snapshotAtom(environmentId))?.olderSettled?.before;
-      return cut !== undefined &&
-        isOlderSettledThreadShell(continuation, DateTime.toEpochMillis(DateTime.makeUnsafe(cut)))
-        ? { settledIn: `${environmentId}:${continuation.projectId}` }
-        : null;
+      if (
+        cut === undefined ||
+        !isOlderSettledThreadShell(continuation, DateTime.toEpochMillis(DateTime.makeUnsafe(cut)))
+      ) {
+        return null;
+      }
+      const hiddenTags = get(input.hiddenThreadTagsAtom(environmentId));
+      // The tag filter keeps a hidden continuation off the Settled shelf too.
+      return hiddenThreadKeys([{ environmentId, hiddenTags, threads: [continuation] }]).size > 0
+        ? null
+        : { settledIn: `${environmentId}:${continuation.projectId}` };
     });
   });
   let previousMovedCopies: {
