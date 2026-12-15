@@ -1711,7 +1711,7 @@ const make = Effect.gen(function* () {
   ) => {
     const notActive = failure(
       "parent_not_active",
-      "The calling provider no longer owns an active thread run.",
+      "The calling provider no longer owns an active thread run. Changing other threads needs a live run in the calling thread (its turn or a background subagent); reading does not. The target's project does not matter.",
     );
     const activeRun = ThreadManagementService.latestActiveRun(parent);
     if (parent.thread.archivedAt === null && activeRun === undefined) {
@@ -3918,15 +3918,11 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
-      const projectId = input.allProjects
-        ? null
-        : yield* resolveProjectTarget(
-            parent,
-            input.projectId,
-            "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
-          );
-      if (!input.allProjects && input.projectId !== undefined) {
-        yield* requireProject(input.projectId);
+      // Omitting projectId lists every project, caller thread or not. Listing scope
+      // never limits which threads the caller may settle, steer, or interrupt by id.
+      const projectId = input.allProjects || input.projectId === undefined ? null : input.projectId;
+      if (projectId !== null) {
+        yield* requireProject(projectId);
       }
       const listFailure = (error: unknown) =>
         failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);

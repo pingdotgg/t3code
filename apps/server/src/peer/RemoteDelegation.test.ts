@@ -1365,7 +1365,8 @@ it.effect("preserves remote observation guards with no active parent run", () =>
           text: JSON.stringify({
             _tag: "OrchestratorMcpFailure",
             code: "parent_not_active",
-            message: "The calling provider no longer owns an active thread run.",
+            message:
+              "The calling provider no longer owns an active thread run. Changing other threads needs a live run in the calling thread (its turn or a background subagent); reading does not. The target's project does not matter.",
           }),
         },
       ]);
