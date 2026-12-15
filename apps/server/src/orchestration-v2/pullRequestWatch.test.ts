@@ -530,6 +530,19 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(fresh.changes, []);
     assert.isTrue(fresh.next.checksPending);
     assert.isNotNull(fresh.next.checksAwaitedSince);
+
+    const failure = { ...graphite, status: "failure" } as const;
+    const failing = detail({ checks: [failure] });
+    const failed = evaluatePullRequestWatch(watch(), failing, noRemarks);
+    for (const recovery of [
+      graphiteOnly,
+      detail({ checks: [{ ...graphite, status: "success" }] }),
+    ]) {
+      const cleared = evaluatePullRequestWatch(failed.next, recovery, noRemarks);
+      assert.deepEqual(evaluatePullRequestWatch(cleared.next, failing, noRemarks).changes, [
+        { kind: "checks-failed", failed: [failure] },
+      ]);
+    }
   });
 
   // regression: #32276 a pending read on the same head forgot the pass already told
