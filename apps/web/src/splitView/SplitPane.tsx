@@ -44,7 +44,8 @@ export function SplitPane({
   const onPromoted = useStableCallback((threadRef: ScopedThreadRef) =>
     useSplitViewStore.getState().promotePane(pane.id, threadRef),
   );
-  const poppedOut = useThreadPopout(target?.kind === "server" ? target.threadRef : null);
+  const threadRef = target?.kind === "server" ? target.threadRef : null;
+  const poppedOut = useThreadPopout(threadRef);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the popout store is external; a thread that moved to its own window leaves the layout
   useEffect(() => {
     if (poppedOut !== undefined) onClose();
@@ -64,7 +65,7 @@ export function SplitPane({
       onPointerDownCapture={activate}
       onFocusCapture={activate}
     >
-      <SplitPaneContext value={{ paneId: pane.id, active, onClose }}>
+      <SplitPaneContext value={{ paneId: pane.id, active, onClose, threadRef }}>
         {target ? (
           <ComposerHandleContext value={active ? sharedComposerHandle : null}>
             <ThreadRouteView

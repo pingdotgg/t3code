@@ -36,6 +36,12 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+// Pop-outs are desktop-only; the pane drag handle is checked as the desktop build renders it.
+vi.mock("~/threadPopoutStore", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  threadPopoutsSupported: true,
+}));
+
 const STORAGE_KEY = "t3code:split-view:v1";
 
 const server = (threadId: string): ThreadRouteTarget => ({
@@ -135,6 +141,22 @@ it("only the active pane renders the close button", async () => {
   await vi.waitFor(() => expect(closeButtonIn("pane-0")).not.toBeNull());
   expect(paneElement("pane-1")?.querySelector("[data-chat-header]")).not.toBeNull();
   expect(closeButtonIn("pane-1")).toBeNull();
+});
+
+it("a pane header shows a drag-to-window handle for server panes", async () => {
+  const { app } = await openSplit({
+    threads: twoThreads(),
+    layout: twoPaneLayout(),
+    route: pathOf("thread-a"),
+  });
+  await using _app = app;
+
+  const handleIn = (id: string) =>
+    paneElement(id)?.querySelector('button[aria-label="Drag to a new window"]') ?? null;
+  await vi.waitFor(() => {
+    expect(handleIn("pane-0")).not.toBeNull();
+    expect(handleIn("pane-1")).not.toBeNull();
+  });
 });
 
 it("a pane without a chat header can still be closed", async () => {
