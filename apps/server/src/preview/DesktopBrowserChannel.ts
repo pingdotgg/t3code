@@ -70,7 +70,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   writeLine: (line: string) => Effect.Effect<void, E>,
 ) {
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
-  const attachedTabs = new Set<string>();
+  const attachedTabs = new Map<string, DesktopTabKey>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
   const shownReports = yield* PubSub.unbounded<string>();
@@ -102,7 +102,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
           return queue ? Queue.offer(queue, event.message).pipe(Effect.asVoid) : Effect.void;
         }
         case "attached":
-          attachedTabs.add(id);
+          attachedTabs.set(id, key);
           return PubSub.publish(changes, { key, attached: true });
         case "loadFailed":
           loadFailures.set(id, {
@@ -127,9 +127,19 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
     }),
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
-      Effect.sync(() => {
+      Effect.gen(function* () {
         shownTabs.clear();
         loadFailures.clear();
+        const detachedKeys = [...attachedTabs.values()];
+        attachedTabs.clear();
+        const queues = [...inbound.values()];
+        inbound.clear();
+        yield* Effect.forEach(queues, (queue) => Queue.shutdown(queue), { discard: true });
+        yield* Effect.forEach(
+          detachedKeys,
+          (key) => PubSub.publish(changes, { key, attached: false }),
+          { discard: true },
+        );
       }),
     ),
     Effect.forkScoped,
