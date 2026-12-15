@@ -6,6 +6,7 @@ import { CircleCheckIcon, DownloadIcon, TriangleAlertIcon, XIcon } from "lucide-
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { primaryServerProvidersAtom } from "../../state/server";
 import {
   getProviderUpdateSidebarPillView,
@@ -47,6 +48,7 @@ export function SidebarProviderUpdatePill() {
   const gt = useGT();
   const messages = useMessages();
   const navigate = useNavigate();
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
   const providers = useAtomValue(primaryServerProvidersAtom);
   const [dismissedKeys, setDismissedKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [renderedView, setRenderedView] = useState<ProviderUpdateSidebarPillView | null>(null);
@@ -71,7 +73,7 @@ export function SidebarProviderUpdatePill() {
   }
 
   const openProviderSettings = () => {
-    void navigate({ to: "/settings/providers" });
+    if (environmentId) void navigate({ to: "/settings/providers", search: { environmentId } });
   };
   const displayedView = renderedView?.key === view?.key ? view : (renderedView ?? view);
   const dismissAfterVisibleMs = displayedView?.dismissAfterVisibleMs;

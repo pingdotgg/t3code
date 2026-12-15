@@ -235,8 +235,16 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
-    // Per-instance capabilities cache: keyed on binary + resolved HOME so
-    // account-specific probes never share auth metadata across instances.
+    // `claude auth login` rewrites .claude.json in place or replaces it, even on macOS
+    // where the token lives in Keychain. Checking metadata needs no access to its contents.
+    const accountRevision = fileSystem.stat(accountConfigPath).pipe(
+      Effect.map(
+        (info) =>
+          `${info.ino.valueOrUndefined}:${info.size}:${info.mtime.valueOrUndefined?.getTime()}`,
+      ),
+      Effect.orElseSucceed(() => "missing"),
+    );
+    const lastProbeRevision = yield* Ref.make<string | undefined>(undefined);
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
@@ -291,12 +299,23 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       processEnv,
     );
     // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
-    const resolveCapabilities = usageAccess.pipe(
-      Effect.flatMap((allowed) =>
-        Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}`),
-      ),
-      Effect.map((result) => result.capabilities),
-    );
+    const resolveCapabilities = Effect.gen(function* () {
+      const revision = yield* accountRevision;
+      const previous = yield* Ref.get(lastProbeRevision);
+      if (previous === undefined) {
+        // Even a failed first probe needs a baseline to notice a later login.
+        yield* Ref.set(lastProbeRevision, revision);
+      } else if (revision !== previous) {
+        yield* Ref.set(lastGoodCapabilities, undefined);
+      }
+      const allowed = yield* usageAccess;
+      const result = yield* Cache.get(
+        capabilitiesProbeCache,
+        `${capabilitiesCacheKey}\0${allowed}\0${revision}`,
+      );
+      yield* Ref.set(lastProbeRevision, revision);
+      return result.capabilities;
+    });
 
     const checkProvider = catalogService.refreshInBackground.pipe(
       Effect.andThen(
@@ -534,6 +553,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       accentColor,
       enabled,
       snapshot,
+      loginChanged: Effect.gen(function* () {
+        const previous = yield* Ref.get(lastProbeRevision);
+        return previous !== undefined && previous !== (yield* accountRevision);
+      }),
       invalidateCaches: Cache.invalidateAll(capabilitiesProbeCache),
       workspaceRescans: Stream.fromQueue(workspaceRescans),
       // Unreadable settings report no limit; the thread's own notice covers a refused mode.

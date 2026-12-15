@@ -7,6 +7,8 @@ import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
+import { getAppModalReturnThreadTarget } from "../components/sidebar/mainAppLocation";
+import { useComposerDraftStore } from "../composerDraftStore";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -187,9 +189,22 @@ function SettingsRouteLayout() {
   const navigate = Route.useNavigate();
   const router = useRouter();
   const pathname = useRenderedSettingsPathname();
+  const [thread] = useState(getAppModalReturnThreadTarget);
+  const threadMachine = useComposerDraftStore((store) =>
+    thread?.kind === "draft"
+      ? (store.getDraftSession(thread.draftId)?.environmentId ??
+        store.getPromotedDraftRedirect(thread.draftId)?.environmentId)
+      : thread?.threadRef.environmentId,
+  );
+  const preferThreadMachine =
+    pathname === "/settings/providers" &&
+    threadMachine &&
+    !rawSearch.machine &&
+    !rawSearch.project &&
+    !rawSearch.checkout;
   return (
     <SettingsScopeProvider
-      search={rawSearch}
+      search={preferThreadMachine ? { machine: threadMachine } : rawSearch}
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||

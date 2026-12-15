@@ -131,7 +131,7 @@ export class ProviderRegistry extends Context.Service<
 
     /**
      * For an opened model picker: refetch a model manifest older than a few
-     * minutes. When it changed, recheck latest CLI versions and probe providers.
+     * minutes. Probe changed logins, or recheck all providers and versions for a new manifest.
      */
     readonly refreshModelCatalog: Effect.Effect<void>;
 
@@ -1561,6 +1561,16 @@ export const layer = Layer.effect(
 
     const refreshModelCatalog = Effect.fn("ProviderRegistry.refreshModelCatalog")(function* () {
       const { updatedAt } = yield* manifestService.refreshOnDemand;
+      if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) {
+        return yield* Effect.forEach(
+          (yield* Ref.get(liveSubsRef)).values(),
+          (instance) =>
+            instance.enabled && instance.loginChanged
+              ? Effect.when(refreshOneSource(instance), instance.loginChanged)
+              : Effect.void,
+          { concurrency: "unbounded", discard: true },
+        );
+      }
       // The first pass can be one that started before the fetch, so allow one more.
       for (let pass = 0; pass < 2; pass++) {
         if ((yield* Ref.get(probedManifestUpdatedAt)) === updatedAt) return;

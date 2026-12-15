@@ -498,7 +498,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
+  it.effect("scopes Claude's cached status and one-probe fallback to the CLI login", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
 
@@ -599,7 +599,6 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         accountConfigPath,
         JSON.stringify({ oauthAccount: { organizationUuid: "org-b" } }),
       );
-      yield* claude!.invalidateCaches ?? Effect.void;
       yield* setProbeState({
         fail: true,
         command: "recovered",
@@ -776,7 +775,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const fixtures = yield* makeTildeProviderFixtures();
-    const recovered = path.join(fixtures.claudeHomePath, "recovered");
+    const recovered = path.join(
+      fixtures.claudeHomePath,
+      state === "signed-out" ? ".claude.json" : "recovered",
+    );
     const instanceId = ProviderInstanceId.make("claude_cache");
     const { registry } = yield* makeProviderInstanceRegistry({
       drivers: [ClaudeDriver],
@@ -804,7 +806,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     expect(instance).toBeDefined();
     return {
       refresh: instance!.snapshot.refresh,
-      recover: fs.writeFileString(recovered, ""),
+      loginChanged: instance!.loginChanged!,
+      recover: fs.writeFileString(recovered, "{}"),
     };
   });
 
@@ -826,7 +829,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           }
 
           yield* fixture.recover;
+          if (state === "signed-out") expect(yield* fixture.loginChanged).toBe(true);
           const after = yield* fixture.refresh;
+          expect(yield* fixture.loginChanged).toBe(false);
           expect(after.auth.status).toBe("authenticated");
           expect(after.usageLimits?.unavailable).toBeUndefined();
           expect(after.usageLimits?.windows.map((window) => window.id)).toEqual(["five_hour"]);

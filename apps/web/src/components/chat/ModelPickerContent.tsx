@@ -205,12 +205,14 @@ function modelJumpLabelsByKey(
 }
 
 function ModelPickerProviderNotices({
+  environmentId,
   setupEntries,
   updateRequiredNotices,
   emptyLabel,
   onRequestClose,
   onOpenProviderSetup,
 }: {
+  environmentId: EnvironmentId | null;
   setupEntries: ReadonlyArray<ProviderInstanceEntry>;
   emptyLabel: string;
   updateRequiredNotices: ReadonlyArray<{
@@ -262,7 +264,10 @@ function ModelPickerProviderNotices({
               <InlineButton
                 onClick={() => {
                   onRequestClose?.();
-                  void navigate({ to: "/settings/providers" });
+                  void navigate({
+                    to: "/settings/providers",
+                    search: environmentId ? { environmentId, instanceId } : {},
+                  });
                 }}
               >
                 <T>Provider settings</T>
@@ -1248,6 +1253,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
               }}
             />
             <ModelPickerProviderNotices
+              environmentId={props.environmentId}
               setupEntries={providerSetupEntries}
               updateRequiredNotices={updateRequiredNotices}
               emptyLabel={

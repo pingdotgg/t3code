@@ -828,7 +828,7 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     refreshModels: Schema.optional(Schema.Boolean),
     /**
      * A model picker opened: refetch a model manifest older than a few minutes and probe providers
-     * only when it changed. The other fields are ignored and the config stream carries the result.
+     * only for a changed manifest or login. Other fields are ignored. Results use the config stream.
      */
     modelCatalogOnly: Schema.optional(Schema.Boolean),
     /**
