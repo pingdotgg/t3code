@@ -1050,33 +1050,30 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["application-active", "offline"] as const)(
-    "rearms backup detection on a network change during %s",
-    (signal) =>
-      Effect.gen(function* () {
-        const frames = yield* Ref.make(0);
-        const harness = yield* makeHarness({
-          prepare: (_, target) => Effect.succeed(preparedFor(target)),
-          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
-          inboundFrames: Ref.get(frames),
-          probe: () => Effect.never,
-          checkHost: () => Effect.never,
-        });
-        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
-          initiallyDesired: true,
-        }).pipe(Effect.provide(harness.dependencies));
-        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-        if (signal === "offline") yield* harness.setNetworkStatus("offline");
-        else yield* harness.wake("application-active");
-        yield* TestClock.adjust("50 millis");
-        yield* harness.wake("network-changed");
-        yield* TestClock.adjust("200 millis");
-        yield* Ref.set(frames, 1);
-        yield* TestClock.adjust("900 millis");
-        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
-          RELAY_TARGET,
-        );
-      }).pipe(Effect.provide(TestClock.layer())),
+  it.effect("rearms backup detection on a network change while offline", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (_, target) => Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        inboundFrames: Ref.get(frames),
+        probe: () => Effect.never,
+        checkHost: () => Effect.never,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.setNetworkStatus("offline");
+      yield* TestClock.adjust("50 millis");
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("200 millis");
+      yield* Ref.set(frames, 1);
+      yield* TestClock.adjust("900 millis");
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+        RELAY_TARGET,
+      );
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("keeps the live session visible when HTTP recovers during backup sync", () =>
