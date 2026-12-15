@@ -4538,6 +4538,22 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           }),
         ).pipe(Effect.provide(layerAdapterTest));
 
+        // A server left out after a stalled registration is reported by name
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const sessions = yield* McpProviderSessions.McpProviderSessions;
+            const h = yield* makeClaudeHarness({
+              query: { mcp: { unavailableMcpServers: ["offline"] } },
+            });
+            yield* h.startTurn("Plan the sprint");
+            yield* h.finishTurn("Planned");
+            assert.deepEqual(
+              (yield* sessions.startupFailures).map(({ name, canDisable }) => [name, canDisable]),
+              [["offline", true]],
+            );
+          }),
+        ).pipe(Effect.provide(layerAdapterTest));
+
         // Idle release & reopen keeps only current startup failures
         yield* Effect.scoped(
           Effect.gen(function* () {

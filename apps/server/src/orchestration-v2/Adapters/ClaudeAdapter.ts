@@ -1012,6 +1012,8 @@ export interface ClaudeAgentSdkQuerySession {
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Completes once the CLI process has exited, after its last transcript write. */
   readonly exited?: Effect.Effect<void>;
+  /** User MCP servers left out after Claude never finished registering them. */
+  readonly unavailableMcpServers?: ReadonlyArray<string>;
 }
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
@@ -2540,11 +2542,40 @@ export const makeLayerQueryRunner = (
           return yield* openQuery(input).pipe(
             Effect.catchIf(
               (error) => isClaudeMcpRegistrationTimeoutError(error.cause),
-              Effect.fnUntraced(function* () {
-                const { resume, ...options } = input.options;
-                if (resume !== undefined) return yield* openQuery(input);
-                const sessionId = yield* random.uuidV4();
-                return yield* openQuery({ ...input, options: { ...options, sessionId } });
+              Effect.fnUntraced(function* (error) {
+                // Claude answers no request while it retries one server's connect, so which
+                // server held registration is unknown; the reopen keeps only T3's own server.
+                const servers = input.options.mcpServers ?? {};
+                const unavailableMcpServers =
+                  isClaudeMcpRegistrationTimeoutError(error.cause) &&
+                  error.cause.phase === "setMcpServers"
+                    ? Object.keys(servers).filter((name) => name !== CLAUDE_T3_MCP_SERVER)
+                    : [];
+                const reopened =
+                  unavailableMcpServers.length === 0
+                    ? input
+                    : {
+                        ...input,
+                        options: {
+                          ...input.options,
+                          mcpServers: Object.fromEntries(
+                            Object.entries(servers).filter(
+                              ([name]) => name === CLAUDE_T3_MCP_SERVER,
+                            ),
+                          ),
+                        },
+                      };
+                const { resume, ...options } = reopened.options;
+                const session =
+                  resume !== undefined
+                    ? yield* openQuery(reopened)
+                    : yield* openQuery({
+                        ...reopened,
+                        options: { ...options, sessionId: yield* random.uuidV4() },
+                      });
+                return unavailableMcpServers.length === 0
+                  ? session
+                  : { ...session, unavailableMcpServers };
               }),
             ),
           );
@@ -15790,6 +15821,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
             appliedSessionTitles.set(nativeThreadId, turnInput.appThread.title);
+          }
+          for (const server of querySession.unavailableMcpServers ?? []) {
+            yield* mcpSessions.reportStartup(
+              turnInput.threadId,
+              adapterOptions.instanceId,
+              server,
+              {
+                canDisable: true,
+              },
+            );
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
