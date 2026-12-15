@@ -400,6 +400,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`host load`,
             msg({ context: "settings search keyword" })`limit running turns`,
             msg({ context: "settings search keyword" })`maximum running turns`,
+            msg({ context: "settings search keyword" })`possibly stuck`,
           ],
           open: serverPage("threads"),
         },
