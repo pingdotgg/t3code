@@ -250,6 +250,7 @@ private constructor(
   private fun onImageBitmapLoaded() {
     if (!showsPlaceholder) return
     applyRenderedMarkdown(false)
+    nativeState.invalidateLayout()
     onLayoutInvalidatedListener?.callAndForget()
   }
 
@@ -260,6 +261,7 @@ private constructor(
     markdown = toggled.markdown
     dirty = false
     applyRenderedMarkdown(false)
+    nativeState.invalidateLayout()
     onLayoutInvalidatedListener?.callAndForget()
     onTaskListItemPressListener?.callAndForget(index.toDouble(), toggled.checked, toggled.text)
   }
