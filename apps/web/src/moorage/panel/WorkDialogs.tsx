@@ -330,7 +330,7 @@ export function EditDialog({
                 />
               )}
             </Field>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid gap-3 sm:grid-cols-3">
               <Choice
                 label="Area"
                 value={shown.area}
