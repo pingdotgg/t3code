@@ -4480,6 +4480,8 @@ const make = Effect.gen(function* () {
         readonly totalItems: number;
         readonly hasMore: boolean;
         readonly hasEarlier: boolean;
+        readonly scannedEarlierPosition?: number;
+        readonly scannedNextPosition?: number;
       };
       if (queryTerms.length === 0) {
         timeline = yield* threadManagement
@@ -4501,6 +4503,8 @@ const make = Effect.gen(function* () {
         let cursorAfter = input.afterPosition;
         let hasMore = false;
         let hasEarlier = false;
+        let firstBatch = true;
+        let scanCapReached = false;
         while (matched.length < limit && scanned < THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
           const batch = yield* threadManagement
             .getTimelinePage(shell.id, {
@@ -4512,9 +4516,23 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(threadManagementFailure));
           totalItems = batch.totalItems;
           if (batch.items.length === 0) {
-            hasMore = batch.hasMore;
-            hasEarlier = batch.hasEarlier;
+            if (firstBatch) {
+              hasMore = batch.hasMore;
+              hasEarlier = batch.hasEarlier;
+            } else if (newestFirst) {
+              hasEarlier = false;
+            } else {
+              hasMore = false;
+            }
             break;
+          }
+          if (firstBatch) {
+            if (newestFirst) {
+              hasMore = input.beforePosition !== undefined && batch.hasMore;
+            } else {
+              hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
+            }
+            firstBatch = false;
           }
           scanned += batch.items.length;
           if (newestFirst) {
@@ -4525,7 +4543,6 @@ const make = Effect.gen(function* () {
               matched.unshift(row);
               if (matched.length >= limit) {
                 hasEarlier = idx > 0 || batch.hasEarlier;
-                hasMore = input.beforePosition !== undefined && batch.hasMore;
                 exhaustedInBatch = true;
                 break;
               }
@@ -4533,11 +4550,13 @@ const make = Effect.gen(function* () {
             if (exhaustedInBatch) break;
             if (!batch.hasEarlier) {
               hasEarlier = false;
-              hasMore = input.beforePosition !== undefined && batch.hasMore;
               break;
             }
             cursorBefore = batch.items[0]!.position;
             hasEarlier = true;
+            if (scanned >= THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+              scanCapReached = true;
+            }
           } else {
             let exhaustedInBatch = false;
             for (let idx = 0; idx < batch.items.length; idx += 1) {
@@ -4546,7 +4565,6 @@ const make = Effect.gen(function* () {
               matched.push(row);
               if (matched.length >= limit) {
                 hasMore = idx + 1 < batch.items.length || batch.hasMore;
-                hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
                 exhaustedInBatch = true;
                 break;
               }
@@ -4554,14 +4572,27 @@ const make = Effect.gen(function* () {
             if (exhaustedInBatch) break;
             if (!batch.hasMore) {
               hasMore = false;
-              hasEarlier = input.afterPosition !== undefined && batch.hasEarlier;
               break;
             }
             cursorAfter = batch.items.at(-1)!.position;
             hasMore = true;
+            if (scanned >= THREAD_READ_QUERY_MAX_SCAN_ITEMS) {
+              scanCapReached = true;
+            }
           }
         }
-        timeline = { items: matched, totalItems, hasMore, hasEarlier };
+        timeline = {
+          items: matched,
+          totalItems,
+          hasMore,
+          hasEarlier,
+          ...(scanCapReached && newestFirst && Number.isSafeInteger(cursorBefore)
+            ? { scannedEarlierPosition: cursorBefore }
+            : {}),
+          ...(scanCapReached && !newestFirst && cursorAfter !== undefined && cursorAfter >= 0
+            ? { scannedNextPosition: cursorAfter }
+            : {}),
+        };
       }
       const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
       for (const row of timeline.items) {
@@ -4670,12 +4701,20 @@ const make = Effect.gen(function* () {
         }
       }
       const earlierPosition =
-        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+        start > 0
+          ? (items[0]?.position ?? null)
+          : timeline.hasEarlier
+            ? (timeline.scannedEarlierPosition ?? items[0]?.position ?? null)
+            : null;
+      const nextPosition =
+        !newestFirst && items.length < timeline.items.length
+          ? (items.at(-1)?.position ?? null)
+          : (timeline.scannedNextPosition ?? items.at(-1)?.position ?? null);
       return {
         thread,
         recentRuns,
         items,
-        nextPosition: items.at(-1)?.position ?? null,
+        nextPosition,
         hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
         ...(earlierPosition === null ? {} : { earlierPosition }),
         ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
