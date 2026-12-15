@@ -4091,6 +4091,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           props: {
             thread: model.linkPullRequestThread,
             repositoryIdentity: linkProject?.repositoryIdentity ?? null,
+            projectId: linkProject?.id ?? null,
           },
           onEmit: () => CommandPaletteMessage.ClosedLinkPullRequest(),
         }),

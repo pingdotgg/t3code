@@ -1,4 +1,6 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
+import { textDirection } from "@t3tools/shared/textDirection";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   pullRequestLinkProject,
@@ -9,12 +11,15 @@ import { planThreadPullRequestMutation } from "@t3tools/client-runtime/thread-pu
 import {
   CommandId,
   ORCHESTRATION_V2_WS_METHODS,
+  ProjectId,
   RepositoryIdentity,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -24,12 +29,18 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
-import { Button, Dialog, inputClass } from "../../ui/index.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
+import { Button, Dialog, InputGroup, LucideIcon } from "../../ui/index.ts";
+import { PullRequestStateGlyph, pullRequestStateLabel } from "../pullRequest/presentation.ts";
+import { GetPullRequestDetail } from "../pullRequest/pullRequestWrites.ts";
+import { Link } from "lucide";
 import { makeInEnvironment } from "./paletteEnvironment.ts";
 
 export const LinkPullRequestDialogProps = Schema.Struct({
   thread: ScopedThreadRef,
   repositoryIdentity: Schema.NullOr(RepositoryIdentity),
+  /** The thread's project, which previews a pull request its repository can't name. */
+  projectId: Schema.optional(Schema.NullOr(ProjectId)),
 });
 
 const LinkPullRequestDialogModel = Schema.Struct({
@@ -37,10 +48,13 @@ const LinkPullRequestDialogModel = Schema.Struct({
   dirty: Schema.Boolean,
   pending: Schema.Boolean,
   submitError: Schema.NullOr(Schema.String),
+  /** The resolved URL once typing has paused on it, which the preview reads. */
+  settledUrl: Schema.NullOr(Schema.String),
 });
 
 export const LinkPullRequestDialogMessage = UiSchema.TaggedEnum({
   UpdatedReference: { value: Schema.String },
+  SettledReference: { url: Schema.String },
   PressedLink: {},
   PressedCancel: {},
   RequestedCloseDialog: {},
@@ -123,6 +137,11 @@ function resolveReference(reference: string, identity: RepositoryIdentity | null
   );
 }
 
+const resolvedUrl = (props: typeof LinkPullRequestDialogProps.Type, reference: string) => {
+  const resolved = resolveReference(reference, props.repositoryIdentity, messagesFor(undefined));
+  return resolved !== null && "link" in resolved ? resolved.link.url : null;
+};
+
 const LinkPullRequestDialogDef = Html.component({
   name: "LinkPullRequestDialog",
   props: LinkPullRequestDialogProps,
@@ -130,14 +149,56 @@ const LinkPullRequestDialogDef = Html.component({
   message: LinkPullRequestDialogMessage,
   events: LinkPullRequestDialogEvents,
   reads: { i18n: I18n },
+  queries: {
+    shell: {
+      query: LiveShells,
+      args: ({ props }) => ({ environmentId: props.thread.environmentId }),
+      restore: false,
+    },
+    // apps/web's LinkPullRequestPreview: the host's title, author and state, once typing settles.
+    preview: {
+      query: GetPullRequestDetail,
+      args: ({ props, model, queries }) => {
+        const url = resolvedUrl(props, model.reference);
+        const shell = Option.getOrNull(AsyncResult.value(queries.shell));
+        if (url === null || url !== model.settledUrl || shell === null) return undefined;
+        const target = resolvePullRequestPreviewTarget({
+          environmentId: props.thread.environmentId,
+          projects: shell.projects,
+          pullRequestsEnabled: true,
+          url,
+          projectId: props.projectId ?? undefined,
+        });
+        return target === null
+          ? undefined
+          : {
+              reference: {
+                environmentId: target.environmentId,
+                projectId: target.input.projectId,
+                host: target.input.host ?? "",
+                repository: target.input.repository,
+                number: target.input.number,
+              },
+            };
+      },
+      restore: false,
+    },
+  },
 });
 
 /** apps/web's LinkPullRequestDialog: a URL, or a number in the thread's repository. */
 export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
-  init: () => ({ reference: "", dirty: false, pending: false, submitError: null }),
+  init: () => ({
+    reference: "",
+    dirty: false,
+    pending: false,
+    submitError: null,
+    settledUrl: null,
+  }),
   update: {
     UpdatedReference: ($, { value }) =>
       $.evolve({ reference: value, dirty: true, submitError: null }),
+    SettledReference: ($, { url }) => $.evolve({ settledUrl: url }),
     PressedLink: ($) => {
       if ($.model.pending) return $.model;
       const resolved = resolveReference(
@@ -161,9 +222,28 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
     FailedLink: ($, { message }) =>
       $.evolve({ pending: false, submitError: messagesFor($.reads.i18n.locale)(message) }),
   },
+  // Typing a URL resolves a new number per keystroke; the host is asked once it settles.
+  subscriptions: ({ props, model }) => {
+    const url = resolvedUrl(props, model.reference);
+    return [
+      url !== null &&
+        url !== model.settledUrl &&
+        Subscription.make("settle-reference", url, (settled) =>
+          Stream.fromEffect(
+            Effect.sleep("300 millis").pipe(
+              Effect.as(LinkPullRequestDialogMessage.SettledReference({ url: settled })),
+            ),
+          ),
+        ),
+    ];
+  },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const resolved = resolveReference(model.reference, h.props.repositoryIdentity, m);
+    const preview =
+      resolved !== null && "link" in resolved && model.settledUrl === resolved.link.url
+        ? Option.getOrNull(AsyncResult.value(h.queries.preview))
+        : null;
     const validation = !model.dirty
       ? null
       : model.reference.trim().length === 0
@@ -187,40 +267,33 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
             Dialog.Header(h).children(
               Dialog.Title(h, dialog).children(m(msg("Link pull request"))),
               Dialog.Description(h, dialog).children(
-                m(
-                  msg(
-                    "Attach a pull request to this thread by its URL, or by its number for this thread's repository.",
-                  ),
-                ),
+                m(msg("Paste a pull request URL or enter 123 / #123.")),
               ),
             ),
             Dialog.Panel(h).children(
-              dialog
-                .initialFocus(h.input)
-                .attr("data-slot", "input")
-                .attr("type", "text")
-                .attr("placeholder", m(msg("Pull request URL or #42")))
-                .attr("readonly", model.pending ? "" : undefined)
-                .class(inputClass())
-                .value(model.reference)
-                .on("input", ({ value }) =>
-                  LinkPullRequestDialogMessage.UpdatedReference({ value }),
-                )
-                .on(
-                  "keydown",
-                  ({ key, repeat, composing }): LinkPullRequestDialogMessage | undefined =>
-                    key === "Enter" && !repeat && !composing
-                      ? LinkPullRequestDialogMessage.PressedLink()
-                      : undefined,
-                  { preventDefault: true },
-                ),
-              resolved !== null &&
-                "link" in resolved &&
-                h.p
-                  .class("truncate text-xs text-muted-foreground")
-                  .children(
-                    `${resolved.link.host}/${resolved.link.repository} #${resolved.link.number}`,
+              InputGroup.Root(h).children(
+                InputGroup.Addon(h).children(LucideIcon(h, Link, { size: 16 })),
+                dialog
+                  .initialFocus(h.input)
+                  .attr("data-slot", "input-group-control")
+                  .attr("type", "text")
+                  .attr("placeholder", m(msg("Pull request URL or #42")))
+                  .attr("readonly", model.pending ? "" : undefined)
+                  .class(InputGroup.CONTROL, "font-mono")
+                  .value(model.reference)
+                  .on("input", ({ value }) =>
+                    LinkPullRequestDialogMessage.UpdatedReference({ value }),
+                  )
+                  .on(
+                    "keydown",
+                    ({ key, repeat, composing }): LinkPullRequestDialogMessage | undefined =>
+                      key === "Enter" && !repeat && !composing
+                        ? LinkPullRequestDialogMessage.PressedLink()
+                        : undefined,
+                    { preventDefault: true },
                   ),
+              ),
+              resolved !== null && "link" in resolved && linkPreview(h, m, resolved.link, preview),
               problem !== null && h.p.class("text-xs text-destructive").children(problem),
             ),
             Dialog.Footer(h).children(
@@ -244,6 +317,58 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
   },
 });
 
+/**
+ * apps/web's LinkPullRequestPreview: the pull request an input resolves to, its title, author
+ * and state once the host answers, else the bare host/repo #N line.
+ */
+function linkPreview<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  link: typeof ResolvedLink.Type,
+  preview: {
+    readonly title: string;
+    readonly state: "open" | "closed" | "merged";
+    readonly isDraft: boolean;
+    readonly author: { readonly login: string } | null;
+    readonly baseBranch: string;
+  } | null,
+) {
+  const identity = h.p
+    .class("flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground")
+    .children(
+      h.span.class("min-w-0 truncate").children(`${link.host}/${link.repository}`),
+      h.span.class("shrink-0 tabular-nums").children(`#${link.number}`),
+    );
+  if (preview === null) return identity;
+  return h.div
+    .attr("data-link-pull-request-preview", "")
+    .class("flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5")
+    .children(
+      PullRequestStateGlyph(h, preview, m),
+      h.div
+        .class("flex min-w-0 flex-1 flex-col gap-0.5")
+        .children(
+          h.p
+            .attr("dir", textDirection(preview.title))
+            .class("truncate text-sm text-foreground")
+            .children(preview.title),
+          identity,
+          h.p
+            .class("truncate text-xs text-muted-foreground")
+            .children(
+              m(
+                msg`${{ author: preview.author?.login ?? "ghost" }} wants to merge into ${{ baseBranch: preview.baseBranch }}`,
+              ),
+            ),
+        ),
+      h.span
+        .class("shrink-0 text-xs text-muted-foreground")
+        .children(pullRequestStateLabel(preview.state, preview.isDraft, m)),
+    );
+}
+
 export const LinkPullRequestDialog = LinkPullRequestDialogNoDeps.pipe(
-  Component.provide(LinkThreadPullRequest.layer),
+  Component.provide(
+    Layer.mergeAll(LinkThreadPullRequest.layer, LiveShells.layer, GetPullRequestDetail.layer),
+  ),
 );
