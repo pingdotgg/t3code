@@ -833,6 +833,13 @@ const RTF_CHARACTERS = new Map([
   ["rtlmark", "\u200f"],
 ]);
 
+// LibreOffice writes Word's Symbol and Wingdings list bullets as private-use characters, which no
+// system font draws. It does not always name the font in the marker, so the marker decides.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
+
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
@@ -893,12 +900,15 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     decoder: new TextDecoder("windows-1252"),
   };
   // A font's \cpg, else its \fcharset, encodes the bytes written in that font. A \cpg inside
   // \fontfile encodes the font's file name instead.
   const fontCharsets = new Map<number, TextDecoder>();
   const fontCodePages = new Map<number, TextDecoder>();
+  // Word writes its Symbol and Wingdings list bullets as bytes in a symbol font (\fcharset2).
+  const symbolFonts = new Set<number>();
   let defaultFont = 0;
   const stack: (typeof state)[] = [];
   let html = "";
@@ -977,7 +987,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const emitByte = (value: number) => {
-    if (fallback > 0) fallback--;
+    const bullet =
+      state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
+    if (bullet) emit(bullet);
+    else if (fallback > 0) fallback--;
     else if (!hidden()) {
       startParagraph();
       encoded[encodedLength++] = value;
@@ -988,6 +1001,9 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // \upr pairs an ANSI group with a {\*\ud} Unicode group; find where the Unicode text starts.
   const rtfToken = /[{}]|\\(?:bin(\d+) ?|[^])/g;
   const unicodeHeader = /[\r\n]*\{[\r\n]*\\\*[\r\n]*\\ud(?![A-Za-z]|-?\d) ?/y;
+  // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
+  const macroButtonHeader =
+    /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1086,6 +1102,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (state.fontTable) {
           fontCharsets.delete(arg);
           fontCodePages.delete(arg);
+          symbolFonts.delete(arg);
         }
       } else if (word === "fcharset" && state.fontTable) {
         const label = (
@@ -1111,6 +1128,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         )[arg];
         if (label) fontCharsets.set(state.font, new TextDecoder(label, { ignoreBOM: true }));
         else if (arg === 1) fontCharsets.delete(state.font);
+        else if (arg === 2) symbolFonts.add(state.font);
       } else if (word === "fontfile") state.fontFile = true;
       else if (word === "upr") {
         const body = unicodeBody(i);
@@ -1128,6 +1146,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
+      } else if (word === "fldinst") {
+        state.skip = true;
+        // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
+        const button = macroButtonHeader.exec(source.slice(i, i + 4096));
+        const field = stack.at(-1);
+        if (button && field && !field.skip && !field.deleted && !field.hiddenText) {
+          startParagraph();
+          decodeBytes();
+          state.skip = false;
+          i += button[0].length;
+        }
       } else if (
         [
           "colortbl",
@@ -1135,7 +1164,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "info",
           "pict",
           "object",
-          "fldinst",
           // Shape properties, and the drawing that repeats a shape for older readers.
           "sp",
           "shprslt",
@@ -1191,11 +1219,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           font: defaultFont,
         };
       else if (word === "uc") state.uc = Math.max(0, arg);
+      // WordPad and older Word versions write list markers as \pntext.
+      else if (word === "listtext" || word === "pntext") state.listText = true;
       else if (word === "u") {
         fallback = 0;
+        const code = arg < 0 ? arg + 65536 : arg;
         // Chromium does not break lines at Unicode line and paragraph separators.
-        if (arg !== 0x2028 && arg !== 0x2029)
-          emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
+        if (code !== 0x2028 && code !== 0x2029)
+          emit((state.listText && RTF_LIST_BULLETS.get(code)) || String.fromCharCode(code));
         else if (!hidden()) {
           flush();
           startParagraph();
