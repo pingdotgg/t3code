@@ -86,6 +86,7 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as UsageService from "../usage/UsageService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -157,6 +158,16 @@ const layerCloudManagedEndpointRuntime = Layer.succeed(
   }),
 );
 
+// The fork's workflows price a thread's turns with UsageService (WorkflowThreads.ts); no tool here does.
+const layerUnusedUsageService = Layer.succeed(
+  UsageService.UsageService,
+  UsageService.UsageService.of({
+    readSummary: () => Effect.die("unused usage summary"),
+    refreshRates: Effect.die("unused usage rates"),
+    priceTokens: () => Effect.succeed(null),
+  }),
+);
+
 const layerRoot = Layer.mergeAll(
   NodeServices.layer,
   NodeCrypto.layer,
@@ -177,6 +188,7 @@ const layerRoot = Layer.mergeAll(
   NativeTelemetryClient.layerTest(),
   layerCloudManagedEndpointRuntime,
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+  layerUnusedUsageService,
 );
 
 const layerBase = Layer.mergeAll(
