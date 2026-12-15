@@ -23651,5 +23651,9 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Umlenkung bearbeiten",
+  "976f13470fa96d17": "Stoppe, was der Agent gerade tut, und lass ihn das jetzt lesen",
+  "1df075c53f45d195": "Umlenkung entfernen",
+  "6e1b6c1caac2ab5c": "Entfernen, bevor der Agent es liest"
 }

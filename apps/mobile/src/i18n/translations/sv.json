@@ -14154,5 +14154,22 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Omstyrningen togs tillbaka",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Dess bilaga återställdes inte. Bifoga den igen innan du skickar.",
+        "other": [
+          "Dess ",
+          ["count"],
+          " bilagor återställdes inte. Bifoga dem igen innan du skickar."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Alternativ för omstyrning",
+  "397bdfe23e4050e6": "Stoppar det agenten gör"
 }

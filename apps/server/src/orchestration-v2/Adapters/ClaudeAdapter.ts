@@ -828,6 +828,7 @@ export const ClaudeProviderCapabilities = {
     // A "next" steer waits in Claude Code until the compaction ends, then joins the same turn.
     activeSteeringDuringCompaction: true,
     supportsSteeringByInterruptRestart: false,
+    canControlUnreadSteer: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
   },
@@ -972,6 +973,10 @@ export interface ClaudeAgentSdkQuerySession {
     mode: PermissionMode,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly renameSession: (title: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /** Drops a queued prompt Claude has not dequeued; false once it has. */
+  readonly cancelAsyncMessage: (
+    uuid: string,
+  ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly backgroundTasks: (
     toolUseId: string,
@@ -1229,7 +1234,8 @@ async function sendClaudeControlRequest(
       | "list_permission_rules"
       | "rename_session"
       | "mcp_authenticate"
-      | "mcp_oauth_callback_url";
+      | "mcp_oauth_callback_url"
+      | "cancel_async_message";
     readonly [key: string]: unknown;
   },
 ): Promise<unknown> {
@@ -2379,6 +2385,15 @@ export const makeLayerQueryRunner = (
                 }),
               ),
             ),
+          cancelAsyncMessage: (uuid) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "cancel_async_message",
+                  message_uuid: uuid,
+                }),
+              catch: (cause) => queryRunnerError(cause, "cancelAsyncMessage"),
+            }).pipe(Effect.map((reply) => Predicate.isObject(reply) && reply.cancelled === true)),
           renameSession: (title) =>
             Effect.tryPromise({
               try: () =>
@@ -6264,10 +6279,14 @@ interface ActiveClaudeTurnContext {
       readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
       readonly appContextOffered: ReadonlyMap<string, string> | undefined;
       readonly appContextBefore: ReadonlyMap<string, string> | undefined;
+      // As offered, so Send now can offer it again at priority "now".
+      readonly userMessage: SDKUserMessage;
     }
   >;
   // Claude may settle a turn with a result that echoes only a steer's uuid.
   readonly steerUuids: Set<string>;
+  // Steers a withdraw or Send now request is cancelling; that request settles each one.
+  readonly controlledSteers: Set<string>;
   readonly steerBackgroundMoves: Set<string>;
   // A completed result whose turn stays open while Claude still holds a steer; it settles the
   // turn if Claude drops that steer instead of starting it.
@@ -11253,7 +11272,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const emitSteerStatus = (
           context: ActiveClaudeTurnContext,
           messageId: MessageId,
-          status: "pending" | "completed" | "cancelled",
+          status: "pending" | "completed" | "cancelled" | "withdrawn",
           atPromptStart = false,
         ) =>
           emitProviderEvent({
@@ -11417,16 +11436,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           // Claude removed the steer before reading it. Its item stays pending, so the orchestrator
           // sends it as the next turn once this run ends.
-          const dropped =
+          if (
             lifecycle !== null &&
             (lifecycle.state === "cancelled" ||
               lifecycle.state === "discarded" ||
-              lifecycle.state === "refused")
-              ? context.pendingSteers.get(lifecycle.uuid)
-              : undefined;
-          if (dropped === undefined || lifecycle === null) return;
-          context.pendingSteers.delete(lifecycle.uuid);
-          // The follow-up turn sends the same files and notes again.
+              lifecycle.state === "refused") &&
+            !context.controlledSteers.has(lifecycle.uuid)
+          ) {
+            yield* releaseDroppedSteer(context, lifecycle.uuid);
+          }
+        });
+
+        const releaseDroppedSteer = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          uuid: string,
+        ) {
+          const dropped = context.pendingSteers.get(uuid);
+          if (dropped === undefined) return;
+          context.pendingSteers.delete(uuid);
+          // A later turn sends the same files and notes again.
           if (
             dropped.appContextOffered !== undefined &&
             context.appContextOffered === dropped.appContextOffered
@@ -11481,8 +11509,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A live Claude still runs a steer queued at a completed result, and Stop drops them unread
           // with a notice below. A steer whose process exited stays pending: nothing can read it now,
           // so the orchestrator sends it as the next turn.
-          const droppedSteers = [...input.context.pendingSteers];
-          input.context.pendingSteers.clear();
+          // A steer under a withdraw or Send now request stays for that request to settle.
+          const droppedSteers = [...input.context.pendingSteers].filter(
+            ([uuid]) => !input.context.controlledSteers.has(uuid),
+          );
+          for (const [uuid] of droppedSteers) input.context.pendingSteers.delete(uuid);
           const currentQuery = yield* Ref.get(queryContext);
           for (const [, { messageId, liveQuery }] of droppedSteers) {
             if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
@@ -16340,6 +16371,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               heldRootFrames: [],
               pendingSteers: new Map(),
               steerUuids: new Set(),
+              controlledSteers: new Set(),
               steerBackgroundMoves: new Set(),
               heldResult: undefined,
               executedModel: undefined,
@@ -16878,6 +16910,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               pdfReservation,
               appContextOffered,
               appContextBefore,
+              userMessage,
             });
             yield* Ref.update(steeredTurns, (current) => {
               const next = new Set(current);
@@ -16913,6 +16946,97 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
         );
+
+        // Withdraw cancels the queued steer. Send now cancels it, interrupts Claude's current step
+        // (Claude queues even a "now" prompt behind a foreground tool), then offers it again.
+        const controlUnreadSteer = Effect.fn("ClaudeAdapter.controlUnreadSteer")(function* (
+          input: ProviderAdapter.ProviderAdapterControlUnreadSteerInput,
+        ) {
+          const context = yield* Ref.get(activeTurn);
+          if (context?.providerTurnId !== input.providerTurnId) return "already_read" as const;
+          const held = [...context.pendingSteers].find(
+            ([uuid, steer]) =>
+              steer.messageId === input.messageId && !context.controlledSteers.has(uuid),
+          );
+          if (held === undefined) return "already_read" as const;
+          const [uuid, steer] = held;
+          const protocolError = (detail: string) => (cause: unknown) =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CLAUDE_PROVIDER,
+              detail,
+              payload: cause,
+            });
+          const settle = Effect.gen(function* () {
+            const cancelled = yield* steer.liveQuery.query
+              .cancelAsyncMessage(uuid)
+              .pipe(Effect.mapError(protocolError("Claude could not take back the steer.")));
+            if (!cancelled) {
+              // Claude already dequeued it. Finalization left it to us if the turn ended meanwhile.
+              if (context.steersClosed && context.pendingSteers.delete(uuid)) {
+                yield* emitSteerStatus(context, input.messageId, "completed");
+              }
+              return "already_read" as const;
+            }
+            if (input.action === "withdraw") {
+              // Before the release, which can end the turn: an item still pending then is re-sent.
+              yield* emitSteerStatus(context, input.messageId, "withdrawn");
+              if (context.steersClosed) context.pendingSteers.delete(uuid);
+              else yield* releaseDroppedSteer(context, uuid);
+              return "withdrawn" as const;
+            }
+            // A turn that ended meanwhile leaves the item pending, so it runs as the next turn.
+            if (
+              context.steersClosed ||
+              (yield* Ref.get(activeTurn)) !== context ||
+              (yield* Ref.get(queryContext)) !== steer.liveQuery
+            ) {
+              yield* releaseDroppedSteer(context, uuid);
+              return "sent_now" as const;
+            }
+            const nowUuid = yield* random
+              .uuidV4()
+              .pipe(
+                Effect.filterOrFail(isClaudePromptUuid),
+                Effect.mapError(protocolError("Failed to allocate a Claude prompt uuid.")),
+              );
+            const userMessage: SDKUserMessage = {
+              ...steer.userMessage,
+              uuid: nowUuid,
+              priority: "now",
+            };
+            // Swapped without a yield, so the held turn never sees no pending steer.
+            context.pendingSteers.delete(uuid);
+            context.steerUuids.add(nowUuid);
+            context.pendingSteers.set(nowUuid, { ...steer, userMessage });
+            context.controlledSteers.add(nowUuid);
+            const sendNow = Effect.gen(function* () {
+              // Interrupt before offering, so the interrupt cannot cut off Claude's answer to the steer.
+              yield* steer.liveQuery.query.interrupt.pipe(
+                Effect.mapError(protocolError("Claude could not interrupt for the steer.")),
+              );
+              if (
+                context.steersClosed ||
+                (yield* Ref.get(activeTurn)) !== context ||
+                (yield* Ref.get(queryContext)) !== steer.liveQuery
+              ) {
+                yield* releaseDroppedSteer(context, nowUuid);
+                return;
+              }
+              yield* steer.liveQuery.query
+                .offer(userMessage)
+                .pipe(Effect.mapError(protocolError("Claude could not send the steer now.")));
+            });
+            yield* sendNow.pipe(
+              Effect.tapError(() => releaseDroppedSteer(context, nowUuid)),
+              Effect.ensuring(Effect.sync(() => context.controlledSteers.delete(nowUuid))),
+            );
+            return "sent_now" as const;
+          });
+          context.controlledSteers.add(uuid);
+          return yield* settle.pipe(
+            Effect.ensuring(Effect.sync(() => context.controlledSteers.delete(uuid))),
+          );
+        });
 
         const closeSession = Effect.fnUntraced(function* () {
           const existing = yield* Ref.get(queryContext);
@@ -17618,6 +17742,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ),
             ),
           steerTurn,
+          controlUnreadSteer,
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,

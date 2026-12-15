@@ -23589,5 +23589,9 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Editar direcionamento",
+  "976f13470fa96d17": "Interrompe o que o agente está fazendo e faz ele ler isto agora",
+  "1df075c53f45d195": "Remover direcionamento",
+  "6e1b6c1caac2ab5c": "Remover antes que o agente leia"
 }

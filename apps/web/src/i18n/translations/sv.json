@@ -23417,5 +23417,9 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Redigera omstyrning",
+  "976f13470fa96d17": "Stoppa det agenten gör och låt den läsa det här nu",
+  "1df075c53f45d195": "Ta bort omstyrning",
+  "6e1b6c1caac2ab5c": "Ta bort innan agenten läser det"
 }

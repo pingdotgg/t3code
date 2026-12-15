@@ -23688,5 +23688,9 @@
         "stopped": "Arrêt de la recherche d’outils T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Modifier la réorientation",
+  "976f13470fa96d17": "Arrêter ce que fait l’agent et lui faire lire ceci maintenant",
+  "1df075c53f45d195": "Retirer la réorientation",
+  "6e1b6c1caac2ab5c": "Le retirer avant que l’agent ne le lise"
 }

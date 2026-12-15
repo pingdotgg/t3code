@@ -23276,5 +23276,9 @@
         "stopped": "Stopped searching T3 tools"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Edit steer",
+  "976f13470fa96d17": "Stop what the agent is doing and have it read this now",
+  "1df075c53f45d195": "Remove steer",
+  "6e1b6c1caac2ab5c": "Remove before the agent reads it"
 }

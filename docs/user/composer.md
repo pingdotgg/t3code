@@ -49,6 +49,16 @@ Shortcuts while a turn is running:
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
+### Steers waiting to be read
+
+Claude reads a steer between steps, so during a long command it shows **Steer · waiting to be read**. Until Claude reads it you can:
+
+- **Send now**: Claude stops what it's doing, such as a long command, and reads the steer right away.
+- **Edit**: take the steer back and put its text in the composer, so you can change it and send it again.
+- **Remove**: take the steer back without sending it.
+
+On mobile, these are in the **⋯** menu next to the steer. Once Claude has read the steer, it stays in the turn.
+
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
 
 ## Queue messages offline on mobile

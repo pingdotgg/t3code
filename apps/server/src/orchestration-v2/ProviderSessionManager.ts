@@ -3056,6 +3056,16 @@ export const layerWithOptions = (
               Effect.andThen(prepareTextCache(input.message.attachments)),
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
+          ...(runtime.controlUnreadSteer === undefined
+            ? {}
+            : {
+                controlUnreadSteer: (
+                  input: ProviderAdapter.ProviderAdapterControlUnreadSteerInput,
+                ) =>
+                  observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+                    Effect.andThen(runtime.controlUnreadSteer!(input)),
+                  ),
+              }),
           // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
           interruptTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(

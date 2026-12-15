@@ -25269,5 +25269,9 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Edytuj sterowanie",
+  "976f13470fa96d17": "Zatrzymaj to, co robi agent, i niech przeczyta to teraz",
+  "1df075c53f45d195": "Usuń sterowanie",
+  "6e1b6c1caac2ab5c": "Usuń, zanim agent to przeczyta"
 }

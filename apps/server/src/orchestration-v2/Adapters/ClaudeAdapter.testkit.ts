@@ -848,6 +848,7 @@ function makeReplayQueryRunner(
           replayEffect(() => {
             assertNextOutboundFrame({ type: "query.background_tasks", toolUseId });
           }).pipe(Effect.as(true)),
+        cancelAsyncMessage: () => Effect.die("unexpected steer cancel in replay"),
         // A result looks for servers that need a sign-in; the replay reports none.
         mcpServerStatus: Effect.succeed([]),
         // Recorded CLIs predate MCP Apps capabilities, so replays never reach these.

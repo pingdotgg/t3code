@@ -14297,5 +14297,22 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Redirección retirada",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Su archivo adjunto no se restauró. Adjúntalo de nuevo antes de enviar.",
+        "other": [
+          "Sus ",
+          ["count"],
+          " archivos adjuntos no se restauraron. Adjúntalos de nuevo antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Opciones de la redirección",
+  "397bdfe23e4050e6": "Detiene lo que está haciendo el agente"
 }

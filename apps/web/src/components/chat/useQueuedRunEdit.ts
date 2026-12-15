@@ -104,6 +104,11 @@ const queuedRunEdits = makeQueuedRunEditStore<EditingQueuedRun>({
   label: "web-queued-run-edits",
 });
 
+/** The thread's composer shows a queued message's edit draft, not the thread's own. */
+export function isEditingQueuedRun(threadRef: ScopedThreadRef): boolean {
+  return appAtomRegistry.get(queuedRunEdits.atom)[scopedThreadKey(threadRef)] !== undefined;
+}
+
 interface QueuedRunEditContent {
   readonly modelSelection: ModelSelection;
   readonly prompt: string;

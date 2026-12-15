@@ -787,11 +787,15 @@ export const layer: Layer.Layer<
                 threadId: input.event.threadId,
                 itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
               });
+              const withdrawn = input.event.status === "withdrawn";
               // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
                 item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                (item.type === "user_message" && item.withdrawn === true) ||
+                (withdrawn
+                  ? item.type !== "user_message" || item.status !== "pending"
+                  : item.status === input.event.status) ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
@@ -803,7 +807,8 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
-                    status: input.event.status,
+                    status: withdrawn ? "cancelled" : input.event.status,
+                    ...(withdrawn ? { withdrawn: true as const } : {}),
                     completedAt: input.event.status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
                   },

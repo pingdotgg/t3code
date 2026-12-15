@@ -165,14 +165,17 @@ export const ProviderAdapterEvent = Schema.Union([
     /** Persist recovered activity independently of a run subscription. */
     sessionScoped: Schema.optional(Schema.Boolean),
   }),
-  /** A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped unread. */
+  /**
+   * A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped
+   * unread; `withdrawn` once `controlUnreadSteer` took it back.
+   */
   Schema.Struct({
     type: Schema.Literal("steer.updated"),
     driver: ProviderDriverKind,
     threadId: ThreadId,
     runId: RunId,
     messageId: MessageId,
-    status: Schema.Literals(["pending", "completed", "cancelled"]),
+    status: Schema.Literals(["pending", "completed", "cancelled", "withdrawn"]),
     /** Acceptance arrived before the provider emitted the reply to the steer. */
     atPromptStart: Schema.optional(Schema.Literal(true)),
   }),
@@ -656,6 +659,15 @@ export interface ProviderAdapterSteerInput {
   readonly appContext?: ProviderAdapterTurnInput["appContext"];
 }
 
+export interface ProviderAdapterControlUnreadSteerInput {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerTurnId: ProviderTurnId;
+  readonly messageId: MessageId;
+  readonly action: "withdraw" | "send_now";
+}
+
 export interface ProviderAdapterInterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
@@ -932,6 +944,13 @@ export interface ProviderAdapterSessionRuntime {
   readonly steerTurn: (
     input: ProviderAdapterSteerInput,
   ) => Effect.Effect<void, ProviderAdapterError>;
+  /**
+   * Acts on a steer the agent has not read; set with `canControlUnreadSteer`. On `withdrawn` the
+   * adapter has emitted `steer.updated` `withdrawn`; a steer it no longer holds is `already_read`.
+   */
+  readonly controlUnreadSteer?: (
+    input: ProviderAdapterControlUnreadSteerInput,
+  ) => Effect.Effect<"withdrawn" | "sent_now" | "already_read", ProviderAdapterError>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;

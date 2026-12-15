@@ -60,6 +60,7 @@ import {
 import type {
   EnvironmentId,
   MessageId,
+  OrchestrationV2ProjectedTurnItem,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
@@ -152,6 +153,7 @@ import {
   getComposerDraftSnapshot,
   setFreshSessionPending,
   insertComposerDraftText,
+  mergeComposerDraftContent,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
 import type { AttachPreviewFile } from "../../lib/mediaActionsSource";
@@ -165,6 +167,8 @@ import {
   type LayoutVariant,
 } from "../../lib/layout";
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
+import { withdrawnSteerDraftContent } from "./unreadSteer";
+import type { UnreadSteerAction } from "./UnreadSteerMenu";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
@@ -1515,6 +1519,48 @@ function ThreadDetailBody(
     }
   };
 
+  const controlUnreadSteer = useAtomCommand(orchestrationEnvironment.controlUnreadSteer);
+  const [unreadSteerBusyMessageId, setUnreadSteerBusyMessageId] = useState<MessageId | null>(null);
+  const handleUnreadSteerAction = async (
+    projectedItem: OrchestrationV2ProjectedTurnItem,
+    action: UnreadSteerAction,
+  ) => {
+    const item = projectedItem.item;
+    if (item.type !== "user_message" || unreadSteerBusyMessageId !== null) return;
+    const scope = threadScope.current.signal;
+    const threadKey = selectedThreadKey;
+    const draftKey = props.composerDraftKey;
+    setUnreadSteerBusyMessageId(item.messageId);
+    const result = await controlUnreadSteer({
+      environmentId: props.environmentId,
+      input: {
+        threadId: projectedItem.sourceThreadId,
+        messageId: item.messageId,
+        action: action === "send_now" ? "send_now" : "withdraw",
+      },
+    });
+    setUnreadSteerBusyMessageId(null);
+    // A failure reports through the command; a steer read meanwhile simply stays in the turn.
+    if (result._tag === "Failure" || action !== "edit") return;
+    if (result.value.outcome !== "withdrawn" || draftKey === null) return;
+    // Appends to whatever is already in the composer rather than replacing it.
+    const { content, droppedAttachmentCount } = withdrawnSteerDraftContent(item);
+    await mergeComposerDraftContent(draftKey, content);
+    if (!scope.aborted && selectedThreadKey === threadKey) composerEditorRef.current?.focus();
+    if (droppedAttachmentCount > 0) {
+      Dialog.alert(
+        gt`Steer taken back`,
+        gt`${plural(
+          { count: droppedAttachmentCount },
+          {
+            one: "Its attachment was not restored. Attach it again before you send.",
+            other: part`Its ${{ count: droppedAttachmentCount }} attachments were not restored. Attach them again before you send.`,
+          },
+        )}`,
+      );
+    }
+  };
+
   const collapseComposer = () => {
     composerEditorRef.current?.blur();
   };
@@ -1722,6 +1768,13 @@ function ThreadDetailBody(
                         ? null
                         : handleEditPendingMessage
                     }
+                    // The composer shows a queued message's draft while one is edited.
+                    onUnreadSteerAction={
+                      isProviderSubagent || props.queuedRunEdit !== null
+                        ? null
+                        : handleUnreadSteerAction
+                    }
+                    unreadSteerBusyMessageId={unreadSteerBusyMessageId}
                     contentPresentation={props.contentPresentation}
                     syncing={props.syncing}
                     threadTitle={props.selectedThread.title}

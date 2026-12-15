@@ -23580,5 +23580,9 @@
         "stopped": "Se dejó de buscar herramientas de T3"
       }
     ]
-  ]
+  ],
+  "d942ff972fc20e78": "Editar redirección",
+  "976f13470fa96d17": "Detén lo que está haciendo el agente y haz que lo lea ahora",
+  "1df075c53f45d195": "Quitar redirección",
+  "6e1b6c1caac2ab5c": "Quitarlo antes de que el agente lo lea"
 }

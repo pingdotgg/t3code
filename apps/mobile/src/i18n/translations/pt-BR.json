@@ -14281,5 +14281,22 @@
         "stopped": "Parou de pesquisar ferramentas do T3"
       }
     ]
-  ]
+  ],
+  "e79c688d208596f5": "Direcionamento retirado",
+  "2e174307c7ccd1a4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "O anexo não foi restaurado. Anexe-o de novo antes de enviar.",
+        "other": [
+          "Os ",
+          ["count"],
+          " anexos não foram restaurados. Anexe-os de novo antes de enviar."
+        ]
+      }
+    ]
+  ],
+  "5205b2c14ff2aeec": "Opções do direcionamento",
+  "397bdfe23e4050e6": "Interrompe o que o agente está fazendo"
 }
