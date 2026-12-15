@@ -5,6 +5,7 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useNowMinuteMs } from "../../lib/clock";
 import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 
 export function ComposerUsageLimits({
@@ -19,7 +20,8 @@ export function ComposerUsageLimits({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
-  const now = Date.parse(report.createdAt);
+  const minuteNow = useNowMinuteMs();
+  const now = Math.max(Date.parse(report.createdAt), minuteNow);
   const close = (
     <Pressable
       accessibilityLabel={gt`Dismiss usage limits`}

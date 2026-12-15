@@ -13,6 +13,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
+  activeResetCredits,
   type ResetCreditChoice,
   paceOf,
   paceRemainingPercent,
@@ -272,10 +273,17 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
-  if (dense && credits.availableCount === 0 && status === null) return null;
+  const activeCredits = activeResetCredits(credits, now);
+  const choices = activeCredits ? resetCreditChoices(activeCredits, input, now, false, m) : [];
+  if (
+    (!activeCredits || (dense && activeCredits.availableCount === 0) || choices.length === 0) &&
+    status === null
+  )
+    return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (choice.expiresAt !== undefined && Date.parse(choice.expiresAt) <= Date.now()) return;
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
@@ -297,7 +305,7 @@ export function ResetCredits(props: {
 
   return (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (

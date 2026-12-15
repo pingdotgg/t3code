@@ -8,6 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { collectProviderUsageLimits, hasProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import { useState } from "react";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { toastManager } from "../ui/toast";
 import { usageLimitsBannerItem } from "./ComposerUsageLimits";
@@ -34,6 +35,7 @@ export function useUsageLimitsPanel(input: {
     sources,
   } = input;
   const messages = useMessages();
+  const nowMinute = useNowMinute();
   const [panel, setPanel] = useState<{
     readonly key: string;
     readonly threadKey: string;
@@ -42,9 +44,10 @@ export function useUsageLimitsPanel(input: {
   if (panel !== null && panelKey !== null && panel.key !== panelKey) {
     setPanel(null);
   }
+  const panelNow = panel === null ? 0 : Math.max(panel.now, Date.parse(`${nowMinute}:00Z`));
   const report =
     panel !== null && panelKey !== null && panel.key === panelKey && providerInstanceId !== null
-      ? collectProviderUsageLimits(providerInstanceId, providers, sources, panel.now, model)
+      ? collectProviderUsageLimits(providerInstanceId, providers, sources, panelNow, model)
       : null;
   const banner =
     report !== null && panel !== null

@@ -11,6 +11,7 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderResetCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -355,12 +356,113 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
   }));
 }
 
-export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+const resetCreditTime = (at: string | undefined): number | null => {
+  if (at === undefined) return null;
+  const parsed = Date.parse(at);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const isResetCreditExpired = (at: string | undefined, now: number): boolean => {
+  const parsed = resetCreditTime(at);
+  return parsed !== null && parsed <= now;
+};
+
+export function activeResetCredits(
+  credits: ServerProviderResetCredits | undefined,
+  now: number,
+): ServerProviderResetCredits | undefined {
+  if (credits === undefined) return undefined;
+  if (credits.options !== undefined && credits.options.length > 0) {
+    const expiredOptions = credits.options.filter((option) =>
+      isResetCreditExpired(option.expiresAt, now),
+    );
+    const options = credits.options.filter(
+      (option) => !isResetCreditExpired(option.expiresAt, now),
+    );
+    const optionTotal = credits.options.reduce((sum, option) => sum + option.availableCount, 0);
+    const rawExtra = Math.max(0, credits.availableCount - optionTotal);
+    const extraExpiry = resetCreditTime(credits.nextExpiresAt);
+    const extraExpired =
+      rawExtra > 0 &&
+      extraExpiry !== null &&
+      extraExpiry <= now &&
+      !expiredOptions.some((option) => resetCreditTime(option.expiresAt) === extraExpiry);
+    const extra = extraExpired ? Math.max(0, rawExtra - 1) : rawExtra;
+    const availableCount = extra + options.reduce((sum, option) => sum + option.availableCount, 0);
+    if (options.length === 0 && availableCount === 0) return undefined;
+    const timed = options
+      .map((option) => ({ option, at: resetCreditTime(option.expiresAt) }))
+      .filter(
+        (entry): entry is { option: (typeof options)[number]; at: number } => entry.at !== null,
+      );
+    const liveNextExpiresAt =
+      timed.length > 0 ? Math.min(...timed.map((entry) => entry.at)) : undefined;
+    const extraNextExpiresAt =
+      extra > 0 && extraExpiry !== null && extraExpiry > now ? extraExpiry : null;
+    const nextExpiresAt =
+      liveNextExpiresAt === undefined
+        ? (extraNextExpiresAt ?? undefined)
+        : extraNextExpiresAt === null
+          ? liveNextExpiresAt
+          : Math.min(liveNextExpiresAt, extraNextExpiresAt);
+    const nextOption =
+      options.find((option) => option.creditId === credits.nextCreditId) ??
+      timed.reduce<(typeof options)[number] | undefined>(
+        (earliest, entry) =>
+          earliest === undefined ||
+          entry.at < (resetCreditTime(earliest.expiresAt) ?? Number.POSITIVE_INFINITY)
+            ? entry.option
+            : earliest,
+        undefined,
+      ) ??
+      options[0];
+    return {
+      availableCount,
+      ...(nextExpiresAt === undefined
+        ? {}
+        : { nextExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(nextExpiresAt)) }),
+      ...(nextOption === undefined ? {} : { nextCreditId: nextOption.creditId }),
+      ...(options.length === 0 ? {} : { options }),
+    };
+  }
+  if (credits.availableCount === 0) return credits;
+  if (!isResetCreditExpired(credits.nextExpiresAt, now)) return credits;
+  if (credits.availableCount <= 1) return undefined;
+  return { availableCount: credits.availableCount - 1 };
+}
+
+function withActiveResetCredits(
+  limits: ServerProviderUsageLimits,
+  now: number,
+): ServerProviderUsageLimits {
+  const resetCredits = activeResetCredits(limits.resetCredits, now);
+  if (resetCredits === limits.resetCredits) return limits;
+  return resetCredits ? { ...limits, resetCredits } : { ...limits, resetCredits: undefined };
+}
+
+export function collectLimitAccounts(
+  presentations: LimitPresentations,
+  now: number,
+): readonly LimitAccount[] {
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitAccount>();
-  const merge = (key: string, next: LimitAccount) => {
+  const merge = (key: string, candidate: LimitAccount) => {
+    const limits = withActiveResetCredits(candidate.limits, now);
+    const redeem =
+      candidate.redeem && "creditId" in candidate.redeem.input
+        ? limits.resetCredits?.nextCreditId
+          ? {
+              ...candidate.redeem,
+              input: { ...candidate.redeem.input, creditId: limits.resetCredits.nextCreditId },
+            }
+          : null
+        : candidate.redeem;
+    const next =
+      limits === candidate.limits && redeem === candidate.redeem
+        ? candidate
+        : { ...candidate, limits, redeem };
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
     if (
@@ -913,6 +1015,7 @@ export interface ResetCreditChoice {
   readonly actionLabel: string;
   readonly confirmDescription: string;
   readonly availableCount: number;
+  readonly expiresAt?: string | undefined;
   readonly input: ProviderConsumeResetCreditInput;
 }
 
@@ -1050,23 +1153,30 @@ export function collectProviderUsageLimits(
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
+  const activeSources = sources.map((source) => ({
+    ...source,
+    accounts: source.accounts.map((account) => ({
+      ...account,
+      usageLimits: withActiveResetCredits(account.usageLimits, now),
+    })),
+  }));
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
-  const hubs = instanceHubs(selected, sources);
+  const hubs = instanceHubs(selected, activeSources);
   const routes =
     hubs.length > 0
       ? hubRoutes(hubs, selected.driver, model)
       : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
-  const shownHubs = hubs.length > 0 ? hubs : sources;
+  const shownHubs = hubs.length > 0 ? hubs : activeSources;
   const drivers = new Set(
     shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
   );
   if (drivers.size === 0) drivers.add(selected.driver);
-  if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
+  if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, activeSources))) {
     return null;
   }
   const resolveKey = accountKeyResolver([
     ...providers.filter((provider) => provider.enabled).map(nativeReport),
-    ...sources.flatMap((source) => source.accounts),
+    ...activeSources.flatMap((source) => source.accounts),
   ]);
   // Behind a hub, a local login counts only when it is one of the accounts the hub routes to.
   const routedKeys =
@@ -1082,7 +1192,7 @@ export function collectProviderUsageLimits(
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
-    const snapshot = { provider, limits: provider.usageLimits };
+    const snapshot = { provider, limits: withActiveResetCredits(provider.usageLimits, now) };
     const key = accountKey ?? `instance:${provider.instanceId}`;
     const previous = nativeByAccount.get(key);
     const previousUsable = previous ? limitsNotice(previous.usage.limits) === null : false;

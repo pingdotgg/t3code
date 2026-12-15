@@ -10,6 +10,7 @@ import {
   type ServerProviderResetCredits,
 } from "@t3tools/contracts";
 import {
+  activeResetCredits,
   collectLimitAccounts,
   collectLimitPools,
   paceRemainingPercent,
@@ -92,6 +93,10 @@ export function ResetCredits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const activeCredits = activeResetCredits(props.credits, props.now);
+  const choices = activeCredits
+    ? resetCreditChoices(activeCredits, props.input, props.now, false, m)
+    : [];
   const canManage = useAtomValue(
     environmentSession.sessionStateAtom(props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
@@ -103,6 +108,7 @@ export function ResetCredits(props: {
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
+    if (choice.expiresAt !== undefined && Date.parse(choice.expiresAt) <= Date.now()) return;
     setBusy(true);
     setStatus(null);
     const result = await runAtomCommand(
@@ -119,9 +125,10 @@ export function ResetCredits(props: {
     );
   };
 
+  if (choices.length === 0 && status === null) return null;
   return (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
@@ -182,7 +189,7 @@ export function UsageAccountScreen() {
     presentations,
     environmentIds === null ? null : new Set(environmentIds.map((id) => EnvironmentId.make(id))),
   );
-  const accounts = collectLimitAccounts(selected);
+  const accounts = collectLimitAccounts(selected, now);
   const account = accounts.find((candidate) => candidate.key === accountKey);
   const pool = collectLimitPools(accounts, now)
     .find((candidate) => candidate.driver === account?.driver)

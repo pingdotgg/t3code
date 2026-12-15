@@ -12,6 +12,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
+  activeResetCredits,
   type LimitPace,
   paceOf,
   paceRemainingPercent,
@@ -23,6 +24,7 @@ import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { observeResize } from "../../lib/observeResize";
 import { environmentPresentations } from "../../state/presentation";
@@ -291,6 +293,7 @@ export function useResetCredit(environmentId: EnvironmentId) {
   const redeem = async () => {
     setConfirming(false);
     if (!choice || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (choice.expiresAt !== undefined && Date.parse(choice.expiresAt) <= Date.now()) return;
     setBusy(true);
     setStatus(null);
     const result = await consume({ environmentId, input: choice.input });
@@ -363,10 +366,16 @@ export function ResetCredits({
     useResetCredit(environmentId);
   const gt = useGT();
   const m = useMessages();
-  if (credits.availableCount === 0 && status === null) return null;
+  const activeCredits = activeResetCredits(credits, now);
+  const choices = activeCredits ? resetCreditChoices(activeCredits, input, now, false, m) : [];
+  if (
+    (!activeCredits || activeCredits.availableCount === 0 || choices.length === 0) &&
+    status === null
+  )
+    return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {choices.map((choice) => (
         <div key={choice.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular-nums">{choice.summary}</span>
           {choice.availableCount > 0 ? (
@@ -393,7 +402,6 @@ export function ResetCredits({
   );
 }
 
-/** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
@@ -433,5 +441,7 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  const nowMinute = useNowMinute();
+  const liveNow = Math.max(now, Date.parse(`${nowMinute}:00Z`));
+  return <UsageLimitsPooled presentations={selected} now={liveNow} />;
 }
