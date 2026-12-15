@@ -199,7 +199,7 @@ export interface ThreadComposerProps {
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickDraftFiles: () => Promise<void>;
   readonly onNativePasteImages: (uris: ReadonlyArray<string>) => Promise<boolean>;
-  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<void>;
+  readonly onNativePasteText: (paste: ComposerTextPaste) => Promise<boolean>;
   readonly onRemoveDraftImage: (imageId: string) => void;
   readonly onStopThread: () => void;
   /** Present while the thread's queue is held. */
@@ -290,9 +290,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const [isFocused, setIsFocused] = useState(false);
-  const pendingPastedTextAttachmentCountRef = useRef(0);
-  const [pendingNativeImageCount, setPendingNativeImageCount] = useState(0);
-  const [pendingPastedTextAttachmentCount, setPendingPastedTextAttachmentCount] = useState(0);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
@@ -602,6 +599,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
     Platform.OS === "ios" && isFocused,
   );
+  const nativePasteSubmit = useSubmitAfterNativeImages({
+    draftKey: composerDraftKey,
+    readResetGeneration,
+    blocked: voiceInput.blocksSubmission,
+    onPasteImages: props.onNativePasteImages,
+    onSubmit: (followUp) => {
+      if (canSend) void handleSend(followUp);
+    },
+  });
+
+  const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
+    nativePasteSubmit;
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
@@ -681,7 +690,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (isSubmissionLocked || sendBlockedReason !== null) return;
     // Native can accept a paste before the render that disables Send.
     if (nativePasteSubmit.deferSend(followUp)) return;
-    if (pendingPastedTextAttachmentCountRef.current > 0) return;
     if (usageLimitsOffered && isUsageLimitsCommand(draftMessage) && draftAttachments.length === 0) {
       if (openUsageLimits()) onChangeDraftMessage("");
       return;
@@ -693,7 +701,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     if (
       !flushed ||
       !ownsActiveDraft() ||
-      pendingPastedTextAttachmentCountRef.current > 0 ||
       nativePasteSubmit.deferSend(followUp) ||
       appAtomRegistry.get(composerContextImportsAtom)[composerDraftKey]
     ) {
@@ -704,7 +711,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     const stillSendable = () => {
       const draft = getComposerDraftSnapshot(composerDraftKey);
       return (
-        pendingPastedTextAttachmentCountRef.current === 0 &&
         !nativePasteSubmit.isPending() &&
         draft.text === draftAtSend.text &&
         draft.attachments.length === draftAtSend.attachments.length &&
@@ -738,24 +744,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     });
   };
 
-  const nativePasteSubmit = useSubmitAfterNativeImages({
-    draftKey: composerDraftKey,
-    readResetGeneration,
-    blocked: voiceInput.blocksSubmission || pendingPastedTextAttachmentCount > 0,
-    onPasteImages: props.onNativePasteImages,
-    onSubmit: (followUp) => {
-      if (canSend) void handleSend(followUp);
-    },
-  });
-
   const handleDictationSend = (followUp?: ActiveTurnComposerAction) => {
     // Native paste events can precede the render that disables Send.
-    if (
-      !canTapSend ||
-      nativePasteSubmit.isPending() ||
-      pendingPastedTextAttachmentCountRef.current > 0
-    )
-      return;
+    if (!canTapSend || nativePasteSubmit.isPending()) return;
     voiceInput.queueSend(nativePasteSubmit.afterDictation(followUp));
   };
   const submitDraft = isRecordingDictation ? handleDictationSend : handleSend;
@@ -1101,15 +1092,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onSelectionChange={composerMenu.onSelectionChange}
                   onPasteImages={(uris) => {
                     if (isEditorLocked) return;
-                    setPendingNativeImageCount((count) => count + uris.length);
-                    void nativePasteSubmit.pasteImages(uris).finally(() => {
-                      setPendingNativeImageCount((count) => count - uris.length);
-                    });
+                    void nativePasteSubmit.pasteImages(uris);
                   }}
-                  onPasteImagesPending={(delta) => {
-                    nativePasteSubmit.imagesPending(delta);
-                    setPendingNativeImageCount((count) => count + delta);
-                  }}
+                  onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onPasteText={(paste) => {
                     if (composerLocked || !ownsActiveDraft()) return;
                     const insertPaste = () => {
@@ -1147,26 +1132,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         canAttach: true,
                       }) === "attachment"
                     ) {
-                      if (canAttach) {
-                        pendingPastedTextAttachmentCountRef.current += 1;
-                        setPendingPastedTextAttachmentCount(
-                          pendingPastedTextAttachmentCountRef.current,
-                        );
-                        const finishAttachment = () => {
-                          pendingPastedTextAttachmentCountRef.current = Math.max(
-                            0,
-                            pendingPastedTextAttachmentCountRef.current - 1,
-                          );
-                          setPendingPastedTextAttachmentCount(
-                            pendingPastedTextAttachmentCountRef.current,
-                          );
-                        };
-                        void props
-                          .onNativePasteText(paste)
-                          .then(finishAttachment, finishAttachment);
-                      } else if (!wouldExceedInputLimit) {
+                      if (!canAttach && !wouldExceedInputLimit) {
                         insertPaste();
+                        return;
+                      }
+                      const finish = nativePasteSubmit.beginTextPaste();
+                      if (canAttach) {
+                        void props.onNativePasteText(paste).then(finish, () => finish(false));
                       } else {
+                        finish(false);
                         Dialog.alert(
                           gt`Pasted text is too large for this message`,
                           gt`Remove some text or an attachment, then paste again.`,

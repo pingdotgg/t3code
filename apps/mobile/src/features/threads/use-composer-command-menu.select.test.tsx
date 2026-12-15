@@ -59,6 +59,9 @@ it("follows the selected command across edits only while it remains eligible", a
   await act(async () => onSelect(model, { text: "please fix this /mod", start: 0, end: 0 }));
   expect(onChangeDraftMessage).toHaveBeenLastCalledWith("please fix this ");
   await act(async () => onSelect(model, { text: "fix this /clear", start: 15, end: 15 }));
+  await act(async () =>
+    onSelect(model, { text: "fix this /mod fix this /mod", start: 14, end: 14 }),
+  );
   expect(onOpenModelPicker).toHaveBeenCalledTimes(3);
   expect(onChangeDraftMessage).toHaveBeenCalledTimes(3);
   await act(async () => root.render(<Probe key="clear" text="/cl" />));

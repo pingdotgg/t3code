@@ -173,7 +173,10 @@ export class VoiceInputSession {
           this.transcript = null;
           return;
         }
-        const result = pending.rebase({ ownerKey, text: event.value, selection: event.selection });
+        const result = pending.rebase(
+          { ownerKey, text: event.value, selection: event.selection },
+          "text" in event ? "paste" : undefined,
+        );
         if (result.kind !== "commit") return;
         pending.text = result.text;
         return { value: result.text, selection: result.selection };

@@ -145,7 +145,7 @@ export type VoiceInputControllerDependencies = {
   readonly commitDraft: (
     text: string,
     selection: VoiceDraftSnapshot["selection"],
-    rebase?: (draft: VoiceDraftSnapshot) => TranscriptCommitResult,
+    rebase?: (draft: VoiceDraftSnapshot, edit?: "paste") => TranscriptCommitResult,
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
@@ -192,6 +192,7 @@ export function resolveTranscriptCommit(
   current: VoiceDraftSnapshot | null,
   transcript: string,
   locale: string,
+  edit?: "paste",
 ): TranscriptCommitResult {
   if (!current || current.ownerKey !== captured.ownerKey) {
     return { kind: "stale" };
@@ -257,10 +258,20 @@ export function resolveTranscriptCommit(
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
+  const { selection } = current;
+  // A native paste still needs to replace its whole selection. Keep the selected
+  // letters together immediately before the transcript until the paste succeeds.
+  if (edit === "paste" && selection.start < start && selection.end > start) {
+    const tail = text.slice(end, selection.end);
+    return {
+      kind: "commit",
+      text: text.slice(0, start) + tail + insertion + text.slice(Math.max(end, selection.end)),
+      selection: { start: selection.start, end: start + tail.length },
+    };
+  }
   const result = replaceTextRange(text, start, end, insertion);
   // A selection's end is exclusive. Never expand it across the transcript, or the next paste
   // can erase the spoken words. A range split by the insertion becomes a caret after it.
-  const { selection } = current;
   const after = (position: number) => result.cursor + Math.max(0, position - end);
   return {
     kind: "commit",
@@ -757,8 +768,8 @@ export class VoiceInputController {
       }
 
       const { locale } = transcription;
-      this.dependencies.commitDraft(result.text, result.selection, (draft) =>
-        resolveTranscriptCommit(capturedDraft, draft, transcript, locale),
+      this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
+        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
       );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);

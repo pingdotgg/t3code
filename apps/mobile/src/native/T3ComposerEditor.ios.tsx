@@ -7,7 +7,15 @@ import { composerContextEditorTokens, composerSkillLabels } from "../lib/compose
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
 import { StyleSheet } from "react-native";
 
@@ -51,9 +59,13 @@ type NativeEditorEvent = NativeSyntheticEvent<{
 
 type NativePasteImagesEvent = NativeSyntheticEvent<{
   readonly uris: ReadonlyArray<string>;
+  readonly resetGeneration?: number;
 }>;
 
-type NativePasteImagesPendingEvent = NativeSyntheticEvent<{ readonly delta: number }>;
+type NativePasteImagesPendingEvent = NativeSyntheticEvent<{
+  readonly delta: number;
+  readonly resetGeneration?: number;
+}>;
 
 type NativePasteTextEvent = NativeSyntheticEvent<
   NativeEditorEvent["nativeEvent"] & { readonly text: string }
@@ -232,6 +244,15 @@ export function ComposerEditor({
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
+  const pendingProviders = useRef(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a replaced native view cannot send its final image provider count
+  useLayoutEffect(
+    () => () => {
+      if (pendingProviders.current > 0) onPasteImagesPending?.(-pendingProviders.current);
+      pendingProviders.current = 0;
+    },
+    [onPasteImagesPending],
+  );
   // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
   // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
   const dictationId = props.dictationEdit?.idFor(props.value);
@@ -384,8 +405,24 @@ export function ComposerEditor({
       onComposerSelectionChange={(event) => {
         applyNativeChange(event.nativeEvent, true);
       }}
-      onComposerPasteImages={(event) => onPasteImages?.(event.nativeEvent.uris)}
-      onComposerPasteImagesPending={(event) => onPasteImagesPending?.(event.nativeEvent.delta)}
+      onComposerPasteImages={({ nativeEvent }) => {
+        if (
+          nativeEvent.resetGeneration !== undefined &&
+          nativeEvent.resetGeneration !== readResetGeneration()
+        )
+          return;
+        onPasteImages?.(nativeEvent.uris);
+      }}
+      onComposerPasteImagesPending={({ nativeEvent }) => {
+        if (
+          nativeEvent.resetGeneration !== undefined &&
+          nativeEvent.resetGeneration !== readResetGeneration()
+        )
+          return;
+        const delta = Math.max(-pendingProviders.current, nativeEvent.delta);
+        pendingProviders.current += delta;
+        if (delta) onPasteImagesPending?.(delta);
+      }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
       onComposerPasteContext={(event) => {
         const paste = applyNativeChange(event.nativeEvent);

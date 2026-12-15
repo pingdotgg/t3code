@@ -78,9 +78,7 @@ export function useVoiceInputController(input: {
           }
         },
         () =>
-          captured.readSelection && ownsDraft()
-            ? latestInput.current.selection
-            : (captured.readSelection?.() ?? captured.selection),
+          (ownsDraft() ? latestInput.current : captured).readSelection?.() ?? captured.selection,
       ),
       readResetGeneration: captured.readResetGeneration,
       label: captured.label,

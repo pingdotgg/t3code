@@ -596,12 +596,11 @@ export function useComposerCommandMenu({
     if (live && text !== draftMessage) {
       // A native flush can move the caret to another command. Follow the original token only.
       const { rangeStart, rangeEnd } = trigger;
-      const offset = text.startsWith(draftMessage.slice(0, rangeEnd))
-        ? 0
-        : text.endsWith(draftMessage.slice(rangeStart))
-          ? text.length - draftMessage.length
-          : null;
-      if (offset === null) return;
+      const prefix = text.startsWith(draftMessage.slice(0, rangeEnd));
+      const suffix = text.endsWith(draftMessage.slice(rangeStart));
+      // Repeated text can leave two plausible copies. Don't run a command on a guess.
+      if (prefix === suffix) return;
+      const offset = prefix ? 0 : text.length - draftMessage.length;
       const end = rangeEnd + offset;
       const extended = /\S/u.test(text[end] ?? "") && text[end] !== draftMessage[rangeEnd];
       if (extended && live.end <= end) return;

@@ -52,12 +52,19 @@ function setup() {
   };
 }
 
-it("keeps the draft unsent when a context or image paste fails", async () => {
+it("keeps the draft unsent when an accepted paste fails", async () => {
   using state = setup();
   const release = state.queue.afterDictation("queue");
   const finishContext = state.queue.beginContextPaste();
   act(() => finishContext(false));
   act(release);
+  expect(state.onSubmit).not.toHaveBeenCalled();
+  const releaseText = state.queue.afterDictation();
+  await act(async () => {
+    const finishText = state.queue.beginTextPaste();
+    releaseText();
+    finishText(false);
+  });
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.queue.imagesPending(1);
   expect(state.queue.deferSend()).toBe(true);
@@ -97,7 +104,11 @@ it("sends once when dictation and pastes finish on the original draft", async ()
   const finishStale = state.queue.beginContextPaste();
   act(stale);
   state.reset();
-  act(() => finishStale(true));
+  expect(state.queue.deferSend()).toBe(false);
+  const next = state.queue.beginContextPaste();
+  act(() => finishStale(false));
+  expect(state.queue.isPending()).toBe(true);
+  act(() => next(true));
   expect(state.onSubmit).not.toHaveBeenCalled();
   state.queue.imagesPending(2);
   expect(state.queue.deferSend("queue")).toBe(true);
