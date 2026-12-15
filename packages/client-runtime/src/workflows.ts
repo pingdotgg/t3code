@@ -1,4 +1,4 @@
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   type IssueRef,
@@ -280,7 +280,7 @@ export function defaultWorkflowRunId(groups: WorkflowRunGroups): string | null {
 }
 
 /** What starts a workflow, in words. */
-export function workflowTriggerLine(section: WorkflowSection, resolve: M = mFallback): string {
+export function workflowTriggerLine(section: WorkflowSection, resolve: M = mSource): string {
   if (section.triggers === null) return resolve(msg("No longer registered on this server"));
   if (section.invokedOnly) return resolve(msg("Runs as part of other workflows"));
   return section.triggers.length === 0
@@ -451,7 +451,7 @@ export type WorkflowRunTone = "input" | "failed" | "working" | "quiet" | "done";
 /** A run's state as the one word the thread list would use for it. */
 export function workflowRunState(
   node: WorkflowRunNode,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): {
   readonly word: string;
   readonly tone: WorkflowRunTone;
@@ -473,8 +473,10 @@ export function workflowRunState(
         tone: "failed",
       };
     case "running":
-      return working;
     case "waiting": {
+      // Something below it holds it up; say that over what it does meanwhile.
+      if (node.children.some(needsPerson)) return input;
+      if (run.status === "running") return working;
       const detail = run.detail ?? "";
       if (detail.startsWith("agent ")) return working;
       if (detail.startsWith("sleep ")) {
@@ -489,8 +491,6 @@ export function workflowRunState(
           tone: "quiet",
         };
       }
-      // Something below it holds it up; say that, not that it idles.
-      if (node.children.some(needsPerson)) return input;
       return { word: resolve(msg({ context: "workflow run status" })`Waiting`), tone: "quiet" };
     }
     case "completed":
@@ -510,7 +510,7 @@ export function workflowRunState(
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */
-export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): string {
+export function workflowRunNow(node: WorkflowRunNode, resolve: M = mSource): string {
   const { run } = node;
   const detail = run.detail?.trim() ?? "";
   const asked = node.questions[0];
@@ -529,11 +529,11 @@ export function workflowRunNow(node: WorkflowRunNode, resolve: M = mFallback): s
     case "paused":
       return detail === "" ? resolve(msg("A step failed")) : firstLine(detail);
     case "running":
-      return resolve(msg("Running its own steps"));
     case "waiting":
       if (holding !== undefined) {
         return `${holding.run.title}: ${workflowRunNow(holding, resolve)}`;
       }
+      if (run.status === "running") return resolve(msg("Running its own steps"));
       if (detail.startsWith("agent ")) {
         return resolve(msg`${{ step: detail.slice(6) }} is working`);
       }
@@ -1018,7 +1018,7 @@ const tenthFormats = new Map<string | undefined, Intl.NumberFormat>();
  */
 export function workflowStepTime(
   ms: number,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   locale: string | undefined,
 ): string {
   if (ms < 9_950 && ms % 1000 !== 0) {
@@ -1150,7 +1150,7 @@ export function workflowOneLine(text: string): string {
     );
   // CJK sentences end in full-width marks with no space after them, before any closing quote.
   // Code is still a placeholder here, so its punctuation never ends the sentence.
-  const end = /[.!?](?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
+  const end = /(?<!(?:^|\s)["'“‘])[.!?]["'”’]?(?=\s|$)|[。！？]["'”’）」』]?/.exec(plain);
   const sentence = end === null ? plain : plain.slice(0, end.index + end[0].length);
   return sentence.replace(/\0(\d+)\0/g, (match, index: string) => code[Number(index)] ?? match);
 }

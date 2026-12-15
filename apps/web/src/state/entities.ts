@@ -42,7 +42,7 @@ import {
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
-import { m } from "../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -147,12 +147,6 @@ export function useAllEnvironmentProjectSnapshotsReady(): boolean {
 /** Tasks linked environments run for a listed thread, by thread key; lists show them under it. */
 export function useDelegatedUnderParent(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.delegatedUnderParentAtom);
-}
-
-export function useThreadShellsForProjectRefs(
-  refs: ReadonlyArray<ScopedProjectRef>,
-): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
@@ -330,7 +324,7 @@ export function waitForProject(
     let unsubscribe: (() => void) | null = null;
     const timeout = setTimeout(() => {
       unsubscribe?.();
-      reject(new Error(m(msg("The project did not appear in the desktop app."))));
+      reject(translatableError(msg("The project did not appear in the desktop app.")));
     }, timeoutMs);
     const finish = (project: EnvironmentProject | null) => {
       if (project === null) return;
@@ -359,6 +353,10 @@ export function readThreadTurnItems(ref: ScopedThreadRef) {
     appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection
       .visibleTurnItems ?? []
   );
+}
+
+export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
 }
 
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
@@ -501,6 +499,22 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+const EMPTY_SUBAGENT_SHELLS_ATOM = Atom.make(EMPTY_SUBAGENT_SHELLS);
+
+export function useDescendantSubagentShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_SUBAGENT_SHELLS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
+const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
+
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {
@@ -521,13 +535,15 @@ const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
         reopened.add(task.id);
       }
     }
-    return reopened;
+    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
   }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
 });
 
 /** Remote tasks that finished but whose thread on a connected environment is at work again. */
-export function useReopenedRemoteTasks(ref: ScopedThreadRef): ReadonlySet<NodeId> {
-  return useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(ref)));
+export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet<NodeId> {
+  return useAtomValue(
+    ref === null ? EMPTY_NODE_ID_SET_ATOM : reopenedRemoteTasksAtomFamily(threadKey(ref)),
+  );
 }
 
 interface SubagentChild {

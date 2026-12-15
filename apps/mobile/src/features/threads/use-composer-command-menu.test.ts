@@ -142,6 +142,18 @@ describe("mobile model mentions", () => {
     ]);
   });
 
+  it("finds a catalog slug even when the saved selection uses its default alias", () => {
+    const instanceId = ProviderInstanceId.make("opencode");
+    const slug = "moonshotai/kimi-k2.5";
+    const saved = option(`opencode:${slug}`, {
+      label: "Kimi K2.5",
+      selection: { instanceId, model: "default" },
+    });
+    const items = buildComposerModelItems([saved], slug, [provider(instanceId)]);
+
+    expect(items.map((item) => item.id)).toEqual([`model:${saved.key}`]);
+  });
+
   it.each([
     ["missing", []],
     ["signed out", [provider("traex", { auth: { status: "unauthenticated" } })]],
