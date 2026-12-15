@@ -112,6 +112,8 @@ it.effect.each(["initial", "waiting"])(
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getShellSnapshot: () =>
               Effect.succeed({
                 schemaVersion: 1,
@@ -307,6 +309,8 @@ it.effect.each([
                 archivedThreads: [],
               } as never),
             getCheckpointContext: () => Effect.succeed({ checkpointScopes: [] } as never),
+            getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+            getLiveSessionCwds: () => Effect.succeed(new Map()),
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
@@ -482,6 +486,8 @@ it.effect.each([
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
+              getCheckpointScopeCwds: () => Effect.succeed(new Map()),
+              getLiveSessionCwds: () => Effect.succeed(new Map()),
               getShellSnapshot: () =>
                 Effect.succeed({
                   schemaVersion: 1,
@@ -1066,6 +1072,11 @@ it.layer(layerProjections)("rollback history reads", (it) => {
           .map((event) => event.payload.id),
         [1, 2, 3, 4, 5, 6].map(history.runId),
       );
+      for (const event of history.committed.filter(
+        (candidate) => candidate.type === "run.updated",
+      )) {
+        assert.equal(event.nodeId, event.payload.rootNodeId);
+      }
       const records = yield* history.store.getThreadRecords(history.threadId, [
         "runs",
         "nodes",
