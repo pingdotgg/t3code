@@ -10,6 +10,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
 import * as NodeSqlite from "node:sqlite";
 
@@ -888,6 +889,23 @@ describe("Safari profiles", () => {
     run(
       Effect.gen(function* () {
         const { context, root, store, metadata } = yield* fixture();
+        const spans: Array<Tracer.NativeSpan> = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            spans.push(span);
+            return span;
+          },
+        });
+        assert.deepEqual(
+          yield* listSourceProfiles(safari, context).pipe(Effect.withTracer(tracer)),
+          [
+            { directory: ".", name: "Safari" },
+            { directory: store(otherUuid), name: otherUuid.toLowerCase() },
+            { directory: store(workUuid), name: workUuid.toLowerCase() },
+          ],
+        );
+        assert.isFalse(spans.some((span) => span.name === "makeWithDatabase"));
         yield* Effect.sync(() => {
           const database = new NodeSqlite.DatabaseSync(metadata);
           try {
