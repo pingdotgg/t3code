@@ -28,6 +28,7 @@ import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
 import {
   editorsForTarget,
+  editorsForWorkspace,
   useWorkspaceEditorsLookup,
   workspaceEditorTarget,
 } from "./workspaceEditors";
@@ -66,6 +67,8 @@ function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget): stri
   }
   return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
+
+const WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS = 500;
 
 const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
 
@@ -155,10 +158,14 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const capabilitiesFor = async (
     target: FileContextMenuTarget,
     absolutePath: string,
+    lookup: Promise<ReadonlyArray<EditorId>> = lookupWorkspaceEditors(
+      capabilities.editorIds,
+      target.workspaceRoot,
+    ),
   ): Promise<FileContextMenuCapabilities> => ({
     ...capabilities,
     editorIds: editorsForTarget(
-      await lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
+      await lookup,
       workspaceEditorTarget({
         path: absolutePath,
         workspaceRoot: target.workspaceRoot,
@@ -224,12 +231,26 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  // A reconnecting server must not hold the menu, so a slow lookup leaves workspace editors out.
+  const lookupWithinMenuDelay = (target: FileContextMenuTarget) =>
+    Promise.race([
+      lookupWorkspaceEditors(capabilities.editorIds, target.workspaceRoot),
+      new Promise<ReadonlyArray<EditorId>>((resolve) =>
+        setTimeout(
+          () => resolve(editorsForWorkspace(capabilities.editorIds, [])),
+          WORKSPACE_EDITOR_LOOKUP_TIMEOUT_MS,
+        ),
+      ),
+    ]);
+
   const buildItems = async (target: FileContextMenuTarget) => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     return buildFileContextMenuItems({
       hasAbsolutePath: absolutePath !== null,
       capabilities:
-        absolutePath === null ? capabilities : await capabilitiesFor(target, absolutePath),
+        absolutePath === null
+          ? capabilities
+          : await capabilitiesFor(target, absolutePath, lookupWithinMenuDelay(target)),
       editorIcons,
       resolve,
     });

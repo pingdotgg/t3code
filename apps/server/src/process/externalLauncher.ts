@@ -976,7 +976,7 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   const home = yield* HostProcess.HomeDirectory;
   const cwd = expandHomePath(input.cwd, home);
   const openUrl = editorOpenUrl(input.editor, cwd);
-  if (openUrl !== undefined) return yield* launchUrlEditor(input.editor, openUrl);
+  if (openUrl !== undefined) return yield* launchUrlEditor(input.editor, cwd, openUrl);
   const projectRoot =
     input.projectRoot === undefined ? undefined : expandHomePath(input.projectRoot, home);
   const launch = yield* resolveEditorLaunch({ ...input, cwd, projectRoot });
@@ -1144,17 +1144,19 @@ const launchBrowser = Effect.fn("externalLauncher.launchBrowser")(function* (
 // URL editors open on the desktop session like other editors, unlike ordinary browser launches.
 const launchUrlEditor = Effect.fn("externalLauncher.launchUrlEditor")(function* (
   editor: EditorId,
+  target: string,
   url: string,
 ): Effect.fn.Return<void, ExternalLauncherError, ChildProcessSpawner.ChildProcessSpawner> {
   const { launch } = yield* resolveBrowserLaunch(url);
   yield* launchProcess(
     { ...launch, options: { ...launch.options, env: yield* readGraphicalSessionEnv() } },
+    // The URL and its launch arguments carry the path as a query string, so only the cause keeps them.
     (cause) =>
       new ExternalLauncherEditorSpawnError({
         editor,
-        target: url,
+        target,
         command: launch.command,
-        args: launch.args,
+        args: [],
         cause,
       }),
   );

@@ -50,7 +50,9 @@ export const workspaceEditorTarget = (input: {
 }): WorkspaceEditorTarget => {
   if (!input.workspaceRoot) return { kind: "other" };
   if (input.isFile) {
-    return isSameOrInsideProjectPath(input.workspaceRoot, input.path)
+    // A `.` or `..` segment can step outside the root while the text still starts with it.
+    const hasDotSegment = input.path.split(/[\\/]/).some((part) => part === "." || part === "..");
+    return !hasDotSegment && isSameOrInsideProjectPath(input.workspaceRoot, input.path)
       ? { kind: "file", path: input.path }
       : { kind: "other" };
   }
