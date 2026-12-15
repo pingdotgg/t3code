@@ -1,8 +1,14 @@
+import type { ProviderApprovalOption } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as AcpSchema from "effect-acp/compat";
 import * as AcpErrors from "effect-acp/errors";
+import {
+  acpPermissionDisposition,
+  type AcpPermissionDisposition,
+  type AcpRuntimePolicy,
+} from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type {
   AcpAdapterV2ExtensionContext,
@@ -88,6 +94,64 @@ export const copilotClientCapabilitiesMeta = {
     ],
   },
 };
+
+export function isCopilotReadOnlyShellPermission(
+  request: AcpSchema.RequestPermissionRequest,
+): boolean {
+  return (
+    request.toolCall.kind === "execute" &&
+    record(record(request._meta)?.[COPILOT_META_KEY])?.readOnly === true
+  );
+}
+
+/**
+ * Copilot keeps `toolCall.kind: "execute"` on manual-mode read-only shell requests; treat them as
+ * reads when policy does not require explicit approval, while keeping `approval-required` asking.
+ */
+export function copilotPermissionDisposition(
+  policy: AcpRuntimePolicy,
+  request: AcpSchema.RequestPermissionRequest,
+): AcpPermissionDisposition {
+  const requiresApproval =
+    policy.approvalPolicy === undefined
+      ? policy.runtimeMode === "approval-required"
+      : policy.approvalPolicy !== "never";
+  if (
+    !requiresApproval &&
+    isCopilotReadOnlyShellPermission(request) &&
+    request.options.some((option) => option.kind === "allow_once")
+  ) {
+    return acpPermissionDisposition(policy, {
+      ...request,
+      toolCall: { ...request.toolCall, kind: "read" },
+    });
+  }
+  return acpPermissionDisposition(policy, request);
+}
+
+/**
+ * Omit session-scoped approval choices when Copilot only offers single-run approval (such as
+ * manual-mode read-only shell requests); return `undefined` for standard three-choice requests so
+ * clients keep their translated defaults.
+ */
+export function copilotApprovalOptions(
+  request: AcpSchema.RequestPermissionRequest,
+): ReadonlyArray<ProviderApprovalOption> | undefined {
+  const has = (kind: AcpSchema.PermissionOption["kind"]) =>
+    request.options.some((option) => option.kind === kind);
+  const hasAllowOnce = has("allow_once");
+  const hasAllowAlways = has("allow_always");
+  const hasRejectOnce = has("reject_once");
+  if (hasAllowOnce && hasAllowAlways && hasRejectOnce) {
+    return undefined;
+  }
+  return [
+    ...(hasAllowOnce ? [{ decision: "accept", label: "Allow once" } as const] : []),
+    ...(hasAllowAlways ? [{ decision: "acceptForSession", label: "Always allow" } as const] : []),
+    ...(hasRejectOnce ? [{ decision: "decline", label: "Deny" } as const] : []),
+    { decision: "cancel", label: "Cancel" },
+  ];
+}
 
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 

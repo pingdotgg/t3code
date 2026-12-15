@@ -15,7 +15,9 @@ import { makeKimiPromptOutcomeWatch } from "./kimiAcp.ts";
 import { extractOmpElicitationForm } from "./ompAcp.ts";
 import { extractOpenCodeElicitationForm } from "./opencodeAcp.ts";
 import {
+  copilotApprovalOptions,
   copilotClientCapabilitiesMeta,
+  copilotPermissionDisposition,
   copilotSteering,
   extractCopilotSubagentUpdate,
   isCopilotLostSessionError,
@@ -371,6 +373,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           clientCapabilitiesMeta: copilotClientCapabilitiesMeta,
           deferMcpTools: "proxy",
           steering: copilotSteering,
+          permissionDisposition: copilotPermissionDisposition,
+          approvalOptions: copilotApprovalOptions,
           registerExtensions: copilotRouting.registerExtensions,
           normalizeSessionUpdate: copilotRouting.normalizeSessionUpdate,
           extractSubagentUpdate: extractCopilotSubagentUpdate,
