@@ -360,7 +360,12 @@ export const DiffViewModel = Schema.Struct({
   /** What each side chat tab shows, as its pane last reported. */
   sideChatTabs: Schema.Record(
     Schema.String,
-    Schema.Struct({ title: Schema.String, state: SideChatTabState, used: Schema.Boolean }),
+    Schema.Struct({
+      title: Schema.String,
+      state: SideChatTabState,
+      used: Schema.Boolean,
+      readOnly: Schema.optional(Schema.Boolean),
+    }),
   ),
   /** Each device tab's "host · version", as its panel last reported, for the tab tooltip. */
   deviceDetails: Schema.Record(Schema.String, Schema.String),
@@ -441,6 +446,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedPreviewToggle: { show: Schema.Boolean },
   ReceivedDiffToggle: { show: Schema.Boolean },
   ReceivedSubagentsToggle: { show: Schema.Boolean },
+  /** The app offered the Subagents tab unasked, at a child's start. */
+  OfferedSubagents: {},
   ReceivedPreviewFind: {},
   HandledPreviewFind: { seq: Schema.Number },
   PressedToggleTerminal: {},
@@ -487,6 +494,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
     title: Schema.String,
     state: SideChatTabState,
     used: Schema.Boolean,
+    readOnly: Schema.Boolean,
   },
   DeletedSideChat: { id: Schema.String },
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
@@ -1247,6 +1255,30 @@ function openSurface($: Update, surface: Surface, replace = false) {
   );
 }
 
+/** Adds `surface` without changing the tab in front. */
+function addSurfaceBehind($: Update, surface: Surface) {
+  if ($.model.surfaces.some((entry) => entry.id === surface.id)) return $.evolve({});
+  const surfaces = [...$.model.surfaces, surface];
+  return $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }));
+}
+
+/** The tab in front is a side chat whose composer shows here, in this window. */
+export function keepsSideChatInFront(
+  model: Pick<DiffViewModel, "surfaces" | "activeId" | "sideChatTabs">,
+  props: {
+    readonly inPopout?: boolean | undefined;
+    readonly poppedOutThreads?: ReadonlyArray<string> | undefined;
+  },
+): boolean {
+  if (props.inPopout === true) return false;
+  const active = model.surfaces.find((entry) => entry.id === model.activeId);
+  return (
+    active?.kind === "thread" &&
+    props.poppedOutThreads?.includes(active.path) !== true &&
+    model.sideChatTabs[active.id]?.readOnly !== true
+  );
+}
+
 /** One tab per thread and the environment it is read through, so opening it again fronts it. */
 const linkedThreadSurface = (target: LinkedThreadTarget): Surface => ({
   id: `linked-thread:${encodeURIComponent(target.viaEnvironmentId)}:${encodeURIComponent(target.environmentId)}:${encodeURIComponent(target.threadId)}`,
@@ -1473,7 +1505,10 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
     OpenLinkedThread: ({ target }) => DiffViewMessage.RequestedOpenLinkedThread({ target }),
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
-    OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
+    OpenSurface: ({ kind, proactive }) =>
+      proactive === true && kind === "subagents"
+        ? DiffViewMessage.OfferedSubagents()
+        : DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
     ToggleDiff: ({ show }) => DiffViewMessage.ReceivedDiffToggle({ show }),
     ToggleSubagents: ({ show }) => DiffViewMessage.ReceivedSubagentsToggle({ show }),
@@ -1738,8 +1773,13 @@ export const DiffViewNoDeps = Html.component({
       openSideChat($, threadId).evolve({ sideChatStarting: false }),
     FailedStartSideChat: ($, { message }) =>
       $.evolve({ sideChatStarting: false, panelError: message }),
-    ChangedSideChatTab: ($, { id, title, state, used }) =>
-      $.evolve({ sideChatTabs: (tabs) => ({ ...tabs, [id]: { title, state, used } }) }),
+    ChangedSideChatTab: ($, { id, title, state, used, readOnly }) =>
+      $.evolve({ sideChatTabs: (tabs) => ({ ...tabs, [id]: { title, state, used, readOnly } }) }),
+    // apps/web openProactive: activating would unmount a side chat's composer mid-keystroke.
+    OfferedSubagents: ($) =>
+      keepsSideChatInFront($.model, $.props)
+        ? addSurfaceBehind($, SUBAGENTS_SURFACE)
+        : openSurface($, SUBAGENTS_SURFACE),
     DeletedSideChat: ($, { id }) => closeSurface($, id, "deleted"),
     ReceivedRelations: ($, { relations }) => $.evolve({ relations }),
     PressedSubagentRow: ($, { threadId, intent }) =>
@@ -3223,6 +3263,7 @@ export const DiffViewNoDeps = Html.component({
                     title: event.title,
                     state: event.state,
                     used: event.used,
+                    readOnly: event.readOnly,
                   });
                 case "RequestedClose":
                   return DiffViewMessage.PressedCloseTab({ id: surface.id });

@@ -862,3 +862,33 @@ it("a pop-out's panel hides other conversations' tabs, keeps them saved, and ope
     vi.unstubAllGlobals();
   }
 });
+
+it("a starting subagent joins behind a side chat in front, and in front of a read-only one, as apps/web (#56049)", () => {
+  const threadId = ThreadId.make("thread-side-1");
+  const start = () =>
+    Story.start(DiffViewNoDeps, props)
+      .shared(RightPanelStore, emptyStore("rightPanel"))
+      .keepPending("config")
+      .keepPending("diffContext")
+      .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
+      .resolve(PersistStoredValue, Component.noop)
+      .resolve(FocusSurface, true);
+  const behind = start().send(DiffViewMessage.OfferedSubagents());
+  assert.strictEqual(behind.current.model.activeId, `thread:${threadId}`);
+  assert.deepStrictEqual(
+    behind.current.model.surfaces.map((surface) => surface.kind),
+    ["thread", "subagents"],
+  );
+  const front = start()
+    .send(
+      DiffViewMessage.ChangedSideChatTab({
+        id: `thread:${threadId}`,
+        title: "Explorer",
+        state: "running",
+        used: true,
+        readOnly: true,
+      }),
+    )
+    .send(DiffViewMessage.OfferedSubagents());
+  assert.strictEqual(front.current.model.activeId, "subagents");
+});

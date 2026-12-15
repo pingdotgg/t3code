@@ -55,7 +55,11 @@ export const PanelAsk = UiSchema.TaggedEnum({
   /** apps/web's details-card Changes row: the Diff tab. */
   OpenChanges: {},
   /** A surface as the "+" menu opens it, e.g. the panel opened on Linked items. */
-  OpenSurface: { kind: SurfaceKind },
+  /**
+   * `proactive`: the app offers it unasked, so it joins behind a side chat whose composer is in
+   * front rather than taking the keyboard from it.
+   */
+  OpenSurface: { kind: SurfaceKind, proactive: Schema.optional(Schema.Boolean) },
   /**
    * apps/web's Lineage subagents button: the Subagents tab, or close the panel when it is already
    * in front, unless `show` (the app just opened the panel for it).

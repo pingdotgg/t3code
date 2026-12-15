@@ -132,6 +132,7 @@ const TabReport = Schema.Struct({
   title: Schema.String,
   state: SideChatTabState,
   used: Schema.Boolean,
+  readOnly: Schema.Boolean,
 });
 type TabReport = typeof TabReport.Type;
 
@@ -257,8 +258,13 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
 export const SideChatPaneEvents = UiSchema.TaggedEnum({
-  /** `used`: it has a message, so closing its tab keeps it. */
-  ChangedTab: { title: Schema.String, state: SideChatTabState, used: Schema.Boolean },
+  /** `used`: it has a message, so closing its tab keeps it. `readOnly`: it shows no composer. */
+  ChangedTab: {
+    title: Schema.String,
+    state: SideChatTabState,
+    used: Schema.Boolean,
+    readOnly: Schema.Boolean,
+  },
   RequestedClose: {},
   /** A subagent's header: back to the panel's Subagents tab, or the thread on the main screen. */
   RequestedBackToSubagents: {},
@@ -1511,12 +1517,14 @@ function reportTab<R, L>(step: SideChatPaneStep<R, L>, snapshot: ThreadSnapshot)
     title: snapshot.detail.title,
     state: tabState(snapshot),
     used: hasMessages(snapshot),
+    readOnly: snapshot.meta.providerSubagent !== null,
   };
   const previous = step.model.reportedTab;
   return previous !== null &&
     previous.title === tab.title &&
     previous.state === tab.state &&
-    previous.used === tab.used
+    previous.used === tab.used &&
+    previous.readOnly === tab.readOnly
     ? step
     : step.evolve({ reportedTab: tab }).emit(SideChatPaneEvents.ChangedTab(tab));
 }

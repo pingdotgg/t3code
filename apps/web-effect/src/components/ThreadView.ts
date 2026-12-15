@@ -5507,7 +5507,12 @@ function offerSubagents<R, L>(
   const next =
     alreadySeen || offered === observed || shown || (userChanged && !newActiveWhileClosed)
       ? offered
-      : askPanel(offered, PanelAsk.OpenSurface({ kind: "subagents" }), props.diffPanelOpen, true);
+      : askPanel(
+          offered,
+          PanelAsk.OpenSurface({ kind: "subagents", proactive: true }),
+          props.diffPanelOpen,
+          true,
+        );
   if (active) return next;
   if (previous.deferredPullRequests !== null) {
     return offerPullRequests(

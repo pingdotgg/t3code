@@ -77,13 +77,25 @@ it.effect("tells its tab what changed in the side chat, once per change", () =>
       .keepPending("client")
       .keepPending("shells")
       .loaded("thread", snapshot("Side chat", []))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
       // A new snapshot that changes nothing the tab shows is not reported again.
       .loaded("thread", snapshot("Side chat", []))
       .expectNone()
       .loaded("thread", snapshot("Why is it slow?", ["Why is it slow?"]))
       .emitted(
-        SideChatPaneEvents.ChangedTab({ title: "Why is it slow?", state: null, used: true }),
+        SideChatPaneEvents.ChangedTab({
+          title: "Why is it slow?",
+          state: null,
+          used: true,
+          readOnly: false,
+        }),
       );
   }),
 );
@@ -116,7 +128,14 @@ it.effect("loads a queued message into its composer to edit, as the main thread 
           ],
         },
       })
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Why is it slow?", state: null, used: true }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Why is it slow?",
+          state: null,
+          used: true,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedEditQueued({ runId, text: "And memory?" }));
     assert.strictEqual(s.model.editingQueuedRunId, runId);
     assert.deepStrictEqual(
@@ -133,7 +152,14 @@ it.effect("says a failed delete in a toast", () =>
       .keepPending("shells")
       .loaded("client", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
       .loaded("thread", snapshot("Side chat", []))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedDelete())
       .expectExact(DeleteSideChat)
       .resolve(DeleteSideChat, SideChatPaneMessage.FailedDelete({ message: "Not allowed" }))
@@ -159,7 +185,14 @@ it.effect(
         .keepPending("shells")
         .keepPending("client")
         .loaded("thread", snapshot("Explorer", []))
-        .emitted(SideChatPaneEvents.ChangedTab({ title: "Explorer", state: null, used: false }))
+        .emitted(
+          SideChatPaneEvents.ChangedTab({
+            title: "Explorer",
+            state: null,
+            used: false,
+            readOnly: false,
+          }),
+        )
         .send(
           SideChatPaneMessage.ReceivedSubagentPane({
             pane: {
@@ -195,7 +228,14 @@ it.effect("deletes nothing once the host says this session may not change thread
       .keepPending("shells")
       .loaded("client", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
       .loaded("thread", snapshot("Side chat", []))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.ReceivedOperateAccess({ granted: false }))
       .send(SideChatPaneMessage.PressedDelete())
       .expectNone();
@@ -227,7 +267,14 @@ it.effect("counts as listed only once the thread list names it, so a new fork is
     s.keepPending("config")
       .keepPending("client")
       .loaded("thread", snapshot("Side chat", []))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
       // Just forked: the list has not caught up yet.
       .loaded("shells", shell([]));
     assert.isFalse(s.model.listed);
@@ -246,7 +293,14 @@ it.effect("finds in the side chat's own turns and reveals each match it steps to
       .keepPending("shells")
       .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
       .loaded("thread", snapshot("Side chat", ["a needle", "no match", "another needle"]))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: true,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedFindShortcut())
       .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
       .resolve(HtmlCommand.Focus, { found: true })
@@ -282,7 +336,14 @@ it.effect("finds in the side chat's unloaded history through the server, loading
       .keepPending("shells")
       .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
       .loaded("thread", recent)
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: true,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedFindShortcut())
       .resolve(HtmlCommand.Focus, { found: true })
       .resolve(HtmlCommand.Select, { found: true })
@@ -345,7 +406,14 @@ it.effect("leaves the find shortcut to the browser where the server does not sea
       .keepPending("shells")
       .loaded("config", ServerConfigFixtures.serverConfig())
       .loaded("thread", snapshot("Side chat", ["a needle"]))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: true,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedFindShortcut())
       .expectNone();
     assert.isFalse(s.model.findOpen);
@@ -362,7 +430,14 @@ it.effect("opens a commit link pressed in the side chat in its parent's Diff tab
       .keepPending("client")
       .keepPending("shells")
       .loaded("thread", snapshot("Side chat", []))
-      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: false }))
+      .emitted(
+        SideChatPaneEvents.ChangedTab({
+          title: "Side chat",
+          state: null,
+          used: false,
+          readOnly: false,
+        }),
+      )
       .send(SideChatPaneMessage.PressedChangeRequestLink({ url }))
       .expectExact(
         ResolveChangeRequestLink.make({
