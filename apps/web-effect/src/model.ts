@@ -575,6 +575,28 @@ export function modelNamesOf(config: ServerConfig | null): Readonly<Record<strin
   return names;
 }
 
+const instancesByConfig = new WeakMap<
+  ServerConfig,
+  Readonly<Record<string, { readonly driver: string; readonly displayName: string }>>
+>();
+
+/** The environment's provider instances by id, as a handoff divider names its endpoints. */
+export function providerInstancesOf(
+  config: ServerConfig | null,
+): Readonly<Record<string, { readonly driver: string; readonly displayName: string }>> {
+  if (config === null) return {};
+  const cached = instancesByConfig.get(config);
+  if (cached !== undefined) return cached;
+  const instances = Object.fromEntries(
+    config.providers.map((provider) => [
+      provider.instanceId,
+      { driver: provider.driver, displayName: provider.displayName ?? provider.driver },
+    ]),
+  );
+  instancesByConfig.set(config, instances);
+  return instances;
+}
+
 export function extractServerSummary(config: ServerConfig): ServerSummary {
   return {
     cwd: config.cwd,

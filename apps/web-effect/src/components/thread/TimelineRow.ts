@@ -221,7 +221,7 @@ import { FileReadResult } from "./FileReadResult.ts";
 import { FileSearchResults } from "./FileSearchResults.ts";
 import type { WorkflowMember, WorkflowOpening } from "../../domain/thread/workflowOpening.ts";
 import { AgentElapsed } from "./AgentElapsed.ts";
-import { ProviderIcon } from "../composer/providerIcons.ts";
+import { ProviderIcon, providerLogoColor } from "../composer/providerIcons.ts";
 import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
 import { GetNativeAppIconUrl } from "../../queries/GetNativeAppIconUrl.ts";
@@ -303,6 +303,13 @@ export const TimelineRowProps = Schema.Struct({
   windowsHost: Schema.optional(Schema.Boolean),
   /** Model display names by slug, which a model divider names its models by. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The provider instances a handoff divider names, by instance id. */
+  providerInstances: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ driver: Schema.String, displayName: Schema.String }),
+    ),
+  ),
   /** False when Read Aloud is off: skips per-reply ReadAloudButton/ReadAloudRoot mounts. */
   readAloudEnabled: Schema.optional(Schema.Boolean),
   /** A subagent row's agents its turn folds away, and its "Show N more" toggle. */
@@ -4380,7 +4387,12 @@ const DIVIDER_ICONS = {
   handoff: ArrowRightLeft,
 } as const;
 
-// apps/web TimelineSystemDivider.
+/** A provider instance a handoff names: its driver's mark and its display name. */
+export type DividerInstances = Readonly<
+  Record<string, { readonly driver: string; readonly displayName: string }>
+>;
+
+// apps/web TimelineSystemDivider: a work-log row, its icon in the work rows' lane.
 function renderDivider(
   h: H,
   m: M,
@@ -4391,59 +4403,162 @@ function renderDivider(
   const modelText =
     row.models === undefined ? null : dividerModelText(row.models, props.modelNames ?? {});
   const label = row.models?.kind === "switch" && modelText !== null ? modelText : m(row.label);
-  const detail = row.models?.kind === "handoff" && modelText !== null ? modelText : row.detail;
-  const content = dividerContent(
-    h,
-    row.icon,
+  const detail =
+    row.models?.kind === "handoff"
+      ? handoffEndpoints(h, row.models, props.modelNames ?? {}, props.providerInstances ?? {})
+      : row.detail.length === 0
+        ? null
+        : row.detailSeparator === false
+          ? m(row.detail)
+          : `· ${row.detail}`;
+  return systemDivider(h, {
+    icon: row.icon,
     label,
-    detail.length === 0 ? "" : row.detailSeparator === false ? m(detail) : `·\u00a0${detail}`,
-  );
+    detail,
+    failed: row.failed === true,
+    action:
+      row.threadId !== null && !props.readOnly
+        ? {
+            label: m(row.actionLabel),
+            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.threadId }),
+          }
+        : null,
+  });
+}
+
+function systemDivider<Msg, R>(
+  h: Html.H<Msg>,
+  options: {
+    readonly icon: Extract<ThreadRow, { _tag: "Divider" }>["icon"];
+    readonly label: string;
+    /** Text, or the endpoint chips a handoff centers beside its label. */
+    readonly detail: string | View.Content<Msg, R> | null;
+    readonly failed: boolean;
+    readonly action: { readonly label: string; readonly onPress: Msg } | null;
+  },
+) {
+  const inline = options.detail !== null && typeof options.detail !== "string";
+  const line = h.span
+    .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed select-none")
+    .children(
+      h.span
+        .class("flex min-w-0 flex-1 items-baseline gap-1.5")
+        .children(
+          h.span
+            .class("relative w-6 shrink-0 leading-0")
+            .children(
+              h.span
+                .class("inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]")
+                .children(
+                  h.span
+                    .class(
+                      "flex size-full items-center justify-center",
+                      options.failed ? "text-destructive" : "text-icon-muted",
+                    )
+                    .children(
+                      options.icon !== "none" &&
+                        LucideIcon(h, DIVIDER_ICONS[options.icon], { size: 16, strokeWidth: 2 }),
+                    ),
+                ),
+            ),
+          h.span
+            .class("min-w-0 flex-1 text-secondary-label wrap-anywhere")
+            .children(
+              h.span
+                .class(
+                  "flex min-w-0 flex-wrap gap-1.5",
+                  inline ? "items-center" : "items-baseline",
+                  options.failed
+                    ? "text-destructive"
+                    : options.action !== null
+                      ? "group-hover/timeline-row:text-foreground"
+                      : "",
+                )
+                .children(
+                  h.span.class("max-w-full shrink-0").children(options.label),
+                  options.detail !== null &&
+                    options.detail !== "" &&
+                    h.span
+                      .class("min-w-0 opacity-70", inline ? "inline-flex items-center" : "truncate")
+                      .children(options.detail),
+                ),
+            ),
+        ),
+    );
   return h.div
     .attr("data-timeline-row", "divider")
-    .class(
-      "flex min-w-0 items-center gap-2 py-2 text-2xs",
-      row.failed === true ? "text-destructive" : "text-muted-foreground",
-    )
+    .class("py-1")
     .children(
-      dividerRule(h),
-      row.threadId !== null && !props.readOnly
-        ? PlainButton(h, {
-            onPress: TimelineRowMessage.PressedOpenThread({ threadId: row.threadId }),
-          })
-            .attr("aria-label", m(row.actionLabel))
-            .class(
-              "flex min-w-0 cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-1 transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-            )
-            .children(...content)
-        : h.span.class("min-w-0 rounded-full px-2 py-1 text-center").children(...content),
-      dividerRule(h),
+      options.action === null
+        ? h.div.class(WORK_ROW).children(line)
+        : PlainButton(h, { onPress: options.action.onPress })
+            .attr("aria-label", options.action.label)
+            .attr("title", options.action.label)
+            .class(WORK_ROW, "cursor-pointer")
+            .children(line),
     );
 }
 
-const dividerRule = <Msg>(h: Html.H<Msg>) =>
-  h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border/70");
+type HandoffModels = {
+  readonly from: ReadonlyArray<DividerModel>;
+  readonly to: DividerModel;
+};
 
-function dividerContent<Msg>(
+/** apps/web HandoffRow's detail: each model it left, then an arrow and the one it went to. */
+function handoffEndpoints<Msg>(
   h: Html.H<Msg>,
-  icon: Extract<ThreadRow, { _tag: "Divider" }>["icon"],
-  label: string,
-  detail: string,
+  models: HandoffModels,
+  names: Readonly<Record<string, string>>,
+  instances: DividerInstances,
 ) {
-  return [
+  return h.span.class("inline-flex min-w-0 flex-wrap items-center gap-x-1.5").children(
+    models.from.map((endpoint, index) =>
+      h.span
+        .key(`${endpoint.instanceId}:${endpoint.model}`)
+        .class("inline-flex min-w-0 items-center")
+        .children(
+          handoffEndpoint(h, endpoint, names, instances),
+          index < models.from.length - 1 &&
+            h.span.attr("aria-hidden", "true").class("ml-0.5").children(","),
+        ),
+    ),
     h.span
-      .class(
-        "inline-flex shrink-0 items-baseline gap-1.5 whitespace-nowrap align-baseline font-medium",
-      )
+      .key("to")
+      .class("inline-flex min-w-0 items-center gap-1.5")
       .children(
-        icon !== "none" &&
-          h.span
-            .class("flex size-3 shrink-0 self-center")
-            .children(LucideIcon(h, DIVIDER_ICONS[icon], { size: 12 })),
-        label,
+        models.from.length > 0 &&
+          LucideIcon(h, ArrowRight, { size: 12 }).attr("class", "size-3 shrink-0"),
+        handoffEndpoint(h, models.to, names, instances),
       ),
-    detail.length > 0 &&
-      h.span.class("ml-1.5 min-w-0 whitespace-pre-wrap opacity-70 wrap-anywhere").children(detail),
-  ];
+  );
+}
+
+/** apps/web HandoffEndpoint: the provider's mark and the model, in the provider's color. */
+function handoffEndpoint<Msg>(
+  h: Html.H<Msg>,
+  endpoint: DividerModel,
+  names: Readonly<Record<string, string>>,
+  instances: DividerInstances,
+) {
+  const instance = instances[endpoint.instanceId];
+  const displayName = instance?.displayName ?? endpoint.instanceId;
+  const driver = instance?.driver ?? endpoint.instanceId;
+  const label = endpoint.model ? (names[endpoint.model] ?? endpoint.model) : displayName;
+  const color = providerLogoColor(driver);
+  return h.span
+    .attr("tabindex", "0")
+    .attr("title", `${displayName} · ${label}`)
+    .attr("data-handoff-endpoint", endpoint.instanceId)
+    .class(
+      "inline-flex min-w-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    )
+    .children(
+      ProviderIcon(h, { driver, displayName, size: 14 }),
+      h.span
+        .class("min-w-0 wrap-anywhere font-medium", color === null ? "text-foreground" : "")
+        .style(color === null ? {} : { color })
+        .children(label),
+    );
 }
 
 /** apps/web HandoffRow `pending`: the handoff the next message makes, after the timeline's rows. */
@@ -4452,6 +4567,7 @@ export function pendingHandoffDivider<Msg>(
   m: M,
   endpoints: HandoffEndpoints,
   modelNames: Readonly<Record<string, string>>,
+  instances: DividerInstances,
 ) {
   const endpoint = (value: {
     readonly instanceId: string;
@@ -4461,20 +4577,18 @@ export function pendingHandoffDivider<Msg>(
     instanceId: value.instanceId,
     effort: "",
   });
-  const text = dividerModelText(
-    { kind: "handoff", from: endpoints.from.map(endpoint), to: endpoint(endpoints.to) },
-    modelNames,
-  );
-  return h.div
-    .attr("data-timeline-row", "pending-handoff")
-    .class("flex min-w-0 items-center gap-2 py-2 text-2xs text-muted-foreground")
-    .children(
-      dividerRule(h),
-      h.span
-        .class("min-w-0 rounded-full px-2 py-1 text-center")
-        .children(...dividerContent(h, "handoff", m(msg("Context handoff pending")), text)),
-      dividerRule(h),
-    );
+  return systemDivider(h, {
+    icon: "handoff",
+    label: m(msg("Context handoff pending")),
+    detail: handoffEndpoints(
+      h,
+      { from: endpoints.from.map(endpoint), to: endpoint(endpoints.to) },
+      modelNames,
+      instances,
+    ),
+    failed: false,
+    action: null,
+  });
 }
 
 function renderDividerRow(

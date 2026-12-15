@@ -107,6 +107,7 @@ import {
   QuestionAttachments,
   isThreadActiveStatus,
   modelNamesOf,
+  providerInstancesOf,
   ProjectItem,
   ProjectScriptItem,
   ProviderModelOption,
@@ -4003,7 +4004,15 @@ const ThreadViewBase = Html.component({
         pendingHandoff !== null &&
           h.div
             .key("pending-handoff")
-            .children(pendingHandoffDivider(h, m, pendingHandoff, modelNamesOf(serverConfig))),
+            .children(
+              pendingHandoffDivider(
+                h,
+                m,
+                pendingHandoff,
+                modelNamesOf(serverConfig),
+                providerInstancesOf(serverConfig),
+              ),
+            ),
         ThreadNow(h, {
           key: "thread-now",
           props: {
@@ -4496,6 +4505,11 @@ const ThreadViewBase = Html.component({
                                                 ),
                                               ),
                                               modelNames: modelNamesOf(
+                                                Option.getOrNull(
+                                                  AsyncResult.value(h.queries.config),
+                                                ),
+                                              ),
+                                              providerInstances: providerInstancesOf(
                                                 Option.getOrNull(
                                                   AsyncResult.value(h.queries.config),
                                                 ),

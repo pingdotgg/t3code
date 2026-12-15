@@ -89,6 +89,13 @@ export const ThreadTimelineProps = Schema.Struct({
   scrollContainer: Schema.optional(Schema.String),
   /** Model display names by slug, from the environment's catalog, for model dividers. */
   modelNames: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The environment's provider instances, which a handoff divider names. */
+  providerInstances: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({ driver: Schema.String, displayName: Schema.String }),
+    ),
+  ),
   /** False while Read Aloud is off so assistant replies skip ReadAloud mounts. */
   readAloudEnabled: Schema.optional(Schema.Boolean),
   /** Child threads waiting on the user, by thread id: their agents' rows say so and stay listed. */
@@ -422,6 +429,11 @@ function row(
       // Only a model divider reads them, so a catalog change re-renders no other row.
       ...(value._tag === "Divider" && value.models !== undefined && props.modelNames !== undefined
         ? { modelNames: props.modelNames }
+        : {}),
+      ...(value._tag === "Divider" &&
+      value.models?.kind === "handoff" &&
+      props.providerInstances !== undefined
+        ? { providerInstances: props.providerInstances }
         : {}),
       // Only an assistant reply mounts ReadAloud controls.
       ...((value._tag === "AssistantMessage" || value._tag === "AssistantMeta") &&

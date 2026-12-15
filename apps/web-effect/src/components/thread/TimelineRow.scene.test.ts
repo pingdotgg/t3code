@@ -600,6 +600,44 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect("a context handoff names each model with its provider, centered beside the label", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        modelNames: { "gpt-5": "GPT-5" },
+        providerInstances: {
+          codex: { driver: "codex", displayName: "Codex" },
+          claude: { driver: "claudeAgent", displayName: "Claude" },
+        },
+        row: ThreadRow.Divider({
+          id: "handoff-1",
+          foldId: null,
+          label: "Context handoff",
+          detail: "",
+          detailSeparator: false,
+          icon: "handoff",
+          threadId: null,
+          actionLabel: "",
+          models: {
+            kind: "handoff",
+            from: [{ model: "gpt-5", instanceId: "codex", effort: "" }],
+            to: { model: "", instanceId: "claude", effort: "" },
+          },
+        }),
+      });
+      s.expect(Locator.text("Context handoff"))
+        .toExist()
+        .expect(Locator.attr("title", "Codex · GPT-5"))
+        .toExist()
+        .expect(Locator.attr("title", "Claude · Claude"))
+        .toExist()
+        .expect(Locator.className("items-center").pipe(Locator.and(Locator.className("flex-wrap"))))
+        .toExist()
+        .expect(Locator.className("h-px"))
+        .toBeAbsent();
+    }),
+  );
+
   it.effect("a stopped run ends with a line among its work rows, not a ruled divider", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {

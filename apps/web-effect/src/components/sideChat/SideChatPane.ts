@@ -35,6 +35,7 @@ import {
   extractModelOptions,
   isThreadActiveStatus,
   modelNamesOf,
+  providerInstancesOf,
   type ShellState,
   type ProviderModelOption,
 } from "../../model.ts";
@@ -1280,6 +1281,9 @@ const SideChatPaneBase = Html.component({
                             earlierError: snapshot.meta.earlierError,
                             scrollRequest: model.scrollRequest,
                             modelNames: modelNamesOf(
+                              Option.getOrNull(AsyncResult.value(h.queries.config)),
+                            ),
+                            providerInstances: providerInstancesOf(
                               Option.getOrNull(AsyncResult.value(h.queries.config)),
                             ),
                             ...(Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
