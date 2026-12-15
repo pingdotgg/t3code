@@ -18,6 +18,7 @@
     "@alchemy.run/drizzle": "catalog:",
     "@alchemy.run/planetscale": "catalog:",
     "@clerk/backend": "catalog:",
+    "@distilled.cloud/axiom": "catalog:",
     "@distilled.cloud/cloudflare": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-sqlite-do": "catalog:",
@@ -32,7 +33,7 @@
   },
   "devDependencies": {
     "@alchemy.run/test": "catalog:",
-    "@cloudflare/workers-types": "^4.20260601.1",
+    "@cloudflare/workers-types": "catalog:",
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "0.3.15",
