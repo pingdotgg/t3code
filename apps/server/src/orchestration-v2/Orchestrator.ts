@@ -5144,6 +5144,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           )
         : undefined;
+    if (
+      command.type === "thread.archive" &&
+      origin === "direct" &&
+      command.expectedLatestRunId !== undefined
+    ) {
+      const latest = archive?.runs.reduce<OrchestrationV2Run | undefined>(
+        (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
+        undefined,
+      );
+      if (
+        latest?.id !== command.expectedLatestRunId ||
+        latestExecutedRun(archive?.runs ?? [])?.status !== "completed" ||
+        archive?.runs.some((run) => isActiveRun(run) || run.status === "queued")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The thread received more work before archival.",
+        });
+      }
+    }
     if (archive && hasRunningDelegatedTasks(archive.subagents)) {
       if (origin === "side-chat") return;
       return yield* new OrchestratorDispatchError({
