@@ -1,10 +1,9 @@
 import { useEffect } from "react";
-import { msg } from "gt-react";
+import { msg, useMessages, type M } from "gt-react";
 import type { DesktopGlobalDictationEvent } from "@t3tools/contracts";
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { m } from "../i18n/messages";
 import { useVoiceTranscriptionDestination } from "./useEnvironmentSpeechInput";
 import {
   hasActiveVoiceInputMatching,
@@ -18,15 +17,9 @@ import {
   startGlobalDictationPermissionChecks,
 } from "./globalDictationPermissions";
 
-function reportError(error: unknown) {
-  toastManager.add({
-    type: "error",
-    title: m(msg("Global dictation")),
-    description: error instanceof Error ? error.message : String(error),
-  });
-}
-
 function listenForGlobalDictation(
+  m: M,
+  reportError: (error: unknown) => void,
   session: VoiceInputSession | null,
   readContext: () => VoiceRecordingContext,
   subscribe: (listener: (event: DesktopGlobalDictationEvent) => void) => () => void,
@@ -129,6 +122,14 @@ function listenForGlobalDictation(
 }
 
 export function GlobalDictationCoordinator() {
+  const m = useStableCallback(useMessages());
+  const reportError = useStableCallback((error: unknown) => {
+    toastManager.add({
+      type: "error",
+      title: m(msg("Global dictation")),
+      description: error instanceof Error ? error.message : String(error),
+    });
+  });
   const settings = useClientSettings();
   const hydrated = useClientSettingsHydrated();
   const destination = useVoiceTranscriptionDestination();
@@ -152,12 +153,14 @@ export function GlobalDictationCoordinator() {
   useEffect(() => {
     if (!enabled || !bridge?.onGlobalDictationEvent || !bridge.finishGlobalDictation) return;
     return listenForGlobalDictation(
+      m,
+      reportError,
       session,
       readContext,
       bridge.onGlobalDictationEvent,
       bridge.finishGlobalDictation,
     );
-  }, [enabled, bridge, session, readContext]);
+  }, [enabled, bridge, session, readContext, m, reportError]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts and stops the macOS helper with the saved preference
   useEffect(() => {
     if (!hydrated || !bridge?.setGlobalDictationEnabled) return;
@@ -173,6 +176,6 @@ export function GlobalDictationCoordinator() {
       stopChecks();
       void bridge.setGlobalDictationEnabled?.(false).catch(reportError);
     };
-  }, [hydrated, enabled, bridge]);
+  }, [hydrated, enabled, bridge, reportError]);
   return null;
 }
