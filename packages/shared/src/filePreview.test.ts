@@ -176,6 +176,7 @@ describe("attachment preview classification", () => {
     ["AUTHORS", "application/octet-stream", "text"],
     ["CONTRIBUTORS", "", "text"],
     ["CHANGELOG", "", "text"],
+    ["NOTICE.doc", "application/octet-stream", "unsupported"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
     ["report.xls", "application/vnd.ms-excel", "unsupported"],
