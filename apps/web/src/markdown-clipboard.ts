@@ -1152,7 +1152,14 @@ function enclosingWrappers(node: Node): Element[] {
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
     wrappers.push(current);
-    if (current.tagName === "TABLE") return wrappers;
+    if (current.tagName !== "TABLE") continue;
+    // Rows copied from a quoted table keep the quote's `>` markers, as list items do.
+    const start = current.closest(".chat-markdown-table-container")?.parentElement ?? null;
+    for (let parent = start; parent; parent = parent.parentElement) {
+      if (parent.tagName !== "LI" && !isList(parent) && !isQuote(parent)) break;
+      if (isQuote(parent)) wrappers.push(parent);
+    }
+    return wrappers;
   }
   return [];
 }
@@ -1271,7 +1278,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
       row.prepend(cell.cloneNode(false));
     }
   }
-  if (wrappers.at(-1)?.tagName === "TABLE") {
+  if (wrappers.some((wrapper) => wrapper.tagName === "TABLE")) {
     const cells = container.querySelectorAll("th, td");
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
