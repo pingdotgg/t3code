@@ -147,6 +147,7 @@ import {
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
+  CanRememberProjectApproval,
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
@@ -12992,6 +12993,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const approvalTurnItem = context.item;
+      if (
+        command.decision === "acceptAlways" &&
+        approvalTurnItem?.type === "approval_request" &&
+        approvalTurnItem.options?.some(
+          (option) => option.decision === "acceptAlways" && option.scope === "project",
+        ) &&
+        !(yield* CanRememberProjectApproval)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Changing project tool approvals requires permission to change settings.",
+        });
+      }
       // Adapters forward answer keys verbatim, so a key that names no question is lost silently.
       if (
         runtimeRequest.responseCapability.type === "live" &&
