@@ -1,6 +1,7 @@
-import { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { ChatAttachmentId, EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -12,11 +13,16 @@ import { msg } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
+import * as AttachmentUploads from "../../services/AttachmentUploads.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, Spinner, Tooltip } from "../../ui/index.ts";
 import { Toaster } from "../../ui/Toaster.ts";
-import { citationAt, withCitationComment } from "../../domain/composer/composerLogic.ts";
+import {
+  attachmentReference,
+  citationAt,
+  withCitationComment,
+} from "../../domain/composer/composerLogic.ts";
 import type { AppleSpeechError } from "../desktop/speech/appleSpeech.ts";
 import {
   cleansUp,
@@ -35,6 +41,7 @@ import {
 import { VoiceTarget } from "./composerState.ts";
 import { addQuestionTranscript, readQuestionAnswer } from "./questionDrafts.ts";
 import { VoiceOwner, VoiceOwners, type VoiceOwnersService } from "./voiceOwners.ts";
+import { recordingFile } from "./voiceRawAudio.ts";
 
 const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   ChangedOwner: { owner: Schema.NullOr(VoiceOwner) },
@@ -199,6 +206,71 @@ class FinishDetachedVoice extends Command.Service<FinishDetachedVoice>()(
             recording === null ? finishDictation(api, core) : retryDictation(api, core, recording),
           ),
         ).pipe(Effect.provideService(AtomRegistry.AtomRegistry, registry));
+    }),
+  );
+}
+
+/**
+ * Stops the detached raw recording of `key` and attaches it to its draft, as apps/web's session
+ * keeps the recording tied to the draft: through the draft's composer when it is back, otherwise
+ * uploaded and added to the stored draft. It is never transcribed.
+ */
+class FinishDetachedRawVoice extends Command.Service<FinishDetachedRawVoice>()(
+  "t3/VoiceOwnerIndicator/FinishDetachedRawVoice",
+  { args: { key: Schema.String, environmentId: EnvironmentId }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ key, environmentId }) =>
+        Effect.gen(function* () {
+          yield* owners.updateDetached(key, { voice: "transcribing", error: null });
+          const pcm = yield* api.voice.stopRecording;
+          if (pcm === null) return yield* owners.endDetached(key);
+          const file = recordingFile(pcm, yield* Clock.currentTimeMillis);
+          if (yield* owners.deliverRecording(key, file)) return yield* owners.endDetached(key);
+          yield* uploads.start({
+            id: file.name,
+            owner: key,
+            environmentId,
+            type: "file",
+            name: file.name,
+            mimeType: file.type,
+            file,
+          });
+          const landed = yield* uploads.await(file.name);
+          const attachment = {
+            type: "file" as const,
+            id: ChatAttachmentId.make(landed.id),
+            name: landed.name,
+            mimeType: landed.mimeType,
+            sizeBytes: landed.sizeBytes,
+            environmentId,
+          };
+          const saved = Option.getOrNull(yield* api.loadDraft(key));
+          const text = saved?.text ?? "";
+          const reference = attachmentReference(attachment);
+          yield* api.saveDraft(key, {
+            ...(saved ?? { attachments: [] }),
+            text:
+              text.length === 0 || /\s$/.test(text)
+                ? `${text}${reference}`
+                : `${text} ${reference}`,
+            attachments: [...(saved?.attachments ?? []), attachment],
+          });
+          yield* owners.endDetached(key);
+        }).pipe(
+          // There is no transcription to retry; the pill only dismisses.
+          Effect.catch(() =>
+            owners.updateDetached(key, {
+              voice: "failed",
+              error: { message: msg("Upload failed"), code: null, recording: null },
+            }),
+          ),
+          Effect.as(Component.noop),
+        );
     }),
   );
 }
@@ -394,9 +466,15 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
     PressedStop: ($) => {
       const owner = $.model.owner;
       if (owner === null) return $.model;
-      return owner.detached
+      if (!owner.detached) return $.run(AskOwner.make({ key: owner.key, request: "stop" }));
+      return owner.raw === undefined
         ? $.run(FinishDetachedVoice.make({ key: owner.key, target: owner.target, recording: null }))
-        : $.run(AskOwner.make({ key: owner.key, request: "stop" }));
+        : $.run(
+            FinishDetachedRawVoice.make({
+              key: owner.key,
+              environmentId: owner.raw.environmentId,
+            }),
+          );
     },
     PressedSkip: ($) => {
       const owner = $.model.owner;
@@ -532,7 +610,13 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
                   : h.span
                       .key("status")
                       .attr("role", "status")
-                      .attr("aria-label", voiceStatus(owner.voice, m) ?? undefined)
+                      .attr(
+                        "aria-label",
+                        // apps/web: a raw recording is saved to its draft, not transcribed.
+                        owner.raw !== undefined && owner.voice === "transcribing"
+                          ? m(msg("Saving…"))
+                          : (voiceStatus(owner.voice, m) ?? undefined),
+                      )
                       .class("flex size-8 shrink-0 items-center justify-center sm:size-7")
                       .children(Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")),
             owner.voice === "cleaning" &&
@@ -553,6 +637,7 @@ export const VoiceOwnerIndicator = VoiceOwnerIndicatorNoDeps.pipe(
   Component.provide(
     Layer.mergeAll(
       FinishDetachedVoice.layer,
+      FinishDetachedRawVoice.layer,
       CleanUpDetachedVoice.layer,
       AdoptDetachedJob.layer,
       DeliverDetachedVoice.layer,

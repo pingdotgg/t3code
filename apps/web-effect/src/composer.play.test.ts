@@ -706,6 +706,53 @@ it.effect(
 );
 
 it.effect(
+  "a raw recording stopped from the indicator after its draft's page left attaches to that draft, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_765_000_000_000);
+      yield* chooseEnvironmentVoice;
+      yield* Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+        core.updateDevicePreferences({ voiceRawAudio: true }),
+      );
+      const api = yield* ComposerApi.ComposerApi;
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Record audio" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+
+      play.root.setProps({ shown: false });
+      yield* play.click(
+        Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })),
+      );
+      yield* play.expect(indicator).toBeAbsent();
+      const stored = Option.getOrNull(yield* api.loadDraft("draft:draft-1"));
+      // Attached as a voice note, never transcribed.
+      assert.match(stored?.text ?? "", /^\[Voice\]\(t3-context:/);
+      assert.deepStrictEqual(
+        stored?.attachments.map((attachment) => attachment.type),
+        ["file"],
+      );
+      assert.strictEqual(stored?.attachments[0]?.name, "recording-1765000000000.wav");
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          catalog: {
+            ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG,
+            providers: ComposerApiFixtures.MEMORY_COMPOSER_CATALOG.providers.map((provider) => ({
+              ...provider,
+              models: provider.models.map((model) => ({ ...model, supportsAudioInput: true })),
+            })),
+          },
+          voice: {
+            stop: Effect.succeed("transcribed instead"),
+            stopRecording: Effect.succeed(new Uint8Array(4 * 16_000)),
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
   "leaving a new-thread draft while it transcribes still lands the transcript in it",
   () => {
     const heard = Deferred.makeUnsafe<string>();

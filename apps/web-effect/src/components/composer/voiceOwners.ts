@@ -1,4 +1,4 @@
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,6 +29,11 @@ export const VoiceOwner = Schema.Struct({
    * indicator finishes it into the stored draft, as apps/web's session does.
    */
   detached: Schema.Boolean,
+  /**
+   * apps/web's attachRecording: a raw recording, which attaches to the draft on this machine
+   * instead of being transcribed, even once its composer left.
+   */
+  raw: Schema.optional(Schema.Struct({ environmentId: EnvironmentId })),
 });
 export type VoiceOwner = typeof VoiceOwner.Type;
 
@@ -40,7 +45,8 @@ export type VoiceOwnerRequest = "stop" | "cancel" | "retry" | "skip";
 
 /** What a mounted draft composer hears about its draft's detached dictation. */
 export type DraftVoiceDelivery =
-  | { readonly _tag: "Adopt" }
+  | { readonly _tag: "Adopt"; readonly raw: boolean }
+  | { readonly _tag: "Recording"; readonly file: File }
   | { readonly _tag: "Transcript"; readonly text: string; readonly target: VoiceTarget };
 
 type TranscriptionError = VoiceCaptureError | AppleSpeechError;
@@ -109,7 +115,7 @@ const make = () => {
             const deliver = (delivery: DraftVoiceDelivery) => Queue.offerUnsafe(queue, delivery);
             drafts.set(key, deliver);
             if (detached?.owner.key === key && detached.owner.voice === "recording") {
-              deliver({ _tag: "Adopt" });
+              deliver({ _tag: "Adopt", raw: detached.owner.raw !== undefined });
             }
             return deliver;
           }),
@@ -226,6 +232,13 @@ const make = () => {
       Effect.sync(() => {
         const deliver = drafts.get(key);
         deliver?.({ _tag: "Transcript", text, target });
+        return deliver !== undefined;
+      }),
+    /** As `deliver`, for a detached raw recording: its draft's composer attaches the file. */
+    deliverRecording: (key: string, file: File) =>
+      Effect.sync(() => {
+        const deliver = drafts.get(key);
+        deliver?.({ _tag: "Recording", file });
         return deliver !== undefined;
       }),
   };

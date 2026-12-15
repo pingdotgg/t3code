@@ -7728,6 +7728,7 @@ const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
     transcript: model.voice === "cleaning" ? model.voiceTranscript : null,
     presented: props.onScreen !== false,
     detached: false,
+    ...(model.voiceRaw ? { raw: { environmentId: props.environmentId } } : {}),
   };
   return Subscription.make(
     "voice-owner",
@@ -7737,6 +7738,7 @@ const voiceOwnerSubscription = (model: ComposerView, props: ComposerProps) => {
       owner.error?.code ?? "",
       owner.label ?? "",
       String(owner.presented),
+      String(model.voiceRaw),
       JSON.stringify(target),
     ].join("\u0000"),
     () =>
@@ -7772,20 +7774,28 @@ const voiceDraftMessages = (key: string) =>
       const owners = yield* VoiceOwners;
       const api = yield* ComposerApi.ComposerApi;
       return owners.draft(key, api.voice.recording).pipe(
-        Stream.mapEffect((delivery) =>
-          delivery._tag === "Transcript"
-            ? Effect.succeed<ComposerMessage>(
+        Stream.mapEffect((delivery) => {
+          switch (delivery._tag) {
+            case "Transcript":
+              return Effect.succeed<ComposerMessage>(
                 ComposerMessage.ReceivedVoiceTranscript({
                   text: delivery.text,
                   target: delivery.target,
                 }),
-              )
-            : Effect.map(api.loadDraft(key), (draft) =>
+              );
+            case "Recording":
+              return Effect.succeed<ComposerMessage>(
+                ComposerMessage.ReceivedVoiceRecording({ file: delivery.file }),
+              );
+            case "Adopt":
+              return Effect.map(api.loadDraft(key), (draft) =>
                 ComposerMessage.AdoptedVoice({
                   draftHadText: Option.exists(draft, (saved) => saved.text.trim().length > 0),
+                  raw: delivery.raw,
                 }),
-              ),
-        ),
+              );
+          }
+        }),
       );
     }),
   );
@@ -9820,10 +9830,20 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.evolve(VOICE_IDLE)
         : $.model,
     // Before the destination check the mic reads unavailable; the recording proves otherwise.
-    AdoptedVoice: ($, { draftHadText }) =>
+    AdoptedVoice: ($, { draftHadText, raw }) =>
       $.model.voice === "idle" || $.model.voice === "unavailable"
-        ? $.evolve({ ...VOICE_IDLE, voice: "recording", voiceDraftHadText: draftHadText })
+        ? $.evolve({
+            ...VOICE_IDLE,
+            voice: "recording",
+            voiceRaw: raw,
+            voiceDraftHadText: draftHadText,
+          })
         : $.model,
+    // The indicator stopped this draft's recording while its composer was away.
+    ReceivedVoiceRecording: ($, { file }) => {
+      const { fields, uploads } = intake($, messagesFor($.reads.i18n.locale), [file]);
+      return $.evolve(fields).run(...uploads);
+    },
     ReceivedVoiceTranscript: ($, { text, target }) => receiveVoiceTranscript($, text, target),
     ChangedVoiceBusyElsewhere: ($, { busy }) =>
       $.model.voiceBusyElsewhere === busy ? $.model : $.evolve({ voiceBusyElsewhere: busy }),

@@ -1204,7 +1204,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
   ChangedVoiceBusyElsewhere: { busy: Schema.Boolean },
   /** This draft's composer came back while its detached recording still runs, and takes it. */
-  AdoptedVoice: { draftHadText: Schema.Boolean },
+  /** `raw`: the recording attaches to the draft, as apps/web's attachRecording. */
+  AdoptedVoice: { draftHadText: Schema.Boolean, raw: Schema.Boolean },
+  /** A raw recording the indicator stopped while this composer was away, to attach. */
+  ReceivedVoiceRecording: { file: Schema.instanceOf(File) },
   /** The transcript of this draft's detached dictation, finished while its composer is here. */
   ReceivedVoiceTranscript: { text: Schema.String, target: VoiceTarget },
   ElapsedQuietNoSpeech: {},
