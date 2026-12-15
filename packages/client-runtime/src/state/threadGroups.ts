@@ -182,12 +182,18 @@ export function threadGroupRows(
   return rows;
 }
 
-export function threadHasVisiblePullRequest(thread: GroupMember) {
-  return (
-    resolveThreadCurrentPullRequestLink(thread.pullRequests) !== null ||
-    thread.linkedPullRequest != null ||
-    thread.branchPullRequest != null
-  );
+export function threadGroupPullRequestCount(members: readonly GroupMember[]) {
+  // A fork keeps its source's pull requests, so count each one once.
+  const keys = new Set<string>();
+  for (const thread of members) {
+    const visible = visibleThreadPullRequests(thread.pullRequests);
+    for (const link of visible) keys.add(threadPullRequestKeyOf(link));
+    const legacy = thread.linkedPullRequest ?? thread.branchPullRequest;
+    if (visible.length === 0 && legacy) {
+      keys.add(threadPullRequestKeyOf(legacyThreadPullRequestKey(legacy)));
+    }
+  }
+  return keys.size;
 }
 
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
@@ -237,9 +243,10 @@ type Listed = Grouped & {
  * whose members have all settled is left out; reopen it to add threads again.
  */
 export function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
+  // A member that joined from an older client may lack the icon.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => members[0]!.group!)
+    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -252,7 +259,9 @@ export function createListedThreadGroupsCache() {
   let previousKey = "";
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
-    const key = groups.map((group) => `${group.id}\u0000${group.name}`).join("\n");
+    const key = groups
+      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .join("\n");
     if (key !== previousKey) {
       previous = groups;
       previousKey = key;

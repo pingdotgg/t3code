@@ -43,11 +43,18 @@ const withService = <A, E>(
     Effect.provide(
       LocalSpeechSynthesis.layer.pipe(
         Layer.provide(
-          Layer.mock(SpeechModelStore.SpeechModelStore)({
-            isReady: () => Effect.succeed(false),
-            linkedFrom: () => Effect.undefined,
-            ...store,
-          }),
+          Layer.succeed(
+            SpeechModelStore.SpeechModelStore,
+            SpeechModelStore.SpeechModelStore.of({
+              isReady: () => Effect.succeed(false),
+              installedPath: () => Effect.undefined,
+              download: () => Effect.succeed("/unused"),
+              link: () => Effect.succeed([]),
+              linkedFrom: () => Effect.undefined,
+              remove: () => Effect.void,
+              ...store,
+            }),
+          ),
         ),
         Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-local-speech-" })),
         Layer.provide(NodeCrypto.layerSecureRandom),

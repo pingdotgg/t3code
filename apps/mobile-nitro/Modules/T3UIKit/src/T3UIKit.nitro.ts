@@ -19,7 +19,7 @@ export interface AlertButton {
 export interface AttachmentPickerOptions {
   /** At most this many picks; the photo picker stops selection there. */
   readonly selectionLimit: number;
-  /** Lets the photo picker offer videos too. */
+  /** Allows library videos and hold-to-record in the camera. */
   readonly includeVideos: boolean;
   /** Images over this, or of another format, are rendered again as JPEG until they fit. */
   readonly maxImageBytes: number;
@@ -27,6 +27,11 @@ export interface AttachmentPickerOptions {
   readonly maxImageEdge: number;
   /** MIME types an image may keep its own bytes in. */
   readonly imageMimeTypes: string[];
+  readonly maxVideoBytes: number;
+  readonly shutterLabel: string;
+  readonly recordingLabel: string;
+  readonly startVideoLabel: string;
+  readonly stopVideoLabel: string;
 }
 
 /** A picked file, copied under the cache directory's `composer-attachments/`. */
@@ -99,10 +104,10 @@ export declare class T3UIKit extends HybridObject {
   dismiss(): void;
 
   /**
-   * Presents `content` (its rendered React root) as a page sheet. An empty title drops the bar,
-   * an empty placeholder the search field. `onConfirm` puts a checkmark in the bar (so it needs a
-   * title) that calls it and closes the sheet; close then cancels. A sheet over another stacks on
-   * iOS and replaces it on Android.
+   * Presents the rendered React root as a page sheet. An empty title hides the title and
+   * close button. iOS can still use the bar for search. An empty placeholder hides search.
+   * With a title, `onConfirm` adds a checkmark that calls it and closes the sheet. Close
+   * then cancels. A sheet over another stacks on iOS and replaces it on Android.
    */
   presentSheet(
     content: ViewController,
@@ -225,7 +230,7 @@ export declare class T3UIKit extends HybridObject {
   pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
 
   /**
-   * The system camera for one photo, fitted like a photo pick. Resolves empty when cancelled;
+   * Takes a photo or records a video with audio. Resolves empty when cancelled;
    * rejects when there is no camera or access is denied.
    */
   takePhoto(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
