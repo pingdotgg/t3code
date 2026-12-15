@@ -36,6 +36,7 @@ const makeService = Effect.fnUntraced(function* (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   publicRegistry: HttpClient.HttpClient = noPublicRegistry,
   npmInstalled = true,
+  extraEnv: Readonly<Record<string, string | undefined>> = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -49,9 +50,15 @@ const makeService = Effect.fnUntraced(function* (
     Effect.provideService(HostProcess.Environment, {
       PATH: npmInstalled ? npmBin : "",
       PATHEXT: ".CMD",
+      ...extraEnv,
     }),
   );
 }, Effect.provide(NodeServices.layer));
+
+const atomFeed = (tags: ReadonlyArray<string>) =>
+  `<feed xmlns="http://www.w3.org/2005/Atom">${tags
+    .map((tag) => `<entry><id>tag:github.com,2008:Repository/1434318147/${tag}</id></entry>`)
+    .join("")}</feed>`;
 
 it.effect.each([
   {
@@ -307,6 +314,213 @@ it.effect.each([
       result,
     );
     expect(requests).toBe(4);
+  }),
+);
+
+it.effect.each([403, 429])(
+  "checks the nightly update-feed pointer when GitHub returns %s",
+  (status) =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const service = yield* makeService(
+        () => Effect.die("fork releases must not consult npm"),
+        HttpClient.make((request) => {
+          urls.push(request.url);
+          const response = request.url.startsWith("https://api.github.com/")
+            ? new Response('{"message":"API rate limit exceeded"}', { status })
+            : new Response(JSON.stringify({ tag_name: "v1.0.1-nightly.20261215.1" }));
+          return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+        }),
+      );
+      expect(yield* service.get({ spec: "nightly", source: "github" })).toEqual({
+        version: "1.0.1-nightly.20261215.1",
+      });
+      expect(urls).toEqual([
+        "https://api.github.com/repos/uiliugang/t3code/releases?per_page=100&page=1",
+        "https://github.com/uiliugang/t3code/releases/download/update-feed/nightly.json",
+      ]);
+    }),
+);
+
+it.effect("falls back to releases.atom when nightly pointer is missing or invalid", () =>
+  Effect.gen(function* () {
+    const urls: string[] = [];
+    const service = yield* makeService(
+      () => Effect.die("fork releases must not consult npm"),
+      HttpClient.make((request) => {
+        urls.push(request.url);
+        if (request.url.startsWith("https://api.github.com/")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("rate limited", { status: 403 })),
+          );
+        }
+        if (request.url.endsWith("/download/update-feed/nightly.json")) {
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 })),
+          );
+        }
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(atomFeed(["update-feed", "v1.0.1-nightly.20261215.1", "v0.2.7"])),
+          ),
+        );
+      }),
+    );
+    expect(yield* service.get({ spec: "nightly", source: "github" })).toEqual({
+      version: "1.0.1-nightly.20261215.1",
+    });
+    expect(urls).toEqual([
+      "https://api.github.com/repos/uiliugang/t3code/releases?per_page=100&page=1",
+      "https://github.com/uiliugang/t3code/releases/download/update-feed/nightly.json",
+      "https://github.com/uiliugang/t3code/releases.atom",
+    ]);
+  }),
+);
+
+it.effect("gives nightly pointer and releases.atom independent 15-second timeouts", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<string>();
+    const atomRespond = yield* Deferred.make<void>();
+    const service = yield* makeService(
+      () => Effect.die("fork releases must not consult npm"),
+      HttpClient.make((request) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(started, request.url);
+          if (request.url.startsWith("https://api.github.com/")) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response("rate limited", { status: 403 }),
+            );
+          }
+          if (request.url.endsWith("/download/update-feed/nightly.json")) {
+            return HttpClientResponse.fromWeb(request, new Response(new ReadableStream()));
+          }
+          yield* Deferred.await(atomRespond);
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response(atomFeed(["v1.0.1-nightly.20261215.2"])),
+          );
+        }),
+      ),
+    );
+    const lookup = yield* service
+      .get({ spec: "nightly", source: "github" })
+      .pipe(Effect.result, Effect.forkChild);
+    expect(yield* Queue.take(started)).toContain("page=1");
+    expect(yield* Queue.take(started)).toContain("/download/update-feed/nightly.json");
+    yield* TestClock.adjust("15 seconds");
+    expect(yield* Queue.take(started)).toContain("/releases.atom");
+    yield* TestClock.adjust("10 seconds");
+    yield* Deferred.succeed(atomRespond, undefined);
+    expect(yield* Fiber.join(lookup)).toEqual(
+      Result.succeed({ version: "1.0.1-nightly.20261215.2" }),
+    );
+  }),
+);
+
+it.effect(
+  "returns null only when nightly pointer is 404 and atom has no nightly, and fails on transient pointer errors",
+  () =>
+    Effect.gen(function* () {
+      const noNightly = yield* makeService(
+        () => Effect.die("fork releases must not consult npm"),
+        HttpClient.make((request) => {
+          if (request.url.startsWith("https://api.github.com/")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("rate limited", { status: 403 })),
+            );
+          }
+          if (request.url.endsWith("/download/update-feed/nightly.json")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("not found", { status: 404 })),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(atomFeed(["v0.2.7"]))),
+          );
+        }),
+      );
+      expect(yield* noNightly.get({ spec: "nightly", source: "github" })).toBeNull();
+
+      const pointerErrorCrowdedAtom = yield* makeService(
+        () => Effect.die("fork releases must not consult npm"),
+        HttpClient.make((request) => {
+          if (request.url.startsWith("https://api.github.com/")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("rate limited", { status: 403 })),
+            );
+          }
+          if (request.url.endsWith("/download/update-feed/nightly.json")) {
+            return Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("unavailable", { status: 503 })),
+            );
+          }
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(request, new Response(atomFeed(["v0.2.7"]))),
+          );
+        }),
+      );
+      const crowdedFailed = yield* pointerErrorCrowdedAtom
+        .get({ spec: "nightly", source: "github" })
+        .pipe(Effect.result);
+      expect(Result.isFailure(crowdedFailed)).toBe(true);
+      if (Result.isFailure(crowdedFailed)) {
+        expect(crowdedFailed.failure.message).toContain("rate limit");
+      }
+
+      const bothFailed = yield* makeService(
+        () => Effect.die("fork releases must not consult npm"),
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              request.url.startsWith("https://api.github.com/")
+                ? new Response("rate limited", { status: 403 })
+                : new Response("<html>login</html>", { status: 200 }),
+            ),
+          ),
+        ),
+      );
+      const failed = yield* bothFailed
+        .get({ spec: "nightly", source: "github" })
+        .pipe(Effect.result);
+      expect(Result.isFailure(failed)).toBe(true);
+      if (Result.isFailure(failed)) {
+        expect(failed.failure.message).toContain("rate limit");
+        expect(failed.failure.message).not.toContain("npm registry");
+      }
+    }),
+);
+
+it.effect("sends GH_TOKEN only to api.github.com and falls back on 401", () =>
+  Effect.gen(function* () {
+    const seen: Array<{ readonly url: string; readonly authorization: string | undefined }> = [];
+    const service = yield* makeService(
+      () => Effect.die("fork releases must not consult npm"),
+      HttpClient.make((request) => {
+        seen.push({ url: request.url, authorization: request.headers.authorization });
+        const response = request.url.startsWith("https://api.github.com/")
+          ? new Response('{"message":"Bad credentials"}', { status: 401 })
+          : new Response(JSON.stringify({ tag_name: "v1.0.1-nightly.20261215.1" }));
+        return Effect.succeed(HttpClientResponse.fromWeb(request, response));
+      }),
+      true,
+      { GH_TOKEN: "ghp_test_token" },
+    );
+    expect(yield* service.get({ spec: "nightly", source: "github" })).toEqual({
+      version: "1.0.1-nightly.20261215.1",
+    });
+    expect(seen).toEqual([
+      {
+        url: "https://api.github.com/repos/uiliugang/t3code/releases?per_page=100&page=1",
+        authorization: "Bearer ghp_test_token",
+      },
+      {
+        url: "https://github.com/uiliugang/t3code/releases/download/update-feed/nightly.json",
+        authorization: undefined,
+      },
+    ]);
   }),
 );
 

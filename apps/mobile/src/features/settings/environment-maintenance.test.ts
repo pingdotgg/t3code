@@ -127,5 +127,7 @@ describe("environment release checks", () => {
     );
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ error: "invalid" })));
     await expect(findEnvironmentUpdate("1.0.0", signal)).rejects.toThrow();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("<html>login</html>")));
+    await expect(findEnvironmentUpdate("1.0.0-nightly.20260923.1", signal)).rejects.toThrow("200");
   });
 });
