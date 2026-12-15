@@ -2742,13 +2742,45 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const coordinatorRolloverSeed =
+        (run.freshContext === true || resumeSource?.freshContext === true) &&
+        !slashCommand &&
+        Option.isSome(sqlClient)
+          ? ((yield* readCoordinatorRolloverSeed(sqlClient.value, providerMessage.id)) ?? "")
+          : "";
+      const isCoordinatorOrDelegatedThread = (
+        thread: OrchestrationV2ThreadProjection["thread"],
+        providerDisplayName: string | undefined,
+      ): boolean =>
+        isDelegatedAppThread(thread) ||
+        thread.title.trim().toLowerCase().startsWith("[coordinator]") ||
+        /coordinator/i.test(thread.modelSelection.instanceId) ||
+        /coordinator/i.test(providerDisplayName ?? "");
+      const mayInjectProjectContext =
+        !slashCommand &&
+        Option.isSome(projectContextService) &&
+        !userText.includes("<project_context>")
+          ? yield* serverSettings.getSettings.pipe(
+              Effect.map((settingsValue) =>
+                isCoordinatorOrDelegatedThread(
+                  projection.thread,
+                  settingsValue.providerInstances[projection.thread.modelSelection.instanceId]
+                    ?.displayName,
+                ),
+              ),
+              Effect.orElseSucceed(() =>
+                isCoordinatorOrDelegatedThread(projection.thread, undefined),
+              ),
+            )
+          : false;
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        coordinatorRolloverSeed !== "";
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -3031,16 +3063,12 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const isCoordinatorOrDelegatedThread = (
-            thread: OrchestrationV2ThreadProjection["thread"],
-            providerDisplayName: string | undefined,
-          ): boolean =>
-            isDelegatedAppThread(thread) ||
-            thread.title.trim().toLowerCase().startsWith("[coordinator]") ||
-            /coordinator/i.test(thread.modelSelection.instanceId) ||
-            /coordinator/i.test(providerDisplayName ?? "");
+          const coordinatorRolloverBlock = compact || slashCommand ? "" : coordinatorRolloverSeed;
           const hasOtherContext =
-            delivery.context !== "" || sideChatContext !== "" || restartNote !== "";
+            coordinatorRolloverBlock !== "" ||
+            delivery.context !== "" ||
+            sideChatContext !== "" ||
+            restartNote !== "";
           const missedAttachments =
             compact || slashCommand
               ? []
@@ -3050,6 +3078,7 @@ export const layer: Layer.Layer<
                 );
           let projectContextBlock = "";
           if (
+            mayInjectProjectContext &&
             !compact &&
             !slashCommand &&
             Option.isSome(projectContextService) &&
@@ -3058,51 +3087,37 @@ export const layer: Layer.Layer<
               userText === "" &&
               !hasOtherContext &&
               missedAttachments.length === 0
-            ) &&
-            !userText.includes("<project_context>")
+            )
           ) {
-            const settingsValue = yield* serverSettings.getSettings.pipe(
-              Effect.orElseSucceed(() => undefined),
-            );
-            const providerDisplayName =
-              settingsValue?.providerInstances[projection.thread.modelSelection.instanceId]
-                ?.displayName;
-            if (isCoordinatorOrDelegatedThread(projection.thread, providerDisplayName)) {
-              const lastDeliveredTurnAt =
-                projection.providerTurns
-                  .filter(
-                    (turn) =>
-                      turn.providerThreadId === targetThread.id &&
-                      isDeliveredProviderTurn(turn) &&
-                      turn.runAttemptId !== attempt.id,
-                  )
-                  .flatMap((turn) => {
-                    const at = turn.completedAt ?? turn.startedAt;
-                    return at === null ? [] : [DateTime.formatIso(at)];
-                  })
-                  .toSorted()
-                  .at(-1) ?? null;
-              projectContextBlock = yield* projectContextService.value
-                .formatPromptContext({
-                  projectId: projection.thread.projectId,
-                  sinceIso: lastDeliveredTurnAt,
+            const lastDeliveredTurnAt =
+              projection.providerTurns
+                .filter(
+                  (turn) =>
+                    turn.providerThreadId === targetThread.id &&
+                    isDeliveredProviderTurn(turn) &&
+                    turn.runAttemptId !== attempt.id,
+                )
+                .flatMap((turn) => {
+                  const at = turn.completedAt ?? turn.startedAt;
+                  return at === null ? [] : [DateTime.formatIso(at)];
                 })
-                .pipe(
-                  Effect.tapError((cause) =>
-                    Effect.logWarning("Failed to format project context for turn", {
-                      projectId: projection.thread.projectId,
-                      threadId: projection.thread.id,
-                      cause,
-                    }),
-                  ),
-                  Effect.orElseSucceed(() => ""),
-                );
-            }
-          }
-          let coordinatorRolloverBlock = "";
-          if (run.freshContext === true && !compact && !slashCommand && Option.isSome(sqlClient)) {
-            coordinatorRolloverBlock =
-              (yield* readCoordinatorRolloverSeed(sqlClient.value, message.id)) ?? "";
+                .toSorted()
+                .at(-1) ?? null;
+            projectContextBlock = yield* projectContextService.value
+              .formatPromptContext({
+                projectId: projection.thread.projectId,
+                sinceIso: lastDeliveredTurnAt,
+              })
+              .pipe(
+                Effect.tapError((cause) =>
+                  Effect.logWarning("Failed to format project context for turn", {
+                    projectId: projection.thread.projectId,
+                    threadId: projection.thread.id,
+                    cause,
+                  }),
+                ),
+                Effect.orElseSucceed(() => ""),
+              );
           }
           // Byte-stable order across every provider: stable <project_context> strictly precedes
           // dynamic <coordinator_handoff> and never enters Codex injectHistory ahead of it.
@@ -3326,9 +3341,10 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+      const deliverySession =
+        carriesPendingContext || mayInjectProjectContext
+          ? makeDeliverySession(session, startWithHandoffs)
+          : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

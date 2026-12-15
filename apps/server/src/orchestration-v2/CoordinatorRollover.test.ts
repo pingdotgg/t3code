@@ -1,4 +1,5 @@
 import {
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
   MessageId,
@@ -22,18 +23,25 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import {
   buildCoordinatorRolloverSeed,
   deduplicateMemoryCandidates,
@@ -43,8 +51,12 @@ import {
   type CoordinatorRolloverRecords,
 } from "./CoordinatorRollover.ts";
 import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const projectId = ProjectId.make("project-coord");
 const threadId = ThreadId.make("thread-coord");
@@ -756,5 +768,385 @@ describe("CoordinatorRollover", () => {
       const afterStatus = yield* rollover.getStatus(threadId);
       expect(afterStatus.pendingManualRollover).toBe(false);
     }).pipe(Effect.provide(serviceLayer), Effect.runPromise);
+  });
+
+  it("injects project context and rollover seed into provider startTurn across Coordinator rollover", async () => {
+    const coordInstanceId = ProviderInstanceId.make("antigravity_anticoordinator");
+    const coordDriver = ProviderDriverKind.make("antigravity");
+    const coordThreadId = ThreadId.make("thread-coord-e2e");
+    const coordProjectId = ProjectId.make("project-coord-e2e");
+    const modelSelection = { instanceId: coordInstanceId, model: "gemini-4-neon" };
+    const assistantReplies = [
+      "桌面端构建工作流已就绪。",
+      "需要我现在帮你把这次的新增内容提交并推送到 `origin/main`，立刻触发第一次云端出包吗？",
+      "收到，马上委派提交并推送到 origin/main。",
+    ];
+    const startedTurns: Array<{
+      readonly text: string;
+      readonly inlineContextLength: number | undefined;
+      readonly nativeThreadId: string | undefined;
+    }> = [];
+    let nativeThreadCounter = 0;
+    let turnCounter = 0;
+
+    const fakeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      instanceId: coordInstanceId,
+      driver: coordDriver,
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+      openSession: Effect.fn("CoordinatorRolloverTest.openSession")(function* (session) {
+        const openedAt = yield* DateTime.now;
+        const events = yield* Queue.unbounded<
+          ProviderAdapter.ProviderAdapterV2Event,
+          ProviderAdapter.ProviderAdapterV2Error | Cause.Done
+        >();
+        return {
+          instanceId: coordInstanceId,
+          driver: coordDriver,
+          providerSessionId: session.providerSessionId,
+          providerSession: {
+            id: session.providerSessionId,
+            driver: coordDriver,
+            providerInstanceId: coordInstanceId,
+            status: "ready",
+            cwd: session.runtimePolicy.cwd ?? "/test",
+            model: session.modelSelection.model,
+            capabilities: CodexProviderCapabilitiesV2,
+            createdAt: openedAt,
+            updatedAt: openedAt,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          ensureThread: Effect.fn("CoordinatorRolloverTest.ensureThread")(function* (input) {
+            const now = yield* DateTime.now;
+            const existing = input.existingProviderThread;
+            if (!input.forceNewNativeThread && existing?.nativeThreadRef != null) {
+              return existing;
+            }
+            nativeThreadCounter += 1;
+            return {
+              id:
+                existing?.id ??
+                ProviderThreadId.make(`provider-thread:coord:${nativeThreadCounter}`),
+              appThreadId: input.threadId,
+              providerSessionId: input.providerSessionId ?? session.providerSessionId,
+              providerInstanceId: coordInstanceId,
+              driver: coordDriver,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: coordDriver,
+                nativeId: `native-coord-${nativeThreadCounter}`,
+                strength: "strong",
+              },
+              nativeConversationHeadRef: null,
+              status: "active",
+              firstRunOrdinal: existing?.firstRunOrdinal ?? null,
+              lastRunOrdinal: existing?.lastRunOrdinal ?? null,
+              handoffIds: existing?.handoffIds ?? [],
+              forkedFrom: existing?.forkedFrom ?? null,
+              contextUsage: null,
+              createdAt: existing?.createdAt ?? now,
+              updatedAt: now,
+            };
+          }),
+          startTurn: Effect.fn("CoordinatorRolloverTest.startTurn")(function* (turn) {
+            const now = yield* DateTime.now;
+            const index = turnCounter;
+            turnCounter += 1;
+            startedTurns.push({
+              text: turn.message.text,
+              inlineContextLength: turn.inlineContextLength,
+              nativeThreadId: turn.providerThread.nativeThreadRef?.nativeId ?? undefined,
+            });
+            const providerTurnId = ProviderTurnId.make(`pturn-coord-${turnCounter}`);
+            const assistantMsgId = MessageId.make(`assistant-coord-${turnCounter}`);
+            const assistantItemId = TurnItemId.make(`item-assistant-coord-${turnCounter}`);
+            const replyText = assistantReplies[index] ?? "OK";
+            const baseTurn: OrchestrationV2ProviderTurn = {
+              id: providerTurnId,
+              providerThreadId: turn.providerThread.id,
+              nodeId: turn.rootNodeId,
+              runAttemptId: turn.attemptId,
+              nativeTurnRef: {
+                driver: coordDriver,
+                nativeId: `native-turn-${turnCounter}`,
+                strength: "strong",
+              },
+              ordinal: turn.providerTurnOrdinal,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+            };
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: coordDriver,
+              providerTurn: baseTurn,
+            });
+            yield* Queue.offer(events, {
+              type: "message.updated",
+              driver: coordDriver,
+              message: {
+                id: assistantMsgId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                role: "assistant",
+                text: replyText,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "provider",
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "turn_item.updated",
+              driver: coordDriver,
+              turnItem: {
+                id: assistantItemId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                nodeId: turn.rootNodeId,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: turnCounter * 100 + 1,
+                type: "assistant_message",
+                status: "completed",
+                title: null,
+                messageId: assistantMsgId,
+                text: replyText,
+                streaming: false,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver: coordDriver,
+              providerTurn: {
+                ...baseTurn,
+                status: "completed",
+                completedAt: now,
+              },
+            });
+            yield* Queue.offer(events, {
+              type: "turn.terminal",
+              driver: coordDriver,
+              providerThreadId: turn.providerThread.id,
+              providerTurnId,
+              runOrdinal: turn.runOrdinal,
+              status: "completed",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+          }),
+          steerTurn: () => Effect.void,
+          interruptTurn: () => Effect.void,
+          respondToRuntimeRequest: () => Effect.void,
+          applyModelSelection: () => Effect.void,
+          applyThreadTitle: () => Effect.void,
+          stopSubagent: () => Effect.void,
+          unloadThread: () => Effect.void,
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: () => Effect.die("unused"),
+          forkThread: () => Effect.die("unused"),
+        };
+      }),
+    };
+
+    const layerDatabase = SqlitePersistence.layerMemory;
+    const runtimeLayer = Layer.mergeAll(
+      layerDatabase,
+      ProjectContextService.layer.pipe(
+        Layer.provide(layerDatabase),
+        Layer.provide(NodeCrypto.layer),
+      ),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "coordinator-rollover-turn-start" },
+        ProviderAdapterRegistry.layerFromAdapters([fakeAdapter]),
+        {
+          databaseLayer: layerDatabase,
+          runEffectWorker: true,
+          settings: {
+            providerInstances: {
+              [coordInstanceId]: {
+                driver: coordDriver,
+                enabled: true,
+                displayName: "AntiCoordinator",
+              },
+            },
+          },
+        },
+      ),
+    );
+
+    await Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectContext = yield* ProjectContextService.ProjectContextService;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "Always reply concisely in Chinese for Solidworks Mod.",
+      });
+
+      yield* threadManagement.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("cmd-coord-create"),
+        threadId: coordThreadId,
+        projectId: coordProjectId,
+        title: "[Coordinator] Solidworks Mod",
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+
+      const dispatchAndWaitForRunCompleted = Effect.fn(
+        "CoordinatorRolloverTest.dispatchAndWaitForRunCompleted",
+      )(function* (
+        expectedRunOrdinal: number,
+        command: Parameters<typeof threadManagement.dispatch>[0],
+      ) {
+        const done = yield* eventSink.stream({ afterSequence: 0 }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.threadId === coordThreadId &&
+              stored.event.payload.ordinal === expectedRunOrdinal &&
+              (stored.event.payload.status === "completed" ||
+                stored.event.payload.status === "failed"),
+          ),
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* threadManagement.dispatch(command);
+        const matched = yield* Fiber.join(done).pipe(Effect.timeoutOption("3 seconds"));
+        if (matched._tag === "None") {
+          const proj = yield* orchestrator.getThreadProjection(coordThreadId);
+          throw new Error(
+            `Timed out waiting for run ${expectedRunOrdinal}. startedTurns=${startedTurns.length} runs=${JSON.stringify(proj.runs)} turns=${JSON.stringify(proj.providerTurns)} items=${JSON.stringify(proj.turnItems)}`,
+          );
+        }
+        const finalEvent = matched.value[0]?.event;
+        if (finalEvent?.type === "run.updated" && finalEvent.payload.status !== "completed") {
+          const proj = yield* orchestrator.getThreadProjection(coordThreadId);
+          throw new Error(
+            `Run ${expectedRunOrdinal} ended in ${finalEvent.payload.status}: ${JSON.stringify(proj.turnItems)}`,
+          );
+        }
+      });
+
+      // Turn 1: fresh Coordinator thread receives <project_context> even with zero handoffs.
+      yield* dispatchAndWaitForRunCompleted(1, {
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-coord-turn-1"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-coord-1"),
+        text: "准备提交桌面端构建工作流",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      expect(startedTurns).toHaveLength(1);
+      expect(startedTurns[0]?.text).toContain("<project_context>");
+      expect(startedTurns[0]?.text).toContain(
+        "Always reply concisely in Chinese for Solidworks Mod.",
+      );
+      expect(startedTurns[0]?.text.endsWith("User message:\n准备提交桌面端构建工作流")).toBe(true);
+      expect(startedTurns[0]?.inlineContextLength).toBe(
+        startedTurns[0]!.text.length - "准备提交桌面端构建工作流".length,
+      );
+
+      // Turn 2: same session with unchanged project context sends raw user text without resending.
+      yield* dispatchAndWaitForRunCompleted(2, {
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-coord-turn-2"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-coord-2"),
+        text: "帮我检查一下提交清单",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      expect(startedTurns).toHaveLength(2);
+      expect(startedTurns[1]?.text).toBe("帮我检查一下提交清单");
+      expect(startedTurns[1]?.inlineContextLength).toBeUndefined();
+      expect(startedTurns[1]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+
+      // Arm manual rollover (simulating the pre-rollover rolling summary state).
+      yield* sql`
+        INSERT INTO coordinator_rolling_summaries (
+          thread_id, project_id, summary_text, open_items_json, key_decisions_json,
+          user_preferences_json, last_summarized_run_ordinal, pending_manual_rollover,
+          source, summary_model_json, updated_at
+        )
+        VALUES (
+          ${coordThreadId},
+          ${coordProjectId},
+          ${"Solidworks Mod Personal CAD Studio 云端构建已就绪，等待用户确认提交推送至 origin/main。"},
+          ${JSON.stringify(["等待用户确认提交并推送到 origin/main"])},
+          ${JSON.stringify(["使用 GitHub Actions 云端编译 Windows EXE"])},
+          ${JSON.stringify(["默认中文简洁回复"])},
+          ${2},
+          ${1},
+          ${"llm"},
+          ${null},
+          ${IsoDateTime.make("2026-12-15T14:07:38.000Z")}
+        )
+      `;
+
+      // Turn 3: user replies "可以" -> prepareDispatchRollover sets freshContext: true & writes seed.
+      yield* dispatchAndWaitForRunCompleted(3, {
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-coord-turn-3"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-coord-3"),
+        text: "可以",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+
+      const projection = yield* orchestrator.getThreadProjection(coordThreadId);
+      const run3 = projection.runs.find((run) => run.ordinal === 3);
+      expect(run3?.freshContext).toBe(true);
+
+      expect(startedTurns).toHaveLength(3);
+      const rolloverTurn = startedTurns[2]!;
+      expect(rolloverTurn.nativeThreadId).not.toBe(startedTurns[1]?.nativeThreadId);
+      expect(rolloverTurn.text).toContain("<project_context>");
+      expect(rolloverTurn.text).toContain("<coordinator_handoff>");
+      expect(rolloverTurn.text.indexOf("<project_context>")).toBeLessThan(
+        rolloverTurn.text.indexOf("<coordinator_handoff>"),
+      );
+      expect(rolloverTurn.text).toContain(
+        "Solidworks Mod Personal CAD Studio 云端构建已就绪，等待用户确认提交推送至 origin/main。",
+      );
+      expect(rolloverTurn.text).toContain(
+        "需要我现在帮你把这次的新增内容提交并推送到 `origin/main`，立刻触发第一次云端出包吗？",
+      );
+      expect(rolloverTurn.text.endsWith("User message:\n可以")).toBe(true);
+      expect(rolloverTurn.inlineContextLength).toBe(rolloverTurn.text.length - "可以".length);
+    }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
   });
 });
