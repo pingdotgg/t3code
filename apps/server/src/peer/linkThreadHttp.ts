@@ -103,6 +103,10 @@ const streamRoute = HttpRouter.add(
       ...(admitted.params.get("compactTurnItems") === "1" ? { acceptCompactTurnItems: true } : {}),
       ...(admitted.params.get("dedupeBodies") === "1" ? { acceptDedupedBodies: true } : {}),
       ...(admitted.params.get("compactIds") === "1" ? { acceptCompactIds: true } : {}),
+      ...(admitted.params.get("textDeltas") === "1" ? { acceptTextDeltas: true } : {}),
+      ...(admitted.params.get("compactItemBodies") === "1"
+        ? { acceptCompactItemBodies: true }
+        : {}),
     }).pipe(Effect.option);
     if (items._tag === "None") return refusal(500, "thread_read_failed");
     return withLinkExpiry(
