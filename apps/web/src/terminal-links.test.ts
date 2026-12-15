@@ -410,6 +410,7 @@ describe("extractTerminalLinks", () => {
     ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
     ["./app.log: 3: not found in cache", "./app.log"],
     ["./app.log: 3: started", "./app.log"],
+    ["./build.log: 3: compiler: Illegal option --verbose", "./build.log"],
     ["./deploy.sh: 2: set: Illegal option -o pipefail", "./deploy.sh:2"],
     ["./deploy.sh: 4: cd: can't cd to build", "./deploy.sh:4"],
     ["./deploy.sh: 5: exit: Illegal number: abc", "./deploy.sh:5"],
