@@ -1673,7 +1673,12 @@ export const FilePreviewNoDeps = Html.component({
       rendered === "html" && !sourceShown
         ? model.mediaUrl === null
           ? SurfaceLoading(h, m)
-          : HtmlPage(h, props.relativePath, model.mediaUrl)
+          : HtmlPage(
+              h,
+              props.relativePath,
+              model.mediaUrl,
+              JSON.stringify([props.environmentId, props.threadId, props.cwd, props.relativePath]),
+            )
         : rendered === "mermaid" && !sourceShown && textReady
           ? MermaidFilePreview(h, { key: "mermaid", props: { text: file.contents } })
           : rendered === "mermaid" && !sourceShown && undecoded !== null

@@ -1,6 +1,11 @@
 import { Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
+import {
+  type FilePreviewScroll,
+  filePreviewRestoreScrollMessage,
+  readFilePreviewScroll,
+} from "@t3tools/shared/htmlRender";
 import { isWorkspaceFontPreviewPath } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -285,18 +290,87 @@ export const MermaidFilePreview = Html.component({
   },
 });
 
+/** Reading positions outlive the preview, which unmounts when the file or thread changes. */
+const savedScrolls = new Map<string, FilePreviewScroll>();
+const SAVED_SCROLL_LIMIT = 100;
+const rememberScroll = (key: string, position: FilePreviewScroll) => {
+  savedScrolls.delete(key);
+  savedScrolls.set(key, position);
+  const oldest = savedScrolls.keys().next();
+  if (savedScrolls.size > SAVED_SCROLL_LIMIT && !oldest.done) savedScrolls.delete(oldest.value);
+};
+
+const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
+
+/**
+ * The page answers only its parent, so a frame in a popped-out window is posted to from that
+ * window's own script, as apps/web's postMessageFrom.
+ */
+const postMessageFrom = (view: Window, target: Window, message: unknown) => {
+  if (view === window) return target.postMessage(message, "*");
+  let post = popoutPosters.get(view);
+  if (post === undefined) {
+    const script = view.document.createElement("script");
+    script.textContent = "window.t3PostMessage=function(t,m){t.postMessage(m,'*')}";
+    view.document.head.append(script);
+    script.remove();
+    const posted: unknown = Reflect.get(view, "t3PostMessage");
+    if (typeof posted !== "function") return;
+    post = (to, data) => Reflect.apply(posted, undefined, [to, data]);
+    popoutPosters.set(view, post);
+  }
+  post(target, message);
+};
+
+/**
+ * apps/web's FileDocument scroll: the page reports its position (the server's
+ * FILE_PREVIEW_SCROLL_SCRIPT), and each load of the same file, after a workspace change or when
+ * you come back to the chat, scrolls back there.
+ */
+export const MountHtmlPageScroll = Mount.make(
+  "HtmlPageScroll",
+  { args: { positionKey: Schema.String } },
+  (node: HTMLIFrameElement, { positionKey }) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const view = node.ownerDocument.defaultView ?? window;
+        const onMessage = (event: MessageEvent) => {
+          if (event.source === null || event.source !== node.contentWindow) return;
+          const position = readFilePreviewScroll(event.data);
+          if (position !== undefined) rememberScroll(positionKey, position);
+        };
+        const onLoad = () => {
+          const saved = savedScrolls.get(positionKey);
+          const page = node.contentWindow;
+          if (saved !== undefined && page !== null) {
+            postMessageFrom(view, page, filePreviewRestoreScrollMessage(saved));
+          }
+        };
+        view.addEventListener("message", onMessage);
+        node.addEventListener("load", onLoad);
+        return () => {
+          view.removeEventListener("message", onMessage);
+          node.removeEventListener("load", onLoad);
+        };
+      }),
+      (stop) => Effect.sync(stop),
+    ).pipe(Effect.andThen(Effect.never)),
+);
+
 /**
  * apps/web's FileDocument: an HTML file in a sandboxed frame with an opaque origin, so the page
- * cannot reach the app's session or storage.
+ * cannot reach the app's session or storage. `positionKey` names the file in its thread, so its
+ * scroll position outlives the preview.
  */
-export const HtmlPage = <M>(h: Html.H<M>, title: string, url: string) =>
+export const HtmlPage = <M>(h: Html.H<M>, title: string, url: string, positionKey: string) =>
   h.iframe
     .key(`page:${url}`)
     .attr("src", url)
     .attr("title", title)
     .attr("sandbox", "allow-scripts allow-forms allow-popups allow-downloads")
     .class("min-h-0 w-full flex-1 border-0")
-    .style({ backgroundColor: "Canvas" });
+    .style({ backgroundColor: "Canvas" })
+    .onMount(MountHtmlPageScroll({ positionKey }));
 
 /** apps/web's PdfDocument in a browser: its own viewer, fitted to the width, without the sidebar. */
 export const PdfPage = <M>(h: Html.H<M>, title: string, url: string) =>
