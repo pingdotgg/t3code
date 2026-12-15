@@ -1221,13 +1221,11 @@ export function EnvironmentProviderSettings({
                   if (value !== null) updateSettings({ providerUpdateDelayHours: value });
                 }}
               >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-56"
-                  aria-label={gt`Automatic update delay`}
-                >
-                  <SelectValue />
-                </SelectTrigger>
+                <div className="w-full sm:w-56">
+                  <SelectTrigger size="sm" aria-label={gt`Automatic update delay`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                </div>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   {updateDelays.map(({ value, label }) => (
                     <SelectItem key={value} value={value}>
