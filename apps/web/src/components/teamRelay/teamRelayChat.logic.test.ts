@@ -60,6 +60,24 @@ describe("mergeConversation", () => {
     expect(items[2]).toMatchObject({ removed: true });
   });
 
+  it("keeps the host's heartbeats out of the timeline", () => {
+    const run = {
+      id: "r1",
+      author: ALICE,
+      createdAt: 1,
+      activity: { _tag: "run" as const, runId: "run-1", status: "running" },
+    };
+    const beat = {
+      id: "h1",
+      author: ALICE,
+      createdAt: 2,
+      activity: { _tag: "host" as const, status: "online" as const, until: 900 },
+    };
+    const page = { messages: [], activity: [run, beat], hasMore: false };
+    const live = { messages: [], deleted: new Set<string>(), activity: [beat], pings: {} };
+    expect(mergeConversation([page], live).map((item) => item.id)).toEqual(["r1"]);
+  });
+
   it("keeps only requests whose newest state is pending", () => {
     const request = (id: string, createdAt: number, status: "pending" | "resolved") => ({
       id,

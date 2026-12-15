@@ -14,6 +14,14 @@ import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
 import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { threadHostOnline } from "@t3tools/client-runtime/state/team-relay-thread-invites";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
+
+import { useNowMinuteSeconds } from "~/hooks/useNowMinute";
+import { buildThreadRouteParams } from "~/threadRoutes";
+import { openTeamRelayShareDialog } from "./teamRelayShareDialogState";
+import { TeamRelayThreadInviteDialog } from "./TeamRelayThreadInviteDialog";
 
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { cn } from "~/lib/utils";
@@ -103,7 +111,13 @@ export function TeamRelayConversationPane({
     label: "Messaging history",
     reportFailure: false,
   });
-  const { act, failure, busy } = useTeamRelayChatAction(environmentId);
+  const { act, failure, busy, setFailure } = useTeamRelayChatAction(environmentId);
+  const shareAction = useAtomCommand(teamRelayEnvironment.threadShareAction, {
+    label: "Thread invite",
+    reportFailure: false,
+  });
+  const [inviting, setInviting] = useState<{ readonly rootId?: string } | null>(null);
+  const nowSeconds = useNowMinuteSeconds();
   const reader = useTeamRelayChatAction(environmentId);
   const conversationKey = teamRelayConversationKey(conversation);
   const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
@@ -139,9 +153,23 @@ export function TeamRelayConversationPane({
   const thread = channel?.kind === "t3_thread" ? channel : undefined;
   const archived = channel?.archived === true;
   const level = thread ? (thread.owner ? "full" : (thread.level ?? "view")) : null;
-  const canThread = (action: Parameters<typeof teamRelayThreadActionAllowed>[1]) =>
-    level !== null && teamRelayThreadActionAllowed(level, action);
   const pages = newest.data ? [newest.data, ...older] : older;
+  // Someone else's thread is driven by their TruCode: while it's offline, only comments wait.
+  const hostOnline = thread
+    ? threadHostOnline({
+        channel: thread,
+        activity: [...pages.flatMap((page) => page.activity), ...(live.data?.activity ?? [])],
+        now: nowSeconds,
+      })
+    : undefined;
+  const threadDeleted = thread?.threadDeleted === true;
+  const hostOffline = thread !== undefined && !thread.owner && hostOnline === false;
+  const canThread = (action: Parameters<typeof teamRelayThreadActionAllowed>[1]) =>
+    level !== null &&
+    !threadDeleted &&
+    (!hostOffline || action === "view" || action === "comment") &&
+    teamRelayThreadActionAllowed(level, action);
+  const prompting = promptMode && canThread("send_prompt");
   const items = mergeConversation(pages, live.data);
   const stream = thread ? items : channelTimeline(items);
   const [boundary, setBoundary] = useState(
@@ -241,7 +269,7 @@ export function TeamRelayConversationPane({
         content: submit.content,
         clientOperationId: submit.clientOperationId,
       };
-    } else if (thread && promptMode) {
+    } else if (thread && prompting) {
       input = {
         _tag: "threadAction",
         groupId: conversation.groupId,
@@ -355,7 +383,39 @@ export function TeamRelayConversationPane({
         to: "/messaging/chat",
         search: { c: teamRelayConversationKey({ _tag: "group", groupId: botThreadId }) },
       }),
+    invites: {
+      onJoin: (message) => {
+        if (groupId !== null)
+          void refreshing({ _tag: "redeemThreadInvite", groupId, eventId: message.id });
+      },
+      onOpenShared: (sharedGroupId) =>
+        void navigate({
+          to: "/messaging/chat",
+          search: { c: teamRelayConversationKey({ _tag: "group", groupId: sharedGroupId }) },
+        }),
+      onOpenOwn: (threadId) =>
+        void navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams({ environmentId, threadId }),
+        }),
+      onManage: (threadId) => openTeamRelayShareDialog({ environmentId, threadId }),
+      onRevoke: (invite) =>
+        void shareAction({
+          environmentId,
+          input: { _tag: "revokeInvite", inviteId: invite.inviteId },
+        }).then((result) => {
+          if (result._tag !== "Success")
+            setFailure(
+              teamRelayFailure(squashAtomCommandFailure(result)) ?? gt`The request failed.`,
+            );
+        }),
+    },
   };
+  const invite = confidential
+    ? { onInvite: () => {}, disabled: gt`Not available in confidential DMs` }
+    : plain && member
+      ? { onInvite: () => setInviting({}) }
+      : undefined;
 
   const editLast = () => {
     for (let index = stream.length - 1; index >= 0; index -= 1) {
@@ -448,6 +508,21 @@ export function TeamRelayConversationPane({
       >
         {header}
         {children}
+        {threadDeleted ? (
+          <p
+            className="border-b bg-muted/40 px-3 py-1.5 text-messaging-muted text-xs @md/pane:px-5"
+            role="status"
+          >
+            {gt`The owner deleted this thread. Its history stays in your org's records.`}
+          </p>
+        ) : hostOffline ? (
+          <p
+            className="border-b bg-warning-surface px-3 py-1.5 text-xs @md/pane:px-5"
+            role="status"
+          >
+            {gt`The owner's TruCode is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.`}
+          </p>
+        ) : null}
         <section
           aria-label={title}
           className="@container/pane flex min-h-0 min-w-0 flex-1 flex-col"
@@ -596,34 +671,40 @@ export function TeamRelayConversationPane({
                     initialDraft={editing?.content ?? ""}
                     autoFocus={editing !== null}
                     label={
-                      promptMode
+                      prompting
                         ? gt`Prompt for the agent`
                         : gt`Message ${{ channel: channelLabel }}`
                     }
                     placeholder={
                       confidential
                         ? gt`Confidential message`
-                        : promptMode
+                        : prompting
                           ? gt`Ask the agent…`
                           : gt`Message ${{ channel: channelLabel }}`
                     }
                     submitLabel={editing !== null ? gt`Save` : gt`Send`}
                     allowAttachments={plain && editing === null}
-                    allowMentions={plain && !promptMode && editing === null}
+                    allowMentions={plain && !prompting && editing === null}
                     busy={busy}
                     onSubmit={(submit) => send(submit)}
                     onEditLast={plain ? editLast : undefined}
                     onEscape={editing !== null ? () => setEditing(null) : undefined}
+                    invite={editing === null ? invite : undefined}
                     extra={
-                      thread && canThread("send_prompt") ? (
+                      thread &&
+                      level !== null &&
+                      !threadDeleted &&
+                      teamRelayThreadActionAllowed(level, "send_prompt") ? (
                         <Button
                           type="button"
                           size="sm"
-                          variant={promptMode ? "default" : "outline"}
-                          aria-pressed={promptMode}
-                          onClick={() => setPromptMode(!promptMode)}
+                          disabled={hostOffline}
+                          title={hostOffline ? gt`The owner's TruCode is offline.` : undefined}
+                          variant={prompting ? "default" : "outline"}
+                          aria-pressed={prompting}
+                          onClick={() => setPromptMode(!prompting)}
                         >
-                          {promptMode ? gt`Prompt` : gt`Comment`}
+                          {prompting ? gt`Prompt` : gt`Comment`}
                         </Button>
                       ) : null
                     }
@@ -665,6 +746,16 @@ export function TeamRelayConversationPane({
             stream.some((item) => item.id === threadRoot) ? () => showSource(threadRoot) : undefined
           }
           onClose={closeThread}
+          onInvite={invite && !confidential ? () => setInviting({ rootId: threadRoot }) : undefined}
+        />
+      ) : null}
+      {inviting && groupId !== null ? (
+        <TeamRelayThreadInviteDialog
+          environmentId={environmentId}
+          overview={overview}
+          conversation={groupId}
+          rootId={inviting.rootId}
+          onClose={() => setInviting(null)}
         />
       ) : null}
       {infoOpen && channel ? (

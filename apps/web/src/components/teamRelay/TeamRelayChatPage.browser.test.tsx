@@ -215,6 +215,14 @@ describe("TeamRelayChatPage", () => {
     await expect.element(page.getByText("End-to-end encrypted")).toBeVisible();
     await expect.element(page.getByText("Confidential", { exact: true })).toBeVisible();
     expect(page.getByRole("button", { name: /Attach files/ }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Add files or a TruCode thread" }));
+    const plus = page.getByRole("menu");
+    expect(plus.getByRole("menuitem", { name: /Attach files/ }).elements()).toHaveLength(0);
+    await expect
+      .element(plus.getByRole("menuitem", { name: /Invite to TruCode thread/ }))
+      .toHaveAttribute("aria-disabled", "true");
+    await expect.element(plus.getByText("Not available in confidential DMs")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
     await userEvent.fill(page.getByRole("textbox", { name: "Message Bob" }), "secret");
     await userEvent.click(page.getByRole("button", { name: "Send" }));
     expect(state.run).toHaveBeenCalledWith({
@@ -1178,7 +1186,7 @@ describe("Messaging message context menu", () => {
 });
 
 describe("TeamRelayShareDialog", () => {
-  it("changes a share's level, revokes it, and warns before giving full access", async () => {
+  it("changes a share's level, revokes it, and no longer offers full access", async () => {
     setup({
       sharing: {
         groupId: "t3-abc",
@@ -1207,10 +1215,9 @@ describe("TeamRelayShareDialog", () => {
       environmentId,
       input: { _tag: "unshare", threadId: "thread-1", subjectType: "person", subjectId: "p-bob" },
     });
-    expect(page.getByText("Full access lets them", { exact: false }).elements()).toHaveLength(0);
     await userEvent.click(page.getByRole("combobox", { name: "Level", exact: true }));
-    await userEvent.click(page.getByRole("option", { name: "Full" }));
-    await expect.element(page.getByText("Full access lets them", { exact: false })).toBeVisible();
+    expect(page.getByRole("option", { name: "Full" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("option", { name: "Prompt" }));
     await expect
       .element(page.getByText("There's no one of this kind you can share with."))
       .toBeVisible();
@@ -1226,8 +1233,71 @@ describe("TeamRelayShareDialog", () => {
         threadId: ThreadId.make("thread-1"),
         subjectType: "channel",
         subjectId: "c-1",
-        level: "full",
+        level: "prompt",
       },
+    });
+  });
+
+  it("manages each person, lists invites with revoke, and confirms stopping", async () => {
+    setup({
+      sharing: {
+        groupId: "t3-abc",
+        shares: [],
+        people: [{ personId: "p-bob", displayName: "Bob", level: "comment" }],
+        candidates: { people: [], groups: [], channels: [] },
+        caps: null,
+        invites: [
+          {
+            inviteId: "invite-0001",
+            conversation: "general",
+            eventId: "e".repeat(64),
+            level: "view",
+            scope: "conversation",
+            invitees: 3,
+            joined: 1,
+            sentAt: 1,
+            expiresAt: null,
+            state: "open",
+          },
+        ],
+      },
+    });
+    await using _ = await render(<TeamRelayShareDialogHost />, { router: false });
+    await userEvent.click(page.getByRole("combobox", { name: "What Bob can do" }));
+    expect(page.getByRole("option", { name: "Full" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("option", { name: "View only" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: {
+        _tag: "share",
+        threadId: "thread-1",
+        subjectType: "person",
+        subjectId: "p-bob",
+        level: "view",
+      },
+    });
+    await userEvent.click(page.getByRole("button", { name: "Remove Bob" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { _tag: "removePerson", threadId: "thread-1", personId: "p-bob" },
+    });
+    const invites = page.getByRole("list", { name: "Invites in Messaging" });
+    await expect.element(invites.getByText("#general", { exact: false })).toBeVisible();
+    await expect.element(invites.getByText("1 of 3 joined", { exact: false })).toBeVisible();
+    await userEvent.click(invites.getByRole("button", { name: "Revoke" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { _tag: "revokeInvite", inviteId: "invite-0001" },
+    });
+    state.run.mockClear();
+    await userEvent.click(page.getByRole("button", { name: "Stop sharing" }));
+    const confirm = page.getByRole("alertdialog");
+    await expect.element(confirm.getByText("Stop sharing this thread?")).toBeVisible();
+    expect(state.run).not.toHaveBeenCalled();
+    await userEvent.click(confirm.getByRole("button", { name: "Stop sharing" }));
+    expect(state.run).toHaveBeenLastCalledWith({
+      environmentId,
+      input: { _tag: "stopSharing", threadId: "thread-1" },
     });
   });
 });

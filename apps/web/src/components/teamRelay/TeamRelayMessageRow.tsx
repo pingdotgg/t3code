@@ -44,6 +44,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { TeamRelayAttachments, type TeamRelayImagePreviewSource } from "./TeamRelayAttachments";
 import { TeamRelayAvatar } from "./TeamRelayAvatar";
+import { TeamRelayInviteCard, type TeamRelayInviteHandlers } from "./TeamRelayInviteCard";
 import {
   RELAY_MESSAGE_TEXT,
   TeamRelayReactions,
@@ -130,6 +131,8 @@ export interface TeamRelayMessageHandlers {
     decision: "accept" | "decline",
   ) => void;
   readonly onOpenThread: (groupId: string) => void;
+  /** Thread invite cards; without it a card shows its state but no buttons. */
+  readonly invites?: TeamRelayInviteHandlers;
 }
 
 function AgentBadge() {
@@ -367,9 +370,9 @@ export function TeamRelayMessageRow({
               ? gt`You removed this message. Others can't see it.`
               : gt`This message was removed.`}
           </p>
-        ) : (
+        ) : message.threadInvite && !message.threadInvite.note ? null : (
           <ChatMarkdown
-            text={message.content}
+            text={message.threadInvite ? (message.threadInvite.note ?? "") : message.content}
             cwd={undefined}
             lineBreaks
             parseRawHtml={false}
@@ -389,6 +392,15 @@ export function TeamRelayMessageRow({
         )}
         {compact && (message.edited || message.pinned) && !item.removed ? (
           <div className="flex items-center gap-2">{meta}</div>
+        ) : null}
+        {!item.removed && message.threadInvite ? (
+          <TeamRelayInviteCard
+            message={message}
+            invite={message.threadInvite}
+            overview={overview}
+            handlers={handlers.invites}
+            busy={busy}
+          />
         ) : null}
         {!item.removed && message.approval !== undefined ? (
           <div className="mt-1 flex gap-1">
