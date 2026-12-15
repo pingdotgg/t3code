@@ -5,6 +5,7 @@ import { getMessages, msg } from "gt-react";
 import { cancelPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import {
   type ComposerThreadTarget,
+  cancelPendingComposerClear,
   composerDraftHasUserContent,
   composerTargetKey,
   resolveComposerDraftKey,
@@ -76,6 +77,7 @@ export function discardComposerDraft(target: ComposerThreadTarget): void {
           Cause.fail(new Error((await getMessages())(msg("The draft has new content.")))),
         );
       }
+      cancelPendingComposerClear(key);
       useComposerDraftStore.setState((state) => {
         const logicalProjectDraftThreadKeyByLogicalProjectKey = {
           ...state.logicalProjectDraftThreadKeyByLogicalProjectKey,

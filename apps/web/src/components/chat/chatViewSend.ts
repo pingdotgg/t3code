@@ -34,6 +34,7 @@ import {
   useComposerDraftStore,
   DraftId,
   cancelPendingComposerClear,
+  resolveComposerDraftKey,
 } from "../../composerDraftStore";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -403,7 +404,8 @@ export function restoreComposerDraft(
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  cancelPendingComposerClear(draftTarget);
+  const threadKey = resolveComposerDraftKey(store, draftTarget);
+  if (threadKey) cancelPendingComposerClear(threadKey);
   store.setPrompt(
     draftTarget,
     current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,

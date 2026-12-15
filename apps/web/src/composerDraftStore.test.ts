@@ -643,13 +643,23 @@ describe("composerDraftStore context persistence", () => {
       await uploader.syncPersistedAttachments(alphaRef, [image, otherImage]);
       sender.clearComposerContent(alphaRef, { keepSavedUntil: Promise.resolve() });
       await Promise.resolve();
-      senderModule.cancelPendingComposerClear(alphaRef);
+      senderModule.cancelPendingComposerClear(scopedThreadKey(alphaRef));
       sender.setPrompt(alphaRef, "another draft");
       await vi.advanceTimersByTimeAsync(300);
       expect(savedAlpha()).toMatchObject({
         prompt: "another draft",
         attachments: [image, otherImage],
       });
+
+      const gammaRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("gamma-new-thread"));
+      uploader.addImages(gammaRef, hydrateImagesFromPersisted([image]));
+      await uploader.syncPersistedAttachments(gammaRef, [image]);
+      sender.setPrompt(gammaRef, "typed elsewhere");
+      await vi.advanceTimersByTimeAsync(300);
+      expect(
+        JSON.parse(sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string).state
+          .draftsByThreadKey[scopedThreadKey(gammaRef)],
+      ).toMatchObject({ prompt: "typed elsewhere", attachments: [image] });
     } finally {
       vi.useRealTimers();
       vi.unstubAllGlobals();

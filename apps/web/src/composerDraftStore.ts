@@ -154,10 +154,9 @@ let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // A send or clear can be followed by a new prompt before the next debounced save.
 const pendingComposerClears = new Set<string>();
 
-/** A failed send puts its message back, so the draft is no longer a fresh one. */
-export function cancelPendingComposerClear(target: ComposerThreadTarget): void {
-  const threadKey = resolveComposerDraftKey(useComposerDraftStore.getState(), target);
-  if (threadKey) pendingComposerClears.delete(threadKey);
+/** A failed send or an undo puts the old content back, so the draft is no longer a fresh one. */
+export function cancelPendingComposerClear(threadKey: string): void {
+  pendingComposerClears.delete(threadKey);
 }
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
@@ -181,7 +180,7 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V, stored: V | undefined) => V,
+  mergeChanged?: (value: V, previous: V | undefined, stored: V | undefined) => V,
   wasCleared?: (key: string, previous: V) => boolean,
 ): Record<string, V> {
   const merged = { ...stored };
@@ -190,7 +189,7 @@ function mergeDraftRecord<V>(
     if (!replace && Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
     if (value === undefined) delete merged[key];
-    else if (!replace && mergeChanged && baseline[key] !== undefined)
+    else if (!replace && mergeChanged)
       merged[key] = mergeChanged(value, baseline[key], stored?.[key]);
     else merged[key] = value;
   }
@@ -215,9 +214,7 @@ function mergeComposerDraftStates(
       baseline.draftsByThreadKey,
       // A prompt edit must keep image additions, replacements and removals from other tabs.
       (draft, previous, saved) =>
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
+        Equal.equals(draft.attachments, previous?.attachments ?? [])
           ? { ...draft, attachments: saved?.attachments ?? [] }
           : draft,
       (key, previous) => cleared.has(key) && persistedComposerDraftHasUserContent(previous),

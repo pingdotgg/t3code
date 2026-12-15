@@ -1,5 +1,9 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -9,6 +13,7 @@ import {
 } from "../composerDraftStore";
 import { showThreadUndoNotice } from "../hooks/showThreadUndoNotice";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { createMemoryStorage } from "./storage";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
@@ -94,6 +99,43 @@ describe("discardComposerDraft", () => {
     expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.prompt).toBe("new reply");
     await expect(fetch(oldPreview.image.previewUrl)).rejects.toThrow();
     expect(await (await fetch(newPreview.image.previewUrl)).text()).toBe("image bytes");
+  });
+
+  it("keeps an image another tab saved when Undo runs before the discard is saved", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.useFakeTimers();
+    vi.resetModules();
+    try {
+      const drafts = await import("../composerDraftStore");
+      const { discardComposerDraft } = await import("./discardComposerDraft");
+      const undoNotices = await import("../hooks/showThreadUndoNotice");
+      const savedDraft = () =>
+        JSON.parse(sharedStorage.getItem(drafts.COMPOSER_DRAFT_STORAGE_KEY) as string).state
+          .draftsByThreadKey[scopedThreadKey(threadRef)];
+      drafts.useComposerDraftStore.getState().setPrompt(threadRef, "shared text");
+      await vi.advanceTimersByTimeAsync(300);
+      const image = {
+        id: "other-tab",
+        name: "image.png",
+        mimeType: "image/png",
+        sizeBytes: 1,
+        dataUrl: "data:image/png;base64,AA==",
+      };
+      const stored = JSON.parse(sharedStorage.getItem(drafts.COMPOSER_DRAFT_STORAGE_KEY) as string);
+      stored.state.draftsByThreadKey[scopedThreadKey(threadRef)].attachments = [image];
+      sharedStorage.setItem(drafts.COMPOSER_DRAFT_STORAGE_KEY, JSON.stringify(stored));
+
+      discardComposerDraft(threadRef);
+      await vi.mocked(undoNotices.showThreadUndoNotice).mock.calls.at(-1)![0].undo();
+      await vi.advanceTimersByTimeAsync(300);
+      expect(savedDraft()).toMatchObject({ prompt: "shared text", attachments: [image] });
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
   });
 });
 
