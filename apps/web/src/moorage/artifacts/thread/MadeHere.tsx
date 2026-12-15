@@ -12,7 +12,9 @@ import { useMadeInRun } from "../data";
 import { isPicture, lookOf, type Artifact } from "../kinds";
 import { dragArtifact, openThreadArtifact } from "./openArtifact";
 
-const IN_ONE_LINE = 4;
+// Folded, about one line of each: thumbnails are small, cards take a third of the width.
+const PICTURES_FOLDED = 6;
+const CARDS_FOLDED = 3;
 
 const TILE =
   "min-w-0 cursor-pointer overflow-hidden rounded-lg border bg-card text-left text-card-foreground outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
@@ -25,6 +27,7 @@ interface ItemProps {
 
 /** A picture or Snap at the size and in the frame of an image attached to a message with text. */
 function Thumbnail({ environmentId, artifact, onOpen }: ItemProps) {
+  const { label } = lookOf(artifact);
   return (
     <SharedTooltipTrigger
       label={artifact.title}
@@ -32,10 +35,10 @@ function Thumbnail({ environmentId, artifact, onOpen }: ItemProps) {
       render={
         <button
           type="button"
-          aria-label={artifact.title}
+          aria-label={`${label}: ${artifact.title}`}
           {...dragArtifact(environmentId, artifact)}
           onClick={onOpen}
-          className="flex aspect-[4/3] w-[101px] cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-background/70 outline-none hover:border-ring focus-visible:border-ring"
+          className="flex aspect-[4/3] w-[101px] cursor-pointer overflow-hidden rounded-lg border border-border/80 bg-background/70 outline-none hover:border-ring focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         />
       }
     >
@@ -87,11 +90,13 @@ export function MadeHere({
   const made = artifacts.filter((artifact) => isLeftOut(artifact, message));
   if (made.length === 0) return null;
 
-  const long = made.length > IN_ONE_LINE;
-  const shown = long && !all ? made.slice(0, IN_ONE_LINE - 1) : made;
-  const pictures = shown.filter(isPicture);
-  const cards = shown.filter((artifact) => !isPicture(artifact));
+  const allPictures = made.filter(isPicture);
+  const allCards = made.filter((artifact) => !isPicture(artifact));
+  const long = allPictures.length > PICTURES_FOLDED || allCards.length > CARDS_FOLDED;
   const folded = long && !all;
+  const pictures = folded ? allPictures.slice(0, PICTURES_FOLDED) : allPictures;
+  const cards = folded ? allCards.slice(0, CARDS_FOLDED) : allCards;
+  const hidden = made.length - pictures.length - cards.length;
   const { environmentId } = threadRef;
   return (
     <div className="@container/made mt-3 space-y-1.5 @xl/made:space-y-2">
@@ -107,13 +112,11 @@ export function MadeHere({
           ))}
         </div>
       ) : null}
-      {cards.length > 0 || folded ? (
+      {cards.length > 0 ? (
         <div
           className={cn(
             "grid gap-1.5 @xl/made:gap-2",
-            cards.length + (folded ? 1 : 0) === 1
-              ? "max-w-sm"
-              : "@md/made:grid-cols-2 @xl/made:grid-cols-3",
+            cards.length === 1 ? "max-w-sm" : "@md/made:grid-cols-2 @xl/made:grid-cols-3",
           )}
         >
           {cards.map((artifact) => (
@@ -124,21 +127,13 @@ export function MadeHere({
               onOpen={() => openThreadArtifact(threadRef, artifact)}
             />
           ))}
-          {folded ? (
-            <button
-              type="button"
-              aria-expanded={false}
-              onClick={() => setAll(true)}
-              className={cn(
-                TILE,
-                "flex min-h-9 items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {made.length - shown.length} more
-              <ChevronDownIcon aria-hidden className="size-3.5" />
-            </button>
-          ) : null}
         </div>
+      ) : null}
+      {folded ? (
+        <Button size="xs" variant="ghost-muted" aria-expanded={false} onClick={() => setAll(true)}>
+          <ChevronDownIcon />
+          {hidden} more
+        </Button>
       ) : null}
       {long && all ? (
         <Button size="xs" variant="ghost-muted" onClick={() => setAll(false)}>
