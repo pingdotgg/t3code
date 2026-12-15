@@ -2,15 +2,20 @@
 // starts, so getUserMedia waits until Chromium replaces the service (often 6–14+ seconds).
 const STALLED_MICROPHONE_OPEN_MS = 4_000;
 
-// Overlapping or staggered opens share one replacement instead of killing the fresh service.
-let recovery: { readonly startedAt: number; readonly restarted: Promise<boolean> } | undefined;
+// Any open that overlaps a replacement shares it instead of killing the fresh service.
+let recovery: { settledAt?: number; restarted: Promise<boolean> } | undefined;
 
 function recoverAudioService(openedAt: number): Promise<boolean> {
-  if (recovery && recovery.startedAt >= openedAt) return recovery.restarted;
-  const restarted =
-    window.desktopBridge?.restartAudioService?.().catch(() => false) ?? Promise.resolve(false);
-  recovery = { startedAt: Date.now(), restarted };
-  return restarted;
+  if (recovery && (recovery.settledAt === undefined || recovery.settledAt >= openedAt))
+    return recovery.restarted;
+  const current: NonNullable<typeof recovery> = { restarted: Promise.resolve(false) };
+  current.restarted = (
+    window.desktopBridge?.restartAudioService?.().catch(() => false) ?? Promise.resolve(false)
+  ).finally(() => {
+    current.settledAt = Date.now();
+  });
+  recovery = current;
+  return current.restarted;
 }
 
 export async function requestMicrophone(

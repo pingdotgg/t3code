@@ -81,3 +81,30 @@ it("lets a staggered stalled open reuse the replacement instead of killing it", 
     vi.useRealTimers();
   }
 });
+
+it("lets an open that starts during a replacement reuse it", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.now() + 120_000);
+  const stream = {} as MediaStream;
+  const getUserMedia = vi
+    .fn()
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValue(stream);
+  const restarted = Promise.withResolvers<boolean>();
+  const restartAudioService = vi.fn(() => restarted.promise);
+  using _env = setup({ getUserMedia, platform: "darwin", restartAudioService });
+  try {
+    const first = requestMicrophone("");
+    await vi.advanceTimersByTimeAsync(5_000);
+    const second = requestMicrophone("");
+    await vi.advanceTimersByTimeAsync(1_000);
+    restarted.resolve(true);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(await first).toBe(stream);
+    expect(await second).toBe(stream);
+    expect(restartAudioService).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
