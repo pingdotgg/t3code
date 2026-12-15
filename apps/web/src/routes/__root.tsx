@@ -10,7 +10,8 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { msg, T, useGT, Var } from "gt-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
@@ -173,9 +174,10 @@ function RootRouteBranch() {
   const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
   // A sync IPC read; the setting only changes across a relaunch.
   const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+  const isWelcome = /^\/welcome\/?$/.test(pathname);
   // Once true, stays true: a visit to /welcome means the bootstrap already chose a route.
-  const [returningFromWelcome, setReturningFromWelcome] = useState(pathname === "/welcome");
-  if (pathname === "/welcome" && !returningFromWelcome) setReturningFromWelcome(true);
+  const [returningFromWelcome, setReturningFromWelcome] = useState(isWelcome);
+  if (isWelcome && !returningFromWelcome) setReturningFromWelcome(true);
   const hostedPromptLinkLanding = useHostedPromptLinkLanding(
     authGateState.status === "hosted-static",
   );
@@ -187,7 +189,6 @@ function RootRouteBranch() {
     return hostedPromptLinkLanding;
   }
 
-  const isWelcome = pathname === "/welcome";
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
@@ -206,6 +207,7 @@ function RootRouteBranch() {
       <SshPasswordPromptDialog />
       <SnapShotCoordinator />
       <ReopenClosedViewShortcut />
+      {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
@@ -225,8 +227,9 @@ function RootRouteBranch() {
       {/* Setup starts with an empty workspace, so the Welcome page has no thread list. */}
       <AppSidebarLayout showSidebar={!isWelcome}>
         <Outlet />
-        <ThreadPopoutHost />
       </AppSidebarLayout>
+      {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+      <ThreadPopoutHost />
     </CommandPalette>
   );
 
@@ -264,7 +267,7 @@ function RootRouteBranch() {
 function RootRouteErrorView({ error }: ErrorComponentProps) {
   const router = useRouter();
   const gt = useGT();
-  const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;
+  const message = errorMessage(error, useMessages()) ?? gt`An unexpected router error occurred.`;
   // Router pathname rather than window.location: desktop uses hash history, where the window path is always "/".
   const pathname = useLocation({ select: (location) => location.pathname });
   const report = errorReport(error, pathname);
@@ -326,10 +329,9 @@ function CopyErrorButton({ report }: { report: string }) {
   );
 }
 
-function errorMessage(error: unknown): string | null {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
+function errorMessage(error: unknown, m: M): string | null {
+  const detail = errorDisplayMessage(error, m);
+  if (detail !== null) return detail;
 
   if (typeof error === "string" && error.trim().length > 0) {
     return error;

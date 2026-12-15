@@ -38,7 +38,9 @@ function notebookCellFileName(kind: "code" | "raw", language: string) {
 }
 
 function NotebookSource(props: { readonly name: string; readonly text: string }) {
-  const [height, setHeight] = useState(Math.min(360, props.text.split("\n").length * 20 + 16));
+  const [height, setHeight] = useState(() =>
+    Math.min(360, props.text.split("\n", 18).length * 20 + 16),
+  );
   const measure = (node: HTMLElement) => {
     setHeight(Math.min(360, Math.ceil(node.getBoundingClientRect().height)));
   };
@@ -62,11 +64,15 @@ export default function NotebookPreview(props: {
   const scroll = useRef<HTMLDivElement>(null);
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
-    const cells = Array.from(cellsOf(root));
-    const cell = Math.max(
-      0,
-      cells.findIndex((node) => node.getBoundingClientRect().bottom > top),
-    );
+    const cells = cellsOf(root);
+    let low = 0;
+    let high = cells.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (cells[mid]!.getBoundingClientRect().bottom > top) high = mid;
+      else low = mid + 1;
+    }
+    const cell = low < cells.length ? low : 0;
     savedPositions.set(positionKey, {
       visible: expanded,
       cell,
@@ -141,8 +147,8 @@ export default function NotebookPreview(props: {
         {gt`${plural(
           { count: props.notebook.cells.length },
           {
-            one: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cell`,
-            other: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cells`,
+            one: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cell`,
+            other: part`${{ formatted: props.notebook.cells.length.toLocaleString(locale) }} cells`,
           },
         )}`}{" "}
         · {props.notebook.language}

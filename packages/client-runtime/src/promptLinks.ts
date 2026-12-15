@@ -23,7 +23,7 @@ import {
   type PromptLinkFormatOptions,
   parseNewThreadLink as parseNewThreadLinkWith,
 } from "@t3tools/shared/promptLinksCopy";
-import { mFallback, type M } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import {
   threadPullRequestKeyOf,
@@ -121,7 +121,7 @@ export const promptLinkSourceControl: PromptLinkSourceControl = {
 
 export function parseNewThreadLink(
   search: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
   options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl, resolve, options);
@@ -141,12 +141,16 @@ const repositoryKey = (key: string) =>
  * first and open the first, so the user lands where they last worked.
  */
 export function findPromptLinkProjects<
-  P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
+  P extends {
+    readonly repositoryIdentity?: RepositoryIdentity | null | undefined;
+    readonly archivedAt?: string | null | undefined;
+  },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
   const hosts = [repository.host, ...(PROMPT_LINK_REPOSITORY_MIRRORS[repository.host] ?? [])];
   const keys = new Set(hosts.map((host) => repositoryKey(`${host}/${repository.path}`)));
   return projects.filter(
     (project) =>
+      project.archivedAt == null &&
       project.repositoryIdentity != null &&
       keys.has(repositoryKey(repositoryGroupingKeyOf(project.repositoryIdentity))),
   );
@@ -164,6 +168,7 @@ export function findPromptLinkPullRequestThread<
     host: pullRequest.repository.host,
     repository: pullRequest.repository.path,
     number: pullRequest.number,
+    url: pullRequest.url,
   });
   let latest: T | undefined;
   for (const thread of threads) {

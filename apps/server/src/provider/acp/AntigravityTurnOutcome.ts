@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- node:sqlite and lstat read the native session log.
+// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite and lstat read the native session log.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
@@ -79,6 +79,13 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   m: 60_000,
   h: 3_600_000,
 };
+// Go's HTTP client and Antigravity's stream reader write transport drops without an HTTP status.
+// Protobuf field tags (such as `0x32` = '2') can follow strings directly, so avoid `\b` at the end.
+const STREAM_IDLE_TIMEOUT = /\brequest failed: stream idle timeout\b/;
+const NETWORK_ISSUE_BANNER =
+  /There was a network issue connecting to the server, please try again\./;
+const TRANSPORT_ERROR_LINE =
+  /\b(?:stream reading error|request failed: (?:Post|Get) "https?:\/\/[^"\n]{1,512}"): [^\n]{0,256}(?:unexpected EOF|(?<![A-Za-z0-9_])EOF|connection reset by peer|broken pipe|network is unreachable|no such host|TLS handshake timeout|i\/o timeout|context deadline exceeded|connection refused|use of closed network connection)(?![A-Za-z_])/;
 const NATIVE_SESSION_ID = /^[\w-]+$/;
 
 interface LastStep {
@@ -293,6 +300,20 @@ function turnFailure(
     );
   }
   if (apiError === null) {
+    const streamIdleTimeout = STREAM_IDLE_TIMEOUT.test(text);
+    if (streamIdleTimeout || NETWORK_ISSUE_BANNER.test(text) || TRANSPORT_ERROR_LINE.test(text)) {
+      const failure = makeProviderFailure({
+        class: "transport_error",
+        message: streamIdleTimeout
+          ? "Antigravity timed out waiting for a response from the server. Retry this turn."
+          : "There was a network issue connecting to Antigravity. Retry this turn.",
+        code: streamIdleTimeout ? "STREAM_IDLE_TIMEOUT" : "NETWORK_ERROR",
+        retryable: true,
+      });
+      return step?.reachedModel === true
+        ? { failure, threadDisposition: "reusable", resumeWith: "continue" }
+        : reusable(failure);
+    }
     return reusable(
       makeProviderFailure({
         class: "provider_error",

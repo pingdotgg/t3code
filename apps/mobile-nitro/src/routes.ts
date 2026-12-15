@@ -3,6 +3,7 @@ import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/sta
 import type {
   AssetResource,
   EnvironmentId,
+  MessageId,
   ProjectId,
   PullRequestActor,
   PullRequestListEntry,
@@ -71,6 +72,7 @@ export type DetailRoutes = AddProjectRoutes & {
   PullRequest: {
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
+    readonly fromLinkedList?: true;
     readonly host?: string;
     readonly repository: string;
     readonly number: number;
@@ -200,12 +202,15 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachment: {
-      readonly id: string;
       readonly name: string;
       readonly mimeType: string;
       readonly sizeBytes: number;
-    };
+    } & (
+      | { readonly id: string }
+      | { readonly messageId: MessageId; readonly recordingIndex: number }
+    );
   };
+  VideoPreview: { readonly url: string; readonly name: string; readonly mimeType: string };
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {
     readonly environmentId: EnvironmentId;
@@ -312,7 +317,7 @@ export type SettingsRoutes = {
   Environments: undefined;
   Environment: { readonly environmentId: EnvironmentId };
   /** `pairingUrl` (from a pairing link) fills in the address and code. */
-  AddEnvironment: { readonly pairingUrl?: string } | undefined;
+  AddEnvironment: { readonly pairingUrl?: string; readonly mode?: "direct" } | undefined;
   Notifications: undefined;
   General: undefined;
   Language: undefined;
@@ -322,6 +327,7 @@ export type SettingsRoutes = {
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
+  VoiceAdvanced: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;

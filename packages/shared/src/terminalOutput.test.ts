@@ -46,10 +46,29 @@ describe("appendTerminalOutput", () => {
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
   });
 
+  it("erases only the requested columns without moving the cursor", () => {
+    expect(feed(["22 errors | done\rOK\u001b[7", "X!"]).text).toBe("OK!       | done");
+  });
+
+  it("moves to an absolute row without changing the column", () => {
+    expect(feed(["first\nabcd\nXY\u001b[2d!"]).text).toBe("first\nab!d\nXY");
+  });
+
   it("treats CRLF as one newline even when the pair is split across chunks", () => {
     const state = feed(["one\r", "\ntwo\r\n"]);
     expect(state.text).toBe("one\ntwo\n");
     expect(state.pending).toBe("");
+  });
+
+  it("places the cursor by display width after Unicode and CRLF output", () => {
+    const state = feed(["进度\r\n完成", "\u001b[2Dx"]);
+    expect(state.text).toBe("进度\n完x ");
+    expect(state.text).toBe(feed([..."进度\r\n完成", "\u001b[2Dx"]).text);
+  });
+
+  it("moves to the next line on vertical tab and form feed, also inside a CSI", () => {
+    expect(feed(["one\u000btwo\u000cthree"]).text).toBe("one\ntwo\nthree");
+    expect(feed(["a\u001b[3\u000c1mb"]).text).toBe("a\n\u001b[0;31mb\u001b[0m");
   });
 
   it("holds an escape sequence split across chunks until it finishes", () => {

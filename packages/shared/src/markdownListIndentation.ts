@@ -105,8 +105,11 @@ export function expandIndentedCodeTabs(value: string, source: string, start: num
     [...text].reduce((col, c) => col + (c === "\t" ? 4 - (col % 4) : 1), from);
   const marker = /^([-*+]|\d{1,9}[.)])/.exec(source.slice(start))?.[0];
   if (marker === undefined) return value;
-  const before = source.slice(0, start);
-  const prefix = before.slice(Math.max(before.lastIndexOf("\n"), before.lastIndexOf("\r")) + 1);
+  let lineStart = start;
+  while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") {
+    lineStart--;
+  }
+  const prefix = source.slice(lineStart, start);
   const base = columns(prefix + marker) + 5;
   const end = columns(/^[\t ]*/.exec(value)![0], base);
   // Not the `m` flag: its `^` also matches after U+2028/U+2029, which Markdown treats as text.

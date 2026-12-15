@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -11,6 +12,7 @@ import {
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
+import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
   type MarkdownFileLinkMeta,
@@ -30,6 +32,7 @@ import {
   shouldRenderMarkdownImageAsFileLink,
 } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
@@ -61,6 +64,8 @@ function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
 interface LinkBase {
   readonly cwd: string;
   readonly dir: string;
+  readonly homeDirectory?: string | undefined;
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 function plainText(node: Nodes): string {
@@ -74,17 +79,26 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
   if (node.type !== "element") return null;
   if (node.tagName === "a" && typeof node.properties.href === "string") {
     const href = normalizeMarkdownLinkHrefKey(node.properties.href);
-    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir) : null;
+    return href ? resolveMarkdownFileLinkMeta(href, base.cwd, base.dir, base.homeDirectory) : null;
   }
   if (node.tagName === "code" && node.properties.dataInlineCode != null) {
-    return resolveInlineCodeFileLinkMeta(plainText(node), base.cwd, base.dir);
+    const meta = resolveInlineCodeFileLinkMeta(
+      plainText(node),
+      base.cwd,
+      base.dir,
+      base.homeDirectory,
+    );
+    // ChatMarkdown keeps inline `C:\x` as code on a host that cannot open drive paths.
+    return base.windowsDrivePaths === false && meta && isWindowsDrivePath(meta.filePath)
+      ? null
+      : meta;
   }
   if (node.tagName === "img") {
     const source = chatMarkdownImageSource(node.properties);
     if (!source) return null;
     const image = classifyMarkdownImageSource(source.classifiedSrc, base.dir);
     return shouldRenderMarkdownImageAsFileLink(image, mediaKindFromPath(source.classifiedSrc))
-      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir)
+      ? resolveMarkdownFileLinkMeta(source.authoredSrc, base.cwd, base.dir, base.homeDirectory)
       : null;
   }
   return null;
@@ -135,7 +149,7 @@ export function renderedMarkdownText(
     if (text) blocks.push(text);
     text = "";
   };
-  const visit = (node: Nodes, inPre: boolean) => {
+  const visit = (node: Nodes, inPre: boolean, inLink = false) => {
     if (node.type === "text") {
       if (inPre) text += node.value;
       else {
@@ -154,24 +168,28 @@ export function renderedMarkdownText(
       return;
     }
     const meta = chips.get(node);
-    if (meta) {
-      const chip = chipLabel(meta);
-      if (tag === "code" || tag === "img") {
-        text += chip;
+    if (meta && node.type === "element") {
+      if (tag === "img" && inLink) {
+        // A chip inside a link would nest links, so ChatMarkdown shows the alt text instead.
+        text += String(node.properties.alt ?? "") || meta.basename;
         return;
       }
-      const href = node.type === "element" ? String(node.properties.href) : "";
-      // A link labelled with its own path shows only the chip; any other label precedes it.
-      if (!isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
-        for (const child of node.children) visit(child, inPre);
-        text += " ";
+      if (tag === "code" || tag === "img") {
+        text += chipLabel(meta);
+        return;
       }
-      text += chip;
+      const href = String(node.properties.href);
+      // Path, blank, and image-only labels are a chip; any other label is the link itself.
+      if (isMarkdownFileLinkLabel(plainText(node), normalizeMarkdownLinkHrefKey(href))) {
+        text += chipLabel(meta);
+      } else {
+        for (const child of node.children) visit(child, inPre, true);
+      }
       return;
     }
     const block = THREAD_FIND_BLOCK_TAGS.has(tag);
     if (block) flush();
-    for (const child of node.children) visit(child, inPre || tag === "pre");
+    for (const child of node.children) visit(child, inPre || tag === "pre", inLink || tag === "a");
     if (block) flush();
   };
   visit(root, false);
@@ -272,6 +290,7 @@ export function ChunkedMarkdown(props: {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -292,6 +311,8 @@ export function ChunkedMarkdown(props: {
   const linkBase: LinkBase = {
     cwd: props.cwd,
     dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+    homeDirectory: config?.homeDirectory,
+    windowsDrivePaths: config?.environment.capabilities.windowsDrivePaths,
   };
   const findText = (row: number) => {
     const item = items[row];
@@ -347,15 +368,18 @@ export function ChunkedMarkdown(props: {
   // returns the piece holding the target with the id that piece rendered for it.
   const findDocumentFragment = (normalizedId: string) => {
     const taken = new Set<string>();
-    const nextSuffix = new Map<string, number>();
-    for (const item of items) {
-      if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
-        continue;
-      }
-      const fragments = pieceFragments(item);
+    const pieces = items.flatMap((item) =>
+      item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+        ? []
+        : [{ index: item.index, fragments: pieceFragments(item) }],
+    );
+    for (const { fragments } of pieces) {
       for (const fragment of fragments) {
         if (fragment.slug === null) taken.add(fragment.id);
       }
+    }
+    const nextSuffix = new Map<string, number>();
+    for (const { index, fragments } of pieces) {
       for (const fragment of fragments) {
         let id = fragment.id;
         if (fragment.slug !== null) {
@@ -368,7 +392,7 @@ export function ChunkedMarkdown(props: {
           nextSuffix.set(fragment.slug, count);
           taken.add(id);
         }
-        if (id === normalizedId) return { index: item.index, id: fragment.id };
+        if (id === normalizedId) return { index, id: fragment.id };
       }
     }
     return null;
@@ -470,11 +494,12 @@ export function ChunkedMarkdown(props: {
       onCopy={(event) => {
         // Select All only reaches rendered pieces; copying all of it copies the whole file.
         const list = event.currentTarget.firstElementChild;
-        const selection = window.getSelection();
+        const { ownerDocument } = event.currentTarget;
+        const selection = ownerDocument.getSelection();
         if (!list || !selection?.rangeCount) return;
         // Chromium's containsNode says false for a list selected through its parent's children.
         const range = selection.getRangeAt(0);
-        const listRange = document.createRange();
+        const listRange = ownerDocument.createRange();
         listRange.selectNode(list);
         if (
           range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||

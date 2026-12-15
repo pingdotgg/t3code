@@ -1,16 +1,15 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test observes a real cleanup-shell spawn failure.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Path from "effect/Path";
 import * as TestConsole from "effect/testing/TestConsole";
 import { Command } from "effect/cli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import { afterEach, vi } from "vite-plus/test";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
@@ -22,50 +21,28 @@ import {
   uninstallCommand,
 } from "./uninstall.ts";
 
-vi.mock("node:child_process", { spy: true });
+const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
 
-afterEach(() => vi.restoreAllMocks());
-
-it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall command", (it) => {
-  it.effect.each([
-    {
-      label: "names another home's service it leaves installed",
-      installedBaseDir: "/home/me/.t3",
-      otherFromRead: 1,
-      removed: [],
-      output: "--base-dir '/home/me/.t3'",
-    },
-  ])("$label", (input) =>
+it.layer(layerTest)("t3 uninstall command", (it) => {
+  it.effect("names another home's service it leaves installed", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-      const uninstalls: Array<true> = [];
-      let reads = 0;
-      vi.spyOn(BootService, "layer").mockReturnValue(
-        Layer.succeed(
-          BootService.BootService,
-          BootService.BootService.of({
-            status: Effect.sync(() => ({
-              supported: true,
-              installed: true,
-              current: true,
-              ...(input.installedBaseDir === undefined
-                ? {}
-                : { installedBaseDir: input.installedBaseDir }),
-              ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
-              unitPath: "/home/me/.config/systemd/user/t3code.service",
-              logPath: "/home/me/.t3/userdata/logs/boot-service.log",
-            })),
-            withStopped: (operation) => operation,
-            restart: Effect.die("unexpected restart"),
-            install: () => Effect.die("unexpected install"),
-            uninstall: Effect.sync(() => {
-              uninstalls.push(true);
-              return true;
-            }),
-          }),
-        ),
-      );
+      const bootService = BootService.BootService.of({
+        status: Effect.succeed({
+          supported: true,
+          installed: true,
+          current: true,
+          installedBaseDir: "/home/me/.t3",
+          otherBaseDir: "/home/me/.t3",
+          unitPath: "/home/me/.config/systemd/user/t3code.service",
+          logPath: "/home/me/.t3/userdata/logs/boot-service.log",
+        }),
+        withStopped: (operation) => operation,
+        restart: Effect.die("unexpected restart"),
+        install: () => Effect.die("unexpected install"),
+        uninstall: Effect.die("unexpected service removal"),
+      });
 
       const output = yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
         "--base-dir",
@@ -74,6 +51,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
       ]).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
+        Effect.provideService(BootService.BootService, bootService),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provide(
@@ -83,8 +61,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
           ),
         ),
       );
-      assert.deepStrictEqual(uninstalls, input.removed);
-      assert.include(output, input.output);
+      assert.include(output, "--base-dir '/home/me/.t3'");
     }),
   );
 
@@ -106,30 +83,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("t3 uninstall com
         const launcher = path.join(binDir, "t3");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
-        vi.spyOn(BootService, "layer").mockReturnValue(
-          Layer.succeed(
-            BootService.BootService,
-            BootService.BootService.of({
-              status: Effect.succeed({
-                supported: true,
-                installed: false,
-                current: false,
-                unitPath: path.join(home, "t3code.service"),
-                logPath: path.join(home, "boot-service.log"),
-              }),
-              withStopped: (operation) => operation,
-              restart: Effect.die("unexpected restart"),
-              install: () => Effect.die("unexpected install"),
-              uninstall: Effect.die("unexpected service removal"),
-            }),
-          ),
-        );
+        const bootService = BootService.BootService.of({
+          status: Effect.succeed({
+            supported: true,
+            installed: false,
+            current: false,
+            unitPath: path.join(home, "t3code.service"),
+            logPath: path.join(home, "boot-service.log"),
+          }),
+          withStopped: (operation) => operation,
+          restart: Effect.die("unexpected restart"),
+          install: () => Effect.die("unexpected install"),
+          uninstall: Effect.die("unexpected service removal"),
+        });
 
         yield* Command.runWith(uninstallCommand, { version: packageJson.version })([
           "--base-dir",
           baseDir,
           "--yes",
         ]).pipe(
+          Effect.provideService(BootService.BootService, bootService),
           Effect.provideService(HostProcess.Environment, { PATH: binDir }),
           Effect.provideService(HostProcess.HomeDirectory, home),
           Effect.provideService(HostProcess.IsExecutable, true),
