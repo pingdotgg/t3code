@@ -910,10 +910,13 @@ export function useComposerSend(input: ComposerSendInput) {
         // Puts the question back after whatever the draft holds now, so no edit is lost.
         const livePrompt = readPrompt();
         // Its chips already moved into the thread's text, so the question keeps only their labels.
-        const sidePart = replaceComposerContextReferences(
-          promptAtSend.slice(promptAtSend.search(/^[^\S\n]*\/(?:side|btw)(?=\s|$)/im)),
-          ({ label }) => label,
+        // The question is read after the command, as the parser reads it.
+        const sideMatch = /^([^\S\n]*\/(?:side|btw)(?=\s|$)[^\S\n]*)([\s\S]*)$/im.exec(
+          promptAtSend,
         );
+        const sidePart = sideMatch
+          ? `${sideMatch[1]}${replaceComposerContextReferences(sideMatch[2] ?? "", ({ label }) => label)}`
+          : promptAtSend;
         if (livePrompt === mainText) showPrompt(promptAtSend);
         else showPrompt(`${livePrompt.trimEnd()}\n\n${sidePart.trimStart()}`.trim());
         return;
