@@ -40,6 +40,9 @@ const pasteAt = (value: string, cursor: number, pasted: string) => {
 // Pasting lines into an empty item used to keep only the first pasted line in the list.
 it.each([
   ["- a\n- b\n- c", "- a\n- b\n- c"],
+  // A final newline is one more line, as after plain lines.
+  ["- a\n- b\n", "- a\n- b\n- "],
+  ["- a\n- b\n\n", "- a\n- b\n- \n- "],
   ["First line.\nSecond line.\nThird line.", "- First line.\n- Second line.\n- Third line."],
 ])("pastes %j into an empty list item as separate items", (pasted, items) => {
   const value = "- test\n- test\n- \n- test";
@@ -55,3 +58,14 @@ it("pastes one line at the start of a list item as text", () => {
     "1. Intro\n2. 2026. May",
   );
 });
+
+it.each([
+  ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],
+  ["1. a\n2. b\n   - c\n3. d", "8. x\n9. a\n10. b\n    - c\n11. d\n12. y\n    - z"],
+])(
+  "pastes %j into item 9 with nested items kept under item 10, as apps/web (#56057)",
+  (pasted, expected) => {
+    const value = "8. x\n9. \n10. y\n    - z";
+    assert.strictEqual(pasteAt(value, "8. x\n9. ".length, pasted), expected);
+  },
+);
