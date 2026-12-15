@@ -3393,6 +3393,316 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("reloads a loaded thread when the thread's MCP tools change", () =>
+    Effect.gen(function* () {
+      const scenario = "tools-fingerprint-change";
+      const providerSessionId = `provider-session-${scenario}`;
+      const harness = yield* setupCodexToolsScenario(scenario, {
+        providerSessionId,
+        fingerprint: "tools-a",
+        includeSso: false,
+      });
+      yield* harness.turn("attempt-1");
+      assert.equal(harness.unsubscribeCount(), 0);
+      assert.lengthOf(harness.resumeConfigs, 0);
+      assert.equal(harness.loadedConfig()["mcp_servers.mt-sso-mcp"], undefined);
+
+      yield* harness.sessions.set(harness.sessionFor(providerSessionId, "tools-b", true));
+      yield* harness.turn("attempt-2");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 1);
+      const reloadedConfig = (
+        Predicate.isObject(harness.resumeConfigs[0]?.["config"])
+          ? harness.resumeConfigs[0]?.["config"]
+          : {}
+      ) as Record<string, unknown>;
+      assert.deepEqual(reloadedConfig["mcp_servers.mt-sso-mcp"], {
+        command: "/usr/bin/t3",
+        args: ["/app/bin.mjs", "mt-sso-mcp"],
+        env: { ELECTRON_RUN_AS_NODE: "1", T3CODE_THREAD_ID: harness.threadId },
+      });
+      assert.equal(harness.turnSeq(), 2);
+
+      yield* harness.turn("attempt-3");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 1);
+      assert.equal(harness.turnSeq(), 3);
+      assert.isTrue(harness.isLoaded());
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(ServerSettings.layerTest(), layerAdapterTest)),
+    ),
+  );
+
+  const setupCodexToolsScenario = (
+    scenario: string,
+    initial: {
+      readonly providerSessionId: string;
+      readonly fingerprint: string;
+      readonly includeSso: boolean;
+    },
+  ) =>
+    Effect.gen(function* () {
+      const nativeThreadId = `native-${scenario}`;
+      const threadId = ThreadId.make(`thread-${scenario}`);
+      const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const emit = (frame: unknown) =>
+        Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+
+      let loaded = false;
+      let loadedConfig: Record<string, unknown> = {};
+      let turnSeq = 0;
+      let unsubscribeCount = 0;
+      const resumeConfigs: Array<Record<string, unknown>> = [];
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId: "unused",
+        prompt: "unused",
+      });
+      const threadPayload =
+        preamble[4]?.type === "emit_inbound" &&
+        Predicate.isObject(preamble[4].frame) &&
+        Predicate.isObject(preamble[4].frame["result"])
+          ? preamble[4].frame["result"]
+          : {};
+      const loadConfig = (params: Record<string, unknown>) => {
+        loaded = true;
+        loadedConfig = Predicate.isObject(params["config"]) ? { ...params["config"] } : {};
+      };
+
+      const client = yield* CodexClient.make(
+        Stdio.make({
+          args: Effect.succeed([]),
+          stdin: Stream.fromQueue(input),
+          stdout: () =>
+            Sink.forEach((chunk: string | Uint8Array) =>
+              Effect.gen(function* () {
+                const frame = JSON.parse(
+                  typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk),
+                ) as {
+                  readonly id?: number;
+                  readonly method: string;
+                  readonly params?: Record<string, unknown>;
+                };
+                if (frame.id === undefined) return;
+                const params = frame.params ?? {};
+                switch (frame.method) {
+                  case "initialize":
+                    return yield* emit({
+                      id: frame.id,
+                      result: {
+                        userAgent: "T3 Code/0.172.0",
+                        codexHome: "/tmp/codex-home",
+                        platformFamily: "unix",
+                        platformOs: "linux",
+                      },
+                    });
+                  case "config/read":
+                    return yield* emit({
+                      id: frame.id,
+                      result: { config: { mcp_servers: {} }, origins: {} },
+                    });
+                  case "thread/start":
+                    loadConfig(params);
+                    return yield* emit({ id: frame.id, result: threadPayload });
+                  case "thread/unsubscribe":
+                    unsubscribeCount += 1;
+                    loaded = false;
+                    loadedConfig = {};
+                    return yield* emit({ id: frame.id, result: { status: "unsubscribed" } });
+                  case "thread/resume":
+                    if (!loaded) loadConfig(params);
+                    resumeConfigs.push({ ...params });
+                    return yield* emit({
+                      id: frame.id,
+                      result: { thread: { id: nativeThreadId, updatedAt: 1782622441 } },
+                    });
+                  case "turn/start": {
+                    turnSeq += 1;
+                    const turnId = `turn-${turnSeq}`;
+                    yield* emit({
+                      id: frame.id,
+                      result: { turn: makeCodexReplayTurn({ id: turnId, status: "inProgress" }) },
+                    });
+                    return yield* emit({
+                      method: "turn/completed",
+                      params: {
+                        threadId: nativeThreadId,
+                        turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+                      },
+                    });
+                  }
+                  default:
+                    return yield* emit({ id: frame.id, result: {} });
+                }
+              }),
+            ),
+          stderr: () => Sink.drain,
+        }),
+        {},
+        Effect.never,
+      );
+
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      const sessionFor = (providerSessionId: string, fingerprint: string, includeSso: boolean) => ({
+        environmentId: EnvironmentId.make(`environment-codex-${scenario}`),
+        threadId,
+        providerSessionId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: includeSso
+            ? [
+                {
+                  name: "mt-sso-mcp",
+                  transport: {
+                    type: "stdio" as const,
+                    command: "/usr/bin/t3",
+                    args: ["/app/bin.mjs", "mt-sso-mcp"],
+                    env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false }],
+                  },
+                },
+              ]
+            : [],
+          disabledSkills: [],
+          fingerprint,
+        },
+      });
+      yield* sessions.set(
+        sessionFor(initial.providerSessionId, initial.fingerprint, initial.includeSso),
+      );
+
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+        clientFactory: { open: () => Effect.succeed(client) },
+        digest: yield* Digest.Digest,
+        fileSystem: yield* FileSystem.FileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+          Effect.orDie,
+        ),
+      });
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const turn = (attempt: string) =>
+        Effect.gen(function* () {
+          return yield* runtime.startTurn(
+            makeCodexTestTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(attempt),
+              text: attempt,
+            }),
+          );
+        });
+      return {
+        sessions,
+        sessionFor,
+        runtime,
+        providerThread,
+        threadId,
+        turn,
+        unsubscribeCount: () => unsubscribeCount,
+        resumeConfigs,
+        turnSeq: () => turnSeq,
+        loadedConfig: () => loadedConfig,
+        isLoaded: () => loaded,
+      };
+    });
+
+  it.effect("reloads to drop mt-sso-mcp after resumeThread when the Meituan switch turns off", () =>
+    Effect.gen(function* () {
+      const harness = yield* setupCodexToolsScenario("tools-off-with-resume", {
+        providerSessionId: "provider-session-tools-off-with-resume",
+        fingerprint: "tools-on",
+        includeSso: true,
+      });
+      yield* harness.turn("attempt-1");
+      assert.equal(harness.unsubscribeCount(), 0);
+      assert.lengthOf(harness.resumeConfigs, 0);
+      assert.isDefined(harness.loadedConfig()["mcp_servers.mt-sso-mcp"]);
+
+      // The Meituan switch turns off; resumeThread applies the new model in place.
+      yield* harness.sessions.set(
+        harness.sessionFor("provider-session-tools-off-with-resume", "tools-off", false),
+      );
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        threadId: harness.threadId,
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-5.4-mini" },
+      });
+      assert.lengthOf(harness.resumeConfigs, 1);
+
+      yield* harness.turn("attempt-2");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 2);
+      const reloadedConfig = (
+        Predicate.isObject(harness.resumeConfigs[1]?.["config"])
+          ? harness.resumeConfigs[1]?.["config"]
+          : {}
+      ) as Record<string, unknown>;
+      assert.isUndefined(reloadedConfig["mcp_servers.mt-sso-mcp"]);
+      assert.isUndefined(harness.loadedConfig()["mcp_servers.mt-sso-mcp"]);
+      assert.equal(harness.turnSeq(), 2);
+
+      yield* harness.turn("attempt-3");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 2);
+      assert.equal(harness.turnSeq(), 3);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(ServerSettings.layerTest(), layerAdapterTest)),
+    ),
+  );
+
+  it.effect("reloads a loaded thread when the credential provider session changes", () =>
+    Effect.gen(function* () {
+      const harness = yield* setupCodexToolsScenario("credential-provider-session-change", {
+        providerSessionId: "provider-session-credential-a",
+        fingerprint: "tools-stable",
+        includeSso: true,
+      });
+      yield* harness.turn("attempt-1");
+      assert.equal(harness.unsubscribeCount(), 0);
+      assert.lengthOf(harness.resumeConfigs, 0);
+
+      yield* harness.sessions.set(
+        harness.sessionFor("provider-session-credential-b", "tools-stable", true),
+      );
+      yield* harness.turn("attempt-2");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 1);
+      const reloadedConfig = (
+        Predicate.isObject(harness.resumeConfigs[0]?.["config"])
+          ? harness.resumeConfigs[0]?.["config"]
+          : {}
+      ) as Record<string, unknown>;
+      assert.isDefined(reloadedConfig["mcp_servers.mt-sso-mcp"]);
+      assert.equal(harness.turnSeq(), 2);
+
+      yield* harness.turn("attempt-3");
+      assert.equal(harness.unsubscribeCount(), 1);
+      assert.lengthOf(harness.resumeConfigs, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(ServerSettings.layerTest(), layerAdapterTest)),
+    ),
+  );
+
   // regression: #36520 MCP servers can tell a delegate_task child from a user thread
   it.effect("sets the thread source for user threads and delegate_task children", () =>
     Effect.gen(function* () {
@@ -4735,6 +5045,15 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
       const restoreRequested = yield* Deferred.make<void>();
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread-restore-context"),
+        providerSessionId: "context-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+      });
       const harness = yield* makeCodexReplayHarness(
         transcript,
         undefined,
@@ -4774,15 +5093,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         ]),
       );
-      yield* (yield* McpProviderSessions.McpProviderSessions).set({
-        environmentId: EnvironmentId.make("test"),
-        threadId: harness.threadId,
-        providerSessionId: "context-session",
-        providerInstanceId: ProviderInstanceId.make("codex"),
-        endpoint: "http://127.0.0.1:43123/mcp",
-        authorizationHeader: "Bearer test",
-        browserToolsAvailable: true,
-      });
       yield* harness.runtime.startTurn({
         ...makeCodexTestTurnInput({
           threadId: harness.threadId,
@@ -4870,18 +5180,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ],
       });
       const requested: Array<string> = [];
-      const harness = yield* makeCodexReplayHarness(transcript, undefined, (method) =>
-        Effect.sync(() => requested.push(method)),
-      );
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("test"),
-        threadId: harness.threadId,
+        threadId: ThreadId.make("thread-kept-context"),
         providerSessionId: "kept-context-session",
         providerInstanceId: ProviderInstanceId.make("codex"),
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer test",
         browserToolsAvailable: true,
       });
+      const harness = yield* makeCodexReplayHarness(transcript, undefined, (method) =>
+        Effect.sync(() => requested.push(method)),
+      );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
           threadId: harness.threadId,
@@ -12997,10 +13307,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             }),
           ],
         });
-        const harness = yield* makeCodexReplayHarness(transcript);
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
           environmentId: EnvironmentId.make("test"),
-          threadId: harness.threadId,
+          threadId: ThreadId.make("thread-goal-paused-for-wake"),
           providerSessionId: "wake-session",
           providerInstanceId: ProviderInstanceId.make("codex"),
           endpoint: "http://127.0.0.1:43123/mcp",
@@ -13011,6 +13320,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             Effect.as(true),
           ),
         });
+        const harness = yield* makeCodexReplayHarness(transcript);
         yield* harness.runtime.startTurn(yield* goalTurnInput(harness, "Delegate and wait"));
         yield* Deferred.await(lookupStarted);
         yield* Deferred.succeed(lookupAnswered, undefined);

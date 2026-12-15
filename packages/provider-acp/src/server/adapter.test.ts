@@ -50,6 +50,48 @@ describe("acpMcpContext", () => {
       url: `${endpoint}/up/notes`,
     });
   });
+
+  it("maps a built-in stdio mt-sso-mcp server for ACP agents", () => {
+    const endpoint = "http://127.0.0.1:3773/mcp";
+    const context = acpMcpContext(
+      {
+        environmentId: EnvironmentId.make("environment"),
+        threadId: ThreadId.make("thread"),
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("fx"),
+        endpoint,
+        authorizationHeader: "Bearer session",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("mt-sso-mcp"),
+              transport: {
+                type: "stdio",
+                command: "/usr/bin/t3",
+                args: ["/app/bin.mjs", "mt-sso-mcp"],
+                env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1", sensitive: false }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "tools-mt-sso",
+        },
+      },
+      { command: "/usr/bin/t3", entrypoint: undefined },
+      true,
+      undefined,
+      undefined,
+    );
+    for (const list of [context.servers, context.acpServers, context.httpServers]) {
+      expect(list.find((server) => server.name === "mt-sso-mcp")).toMatchObject({
+        name: "mt-sso-mcp",
+        command: "/usr/bin/t3",
+        args: ["/app/bin.mjs", "mt-sso-mcp"],
+        env: [{ name: "ELECTRON_RUN_AS_NODE", value: "1" }],
+      });
+    }
+  });
 });
 
 describe("acpUnnamedTextEndsInsideCode", () => {

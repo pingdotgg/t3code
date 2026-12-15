@@ -43,6 +43,9 @@ export async function runCliCommand() {
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
+  } else if (command === "mt-sso-mcp") {
+    const { runMeituanSsoMcpStdio } = await import("./meituan/MeituanSsoMcpStdio.ts");
+    await runMeituanSsoMcpStdio();
   } else if (command === "__peer-name-lookup") {
     const { runPeerNameLookupWorker } = await import("./peer/peerNameLookupWorker.ts");
     runPeerNameLookupWorker();

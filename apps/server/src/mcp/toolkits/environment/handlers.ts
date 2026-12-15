@@ -16,6 +16,11 @@ import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import {
+  MEITUAN_SSO_MCP_SERVER_NAME,
+  resolveBuiltInMeituanMcpServers,
+  resolveOptionalSelfInvocation,
+} from "../../../meituan/meituanSsoMcpRegistration.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -109,6 +114,24 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
     ),
   };
 }
+
+const environmentMcpServersView = Effect.fn("EnvironmentToolkit.environmentMcpServersView")(
+  function* (current: ServerSettings) {
+    if (
+      current.meituanIntegrationEnabled !== true ||
+      Object.hasOwn(current.mcpServers, MEITUAN_SSO_MCP_SERVER_NAME)
+    ) {
+      return mcpServersView(current.mcpServers);
+    }
+    const selfInvocation = yield* resolveOptionalSelfInvocation;
+    const [builtIn] = resolveBuiltInMeituanMcpServers(current, selfInvocation);
+    if (builtIn === undefined) return mcpServersView(current.mcpServers);
+    return mcpServersView({
+      ...current.mcpServers,
+      [MEITUAN_SSO_MCP_SERVER_NAME]: { enabled: true, transport: builtIn.transport },
+    });
+  },
+);
 
 type McpValue =
   | string
@@ -337,7 +360,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const { settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-      if (projectId === undefined) return mcpServersView(current.mcpServers);
+      if (projectId === undefined) return yield* environmentMcpServersView(current);
       yield* requireProject(projectId);
       return mcpServersView(current.projectSettingsOverrides[projectId]?.mcpServers ?? {});
     }),
@@ -352,13 +375,25 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
         if (projectId !== undefined) {
           yield* requireProject(projectId);
+          const inherited =
+            current.mcpServers[name] ??
+            (name === MEITUAN_SSO_MCP_SERVER_NAME && current.meituanIntegrationEnabled === true
+              ? yield* resolveOptionalSelfInvocation.pipe(
+                  Effect.map((selfInvocation) => {
+                    const [builtIn] = resolveBuiltInMeituanMcpServers(current, selfInvocation);
+                    return builtIn === undefined
+                      ? undefined
+                      : { enabled: true, transport: builtIn.transport };
+                  }),
+                )
+              : undefined);
           const entry =
             server === null
               ? null
               : yield* projectServerEntry(
                   server,
                   current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                  current.mcpServers[name],
+                  inherited,
                   caller?.projectId,
                 );
           const saved = yield* settings
@@ -379,7 +414,7 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 : unavailable(),
             ),
           );
-        return mcpServersView(saved.mcpServers);
+        return yield* environmentMcpServersView(saved);
       });
       return yield* scope.thread === undefined
         ? update
