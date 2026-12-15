@@ -5,6 +5,7 @@ import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
+  inlineCodeFilePathCandidate,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
   maskMultilineCodeSpans,
@@ -48,8 +49,7 @@ export function joinLinksJson(first: string, second: string): string {
   if (second === "") return first;
   return `${first.slice(0, -1)},${second.slice(1)}`;
 }
-// A colon before a digit is a position (`Makefile:12`), not a scheme.
-const SCHEME = /^[a-z][a-z\d+.-]*:(?!\d)/i;
+const SCHEME = /^[a-z][a-z\d+.-]*:/i;
 const MAX_CACHED = 256;
 
 /** Memoizes by markdown string: rows rebind the same messages as they scroll. */
@@ -209,10 +209,12 @@ export function markdownLinksJson(markdown: string, fileColor: string): string {
       const entries: MarkdownLinkEntry[] = [];
       for (const url of markdownLinkUrls(text)) {
         const href = normalizeMarkdownLinkDestination(url);
-        const target =
-          SCHEME.test(href) && !/^(?:file|sandbox):/i.test(href)
-            ? null
-            : parseMarkdownFileLink(href);
+        // `Makefile:12` looks like a scheme; web's classifier keeps it a file and `host:8080` not.
+        const scheme =
+          SCHEME.test(href) &&
+          !/^(?:file|sandbox):/i.test(href) &&
+          (/^[a-z]:/i.test(href) || inlineCodeFilePathCandidate(href) === null);
+        const target = scheme ? null : parseMarkdownFileLink(href);
         if (target === null) continue;
         entries.push({
           url,

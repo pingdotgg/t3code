@@ -255,7 +255,10 @@ describe("markdownLinksJson", () => {
 
   it("turns root files with a position into pills, as on web", () => {
     const entries = JSON.parse(
-      markdownLinksJson("See `Makefile:12`, `Makefile:3:7` and [call](tel:5551234).", "#0096af"),
+      markdownLinksJson(
+        "See `Makefile:12`, `Makefile:3:7`, `example.com:8080`, [site](example.com:8080) and [call](tel:5551234).",
+        "#0096af",
+      ),
     );
     expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
       "Makefile · L12",
