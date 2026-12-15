@@ -401,6 +401,7 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
+  readonly rescheduledForTomorrow?: boolean;
   readonly restartBeforeSlot?: boolean;
 }) =>
   Effect.gen(function* () {
@@ -412,7 +413,11 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       );
     const slot = at(9, 0, 9);
     const nextSlot = at(9, 0, 10);
-    const startedAt = options.slotAlreadyCompleted ? at(9, 2, 9) : at(9, 0, 9, 1);
+    const startedAt = options.rescheduledForTomorrow
+      ? at(8, 59, 9, 59)
+      : options.slotAlreadyCompleted
+        ? at(9, 2, 9)
+        : at(9, 0, 9, 1);
     const slotIso = DateTime.formatIso(DateTime.toUtc(slot));
     const nextSlotIso = DateTime.formatIso(DateTime.toUtc(nextSlot));
     const startedAtIso = DateTime.formatIso(DateTime.toUtc(startedAt));
@@ -421,12 +426,13 @@ const restartAfterInterruptedFixedTimeRun = (options: {
       sql,
       {
         id: "fixed-interrupted",
-        next: options.slotAlreadyCompleted ? nextSlotIso : slotIso,
+        next:
+          options.slotAlreadyCompleted || options.rescheduledForTomorrow ? nextSlotIso : slotIso,
         enabled: 1,
         status: "running",
         scheduleJson: '{"type":"fixed_time","timeOfDay":"09:00"}',
       },
-      slotIso,
+      options.rescheduledForTomorrow ? DateTime.formatIso(DateTime.toUtc(at(8, 30, 9))) : slotIso,
     );
     yield* sql`
       UPDATE scheduled_tasks
@@ -525,6 +531,18 @@ it.effect(
       assert.equal(row?.next_run_at, nextSlotIso);
       assert.equal(row?.run_count, 2);
     }),
+);
+
+it.effect("a restart keeps tomorrow's slot when a task was rescheduled during a run", () =>
+  Effect.gen(function* () {
+    const { launches, row, nextSlotIso } = yield* restartAfterInterruptedFixedTimeRun({
+      accepted: false,
+      rescheduledForTomorrow: true,
+    });
+    assert.deepEqual(launches, []);
+    assert.equal(row?.next_run_at, nextSlotIso);
+    assert.equal(row?.run_count, 1);
+  }),
 );
 
 it.effect("thread cleanup notifies subscribers and a finishing run cannot recreate the task", () =>

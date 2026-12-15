@@ -1834,11 +1834,18 @@ export const layer = Layer.effect(
               const slot = task.enabled ? currentFixedTimeSlot(task.schedule, recoveryTime) : null;
               const scheduledNext =
                 task.nextRunAt === null ? Option.none() : DateTime.make(task.nextRunAt);
+              // An edit or re-enable during the run may already have scheduled a later day.
+              const keepNextSlot =
+                task.enabled &&
+                task.schedule.type === "fixed_time" &&
+                Option.isSome(scheduledNext) &&
+                DateTime.isGreaterThan(scheduledNext.value, recoveryTime);
               // A slot still on time that came after the interrupted run started was never sent.
-              const next =
-                slot !== null &&
-                Option.isSome(startedAt) &&
-                DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
+              const next = keepNextSlot
+                ? task.nextRunAt
+                : slot !== null &&
+                    Option.isSome(startedAt) &&
+                    DateTime.toEpochMillis(startedAt.value) < DateTime.toEpochMillis(slot)
                   ? iso(slot)
                   : nextRunAfterRun(task, now);
               // A one-time run, a still-due fixed-time slot inside its grace period, or an interval
