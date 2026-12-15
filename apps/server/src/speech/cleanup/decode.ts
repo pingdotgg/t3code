@@ -3,6 +3,7 @@ import { formatClockText } from "./clock.ts";
 import type { Asr, Config, Decode } from "./config.ts";
 import { actionCrf, gated, gatedBio, spanCrf } from "./crf.ts";
 import { formatWithContext, type Kind, norm } from "./itn.ts";
+import { CLI_ONLY_COMMANDS, CLI_SUBCOMMANDS } from "./itnCode.ts";
 import {
   type Action,
   caseLocked,
@@ -163,46 +164,6 @@ function danglingNonseamTerminal(
   return PREPOSITIONS.includes(left) && AUXILIARIES.includes(norm(rightRaw).replaceAll("’", "'"));
 }
 
-const CLI_ONLY_COMMANDS = [
-  "bunx",
-  "chmod",
-  "chown",
-  "journalctl",
-  "kubectl",
-  "mkdir",
-  "npm",
-  "npx",
-  "pnpm",
-  "podman",
-  "pytest",
-  "rustc",
-  "rustup",
-  "sudo",
-  "systemctl",
-];
-const CLI_SUBCOMMANDS = [
-  "branch",
-  "build",
-  "check",
-  "checkout",
-  "clippy",
-  "clone",
-  "commit",
-  "diff",
-  "fetch",
-  "fmt",
-  "install",
-  "log",
-  "merge",
-  "nextest",
-  "pull",
-  "push",
-  "rebase",
-  "run",
-  "stash",
-  "status",
-  "test",
-];
 const PROSE_SENTENCE_CLOSERS = ',?!;:"”)]';
 
 /** CLI words that stay lowercase at a sentence start ("npm install", "git status"). */

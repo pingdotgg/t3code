@@ -372,7 +372,83 @@ function parsePieces(pairs: ReadonlyArray<Word>): Piece[] {
 // The reference compares these lengths in UTF-8 bytes.
 const byteLength = (text: string) => Buffer.byteLength(text, "utf8");
 
-function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
+export const CLI_ONLY_COMMANDS = [
+  "bunx",
+  "chmod",
+  "chown",
+  "journalctl",
+  "kubectl",
+  "mkdir",
+  "npm",
+  "npx",
+  "pnpm",
+  "podman",
+  "pytest",
+  "rustc",
+  "rustup",
+  "sudo",
+  "systemctl",
+];
+export const CLI_SUBCOMMANDS = [
+  "branch",
+  "build",
+  "check",
+  "checkout",
+  "clippy",
+  "clone",
+  "commit",
+  "diff",
+  "fetch",
+  "fmt",
+  "install",
+  "log",
+  "merge",
+  "nextest",
+  "pull",
+  "push",
+  "rebase",
+  "run",
+  "stash",
+  "status",
+  "test",
+];
+const COMMAND_WORDS = new Set([...CLI_ONLY_COMMANDS, ...CLI_SUBCOMMANDS, "cargo", "git"]);
+
+const isDash = (piece: Piece | undefined) => piece?.sym === true && piece.text === "-";
+const isWord = (piece: Piece | undefined) => piece?.sym === false;
+const hasSymbol = (pieces: ReadonlyArray<Piece>, symbols: string) =>
+  pieces.some((piece) => piece.sym && symbols.includes(piece.text));
+
+/**
+ * Pieces that start a flag and so follow a space: `build --release`, `build -- --mode`.
+ * "build dash dash release" and "btn dash dash active" are the same words, so a pair of dashes
+ * between two words is a flag only after a command word or a file path; a name such as
+ * `btn--active` stays joined. Four dashes are always the `--` separator and a flag.
+ */
+function flagStarts(pieces: ReadonlyArray<Piece>, prev: string | undefined): ReadonlySet<number> {
+  const runs: Array<{ readonly start: number; readonly length: number }> = [];
+  for (let i = 1; i < pieces.length; i += 1) {
+    if (!isDash(pieces[i])) continue;
+    const start = i;
+    while (isDash(pieces[i + 1])) i += 1;
+    if (isWord(pieces[start - 1]) && isWord(pieces[i + 1]))
+      runs.push({ start, length: i + 1 - start });
+  }
+  const pair = runs.find((run) => run.length === 2);
+  const afterCommand =
+    pair !== undefined &&
+    ((prev !== undefined && COMMAND_WORDS.has(norm(prev))) ||
+      (hasSymbol(pieces.slice(0, pair.start), "./") &&
+        !hasSymbol(pieces.slice(pair.start + 2), "./\\")));
+  const starts = new Set<number>();
+  for (const run of runs) {
+    if (run.length === 4) starts.add(run.start).add(run.start + 2);
+    else if (run.length === 2 && afterCommand) starts.add(run.start);
+  }
+  return starts;
+}
+
+function symbolCode(pairs: ReadonlyArray<Word>, prev: string | undefined): string | undefined {
   const pieces = parsePieces(pairs);
   const symCount = pieces.filter((piece) => piece.sym).length;
   if (symCount === 0 || pieces.length < 2) return undefined;
@@ -426,7 +502,8 @@ function symbolCode(pairs: ReadonlyArray<Word>): string | undefined {
         return undefined;
     }
   }
-  const joined = pieces.map((piece) => piece.cased).join("");
+  const flags = flagStarts(pieces, prev);
+  const joined = pieces.map((piece, i) => (flags.has(i) ? " " : "") + piece.cased).join("");
   return CODE_MARK.test(joined) ? joined : undefined;
 }
 
@@ -529,13 +606,13 @@ function isUnprefixedCamelIdentifier(words: ReadonlyArray<Word>): boolean {
 }
 
 /** A CODE span: "foo underscore bar" is `foo_bar`, "use state" is `useState`. */
-export function code(tokens: ReadonlyArray<string>): string | undefined {
+export function code(tokens: ReadonlyArray<string>, prev: string | undefined): string | undefined {
   const pairs: Word[] = tokens
     .map((raw) => ({ raw, lower: norm(raw) }))
     .filter((word) => word.lower !== "");
   if (pairs.length === 0) return undefined;
   const words = pairs.map((word) => word.lower);
-  const joined = symbolCode(pairs);
+  const joined = symbolCode(pairs, prev);
   if (joined !== undefined) return joined;
   if (parsePieces(pairs).some((piece) => piece.sym)) return undefined;
   let rest: Word[] | undefined;
