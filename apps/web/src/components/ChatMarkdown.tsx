@@ -247,6 +247,7 @@ import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
+import { useMoorageMention } from "../moorage/mentions/MoorageMention";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -1490,6 +1491,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    const moorageMention = useMoorageMention(href, props, node, threadRef, children);
+    if (moorageMention) return moorageMention;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;

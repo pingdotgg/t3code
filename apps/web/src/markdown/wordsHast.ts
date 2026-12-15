@@ -25,6 +25,7 @@ import {
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
+import { workMentionParts } from "../moorage/mentions/workMention";
 
 /** What a kind of message adds to chat Markdown. Pass a stable object: renderers cache by it. */
 export interface MarkdownExtensions {
@@ -830,6 +831,9 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
       return linked;
     });
   }
+  const { changeRequest, inert, preview } = walk.options.extensions;
+  if (!changeRequest && !inert && !preview)
+    parts = parts.flatMap((part) => (part.type === "text" && workMentionParts(part.value)) || part);
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 

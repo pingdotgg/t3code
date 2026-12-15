@@ -220,7 +220,7 @@ const productsStateAtom = Atom.make((get): ProductsState => {
     : next;
 }).pipe(Atom.withLabel("moorage-products"));
 
-const productsAtom = Atom.make((get) => get(productsStateAtom).products);
+export const productsAtom = Atom.make((get) => get(productsStateAtom).products);
 
 /** How many Work Items a thread holds, by `environmentId\nthreadId`: what reads it redraws only when that changes. */
 export const threadWorkCountAtom = Atom.family((threadKey: string) =>
