@@ -886,6 +886,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          reply={message.projectedItem}
         />
       ) : null}
       {attachments.map((attachment) =>
