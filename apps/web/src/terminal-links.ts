@@ -53,12 +53,14 @@ const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
 // GNU Make starts a fatal diagnostic with the file and line, e.g. `Makefile:2: *** missing separator`.
 const MAKE_LOCATION = String.raw`^(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+(?=: \*{3} )`;
+// One of dash's own messages, as in `./deploy.sh: 3: nosuchcmd: not found`.
+const DASH_ERROR = String.raw`(?:Syntax error: .+|arithmetic expression: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|set: Illegal option -.+|exit: Illegal number: .+|cd: can't cd to .+|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set(?: or null)?|is read only))\s*$`;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
-// A bare `name.ext` needs `:line:col`, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, Terraform `on ... line N,` or GNU Make `:N: ***`.
+// A bare `name.ext` needs `:line:col`, a TS or C# location, a Sass ` 3:10  ` after `.scss` or `.sass`, or at line start a Bash `: line N:`, a dash error, Terraform `on ... line N,` or GNU Make `:N: ***`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
+  String.raw`${MAKE_LOCATION}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:|(?<=\.s[ac]ss) \d+:\d+ {2}))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:|: \d+: ${DASH_ERROR})|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -99,8 +101,7 @@ const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 // The `: 3: ` of dash, read only when one of dash's own messages (from its parser, `set`, `cd`,
 // `exit`, `shift`, `local`, `read` and read-only variables) runs to the end of the line:
 // `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`.
-const DASH_LINE_AFTER_PATH_PATTERN =
-  /^: (\d+): (?:Syntax error: .+|arithmetic expression: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|set: Illegal option -.+|exit: Illegal number: .+|cd: can't cd to .+|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set|is read only))\s*$/u;
+const DASH_LINE_AFTER_PATH_PATTERN = new RegExp(String.raw`^: (\d+): ${DASH_ERROR}`, "u");
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;

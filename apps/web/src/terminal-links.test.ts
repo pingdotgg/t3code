@@ -82,12 +82,13 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
-  it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
-    "does not treat prose or unsupported locations as a path: %s",
-    (line) => {
-      expect(extractTerminalLinks(line)).toEqual([]);
-    },
-  );
+  it.each([
+    "see README.md, Node.js v22 on 127.0.0.1:3000",
+    "  notes.txt 3:10  saved",
+    "app.log: 3: not found in cache",
+  ])("does not treat prose or unsupported locations as a path: %s", (line) => {
+    expect(extractTerminalLinks(line)).toEqual([]);
+  });
 
   it("keeps quoted paths and URLs separate without duplicate partial paths", () => {
     const path = String.raw`C:\Jane Doe\index.ts:12`;
@@ -427,6 +428,8 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh:3"],
+    ["./deploy.sh: 3: MISSING: parameter not set or null", "./deploy.sh:3"],
+    ["deploy.sh: 13: nosuchcmd: not found", "deploy.sh:13"],
     ['./deploy: 12: Syntax error: "fi" unexpected (expecting "then")', "./deploy:12"],
     ["./app.log: 3: not found in cache", "./app.log"],
     ["./app.log: 3: started", "./app.log"],
