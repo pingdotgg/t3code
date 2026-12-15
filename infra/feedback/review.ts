@@ -1,11 +1,27 @@
 // oxlint-disable effecttsgo/global-fetch, effecttsgo/global-date, effecttsgo/crypto-random-uuid -- Worker sessions use the runtime clock, Web Crypto and fetch.
 import { EncryptJWT, base64url, jwtDecrypt } from "jose";
 import { FEEDBACK_ORIGIN } from "@t3tools/contracts/feedbackFix";
-import { control, profile, refused, reviewAccess } from "./control.ts";
+import { control, profile, refused, reviewAccess, runSummary, runsResource } from "./control.ts";
 import type { Job } from "./state.ts";
 
 const callback = FEEDBACK_ORIGIN + "/oauth/callback";
+export const clientId = FEEDBACK_ORIGIN + "/oauth/client.json";
 const cookieName = "__Host-s3-review";
+
+export function clientMetadata() {
+  return Response.json(
+    {
+      client_id: clientId,
+      client_name: "S3 Code feedback review",
+      client_uri: FEEDBACK_ORIGIN + "/review",
+      redirect_uris: [callback],
+      application_type: "web",
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code"],
+    },
+    { headers: { "cache-control": "public, max-age=3600" } },
+  );
+}
 const sessionSeconds = 600;
 const cookie = (value: string) =>
   `${cookieName}=${value}; Max-Age=${value ? sessionSeconds : 0}; Path=/; HttpOnly; SameSite=Lax; Secure`;
@@ -43,7 +59,7 @@ export async function currentApproval(job: Job, secret: string) {
     proof?.run === job.run &&
     proof.commit === job.commitId &&
     typeof proof.token === "string" &&
-    (await reviewAccess(proof.token, job.run, "run")) !== null
+    (await reviewAccess(proof.token).catch(() => false))
   );
 }
 
@@ -69,38 +85,23 @@ export async function signIn(request: Request, run: string, secret: string) {
   if (request.method !== "GET" || request.headers.get("sec-fetch-site") !== "same-origin") {
     throw refused(403, "Start sign-in from the review page.");
   }
-  const registration = await fetch(control + "/oauth/register", {
-    method: "POST",
-    redirect: "manual",
-    signal: AbortSignal.timeout(10000),
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      client_name: "S3 Code feedback review",
-      redirect_uris: [callback],
-      application_type: "web",
-      token_endpoint_auth_method: "none",
-      grant_types: ["authorization_code"],
-    }),
-  });
-  if (!registration.ok) throw refused(502, "Could not start sign-in.");
-  const { client_id } = await registration.json<{ client_id: string }>();
   const verifier = base64url.encode(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
   const state = crypto.randomUUID();
   const params = new URLSearchParams({
-    client_id,
+    client_id: clientId,
     redirect_uri: callback,
     response_type: "code",
     scope: "sbx:read",
     state,
     run_profile: profile,
-    resource: control + "/mcp",
+    resource: runsResource,
     code_challenge: base64url.encode(new Uint8Array(challenge)),
     code_challenge_method: "S256",
   });
   return redirect(
     control + "/oauth/authorize?" + params.toString(),
-    await sealed(secret, { client_id, verifier, run, state }),
+    await sealed(secret, { verifier, run, state }),
   );
 }
 
@@ -113,7 +114,6 @@ export async function completeLogin(request: Request, secret: string) {
     !session ||
     !session.state ||
     session.state !== params.get("state") ||
-    typeof session.client_id !== "string" ||
     typeof session.run !== "string" ||
     typeof session.verifier !== "string"
   ) {
@@ -124,10 +124,10 @@ export async function completeLogin(request: Request, secret: string) {
     redirect: "manual",
     signal: AbortSignal.timeout(10000),
     body: new URLSearchParams({
-      client_id: session.client_id,
+      client_id: clientId,
       grant_type: "authorization_code",
       redirect_uri: callback,
-      resource: control + "/mcp",
+      resource: runsResource,
       code,
       code_verifier: session.verifier,
     }),
@@ -153,7 +153,8 @@ export async function reviewer(request: Request, secret: string) {
   const token = session.token;
   return {
     csrf: session.csrf,
-    access: (run: string | null, view: "inbox" | "run") => reviewAccess(token, run, view),
+    access: () => reviewAccess(token),
+    summary: (run: string) => runSummary(token, run),
     approvalFor: async (run: string, commit: string) => {
       const expires = expiry();
       return {

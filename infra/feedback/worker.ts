@@ -17,7 +17,15 @@ import {
   runRequest,
   workflow,
 } from "./control.ts";
-import { completeLogin, currentApproval, fromReview, leave, reviewer, signIn } from "./review.ts";
+import {
+  clientMetadata,
+  completeLogin,
+  currentApproval,
+  fromReview,
+  leave,
+  reviewer,
+  signIn,
+} from "./review.ts";
 import { inboxPage, reviewError, signInPage, type InboxRow } from "./inbox.ts";
 import styles from "./inbox.css";
 import icon from "../../apps/web/public/favicon-32x32.png";
@@ -77,6 +85,7 @@ export default {
     if (request.method === "GET") {
       if (url.pathname === "/" || url.pathname === "/review/")
         return Response.redirect(FEEDBACK_ORIGIN + "/review", 302);
+      if (url.pathname === "/oauth/client.json") return clientMetadata();
       if (url.pathname === "/favicon.ico")
         return new Response(icon, {
           headers: { "content-type": "image/png", "cache-control": "public, max-age=86400" },
@@ -136,23 +145,21 @@ export default {
           if (viewing) return signInPage(run);
           throw refused(403, "Open the review again.");
         }
-        const anchor = await inbox.accessRun(run);
-        const access = await reviewerSession.access(anchor, run === anchor ? "run" : "inbox");
-        if (!access) {
+        const allowed = await reviewerSession.access();
+        if (!allowed) {
           if (viewing) return signInPage(run, true);
           throw refused(403, "Your account cannot review this change.");
         }
         if (viewing) {
-          // Profile access alone cannot reveal requests that have no sandbox yet.
-          if (!anchor) return inboxPage([], null, reviewerSession.csrf, { missing: !!run });
+          const summary = run ? await reviewerSession.summary(run) : "";
           return await inbox.view(
             run,
             reviewerSession.csrf,
             url.searchParams.has("panel"),
-            run === anchor ? access.summary : "",
+            summary,
           );
         }
-        if (!run || run !== anchor) throw refused(404, "No such request.");
+        if (!run) throw refused(404, "No such request.");
         const data = await request.formData();
         if (data.get("csrf") !== reviewerSession.csrf) throw refused(403, "Open the review again.");
         const action = String(data.get("decision"));
@@ -344,19 +351,6 @@ export class Feedback extends DurableObject<Bindings> {
     } catch (error) {
       return failure(error);
     }
-  }
-
-  // Only profile admins can read an inbox service key's runs through their own OAuth grant.
-  // Never use a caller-supplied ID as proof unless it belongs to this inbox.
-  async accessRun(run: string) {
-    return (
-      this.sql
-        .exec<{ run: string }>(
-          "SELECT run FROM jobs WHERE run IS NOT NULL ORDER BY run=? DESC, created DESC LIMIT 1",
-          run,
-        )
-        .toArray()[0]?.run ?? null
-    );
   }
 
   async view(run: string, csrf: string, panel: boolean, summary: string) {

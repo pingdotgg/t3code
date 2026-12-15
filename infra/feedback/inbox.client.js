@@ -64,6 +64,8 @@ if (inbox) {
     }
     inbox.querySelector(".refresh").href = inboxUrl();
     inbox.querySelector(".test-info").hidden = section !== "tests";
+    const dispatchBanner = inbox.querySelector(".dispatch-banner");
+    if (dispatchBanner) dispatchBanner.hidden = section !== "open";
     const word = query.value.trim().toLowerCase();
     const filtering = Boolean(word || platform.value);
     let count = 0;
@@ -133,6 +135,36 @@ if (inbox) {
     order();
   });
 
+  function bindCopyButtons(container) {
+    for (const button of container.querySelectorAll("[data-copy-text]")) {
+      button.addEventListener("click", async () => {
+        const text = button.dataset.copyText;
+        if (!text) return;
+        const label = button.getAttribute("aria-label") || "Copy";
+        try {
+          await navigator.clipboard.writeText(text);
+          button.setAttribute("aria-label", "Copied");
+          button.title = "Copied";
+          const toast = dialog.open ? dialog.querySelector(".toast") : null;
+          if (toast) {
+            toast.textContent = "Command copied";
+            toast.hidden = false;
+            setTimeout(() => {
+              toast.hidden = true;
+            }, 2200);
+          }
+          setTimeout(() => {
+            button.setAttribute("aria-label", label);
+            button.title = "Copy command";
+          }, 1800);
+        } catch {
+          button.title = "Select and copy the command";
+        }
+      });
+    }
+  }
+  bindCopyButtons(inbox);
+
   function closeOnBackdrop(modal) {
     modal.addEventListener("click", (event) => {
       if (event.target !== modal) return;
@@ -147,6 +179,7 @@ if (inbox) {
     });
   }
   function showRequest() {
+    bindCopyButtons(dialog);
     const close = dialog.querySelector("[data-close]");
     close.addEventListener("click", (event) => {
       event.preventDefault();

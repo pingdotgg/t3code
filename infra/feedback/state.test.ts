@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { profile, reviewAccess } from "./control.ts";
+import { profile, reviewAccess, runSummary } from "./control.ts";
+import { clientId, clientMetadata } from "./review.ts";
 import { cancel, decide, finish, progress, receipt, submission } from "./state.ts";
 import { inboxPage, signInPage } from "./inbox.ts";
 
@@ -27,22 +28,48 @@ const candidate = { ...reported, commitId: commit, lease: "34" };
 const checked = finish(candidate, "34", true, base);
 
 describe("feedback publication", () => {
-  it("requires the exact service run in the authorized profile and fails closed on MCP errors", async () => {
+  it("verifies profile admin access via REST, separates service errors from denials, and treats run summary as best-effort", async () => {
     using network = vi.spyOn(globalThis, "fetch");
-    const inbox = (runs: unknown[]) => {
-      network.mockResolvedValueOnce(Response.json({ result: { structuredContent: { runs } } }));
-      return reviewAccess("reviewer", run, "inbox");
-    };
-    expect(await inbox([{ id: run, profile }])).toEqual({ summary: "" });
-    expect(await inbox([{ id: input.id, profile, sandbox: run }])).toBeNull();
-    expect(await inbox([{ id: run, profile: "other" }])).toBeNull();
-    expect(await inbox([])).toBeNull();
-    network.mockResolvedValueOnce(new Response(null, { status: 403 }));
-    expect(await reviewAccess("reviewer", run, "run")).toBeNull();
     network.mockResolvedValueOnce(
-      Response.json({ result: { isError: true, structuredContent: { id: run, profile } } }),
+      Response.json({ profile, person: "alex", admin: true, canSubmit: true }),
     );
-    await expect(reviewAccess("reviewer", run, "run")).rejects.toMatchObject({ status: 502 });
+    expect(await reviewAccess("reviewer")).toBe(true);
+    network.mockResolvedValueOnce(
+      Response.json({ profile, person: "cole", admin: false, canSubmit: false }),
+    );
+    expect(await reviewAccess("reviewer")).toBe(false);
+    network.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    expect(await reviewAccess("reviewer")).toBe(false);
+    network.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    expect(await reviewAccess("reviewer")).toBe(false);
+    network.mockResolvedValueOnce(new Response(null, { status: 500 }));
+    await expect(reviewAccess("reviewer")).rejects.toMatchObject({ status: 503 });
+    network.mockResolvedValueOnce(Response.json({ profile: "other", admin: true }));
+    await expect(reviewAccess("reviewer")).rejects.toMatchObject({ status: 502 });
+    network.mockRejectedValueOnce(new Error("offline"));
+    await expect(reviewAccess("reviewer")).rejects.toMatchObject({ status: 503 });
+
+    network.mockResolvedValueOnce(
+      Response.json({
+        id: run,
+        profile,
+        outputs: { "report.json": JSON.stringify({ run, summary: "Updated sidebar icon." }) },
+      }),
+    );
+    expect(await runSummary("reviewer", run)).toBe("Updated sidebar icon.");
+    network.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    expect(await runSummary("reviewer", run)).toBe("");
+    network.mockRejectedValueOnce(new Error("timeout"));
+    expect(await runSummary("reviewer", run)).toBe("");
+
+    const meta = (await clientMetadata().json()) as {
+      client_id: string;
+      grant_types: string[];
+      token_endpoint_auth_method: string;
+    };
+    expect(meta.client_id).toBe(clientId);
+    expect(meta.grant_types).toEqual(["authorization_code"]);
+    expect(meta.token_endpoint_auth_method).toBe("none");
   });
 
   it("trusts only independent checks for the assigned run and the reviewed revision", () => {
@@ -91,9 +118,13 @@ describe("feedback publication", () => {
     expect(signedOut).toContain(`href="/review/${run}/login"`);
     expect(signedOut).not.toContain("decorative icon");
     expect(signedOut).not.toContain("actions/workflows");
-    expect(await inboxPage([], reported, "csrf").text()).toContain(
-      "actions/workflows/feedback.yml",
-    );
+    const verifying = await inboxPage([], reported, "csrf").text();
+    expect(verifying).toContain("actions/workflows/feedback.yml");
+    expect(verifying).toContain("Action needed: run independent checks");
+    expect(verifying).toContain("gh workflow run feedback.yml");
+    expect(verifying).toContain("Sandbox patch (not yet checked)");
+    expect(verifying).not.toContain("<script>");
+    expect(verifying).toContain("&lt;script&gt;");
     expect(await inboxPage([], candidate, "csrf").text()).toContain("actions/runs/34");
     const username = "alice<admin>";
     const page = await inboxPage([], checked, "csrf", { username }).text();

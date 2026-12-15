@@ -5,6 +5,7 @@ import { FEEDBACK_ORIGIN, FEEDBACK_ISSUER } from "@t3tools/contracts/feedbackFix
 
 export const control = "https://sbx.spandrelresearch.com";
 export const profile = "t3-feedback";
+export const runsResource = `${control}/v1/profiles/${profile}/runs`;
 export const repo = "colechristini/t3code";
 const issuer = FEEDBACK_ISSUER;
 const actions = "https://token.actions.githubusercontent.com";
@@ -124,62 +125,61 @@ export async function runRequest(token: string, path: string, body?: object) {
   return run;
 }
 
-// A key's runs are private to that key and current profile admins. The browser must
-// complete its own PKCE flow. A bearer presented directly to this service never suffices.
-export async function reviewAccess(token: string, run: string | null, view: "inbox" | "run") {
-  // The inbox only needs proof that this account can see a service-owned run.
-  // Fetch selected result files only for the individual review.
-  const list = view === "inbox" || !run;
-  const response = await fetch(control + "/mcp", {
-    method: "POST",
-    redirect: "manual",
-    signal: AbortSignal.timeout(10000),
-    headers: {
-      authorization: "Bearer " + token,
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: list
-        ? { name: "profile_runs", arguments: { profile, limit: 1, filter: run ?? undefined } }
-        : { name: "profile_run", arguments: { profile, id: run } },
-    }),
-  });
-  if (response.status === 401 || response.status === 403) return null;
-  if (!response.ok) throw refused(502, "Could not check feedback access.");
-  const data = await response.json<{
-    result?: {
-      isError?: boolean;
-      structuredContent?: {
-        id?: string;
-        profile?: string;
-        runs?: ReadonlyArray<{ id?: string; profile?: string }>;
-        outputs?: Record<string, string>;
-      };
-    };
-  }>();
-  const item = data.result?.structuredContent;
-  if (data.result?.isError || !item) throw refused(502, "Could not check feedback access.");
-  if (list) {
-    if (!Array.isArray(item.runs)) throw refused(502, "Unexpected run list.");
-    const match = item.runs[0];
-    // MCP's filter is a text search, so a match alone is not proof.
-    if (run && (match?.id !== run || match.profile !== profile)) return null;
-    return { summary: "" };
+// The browser completes its own PKCE flow for a read-only run_profile REST token.
+// Access is checked directly via GET /v1/profiles/{profile}/runs/access, independent of
+// whether any specific retained run still exists on the control plane.
+export async function reviewAccess(token: string) {
+  let response: Response;
+  try {
+    response = await fetch(`${runsResource}/access`, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        authorization: "Bearer " + token,
+        accept: "application/json",
+      },
+    });
+  } catch {
+    throw refused(503, "Could not reach the control plane to check feedback access.");
   }
-  if (item.id !== run || item.profile !== profile) return null;
-  const report = item.outputs?.["report.json"];
-  if (report) {
-    try {
-      const parsed = JSON.parse(report) as { run?: unknown; summary?: unknown };
-      if (parsed?.run === run && typeof parsed.summary === "string")
-        return { summary: parsed.summary.slice(0, 1500) };
-    } catch {
-      // A missing or malformed sandbox write-up cannot change the authorization decision.
+  if (response.status === 401 || response.status === 403) return false;
+  if (!response.ok) throw refused(503, "Could not check feedback access.");
+  const data = await response.json<{ profile?: unknown; admin?: unknown }>().catch(() => null);
+  if (!data || data.profile !== profile || typeof data.admin !== "boolean") {
+    throw refused(502, "Unexpected feedback access response.");
+  }
+  return data.admin;
+}
+
+// Best-effort display data for a single run's sandbox summary. Missing or expired runs
+// never affect authorization.
+export async function runSummary(token: string, run: string) {
+  try {
+    const response = await fetch(`${runsResource}/${encodeURIComponent(run)}`, {
+      method: "GET",
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: {
+        authorization: "Bearer " + token,
+        accept: "application/json",
+      },
+    });
+    if (!response.ok) return "";
+    const item = await response.json<{
+      id?: unknown;
+      profile?: unknown;
+      outputs?: Record<string, string>;
+    }>();
+    if (item?.id !== run || item.profile !== profile) return "";
+    const report = item.outputs?.["report.json"];
+    if (!report) return "";
+    const parsed = JSON.parse(report) as { run?: unknown; summary?: unknown };
+    if (parsed?.run === run && typeof parsed.summary === "string") {
+      return parsed.summary.slice(0, 1500);
     }
+  } catch {
+    // A missing, expired, or malformed sandbox write-up never changes authorization.
   }
-  return { summary: "" };
+  return "";
 }
