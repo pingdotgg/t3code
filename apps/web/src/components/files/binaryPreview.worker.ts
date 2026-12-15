@@ -12,7 +12,7 @@ import {
   type BinaryWorkerRequest,
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
-import { isPreviewError, PreviewError } from "./previewFailure";
+import { isPreviewError, previewFailure, PreviewError } from "./previewFailure";
 import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
@@ -20,7 +20,7 @@ let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 let diskImage: DiskImageListing | null = null;
-let diskImageEntries: Promise<unknown> = Promise.resolve();
+let activeEntry: { readonly id: number; readonly controller: AbortController } | null = null;
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -58,7 +58,10 @@ const GZIP_MAX_FALSE_CUTS = 16;
 
 async function gunzip(bytes: ArrayBuffer) {
   const data = new Uint8Array(bytes);
-  const limit = Math.min(BINARY_PREVIEW_MAX_BYTES, data.length * ARCHIVE_MAX_RATIO);
+  const limit = Math.min(
+    Math.max(BINARY_PREVIEW_MAX_BYTES, data.length),
+    data.length * ARCHIVE_MAX_RATIO,
+  );
   const isHeader = (at: number) => data[at] === 0x1f && data[at + 1] === 0x8b && data[at + 2] === 8;
   const members: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
@@ -161,7 +164,6 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       path.length > 1024 ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
-      size > BINARY_PREVIEW_MAX_BYTES ||
       offset + 512 + size > bytes.length
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
@@ -238,22 +240,38 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   return listed;
 }
 
+function storedEntry(path: string) {
+  const bytes = files.get(path);
+  if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
+  if (typeof bytes === "number" || bytes.length > ARCHIVE_ENTRY_MAX_BYTES)
+    throw new PreviewError({ code: "archive-entry-too-large" });
+  return bytes;
+}
+
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
-  if (input.type === "entry" && diskImage) {
-    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
-    const image = diskImage;
-    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
-    diskImageEntries = read.catch(() => undefined);
-    const bytes = await read;
-    reply({ type: "entry", path: input.path, bytes });
+  if (input.type === "cancel-entry") {
+    if (activeEntry?.id === input.id) {
+      activeEntry.controller.abort();
+      activeEntry = null;
+    }
     return;
   }
   if (input.type === "entry") {
-    const bytes = files.get(input.path);
-    if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
-    if (typeof bytes === "number" || bytes.length > ARCHIVE_ENTRY_MAX_BYTES)
-      throw new PreviewError({ code: "archive-entry-too-large" });
-    reply({ type: "entry", path: input.path, bytes });
+    activeEntry?.controller.abort();
+    const current = { id: input.id, controller: new AbortController() };
+    activeEntry = current;
+    const { signal } = current.controller;
+    try {
+      const bytes = diskImage
+        ? await diskImage.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES, signal)
+        : storedEntry(input.path);
+      if (!signal.aborted) reply({ type: "entry", id: input.id, path: input.path, bytes });
+    } catch (cause) {
+      if (!signal.aborted)
+        reply({ type: "error", id: input.id, ...previewFailure(cause, "preview-failed") });
+    } finally {
+      if (activeEntry === current) activeEntry = null;
+    }
     return;
   }
   if (input.type === "rows") {
@@ -289,7 +307,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     return;
   }
   if ("src" in input) {
-    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES);
+    const source = await httpByteSource(
+      input.src,
+      input.fullDownloadLimit ?? BINARY_PREVIEW_MAX_BYTES,
+    );
     diskImage = await listDiskImage(source);
     reply({
       type: "archive",
@@ -299,8 +320,6 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     });
     return;
   }
-  if (input.bytes.byteLength > BINARY_PREVIEW_MAX_BYTES)
-    throw new PreviewError({ code: "file-too-large" });
   if (input.kind === "sqlite") {
     const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
       import("sql.js"),
@@ -333,7 +352,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       (input.bytes.byteLength >= 4 &&
         [0x04034b50, 0x06054b50].includes(new DataView(input.bytes).getUint32(0, true)))
     ) {
-      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, { password });
+      const archive = await boundedZip(input.bytes, BINARY_PREVIEW_MAX_BYTES, {
+        password,
+        maxFileBytes: Infinity,
+        totalLimit: Math.max(BINARY_PREVIEW_MAX_BYTES, input.bytes.byteLength),
+      });
       entries = [...archive].map(([path, file]) => {
         files.set(path, file.bytes);
         return {

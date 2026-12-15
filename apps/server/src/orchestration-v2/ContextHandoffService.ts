@@ -15,6 +15,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import * as HistoryReads from "../diagnostics/HistoryReads.ts";
+
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -26,9 +28,10 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
-import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -86,7 +89,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
@@ -370,8 +373,35 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
   return [header, ...selected].join("\n\n");
 }
 
+function withReplySources(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (
+    item.type !== "user_message" ||
+    !item.context?.records.some((record) => record.kind === "response")
+  )
+    return item;
+
+  const referenced = new Set(
+    collectComposerContextReferences(item.text)
+      .filter((ref) => ref.kind === "response")
+      .map((ref) => ref.contextId),
+  );
+  let text = item.text;
+  for (const record of item.context.records) {
+    if (record.kind !== "response" || !("citation" in record) || !referenced.has(record.contextId))
+      continue;
+    const { threadId, environmentId } = record.citation;
+    const source = JSON.stringify({ threadId, environmentId, itemId: record.itemId })
+      .replaceAll("&", "\\u0026")
+      .replaceAll("<", "\\u003c")
+      .replaceAll(">", "\\u003e");
+    text += `\n[Reply ${record.contextId}: t3_thread_read(${source})]`;
+  }
+  return text === item.text ? item : { ...item, text };
+}
+
 const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffService.layer")(
   function* () {
+    const observe = yield* HistoryReads.HistoryReads;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const historyBudget = handoffByteCap(
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
@@ -413,6 +443,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coverage,
           budget: historyBudget,
         });
+        observe?.("handoff", input.items, selected.messages);
         return {
           id: handoffId,
           transferId: null,
@@ -477,12 +508,13 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(limitCommandOutput(item));
+            const message = historicalMessage(limitCommandOutput(withReplySources(item)));
             return message === null ? [] : [message];
           }),
           coverage,
           budget: historyBudget,
         });
+        observe?.("handoff", input.deltaItems, selected.messages);
         return {
           id: handoffId,
           transferId: input.transferId,
@@ -525,7 +557,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
-      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -553,7 +585,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       });
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          const message = historicalMessage(limitCommandOutput(item));
+          if ("skipped" in item) return [];
+          const message = historicalMessage(limitCommandOutput(withReplySources(item)));
           return message === null
             ? []
             : [
@@ -566,6 +599,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         coverage,
         budget: historyBudget,
       });
+      observe?.("handoff", input.items, selected.messages);
       return {
         id: handoffId,
         transferId: input.transferId,

@@ -17,6 +17,7 @@ import { type ComponentRef, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingApprovalCardProps {
@@ -32,6 +33,7 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
@@ -73,23 +75,21 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </View>
       ) : detail ? (
         <>
+          <ApprovalTextScroll parts={detail.parts} />
           {detail.hiddenLength > 0 ? (
             <>
-              <ApprovalTextScroll parts={detail.parts} />
               <Text className="font-sans text-xs leading-normal text-warning-foreground">
                 {gt`${plural(
                   { count: detail.hiddenLength },
                   {
-                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} character in the middle is not shown.`,
+                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString(locale) }} characters in the middle are not shown.`,
                   },
                 )} The text ends with:`}
               </Text>
               <ApprovalTextScroll parts={detail.tail} fromEnd />
             </>
-          ) : (
-            <ApprovalTextParts parts={detail.parts} />
-          )}
+          ) : null}
         </>
       ) : null}
       {props.approval.reason ? (
@@ -152,8 +152,8 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
 }
 
 /**
- * One end of text too long to show in full, in a box that scrolls on its own, so the note, the
- * other end and the buttons stay within reach. The end opens on its last line.
+ * Approval text in a height-capped box that scrolls on its own, so long prompts never push
+ * the approval buttons off-screen. When `fromEnd` is set, the box opens on its last line.
  */
 function ApprovalTextScroll(props: {
   readonly parts: ReadonlyArray<ApprovalTextPart>;
@@ -163,8 +163,9 @@ function ApprovalTextScroll(props: {
   return (
     <ScrollView
       ref={box}
-      className="max-h-40"
+      className="max-h-40 grow-0"
       nestedScrollEnabled
+      alwaysBounceVertical={false}
       onContentSizeChange={
         props.fromEnd ? () => box.current?.scrollToEnd({ animated: false }) : undefined
       }

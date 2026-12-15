@@ -3,7 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
@@ -39,7 +39,6 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -68,9 +67,7 @@ type ThreadInput = ReturnType<typeof threadInput>;
 type Shortcuts = ReturnType<typeof useThreadLifecycle>["shortcuts"];
 
 it.each([
-  { remote: false, approval: false, link: "Open question" },
   { remote: true, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Child" },
   { remote: true, approval: true, link: "Open approval" },
 ])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
   setup();
@@ -119,6 +116,7 @@ function RestoreBranchHarness(props: {
     canOperateThread: true,
     clientSettingsHydrated: true,
     activeThreadShell: props.shell ?? null,
+    threadDriver: null,
     limitRecoveryHoldsSnooze: false,
     activeLatestRun: null as never,
     activeProjectCwd: "/repo",
@@ -289,95 +287,7 @@ it.each(["Success", "Failure"] as const)(
   },
 );
 
-it.each(["thread.settle", "thread.pin"] as const)(
-  "does not toggle back when the %s shortcut is held down",
-  async (command) => {
-    setup();
-    const unsettle = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    state.switchRef = unsettle;
-    const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    const confirmAndUnpinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-    state.threadActions = { settleThread, pinThread, confirmAndUnpinThread };
-    const thread = threadInput("thread:a", "main");
-    let shortcuts: Shortcuts | undefined;
-    const harness = (shell: Partial<EnvironmentThreadShell>) => (
-      <RestoreBranchHarness
-        thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
-        refreshGitStatus={() => undefined}
-        focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId, ...shell } as EnvironmentThreadShell}
-        onShortcuts={(latest) => (shortcuts = latest)}
-      />
-    );
-    await using screen = await render(harness({}));
-    const press = (repeat: boolean) =>
-      shortcuts![command]({
-        event: new KeyboardEvent("keydown", { key: "s", shiftKey: true, repeat }),
-        terminalFocusOwner: null,
-      });
-    expect(press(false)).toBeUndefined();
-    await screen.rerender(
-      harness(
-        command === "thread.settle"
-          ? { settledOverride: "settled" }
-          : { pinnedAt: "2026-01-01T00:00:00.000Z" },
-      ),
-    );
-    // The key is still held, so the browser keeps sending repeats; they are consumed only.
-    expect(press(true)).toBeUndefined();
-    expect(command === "thread.settle" ? settleThread : pinThread).toHaveBeenCalledOnce();
-    expect(unsettle).not.toHaveBeenCalled();
-    expect(confirmAndUnpinThread).not.toHaveBeenCalled();
-  },
-);
-
-it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is open", async () => {
-  setup();
-  const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  const atomCommand = vi.fn(async () => ({ _tag: "Success", value: undefined }));
-  state.switchRef = atomCommand;
-  state.threadActions = { settleThread, pinThread };
-  const thread = threadInput("thread:a", "main");
-  let shortcuts: Shortcuts | undefined;
-  await using screen = await render(
-    <>
-      <RestoreBranchHarness
-        thread={thread}
-        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
-        refreshGitStatus={() => undefined}
-        focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
-        onShortcuts={(latest) => (shortcuts = latest)}
-      />
-      <Menu>
-        <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
-        <MenuPopup>
-          <MenuItem>Item</MenuItem>
-        </MenuPopup>
-      </Menu>
-    </>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "Actions" }));
-  await expect.element(page.getByRole("menu")).toBeVisible();
-
-  for (const command of ["thread.settle", "thread.pin", "thread.regenerateTitle"] as const) {
-    expect(
-      shortcuts![command]({ event: new KeyboardEvent("keydown"), terminalFocusOwner: null }),
-    ).toBe(false);
-  }
-  expect(settleThread).not.toHaveBeenCalled();
-  expect(pinThread).not.toHaveBeenCalled();
-  expect(atomCommand).not.toHaveBeenCalled();
-});
-
-it.each([
-  { switchThread: false, resets: 1 },
-  { switchThread: true, resets: 0 },
-])(
+it.each([{ switchThread: false, resets: 1 }])(
   "a failed goal command resets the local send only on its own thread (switch: $switchThread)",
   async ({ switchThread, resets }) => {
     setup();

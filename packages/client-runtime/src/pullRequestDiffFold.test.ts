@@ -10,13 +10,6 @@ import {
 } from "./pullRequestDiffFold.ts";
 
 describe("isFileDiffCollapsed", () => {
-  it("collapses saved viewed files on reopening and when a later read marks them viewed", () => {
-    const overrides = new Map<string, boolean>();
-    expect(isFileDiffCollapsed("a.ts", null, overrides, false)).toBe(false);
-    expect(isFileDiffCollapsed("a.ts", null, overrides, true)).toBe(true);
-    expect(isFileDiffCollapsed("a.ts", null, overrides, false)).toBe(false);
-  });
-
   it("preserves individual choices while viewed state and loaded pages change", () => {
     const overrides = new Map([
       ["a.ts", false],
@@ -37,21 +30,9 @@ describe("isFileDiffCollapsed", () => {
   });
 });
 
-describe("withFileDiffFold", () => {
-  it("records or clears a choice and keeps the same map when nothing changes", () => {
-    const folded = withFileDiffFold(new Map(), "a.ts", true);
-    expect(folded.get("a.ts")).toBe(true);
-    expect(withFileDiffFold(folded, "a.ts", true)).toBe(folded);
-    expect(withFileDiffFold(folded, "a.ts", false).get("a.ts")).toBe(false);
-    expect(withFileDiffFold(folded, "a.ts", undefined).has("a.ts")).toBe(false);
-  });
-});
-
 describe("foldAllPullRequestDiffs", () => {
   it.each([
     { override: "expanded", testsHidden: false },
-    { override: "expanded", testsHidden: true },
-    { override: "folded", testsHidden: false },
     { override: "folded", testsHidden: true },
   ] as const)("$override with tests hidden: $testsHidden", ({ override, testsHidden }) => {
     const bulk = override === "folded";

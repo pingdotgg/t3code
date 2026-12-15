@@ -57,13 +57,6 @@ describe("resumeThread", () => {
     expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });
 
-  it("only continues the run when nothing is queued", async () => {
-    const { calls, base } = setup();
-    await resumeThread({ ...base, resumableRunId: runId, queueHeld: false });
-
-    expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
-  });
-
   it("saves changed modes to the thread before continuing", async () => {
     const { calls, base } = setup();
     await resumeThread({

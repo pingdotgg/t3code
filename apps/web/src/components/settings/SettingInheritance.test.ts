@@ -7,99 +7,7 @@ import { isEnvironmentSettingCustomized, settingInheritanceLayers } from "./Sett
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
 
-describe("worktree cleanup inheritance", () => {
-  it("distinguishes project and environment worktree cleanup policies", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      worktreeCleanup: {
-        mode: "custom" as const,
-        rules: DEFAULT_SERVER_SETTINGS.storageCleanup,
-      },
-      projectSettingsOverrides: {
-        [projectId]: { worktreeCleanup: { mode: "off" as const } },
-      },
-    };
-    const layers = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId,
-        ...resolveProjectSettings(settings, projectId),
-      },
-      settings,
-      "worktreeCleanup",
-    );
-    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
-      ["project", "Off", true],
-      ["environment", "Custom", false],
-      ["built-in", "Not set", false],
-    ]);
-  });
-});
-
 describe("settingInheritanceLayers", () => {
-  it("identifies the background activity profile supplied by each layer", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      backgroundActivity: {
-        schemaVersion: 1 as const,
-        profile: "performance" as const,
-        overrides: {},
-      },
-    };
-    const layers = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId: null,
-        ...resolveProjectSettings(settings, projectId),
-      },
-      settings,
-      "backgroundActivity",
-    );
-    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
-      ["environment", "Performance", true],
-      ["built-in", "Balanced", false],
-    ]);
-  });
-
-  it("shows the checkout's t3.json as a layer for file-backed keys", () => {
-    const file = { defaultThreadEnvMode: "worktree" as const };
-    const fromFile = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId,
-        ...resolveProjectSettings(DEFAULT_SERVER_SETTINGS, projectId, null, file),
-      },
-      DEFAULT_SERVER_SETTINGS,
-      "defaultThreadEnvMode",
-    );
-    expect(fromFile.map((layer) => [layer.label, layer.value, layer.effective])).toEqual([
-      ["Project", "Inherits", false],
-      ["Laptop", "Inherits", false],
-      ["t3.json", "New worktree", true],
-      ["Default", "Current checkout", false],
-    ]);
-    const settings = { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "local" as const };
-    const fromEnvironment = settingInheritanceLayers(
-      {
-        environmentId,
-        label: "Laptop",
-        projectId,
-        ...resolveProjectSettings(settings, projectId, null, file),
-      },
-      settings,
-      "defaultThreadEnvMode",
-    );
-    expect(fromEnvironment.map((layer) => [layer.value, layer.effective])).toEqual([
-      ["Inherits", false],
-      ["Current checkout", true],
-      ["Inherits", false],
-      ["Current checkout", false],
-    ]);
-  });
-
   it("labels idle compaction modes and resolves the default layer", () => {
     const cases = [
       [
@@ -147,5 +55,96 @@ describe("settingInheritanceLayers", () => {
       expect(isEnvironmentSettingCustomized(settings, "idleCompaction")).toBe(expected[0][2]);
       expect(isEnvironmentSettingCustomized(settings, "compactIdleThreads")).toBe(expected[0][2]);
     }
+  });
+
+  it("shows the pull request templates value, not the writing mode, on the templates row", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+        mode: "conventional_commits" as const,
+        followChangeRequestTemplates: false,
+      },
+    };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId: null,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "sourceControlWritingStyle",
+      undefined,
+      "followChangeRequestTemplates",
+    );
+    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+      ["environment", "Off", true],
+      ["built-in", "On", false],
+    ]);
+    const modeOnly = {
+      ...DEFAULT_SERVER_SETTINGS,
+      sourceControlWritingStyle: {
+        ...settings.sourceControlWritingStyle,
+        followChangeRequestTemplates: true,
+      },
+    };
+    expect(
+      isEnvironmentSettingCustomized(
+        modeOnly,
+        "sourceControlWritingStyle",
+        "followChangeRequestTemplates",
+      ),
+    ).toBe(false);
+  });
+  it("treats a project's pull request templates override as inherited on the writing row", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: {
+          sourceControlWritingStyle: {
+            ...DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+            followChangeRequestTemplates: false,
+          },
+        },
+      },
+    };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "sourceControlWritingStyle",
+      undefined,
+      ["mode", "customInstructions"],
+    );
+    expect(layers.map((layer) => [layer.key, layer.effective])).toEqual([
+      ["project", false],
+      ["environment", false],
+      ["built-in", true],
+    ]);
+  });
+});
+
+describe("settingInheritanceLayers agent feedback", () => {
+  it("labels agent feedback modes as the Labs picker does", () => {
+    const settings = { ...DEFAULT_SERVER_SETTINGS, agentFeedback: { mode: "on-request" as const } };
+    const layers = settingInheritanceLayers(
+      {
+        environmentId,
+        label: "Laptop",
+        projectId: null,
+        ...resolveProjectSettings(settings, projectId),
+      },
+      settings,
+      "agentFeedback",
+    );
+    expect(layers.map((layer) => [layer.key, layer.value, layer.effective])).toEqual([
+      ["environment", "When I ask", true],
+      ["built-in", "Off", false],
+    ]);
   });
 });

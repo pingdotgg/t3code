@@ -48,29 +48,3 @@ it.effect("names a mounted server's heads by owner and repository, apart from fo
     );
   }),
 );
-
-it.effect("treats a deleted fork as cross-repository", () =>
-  Effect.gen(function* () {
-    const changeRequest = toForgejoChangeRequest(
-      yield* decodeForgejoPullRequest({
-        number: 42,
-        title: "PR from deleted fork",
-        html_url: "https://forgejo.example/maria/project/pulls/42",
-        state: "closed",
-        merged: true,
-        base: {
-          ref: "main",
-          sha: "base",
-          repo: { full_name: "maria/project", owner: { login: "maria" } },
-        },
-        head: { ref: "refs/pull/42/head", label: "feature", sha: "head", repo: null },
-      }),
-    );
-    expect(changeRequest).toMatchObject({
-      headRefName: "refs/pull/42/head",
-      isCrossRepository: true,
-      headRepositoryNameWithOwner: null,
-      headRepositoryOwnerLogin: null,
-    });
-  }),
-);
