@@ -1846,7 +1846,8 @@ function listenForImagePreview(
 /** apps/web ChatMarkdown's copy: a selection copies as the Markdown it renders, beside its HTML. */
 function listenForMarkdownCopy(node: HTMLElement) {
   node.addEventListener("copy", (event) => {
-    const selection = window.getSelection();
+    // A popped-out chat's selection belongs to its own window's document.
+    const selection = node.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
     const payload = chatMarkdownClipboardPayload(selection);
     if (!payload) return;
