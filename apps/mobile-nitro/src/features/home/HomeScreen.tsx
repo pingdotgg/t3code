@@ -573,7 +573,7 @@ function ChatsContent() {
     typeof selectedSplitDetail.params.threadId === "string"
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
       : null;
-  const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
+  const selectedThreadKey = useSidebarRowThreadKey(visible ? openSplitThreadKey : null);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
   const searching = searchQuery !== "";

@@ -79,6 +79,28 @@ describe("createInboxReturnTracker", () => {
     unsubscribe();
   });
 
+  it("grants no fresh grace to a finish that happened while no list listened", () => {
+    const tracker = createInboxReturnTracker();
+    tracker.observe([thread("a", true)]);
+    tracker.subscribe(() => undefined)();
+    vi.advanceTimersByTime(5_000);
+    const finished = {
+      ...thread("a", false),
+      latestRun: {
+        runId: RunId.make("run-a"),
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "1970-01-01T00:00:09.000Z",
+        startedAt: "1970-01-01T00:00:09.000Z",
+        completedAt: "1970-01-01T00:00:15.000Z",
+      },
+    };
+    vi.advanceTimersByTime(10_000);
+    tracker.observe([finished]);
+    expect(tracker.isWorking(finished)).toBe(false);
+    expect(tracker.returnedAt(finished)).toBe(15_000);
+  });
+
   it("cancels a transient return on resume and grants a fresh grace after the next finish", () => {
     const tracker = createInboxReturnTracker();
     tracker.observe([thread("a", false)]);

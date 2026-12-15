@@ -226,6 +226,9 @@ export function createInboxReturnTracker() {
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let version = 0;
+  // Set while no list listens, e.g. a hidden mobile list; a finish first seen afterwards is dated
+  // by its run's end, clamped to that window, so returning later grants no fresh grace.
+  let unobservedSince: number | null = null;
   const now = () => {
     // oxlint-disable-next-line effecttsgo/global-date -- The grace deadline is wall-clock time shared by web and native clients.
     return Date.now();
@@ -258,8 +261,10 @@ export function createInboxReturnTracker() {
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
+      unobservedSince = null;
       return () => {
         listeners.delete(listener);
+        if (listeners.size === 0) unobservedSince = now();
       };
     },
     getSnapshot: () => version,
@@ -322,7 +327,14 @@ export function createInboxReturnTracker() {
           endedAt !== previous?.endedAt ? endedAt : (previous.pending?.completedAt ?? null);
         const pending =
           !actual && previous?.working && !actionable && !moved && !excluded && !endedLongAgo
-            ? { deadline: previous.pending?.deadline ?? at + WORKING_EXIT_GRACE_MS, completedAt }
+            ? {
+                deadline:
+                  previous.pending?.deadline ??
+                  (unobservedSince !== null && endedAt !== null
+                    ? Math.min(at, Math.max(unobservedSince, endedAt))
+                    : at) + WORKING_EXIT_GRACE_MS,
+                completedAt,
+              }
             : null;
         const working = actual || (pending !== null && pending.deadline > at);
         if (previous?.working && !working) returns.set(key, completedAt ?? at);
