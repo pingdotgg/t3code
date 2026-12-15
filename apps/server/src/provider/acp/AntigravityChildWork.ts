@@ -747,6 +747,22 @@ function transcriptToolCallToAcpState(input: {
 }
 
 /**
+ * Index of the last step of the runtime's opening system messages that end with the launch prompt
+ * the view already shows, or -1. A swarm worker's prompt arrives after a board-wake notice.
+ */
+function openingEnvelopeEnd(steps: ReadonlyArray<TranscriptStep>, launchPrompt: string): number {
+  if (steps[0]?.step_index !== 0) return -1;
+  if (launchPrompt === "") return steps[0].type === "SYSTEM_MESSAGE" ? 0 : -1;
+  for (let index = 0; index < steps.length; index += 1) {
+    const step = steps[index]!;
+    if (step.type === "CHECKPOINT") continue;
+    if (step.type !== "SYSTEM_MESSAGE") return -1;
+    if (step.content?.includes(launchPrompt) === true) return index;
+  }
+  return -1;
+}
+
+/**
  * Projects an Antigravity child conversation's `transcript.jsonl` into standard ACP subagent
  * timeline entries (thinking, typed tool calls paired with their results, follow-up user messages,
  * assistant messages, and errors).
@@ -772,8 +788,9 @@ export function transcriptToSubagentEntries(
   const launchPrompt = options.prompt.trim();
   const entries: Array<AcpSubagentTranscriptEntry> = [];
   let headCutOff = options.truncated === true;
+  const openingEnd = openingEnvelopeEnd(steps, launchPrompt);
 
-  for (let index = 0; index < steps.length; index += 1) {
+  for (let index = openingEnd + 1; index < steps.length; index += 1) {
     const step = steps[index]!;
     const createdAt = parseTranscriptTimestamp(step.created_at);
 
@@ -785,12 +802,6 @@ export function transcriptToSubagentEntries(
     headCutOff = false;
 
     if (step.type === "SYSTEM_MESSAGE") {
-      if (
-        step.step_index === 0 &&
-        (launchPrompt === "" || step.content?.includes(launchPrompt) === true)
-      ) {
-        continue;
-      }
       const delivered = extractDeliveredSystemMessage(step.content);
       if (delivered !== undefined) {
         entries.push({
