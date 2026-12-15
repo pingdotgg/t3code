@@ -12,11 +12,13 @@ import { makeLayerFromPath, makeLayerSetup } from "../persistence/Sqlite.ts";
 import Migration0001 from "./migrations/001_Artifacts.ts";
 import Migration0002 from "./migrations/002_ArtifactSites.ts";
 import Migration0003 from "./migrations/003_ArtifactVersionsCommentsShares.ts";
+import Migration0004 from "./migrations/004_ArtifactSeriesSpotWidth.ts";
 
 const MIGRATIONS = {
   "1_Artifacts": Migration0001,
   "2_ArtifactSites": Migration0002,
   "3_ArtifactVersionsCommentsShares": Migration0003,
+  "4_ArtifactSeriesSpotWidth": Migration0004,
 };
 const LATEST_MIGRATION = Object.keys(MIGRATIONS).length;
 

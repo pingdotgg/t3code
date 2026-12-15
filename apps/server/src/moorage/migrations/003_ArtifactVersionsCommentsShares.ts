@@ -4,7 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  // Only artifacts that were made again have rows; `first` is the number of version 1.
+  // Only artifacts that were made again have rows; `first` names the series, `version` orders it.
   yield* sql`
     CREATE TABLE artifact_versions (
       number INTEGER PRIMARY KEY REFERENCES artifacts (number) ON DELETE CASCADE,

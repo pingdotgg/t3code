@@ -17,12 +17,21 @@ const layer = ArtifactComments.layer.pipe(
 it.effect("lets an agent comment only on what its own thread made", () =>
   Effect.gen(function* () {
     const comments = yield* ArtifactComments.ArtifactComments;
+    const store = yield* ArtifactStore.ArtifactStore;
     const drawing = yield* keepContent("drawing", "lines");
+    const listed = yield* store.list({});
     const agent = { type: "agent" as const, providerInstanceId: null };
     const other = ThreadId.make("thread-2");
 
     const refused = yield* comments
-      .add({ number: drawing, text: "Too dark", spot: null, madeBy: agent, threadId: other })
+      .add({
+        number: drawing,
+        text: "Too dark",
+        spot: null,
+        spotWidth: null,
+        madeBy: agent,
+        threadId: other,
+      })
       .pipe(Effect.flip);
     assert.strictEqual(refused._tag, "MoorageArtifactNotFoundError");
 
@@ -30,6 +39,7 @@ it.effect("lets an agent comment only on what its own thread made", () =>
       number: drawing,
       text: "Too dark",
       spot: { x: 0.25, y: 0.75 },
+      spotWidth: null,
       madeBy: agent,
       threadId: ThreadId.make("thread-1"),
     });
@@ -44,6 +54,14 @@ it.effect("lets an agent comment only on what its own thread made", () =>
     assert.isNotNull(resolved.resolvedAt);
     const reopened = yield* comments.resolve({ id: pinned.id, resolved: false, threadId: null });
     assert.isNull(reopened.resolvedAt);
+    // Comments change no list, so connected lists do not all read theirs again.
+    assert.strictEqual((yield* store.list({})).revision, listed.revision);
+
+    yield* store.remove([drawing]);
+    const binned = yield* comments
+      .resolve({ id: pinned.id, resolved: true, threadId: null })
+      .pipe(Effect.flip);
+    assert.deepInclude(binned, { _tag: "MoorageArtifactRejectedError", reason: "in-bin" });
     assert.deepStrictEqual(
       (yield* comments.of(drawing)).map(({ id }) => id),
       [pinned.id],

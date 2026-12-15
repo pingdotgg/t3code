@@ -5,6 +5,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -16,6 +17,14 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
+/** The changes so far: the lists' revision, and when each single artifact last changed alone. */
+interface Seen {
+  readonly revision: number;
+  readonly count: number;
+  readonly artifacts: ReadonlyMap<number, number>;
+}
+const NOTHING_SEEN: Seen = { revision: 0, count: 0, artifacts: new Map() };
+
 /**
  * The artifacts an environment keeps. Use them only where the environment's
  * `capabilities.moorageArtifacts` is set: other servers do not know these calls.
@@ -23,18 +32,43 @@ import {
 export function createMoorageArtifactsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  // Folded, so that no change of one artifact is lost when several arrive at once.
   const changes = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
     label: "environment-data:moorage-artifacts:changes",
     tag: WS_METHODS.moorageArtifactsSubscribe,
+    transform: (stream) =>
+      stream.pipe(
+        Stream.scan(
+          (): Seen => NOTHING_SEEN,
+          (seen, change): Seen => {
+            const count = seen.count + 1;
+            const artifacts = new Map(seen.artifacts);
+            for (const number of change.artifacts ?? []) artifacts.set(number, count);
+            return { revision: change.revision, count, artifacts };
+          },
+        ),
+        Stream.drop(1),
+      ),
   });
+  const seenOf = <A>(
+    environmentId: EnvironmentId,
+    get: Atom.AtomContext,
+    read: (seen: Seen) => A,
+  ) =>
+    Option.match(AsyncResult.value(get(changes({ environmentId, input: {} }))), {
+      onNone: () => null,
+      onSome: read,
+    });
   const changedRevision = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) =>
-      Option.match(AsyncResult.value(get(changes({ environmentId, input: {} }))), {
-        onNone: () => null,
-        onSome: (change) => change.revision,
-      }),
-    ),
+    Atom.make((get) => seenOf(environmentId, get, (seen) => seen.revision)),
   );
+  /** Moves when the lists change, or when this artifact alone did. */
+  const changedArtifact = Atom.family((key: string) => {
+    const [environmentId, number] = JSON.parse(key) as [EnvironmentId, number];
+    return Atom.make((get) =>
+      seenOf(environmentId, get, (seen) => `${seen.revision}:${seen.artifacts.get(number) ?? 0}`),
+    );
+  });
 
   return {
     /** One page, newest first. A mounted page asks again when the server's list changed. */
@@ -59,7 +93,8 @@ export function createMoorageArtifactsEnvironmentAtoms<R, E>(
     artifact: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:moorage-artifacts:get",
       tag: WS_METHODS.moorageArtifactsGet,
-      refreshTrigger: ({ environmentId }) => changedRevision(environmentId),
+      refreshTrigger: ({ environmentId, input }) =>
+        changedArtifact(JSON.stringify([environmentId, input.number])),
     }),
     addFile: createEnvironmentRpcCommand(runtime, {
       label: "environment-command:moorage-artifacts:add-file",

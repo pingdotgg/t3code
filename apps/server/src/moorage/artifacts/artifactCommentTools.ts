@@ -18,6 +18,8 @@ import * as ArtifactComments from "./ArtifactComments.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
 const LISTED = 30;
+/** Every open comment is given, and only this many of the newest resolved ones. */
+const RESOLVED_GIVEN = 5;
 
 const ArtifactNumber = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
@@ -37,14 +39,18 @@ const ListedArtifact = Schema.Struct({
 const ArtifactCommentsTool = Tool.make("artifact_comments", {
   ...shared,
   description:
-    "Read the comments and versions of an artifact (a kept page, picture or file) this thread made. Without `number`, list this thread's artifacts.",
+    "Read the comments and versions of an artifact (a kept page, picture or file) this thread made. Without `number`, list this thread's artifacts. With it, get the open comments on every version, each with its `version`, and the newest resolved ones.",
   parameters: Schema.Struct({ number: Schema.optional(ArtifactNumber) }),
   success: Schema.Union([
     Schema.Struct({ artifacts: Schema.Array(ListedArtifact) }),
     Schema.Struct({
       artifact: ListedArtifact,
       versions: Schema.Array(Schema.Struct({ number: Schema.Number, version: Schema.Number })),
-      comments: Schema.Array(MoorageArtifactComment),
+      comments: Schema.Array(
+        Schema.Struct({ ...MoorageArtifactComment.fields, version: Schema.Number }),
+      ),
+      /** Older resolved comments that were left out. */
+      resolvedNotShown: Schema.Number,
     }),
   ]),
 })
@@ -131,11 +137,28 @@ const handlers = Effect.gen(function* () {
         if (artifact.thread?.id !== threadId || artifact.removedAt !== null) {
           return yield* failure("invalid_request", `This thread made no artifact ${number}.`);
         }
-        const versions = yield* store.versionsOf(number);
+        const live = (yield* store.versionsOf(number)).filter(
+          (version) => version.removedAt === null,
+        );
+        const versions = live.map(({ number, version }) => ({ number, version }));
+        // One that was never made again has no versions, and is version 1.
+        const versionOf = new Map(versions.map((entry) => [entry.number, entry.version]));
+        const on = versions.length > 0 ? [...versionOf.keys()] : [number];
+        const all = (yield* comments.ofEach(on)).map(({ number, comment }) => ({
+          ...comment,
+          version: versionOf.get(number) ?? 1,
+        }));
+        const resolved = all.filter((comment) => comment.resolvedAt !== null);
+        const given = new Set(
+          resolved
+            .toSorted((a, b) => a.resolvedAt!.localeCompare(b.resolvedAt!))
+            .slice(-RESOLVED_GIVEN),
+        );
         return {
           artifact: listed(artifact),
-          versions: versions.map(({ number, version }) => ({ number, version })),
-          comments: yield* comments.of(number),
+          versions,
+          comments: all.filter((comment) => comment.resolvedAt === null || given.has(comment)),
+          resolvedNotShown: resolved.length - given.size,
         };
       }).pipe(
         Effect.catchTags({
@@ -166,6 +189,7 @@ const handlers = Effect.gen(function* () {
           number,
           text,
           spot: spot ?? null,
+          spotWidth: null,
           madeBy: { type: "agent", providerInstanceId },
           threadId,
         });

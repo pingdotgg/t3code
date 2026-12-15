@@ -63,6 +63,11 @@ export interface ArtifactDraft {
   readonly repositoryKey: string | null;
   readonly words?: string;
   readonly facts?: Facts;
+  /**
+   * What makes an agent's file the next version of an earlier one of its thread: its full path
+   * where that is known. Its file name when left out; null joins it to nothing.
+   */
+  readonly series?: string | null;
 }
 
 export interface KeptFile {
@@ -201,11 +206,12 @@ export class ArtifactStore extends Context.Service<
       number: number,
     ) => Effect.Effect<ReadonlyArray<MoorageArtifactVersion>, SqlError.SqlError>;
     /**
-     * Runs a change in one transaction, then tells open pages. `false` means nothing they show
-     * changed. For the parts kept beside the records, such as comments.
+     * Runs a change of one artifact in one transaction, then tells the pages that show it, and not
+     * the lists. `changed` is that artifact, or null when nothing they show changed. For the parts
+     * kept beside the records, such as comments.
      */
     readonly commitChange: <A, E, R>(
-      body: Effect.Effect<readonly [changed: boolean, value: A], E, R>,
+      body: Effect.Effect<readonly [changed: number | null, value: A], E, R>,
     ) => Effect.Effect<A, E | SqlError.SqlError, R>;
 
     readonly threadsThatExist: Effect.Effect<ReadonlyArray<ThreadId>, SqlError.SqlError>;
@@ -297,9 +303,10 @@ const make: Effect.Effect<
   const { sql } = yield* MoorageDatabase.MoorageDatabase;
   const bytes = yield* ArtifactBytes.make;
   const random = yield* SecureRandom.SecureRandom;
-  // Sliding: a page that reads slowly needs only the newest state.
+  // Sliding: a page that reads slowly needs only the newest list revision, which every change
+  // carries. Room for a few changes of single artifacts, which each name only theirs.
   const changed = yield* Effect.acquireRelease(
-    PubSub.sliding<MoorageArtifactsChange>(1),
+    PubSub.sliding<MoorageArtifactsChange>(32),
     PubSub.shutdown,
   );
   // A file is put in place before its record names it, and deleted after its last record is gone.
@@ -314,6 +321,40 @@ const make: Effect.Effect<
   const listRevision = sql<{ readonly list_revision: number }>`
     SELECT list_revision FROM artifact_state
   `.pipe(Effect.map(([row]) => row!.list_revision));
+
+  /** The numbers, and every other version of the artifacts they name. */
+  const wholeOf = (numbers: ReadonlyArray<number>) => sql`(
+    SELECT value FROM json_each(${JSON.stringify(numbers)})
+    UNION
+    SELECT w.number FROM artifact_versions v JOIN artifact_versions w ON w.first = v.first
+    WHERE v.number IN (SELECT value FROM json_each(${JSON.stringify(numbers)}))
+  )`;
+
+  /** Commits a change of one artifact, then tells the pages that show any version of it. */
+  const committingOne = <A, E, R>(
+    body: Effect.Effect<readonly [changed: number | null, value: A], E, R>,
+  ) =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const [number, value] = yield* body;
+          if (number === null) return { value, change: null };
+          const rows = yield* sql<{ readonly value: number }>`
+            SELECT value FROM ${wholeOf([number])} AS whole
+          `;
+          return {
+            value,
+            change: { revision: yield* listRevision, artifacts: rows.map((row) => row.value) },
+          };
+        }),
+      )
+      .pipe(
+        Effect.tap(({ change }) =>
+          change === null ? Effect.void : PubSub.publish(changed, change),
+        ),
+        Effect.map(({ value }) => value),
+        Effect.uninterruptible,
+      );
 
   /** Commits, then tells open pages. `false` means that nothing in the list changed. */
   const committing = <A, E, R>(body: Effect.Effect<readonly [changed: boolean, value: A], E, R>) =>
@@ -398,6 +439,18 @@ const make: Effect.Effect<
       is_deleted = excluded.is_deleted
   `;
 
+  /** Only an agent's file in a thread joins others, and never a browser recording, all named alike. */
+  const seriesOf = (draft: ArtifactDraft, fileName: string | null) =>
+    draft.thread === null ||
+    draft.madeBy.type !== "agent" ||
+    draft.kind === "website" ||
+    fileName === null ||
+    (draft.kind === "video" && /^browser-recording\./.test(fileName))
+      ? null
+      : draft.series === undefined
+        ? fileName
+        : draft.series;
+
   const insertArtifact = Effect.fnUntraced(function* (
     draft: ArtifactDraft,
     content:
@@ -428,51 +481,52 @@ const make: Effect.Effect<
         attachment_id: draft.attachmentId,
         project_id: draft.projectId,
         repository_key: draft.repositoryKey,
+        series: seriesOf(draft, file?.name ?? null),
       })} RETURNING number
     `;
     return row!.number;
   });
 
   /**
-   * An agent's file made again under the same name in its thread is the next version of the newest
-   * one still outside the bin. A browser recording's name is the same for every recording.
+   * An agent's file made again in its thread under the same series is its next version, also of
+   * one whose versions are all in the bin. Versions go by when each file was made, as a file can
+   * be kept after a later one.
    */
-  const joinVersions = Effect.fnUntraced(function* (
-    number: number,
-    draft: ArtifactDraft,
-    file: KeptFile,
-  ) {
-    if (draft.thread === null || draft.madeBy.type !== "agent") return;
-    if (draft.kind === "video" && /^browser-recording\./.test(file.name)) return;
-    const [before] = yield* sql<{
-      readonly number: number;
-      readonly first: number | null;
-      readonly version: number | null;
-    }>`
-      SELECT
-        a.number,
-        v.first,
-        (SELECT MAX(w.version) FROM artifact_versions w WHERE w.first = v.first) AS version
+  const joinVersions = Effect.fnUntraced(function* (number: number, draft: ArtifactDraft) {
+    const [made] = yield* sql<{ readonly series: string | null }>`
+      SELECT series FROM artifacts WHERE number = ${number}
+    `;
+    if (draft.thread === null || made === undefined || made.series === null) return;
+    const [before] = yield* sql<{ readonly number: number; readonly first: number | null }>`
+      SELECT a.number, v.first
       FROM artifacts a LEFT JOIN artifact_versions v ON v.number = a.number
       WHERE a.thread_id = ${draft.thread.id}
         AND a.kind = ${draft.kind}
-        AND a.file_name = ${file.name}
-        AND a.made_by = 'agent'
-        AND a.removed_at IS NULL
-        AND a.number < ${number}
+        AND a.series = ${made.series}
+        AND a.number <> ${number}
       ORDER BY a.number DESC
       LIMIT 1
     `;
     if (before === undefined) return;
+    const first = before.first ?? before.number;
     if (before.first === null) {
       yield* sql`
-        INSERT INTO artifact_versions (number, first, version)
-        VALUES (${before.number}, ${before.number}, 1)
+        INSERT INTO artifact_versions (number, first, version) VALUES (${first}, ${first}, 1)
       `;
     }
     yield* sql`
-      INSERT INTO artifact_versions (number, first, version)
-      VALUES (${number}, ${before.first ?? before.number}, ${(before.version ?? 1) + 1})
+      INSERT INTO artifact_versions (number, first, version) VALUES (${number}, ${first}, 0)
+    `;
+    yield* sql`
+      UPDATE artifact_versions SET version = (
+        SELECT COUNT(*)
+        FROM artifact_versions w
+        JOIN artifacts b ON b.number = w.number
+        JOIN artifacts a ON a.number = artifact_versions.number
+        WHERE w.first = artifact_versions.first
+          AND (b.made_at < a.made_at OR (b.made_at = a.made_at AND b.number <= a.number))
+      )
+      WHERE first = ${first}
     `;
   });
 
@@ -486,16 +540,23 @@ const make: Effect.Effect<
             yield* markUnused(file.staged.sha256);
             return [false, known] as const;
           }
-          // The same file shown again in its thread, under another path or in another message.
+          // The same file shown again in its thread, under another path or in another message. A file
+          // that went back to what an earlier version was is a new version, not that one.
           const [same] =
             draft.thread === null
               ? []
               : yield* sql<{ readonly number: number }>`
-                  SELECT number FROM artifacts
-                  WHERE thread_id = ${draft.thread.id}
-                    AND sha256 = ${file.staged.sha256}
-                    AND file_name = ${file.name}
-                    AND removed_at IS NULL
+                  SELECT a.number FROM artifacts a
+                  WHERE a.thread_id = ${draft.thread.id}
+                    AND a.sha256 = ${file.staged.sha256}
+                    AND a.file_name = ${file.name}
+                    AND a.removed_at IS NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM artifact_versions v
+                      JOIN artifact_versions w ON w.first = v.first AND w.version > v.version
+                      JOIN artifacts n ON n.number = w.number AND n.removed_at IS NULL
+                      WHERE v.number = a.number
+                    )
                   LIMIT 1
                 `;
           const number =
@@ -507,7 +568,7 @@ const make: Effect.Effect<
                 sizeBytes: file.staged.sizeBytes,
                 sha256: file.staged.sha256,
               },
-            }).pipe(Effect.tap((made) => joinVersions(made, draft, file))));
+            }).pipe(Effect.tap((made) => joinVersions(made, draft))));
           yield* sql`
             INSERT INTO artifact_sources (source_key, number) VALUES (${sourceKey}, ${number})
           `;
@@ -721,7 +782,7 @@ const make: Effect.Effect<
         Effect.gen(function* () {
           const rows = yield* sql<{ readonly number: number }>`
             UPDATE artifacts SET removed_at = ${at}
-            WHERE number IN ${sql.in(numbers)} AND removed_at IS NULL
+            WHERE number IN ${wholeOf(numbers)} AND removed_at IS NULL
             RETURNING number
           `;
           // The bin ends a link for good: bringing the artifact back never opens it again.
@@ -743,7 +804,7 @@ const make: Effect.Effect<
       committing(
         sql`
           UPDATE artifacts SET removed_at = NULL
-          WHERE number IN ${sql.in(numbers)} AND removed_at IS NOT NULL
+          WHERE number IN ${wholeOf(numbers)} AND removed_at IS NOT NULL
           RETURNING number
         `.pipe(Effect.map((rows) => [rows.length > 0, rows.length] as const)),
       ),
@@ -785,11 +846,13 @@ const make: Effect.Effect<
       input.inBin === true ? sql`a.removed_at IS NOT NULL` : sql`a.removed_at IS NULL`,
     ];
     if (input.threadId !== undefined) conditions.push(sql`a.thread_id = ${input.threadId}`);
-    if (input.newest === true && input.inBin !== true) {
+    // In the bin too, an artifact stands once: as its newest version there.
+    if (input.newest === true) {
       conditions.push(sql`NOT EXISTS (
         SELECT 1 FROM artifact_versions v
         JOIN artifact_versions w ON w.first = v.first AND w.version > v.version
-        JOIN artifacts n ON n.number = w.number AND n.removed_at IS NULL
+        JOIN artifacts n ON n.number = w.number
+          AND (n.removed_at IS NULL) = (a.removed_at IS NULL)
         WHERE v.number = a.number
       )`);
     }
@@ -971,7 +1034,7 @@ const make: Effect.Effect<
     numberOfSource,
     remember,
     pendingKeys: sql<{ readonly source_key: string }>`
-      SELECT source_key FROM artifact_pending
+      SELECT source_key FROM artifact_pending ORDER BY json_extract(source_json, '$.madeAt')
     `.pipe(Effect.map((rows) => rows.map((row) => row.source_key))),
     pending: Effect.fn("ArtifactStore.pending")(function* (key) {
       const [row] = yield* sql<{ readonly source_json: string; readonly attempts: number }>`
@@ -1010,8 +1073,14 @@ const make: Effect.Effect<
         readonly version: number;
         readonly made_at: number;
         readonly removed_at: number | null;
+        readonly open_comments: number;
       }>`
-        SELECT a.number, w.version, a.made_at, a.removed_at
+        SELECT
+          a.number, w.version, a.made_at, a.removed_at,
+          (
+            SELECT COUNT(*) FROM artifact_comments c
+            WHERE c.number = a.number AND c.resolved_at IS NULL
+          ) AS open_comments
         FROM artifact_versions v
         JOIN artifact_versions w ON w.first = v.first
         JOIN artifacts a ON a.number = w.number
@@ -1023,9 +1092,10 @@ const make: Effect.Effect<
         version: row.version,
         madeAt: isoOf(row.made_at),
         removedAt: row.removed_at === null ? null : isoOf(row.removed_at),
+        openComments: row.open_comments,
       }));
     }),
-    commitChange: committing,
+    commitChange: committingOne,
     threadsThatExist: sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM artifact_threads WHERE is_deleted = 0
     `.pipe(Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id)))),

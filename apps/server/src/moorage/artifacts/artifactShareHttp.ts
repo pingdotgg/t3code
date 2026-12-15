@@ -32,11 +32,15 @@ const serve = Effect.fn("ArtifactShareHttp.serve")(
       );
     if (file === null) return NOT_SHARED;
     const mimeType = shownMimeType(file);
-    const response = yield* assetFileResponse({
-      path: file.path,
-      fileName: file.name,
-      ...(mimeType === null ? { download: true } : { mimeType }),
-    });
+    const response = yield* assetFileResponse(
+      {
+        path: file.path,
+        fileName: file.name,
+        ...(mimeType === null ? { download: true } : { mimeType }),
+      },
+      request.headers.range,
+      request.headers["if-range"],
+    );
     return HttpServerResponse.setHeaders(response, {
       "cache-control": "no-store",
       "referrer-policy": "no-referrer",

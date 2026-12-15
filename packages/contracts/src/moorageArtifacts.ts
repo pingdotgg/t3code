@@ -162,6 +162,8 @@ export const MoorageArtifactVersion = Schema.Struct({
   version: PositiveInt,
   madeAt: IsoDateTime,
   removedAt: Schema.NullOr(IsoDateTime),
+  /** Comments on it that are not resolved. Older servers omit it. */
+  openComments: Schema.optionalKey(NonNegativeInt),
 });
 export type MoorageArtifactVersion = typeof MoorageArtifactVersion.Type;
 
@@ -178,6 +180,8 @@ export const MoorageArtifactComment = Schema.Struct({
   text: Schema.String,
   /** Null for a comment on the whole artifact. */
   spot: Schema.NullOr(MoorageArtifactSpot),
+  /** How wide a page was, in CSS pixels, when the spot was placed: it reflows at another width. */
+  spotWidth: Schema.optionalKey(PositiveInt),
   madeBy: MoorageArtifactMaker,
   madeAt: IsoDateTime,
   resolvedAt: Schema.NullOr(IsoDateTime),
@@ -253,7 +257,11 @@ export type MoorageArtifactInput = typeof MoorageArtifactInput.Type;
 export const MoorageArtifactsSubscribeInput = Schema.Struct({});
 
 /** Sent once on subscribing and after each change; the page then asks again for what it shows. */
-export const MoorageArtifactsChange = Schema.Struct({ revision: NonNegativeInt });
+export const MoorageArtifactsChange = Schema.Struct({
+  revision: NonNegativeInt,
+  /** Only these artifacts changed, and no list: `revision` is the list's, as before. */
+  artifacts: Schema.optionalKey(Schema.Array(MoorageArtifactNumber)),
+});
 export type MoorageArtifactsChange = typeof MoorageArtifactsChange.Type;
 
 const madeForFields = {
@@ -302,6 +310,7 @@ export const MoorageArtifactUpdateInput = Schema.Struct({
 });
 export type MoorageArtifactUpdateInput = typeof MoorageArtifactUpdateInput.Type;
 
+/** Each number stands for its whole artifact, with every version of it. */
 export const MoorageArtifactNumbersInput = Schema.Struct({
   numbers: Schema.Array(MoorageArtifactNumber).check(
     Schema.isMinLength(1),
@@ -316,6 +325,7 @@ export const MoorageArtifactAddCommentInput = Schema.Struct({
   number: MoorageArtifactNumber,
   text: TrimmedNonEmptyString.check(Schema.isMaxLength(MOORAGE_ARTIFACT_COMMENT_MAX_LENGTH)),
   spot: Schema.optionalKey(MoorageArtifactSpot),
+  spotWidth: Schema.optionalKey(PositiveInt),
 });
 export type MoorageArtifactAddCommentInput = typeof MoorageArtifactAddCommentInput.Type;
 
@@ -507,7 +517,7 @@ export const MoorageArtifactsRpcs = [
   Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsResolveComment, {
     payload: MoorageArtifactResolveCommentInput,
     success: MoorageArtifactComment,
-    error: Schema.Union([MoorageArtifactCommentNotFoundError, ...readError.members]),
+    error: Schema.Union([MoorageArtifactCommentNotFoundError, ...addError.members]),
   }),
   Rpc.make(MOORAGE_ARTIFACTS_WS_METHODS.moorageArtifactsShare, {
     payload: MoorageArtifactShareInput,

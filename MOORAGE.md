@@ -95,11 +95,16 @@ fork's file.
   - Tests and budgets: `auth/RpcAuthorization.test.ts` (the scopes of the new calls) and
     `provider/agentContextBudget.json`, which counts the comment tools. A merge that brings other
     tools changes that number; measure it again then.
-- Versions, comments and share links of artifacts. An agent's file made again under the same name in
-  its thread is the next version; each version keeps its own number, its own comments and its own
-  share link, and lists show only the newest (`newest`). A person's files never become versions,
-  since pasted pictures share one name. Agents read and write comments through their own tool group,
-  `artifact_comments` and `artifact_comment`, and only on what their own thread made.
+- Versions, comments and share links of artifacts. An agent's file made again in its thread under
+  the same series (`artifacts.series`: its full path where known, else its name) is the next
+  version, also when the earlier ones are in the bin. Versions go by when each file was made, not
+  when it was kept. Each version keeps its own number, its own comments and its own share link, and
+  lists show only the newest (`newest`, in the bin too); Remove and Bring back take every version.
+  A person's files never become versions, since pasted pictures share one name, and neither do files
+  found after a crash, whose names are made up. Agents read and write comments through their own
+  tool group, `artifact_comments` and `artifact_comment` (also in `evals/mcp-tool-use/run.ts`), and
+  only on what their own thread made. A comment, resolve or share changes no list: it is published
+  with the artifact's numbers, and only pages showing it read it again.
   A share link is `<share id>.<signature>` signed with a server secret of its own, so nothing that
   opens it is stored and no session, RPC or MCP route accepts it. Every request to
   `/api/moorage/shared/<link>` asks the share again: an ended, switched-off or binned one gets the

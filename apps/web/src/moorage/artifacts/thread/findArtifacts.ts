@@ -16,7 +16,7 @@ export function useArtifactMenuItems(
   const words = useDebouncedValue(query.trim().slice(0, 200), SEARCH_DELAY);
   const keeps = useKeepsArtifacts(environmentId);
   const asked = keeps && query.trim() !== "" && words !== "" ? environmentId : null;
-  const filter = { words, limit: IN_MENU };
+  const filter = { words, limit: IN_MENU, newest: true };
   const own = useArtifactList(
     threadId === null ? null : asked,
     threadId === null ? filter : { ...filter, threadId },

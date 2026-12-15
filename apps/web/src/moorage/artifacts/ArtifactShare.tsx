@@ -7,6 +7,8 @@ import {
   MOORAGE_ARTIFACT_SHARE_ROUTE,
   type MoorageArtifact,
 } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
+import * as Option from "effect/Option";
 import { CalendarIcon, CopyIcon, Link2Icon, Link2OffIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -16,7 +18,7 @@ import { Input } from "~/components/ui/input";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 import { toastManager } from "~/components/ui/toast";
-import { readPreparedConnection } from "~/state/session";
+import { readPreparedConnection, usePreparedConnection } from "~/state/session";
 import { weekStartsOn } from "~/timestampFormat";
 import { reasonOf, run } from "./change";
 import { artifactsEnvironment } from "./data";
@@ -37,6 +39,10 @@ const linkOf = (environmentId: EnvironmentId, token: string) => {
     ? resolveAssetUrl(connection.httpBaseUrl, `${MOORAGE_ARTIFACT_SHARE_ROUTE}/${token}`)
     : null;
 };
+
+/** A server this app reaches at a loopback address makes links that open on this computer only. */
+const isOnlyHere = (httpBaseUrl: string) =>
+  URL.canParse(httpBaseUrl) && isLoopbackHost(new URL(httpBaseUrl).hostname);
 
 async function copy(link: string) {
   try {
@@ -65,6 +71,8 @@ export function ArtifactShare({
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<Date | null>(null);
   const now = useNowMinute();
+  const connection = Option.getOrNull(usePreparedConnection(environmentId));
+  const onlyHere = connection !== null && isOnlyHere(connection.httpBaseUrl);
   const { share } = artifact;
   if (
     share === undefined ||
@@ -130,10 +138,17 @@ export function ArtifactShare({
       <PopoverPopup align="end" aria-label="Share by a link" className="w-80">
         <div className="flex flex-col gap-3">
           <PopoverTitle>Share by a link</PopoverTitle>
-          <p className="text-sm text-muted-foreground">
-            Anyone with the link sees this version, without signing in, until the end of the day you
-            choose.
-          </p>
+          {onlyHere ? (
+            <p className="text-sm text-muted-foreground">
+              This app reaches the server at an address of this computer, so the link opens only on
+              this computer. Open Moorage Next at an address others can reach to share it with them.
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Anyone with the link sees this version, without signing in, until the end of the day
+              you choose.
+            </p>
+          )}
           {link !== null ? (
             <div className="flex gap-2">
               <Input

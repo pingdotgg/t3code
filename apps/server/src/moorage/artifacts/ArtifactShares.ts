@@ -111,11 +111,11 @@ const make = Effect.gen(function* () {
           const open = yield* liveRow(number);
           if (open !== null) {
             yield* sql`UPDATE artifact_shares SET until = ${until} WHERE share_id = ${open.share_id}`;
-            return [true, { ...open, until }] as const;
+            return [number, { ...open, until }] as const;
           }
           const made = { share_id: newId, made_at: now, until };
           yield* sql`INSERT INTO artifact_shares ${sql.insert({ ...made, number })}`;
-          return [true, made] as const;
+          return [number, made] as const;
         }),
       );
       return {
@@ -134,7 +134,7 @@ const make = Effect.gen(function* () {
           UPDATE artifact_shares SET stopped_at = ${at}
           WHERE number = ${number} AND stopped_at IS NULL AND until > ${at}
           RETURNING share_id
-        `.pipe(Effect.map((rows) => [rows.length > 0, rows.length] as const)),
+        `.pipe(Effect.map((rows) => [rows.length > 0 ? number : null, rows.length] as const)),
       );
     },
     Effect.mapError(unavailable("write")),

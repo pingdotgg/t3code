@@ -1,6 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
 import type { EnvironmentId, MoorageArtifact, MoorageArtifactVersion } from "@t3tools/contracts";
-import { ColumnsIcon, XIcon } from "lucide-react";
+import { ColumnsIcon, MessageSquareIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -89,16 +89,24 @@ export function ArtifactVersions({
         <h3 className="mr-1 text-sm font-semibold">Versions</h3>
         {versions.map((version) => {
           const open = version.number === artifact.number;
+          // The open one's comments stand below; another's would be missed after a new version.
+          const comments = open ? 0 : (version.openComments ?? 0);
           return (
             <Button
               key={version.number}
               size="sm"
               variant={open ? "outline" : "ghost-muted"}
               aria-current={open ? "true" : undefined}
-              aria-label={`Version ${version.version}${version.removedAt === null ? "" : ", in the bin"}`}
+              aria-label={`Version ${version.version}${version.removedAt === null ? "" : ", in the bin"}${comments === 0 ? "" : `, ${comments} open ${comments === 1 ? "comment" : "comments"}`}`}
               onClick={() => (open ? undefined : onMove(version))}
             >
               {version.version}
+              {comments === 0 ? null : (
+                <span className="flex items-center gap-0.5 text-muted-foreground">
+                  <MessageSquareIcon />
+                  {comments}
+                </span>
+              )}
             </Button>
           );
         })}
