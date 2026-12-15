@@ -153,8 +153,9 @@ const Foreman = Schema.Struct({ project: Text, agentKey: NullOr(RowKey) });
 const Seat = Schema.Struct({
   id: Text,
   name: Text,
-  crew: Text,
-  model: Text,
+  /** Null while idle or uncollected, so the page shows "Not collected yet" rather than a guess. */
+  crew: NullOr(Text),
+  model: NullOr(Text),
   agentKey: NullOr(RowKey),
   workerKey: NullOr(RowKey),
   reviewsWaiting: optionalKey(Count),

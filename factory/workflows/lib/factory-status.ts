@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 
 import { ciFromStatusCheckRollup, deriveMergeQueue, parseLatestGateComment } from "./pr-gates.ts";
 import { collectOtherMacs } from "./macs-wire.ts";
+import { deriveSeats } from "./seats.ts";
 import { readWorkerList, workerFlag, type WorkerRow } from "./worker-health.ts";
 import { deriveJobCrew, deriveJobProject, deriveJobRunKey, deriveJobSeat } from "./job-facts.ts";
 
@@ -510,6 +511,7 @@ const assemble = (input: StatusInput) => {
     omitted: { agents: 0, workers: input.workerOmitted ?? 0, runs: 0, pullRequests: 0 },
     agents,
     workers,
+    seats: deriveSeats(agents, workers),
     runs: rowsOf(input.runs).map(runRow),
     crews: input.crews.rows
       .slice(0, 20)

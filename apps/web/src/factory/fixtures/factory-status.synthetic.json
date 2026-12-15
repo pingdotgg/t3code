@@ -337,6 +337,14 @@
   ],
   "seats": [
     {
+      "id": "foreman",
+      "name": "Foreman",
+      "crew": "claude",
+      "model": "synthetic-model-l",
+      "agentKey": "0b907cd84bcf",
+      "workerKey": null
+    },
+    {
       "id": "senior-1",
       "name": "Senior 1",
       "crew": "grok",
@@ -347,8 +355,8 @@
     {
       "id": "reviewer-a",
       "name": "Reviewer A",
-      "crew": "claude",
-      "model": "synthetic-model-l",
+      "crew": null,
+      "model": null,
       "agentKey": null,
       "workerKey": null,
       "reviewsWaiting": 2

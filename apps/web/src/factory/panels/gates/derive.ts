@@ -51,8 +51,11 @@ export function reviewerLoad(status: FactoryStatus): ReadonlyArray<ReviewerLoad>
     const counted =
       seat.reviewsWaiting ??
       (status.sources.pullRequests.ok
-        ? pending.filter((pull) => pull.reviewerFamily?.toLowerCase() === seat.crew.toLowerCase())
-            .length
+        ? seat.crew === null
+          ? null
+          : pending.filter(
+              (pull) => pull.reviewerFamily?.toLowerCase() === seat.crew?.toLowerCase(),
+            ).length
         : null);
     return { id, name: seat.name, family: seat.crew, waiting: counted };
   });
