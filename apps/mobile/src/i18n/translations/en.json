@@ -14156,5 +14156,15 @@
   "c9dfe145a351c5d0": "Home Screen widget",
   "2c8c9a369371dbc7": "Home Screen widgets aren't supported in this app.",
   "6759f4c70136add9": "Add to Home Screen",
-  "24efeff49e81ac53": ["Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “", ["title"], "”."]
+  "24efeff49e81ac53": [
+    "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "This widget couldn't load. Check that its environment is connected.",
+  "443675ffe9650859": [
+    "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “",
+    ["title"],
+    "”."
+  ]
 }

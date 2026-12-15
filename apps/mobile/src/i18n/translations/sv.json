@@ -14242,5 +14242,15 @@
   "c9dfe145a351c5d0": "Hemskärmswidget",
   "2c8c9a369371dbc7": "Hemskärmswidgetar stöds inte i den här appen.",
   "6759f4c70136add9": "Lägg till på hemskärmen",
-  "24efeff49e81ac53": ["Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter T3 Code och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”", ["title"], "”."]
+  "24efeff49e81ac53": [
+    "Håll fingret på en tom plats på hemskärmen, tryck på Redigera och sedan Lägg till widget. Sök efter T3 Code och lägg till Custom Widget. Håll sedan fingret på den, tryck på Redigera widget och välj ”",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "Den här widgeten kunde inte läsas in. Kontrollera att dess miljö är ansluten.",
+  "443675ffe9650859": [
+    "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från T3 Code. Välj sedan ”",
+    ["title"],
+    "”."
+  ]
 }

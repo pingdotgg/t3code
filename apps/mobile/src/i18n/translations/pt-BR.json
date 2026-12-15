@@ -14373,5 +14373,15 @@
   "c9dfe145a351c5d0": "Widget da Tela de Início",
   "2c8c9a369371dbc7": "Widgets da Tela de Início não são compatíveis com este app.",
   "6759f4c70136add9": "Adicionar à Tela de Início",
-  "24efeff49e81ac53": ["Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque T3 Code e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “", ["title"], "”."]
+  "24efeff49e81ac53": [
+    "Toque e segure um espaço vazio da Tela de Início, toque em Editar e depois em Adicionar Widget. Busque T3 Code e adicione Custom Widget. Depois, toque e segure o widget, toque em Editar Widget e escolha “",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "Não foi possível carregar este widget. Verifique se o ambiente dele está conectado.",
+  "443675ffe9650859": [
+    "Toque e segure um espaço vazio da tela inicial, toque em Widgets e adicione o Custom Widget do T3 Code. Depois, escolha “",
+    ["title"],
+    "”."
+  ]
 }

@@ -1,5 +1,6 @@
 import type { EnvironmentId, HomeWidget } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import type { MessageResolver } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -16,11 +17,16 @@ export function addHomeWidgetToHomeScreen(
   widget: HomeWidget,
 ): void {
   if (t3Platform().requestPinHomeWidget(homeWidgetKey(environmentId, widget.id))) return;
+  const title = widget.title;
   void showAlert(
     m(msg("Add to Home Screen")),
-    m(
-      msg`Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “${{ title: widget.title }}”.`,
-    ),
+    Platform.OS === "android"
+      ? m(
+          msg`Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “${{ title }}”.`,
+        )
+      : m(
+          msg`Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget. Search for T3 Code and add Custom Widget. Then touch and hold it, tap Edit Widget, and choose “${{ title }}”.`,
+        ),
     [{ title: m(msg("OK")), style: "cancel" }],
   );
 }

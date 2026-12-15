@@ -618,7 +618,8 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     // Mutable so the launcher can add the new widget's id; explicit, so only our receiver gets it.
     val callback = PendingIntent.getBroadcast(
       context,
-      key.hashCode(),
+      // Unique per request, so a second pin can't replace the first one's widget key.
+      requestSeq.incrementAndGet(),
       pinned,
       PendingIntent.FLAG_UPDATE_CURRENT or
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
