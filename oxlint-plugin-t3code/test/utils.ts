@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -117,6 +117,7 @@ type BatchOutcome =
   | { readonly _tag: "Failure"; readonly error: BatchError };
 
 interface BatchState {
+  readonly testPath: string | undefined;
   readonly cases: Array<BatchFixtureCase>;
   readonly semaphore: Semaphore.Semaphore;
   outcome: BatchOutcome | undefined;
@@ -125,8 +126,11 @@ interface BatchState {
 let pendingBatch: BatchState | undefined;
 
 const getOrCreatePendingBatch = (): BatchState => {
-  if (pendingBatch === undefined) {
+  // With --no-isolate, a fully skipped file never runs a test to clear its batch.
+  const testPath = expect.getState().testPath;
+  if (pendingBatch === undefined || pendingBatch.testPath !== testPath) {
     pendingBatch = {
+      testPath,
       cases: [],
       semaphore: Semaphore.makeUnsafe(1),
       outcome: undefined,
