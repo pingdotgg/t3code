@@ -27,7 +27,7 @@ export async function attachVoiceRecording(input: {
   const cancelled = () => input.signal.aborted || operation.signal.aborted;
   try {
     const pcm = await decodeRecording(input.uri);
-    if (cancelled()) return;
+    if (cancelled()) return "cancelled" as const;
     if (!pcm.length || pcm.length % 2) {
       throw new VoiceTranscriptionError({
         code: "transcription-failed",
@@ -52,7 +52,7 @@ export async function attachVoiceRecording(input: {
     });
     if (cancelled()) {
       await removePersistedComposerAttachmentFile(attachment.fileUri);
-      return;
+      return "cancelled" as const;
     }
     const rejected = appendComposerDraftAttachments(input.draftKey, [attachment], {
       maxAttachments: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount,
