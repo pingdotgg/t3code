@@ -240,6 +240,20 @@ it.each([
   expect(searchableMessageSegments({ role, text, streaming: false })).toEqual(expected);
 });
 
+// regression: #56165 find labels `~/` chips from the host's home, as chat shows them
+it("labels home-relative chips against the host's home folder", () => {
+  expect(
+    searchableMessageSegments(
+      { role: "assistant", text: "`~/docs/notes.md` `/tmp/docs/notes.md`", streaming: false },
+      "/home/acme/alice/repo",
+      [],
+      undefined,
+      undefined,
+      "/home/acme/alice",
+    ),
+  ).toEqual(["notes.md · alice/docs notes.md · tmp/docs"]);
+});
+
 it("searches skill chip labels inside table cells as the chat renders them", () => {
   const text = "| $design |\n| --- |\n| Use $design |";
   expect(
@@ -293,4 +307,24 @@ it("matches plain-text paragraph and line-break splitting across user and assist
       streaming: false,
     }),
   ).toEqual(["First", "Second", "Item"]);
+});
+
+it("skips the hidden delimiter row of a one-column table without pipes", () => {
+  expect(
+    searchableMessageSegments({ role: "assistant", text: "Name\n:-\nAda", streaming: false }),
+  ).toEqual(["Name", "Ada"]);
+});
+
+it("keeps inline drive paths as code on a host that cannot open them", () => {
+  const message = {
+    role: "assistant",
+    text: "Open `C:\\work\\app.ts:42`.",
+    streaming: false,
+  } as const;
+  expect(searchableMessageSegments(message, "/work", [], undefined, false)).toEqual([
+    "Open C:\\work\\app.ts:42.",
+  ]);
+  expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
+    "Open app.ts · L42.",
+  ]);
 });

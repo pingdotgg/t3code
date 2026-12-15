@@ -1,10 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useMessages, useGT } from "gt-react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { m } from "~/i18n/messages";
+
 import { assetEnvironment } from "~/state/assets";
 import { readPreparedConnection, useEnvironmentScope } from "~/state/session";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
@@ -13,6 +13,7 @@ import { downloadMedia } from "../media/mediaContent";
 import { toastManager } from "../ui/toast";
 
 export function useFileDownload(environmentId: EnvironmentId | null) {
+  const m = useMessages();
   const gt = useGT();
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
