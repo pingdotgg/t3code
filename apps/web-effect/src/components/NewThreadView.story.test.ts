@@ -1229,6 +1229,50 @@ describe("NewThreadView", () => {
       }),
     );
 
+    it.effect("a draft balanced to a machine that went offline is balanced again (#55121)", () =>
+      Effect.gen(function* () {
+        const s = yield* balancedStory;
+        s.subscription(machineCheck, NewThreadMessage.ElapsedMachineCheckInterval()).expectExact(
+          CheckMachines,
+        );
+        s.resolve(
+          CheckMachines,
+          NewThreadMessage.CheckedMachines({
+            environmentId: remoteEnvironmentId,
+            failed: false,
+            forSend: false,
+          }),
+        )
+          // The picked machine's config and catalog, which stay known once it drops off.
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .keepPending("repositories")
+          .keepPending("status");
+        assert.strictEqual(s.model.loadBalancedEnvironmentId, remoteEnvironmentId);
+        // The build box drops off: the next check moves the draft to a connected machine.
+        s.props((current) => ({
+          ...current,
+          environments: [{ environmentId: memoryEnvironmentId, label: "Local" }],
+        }))
+          .send(NewThreadMessage.ElapsedMachineCheckInterval())
+          .expectExact(CheckMachines);
+        assert.deepStrictEqual(checked(s)?.machines, [memoryEnvironmentId]);
+        s.resolve(
+          CheckMachines,
+          NewThreadMessage.CheckedMachines({
+            environmentId: memoryEnvironmentId,
+            failed: false,
+            forSend: false,
+          }),
+        );
+        s.keepPending("catalog").keepPending("config");
+        assert.deepStrictEqual(
+          [s.model.selectedProjectId, s.model.loadBalancedEnvironmentId],
+          [ProjectId.make("app"), memoryEnvironmentId],
+        );
+      }),
+    );
+
     it.effect("a send before any machine is picked stays in the composer", () =>
       Effect.gen(function* () {
         const s = yield* balancedStory;

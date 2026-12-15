@@ -1605,6 +1605,34 @@ const automaticEnvironmentOf = (
   model.worktreePath === null;
 
 /**
+ * apps/web's needsLoadBalancing: automatic routing has no machine yet, or the one it picked went
+ * offline (it is no longer among the connected environments). Attachments keep a draft on the
+ * machine they were uploaded to, so `attached` keeps an offline pick.
+ */
+const needsLoadBalancingOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  facts: EnvironmentFacts,
+  balancing: LoadBalancing | null,
+  attached = false,
+) => {
+  const balanced = model.loadBalancedEnvironmentId;
+  // Only connected machines are listed, so one left behind may leave the project on one machine
+  // that auto balance would no longer offer: the draft still moves off the one that went away.
+  if (
+    balanced !== null &&
+    !attached &&
+    model.environmentSelection === "auto" &&
+    model.worktreePath === null &&
+    balancing?.enabled === true &&
+    !(props.environments ?? []).some((env) => env.environmentId === balanced)
+  ) {
+    return true;
+  }
+  return balanced === null && automaticEnvironmentOf(model, props, facts, balancing);
+};
+
+/**
  * apps/web's autoUpdateEnvironments: while load balancing picks the machine, the composer's update
  * notice covers the project's machines.
  */
@@ -2335,9 +2363,7 @@ export const NewThreadViewNoDeps = Html.component({
           }),
         );
       }
-      const wasChecking =
-        automaticEnvironmentOf($.model, $.props, facts, balancing) &&
-        $.model.loadBalancedEnvironmentId === null;
+      const wasChecking = needsLoadBalancingOf($.model, $.props, facts, balancing);
       const next = $.evolve({
         picker: "none",
         environmentSelection: "auto",
@@ -2371,9 +2397,12 @@ export const NewThreadViewNoDeps = Html.component({
               (env) => env.environmentId === environmentId,
             );
       if (!forSend) {
-        const needsBalancing =
-          automaticEnvironmentOf($.model, $.props, facts, loadBalancingOf($.queries)) &&
-          $.model.loadBalancedEnvironmentId === null;
+        const needsBalancing = needsLoadBalancingOf(
+          $.model,
+          $.props,
+          facts,
+          loadBalancingOf($.queries),
+        );
         if (!needsBalancing) return $.model;
         return option === undefined
           ? $.evolve({ machineCheck: failed ? "failed" : "done" })
@@ -2666,7 +2695,13 @@ export const NewThreadViewNoDeps = Html.component({
       const submission = { text, attachments, modelOptions, threadMentions, background };
       const facts = environmentFactsOf($.queries);
       const balancing = loadBalancingOf($.queries);
-      const unbalanced = $.model.loadBalancedEnvironmentId === null;
+      const unbalanced = needsLoadBalancingOf(
+        $.model,
+        $.props,
+        facts,
+        balancing,
+        attachments.length > 0,
+      );
       // apps/web's automaticEnvironment: attachments keep an unbalanced draft where it is.
       if (
         $.model.heldSend === null &&
@@ -3029,9 +3064,7 @@ export const NewThreadViewNoDeps = Html.component({
     const facts = environmentFactsOf(queries);
     const project = projectOf(model, props, facts);
     const balancing = loadBalancingOf(queries);
-    const balances =
-      automaticEnvironmentOf(model, props, facts, balancing) &&
-      model.loadBalancedEnvironmentId === null;
+    const balances = needsLoadBalancingOf(model, props, facts, balancing);
     const held = model.heldSend;
     const thread =
       model.draftThreadId === null
@@ -3253,11 +3286,12 @@ export const NewThreadViewNoDeps = Html.component({
     const balancing = loadBalancingOf(h.queries);
     const autoOffered = offersAutoBalance(model, h.props, facts, balancing);
     // apps/web's autoEnvironmentLabel: shown in place of the machine while balancing picks it.
+    const rebalancing = needsLoadBalancingOf(model, h.props, facts, balancing);
     const autoLabel = !automaticEnvironmentOf(model, h.props, facts, balancing)
       ? null
-      : model.loadBalancedEnvironmentId === null && model.machineCheck === "checking"
+      : rebalancing && model.machineCheck === "checking"
         ? m(msg("Checking machines…"))
-        : model.loadBalancedEnvironmentId === null && model.machineCheck === "failed"
+        : rebalancing && model.machineCheck === "failed"
           ? m(msg("Auto balance unavailable"))
           : m(msg("Auto balance"));
     const addTargets = addProjectTargetsOf(
