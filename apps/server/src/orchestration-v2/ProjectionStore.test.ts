@@ -16663,6 +16663,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        assert.lengthOf(
+          awarenessPlan.match(/orchestration_v2_projection_messages_latest_user_idx/g) ?? [],
+          1,
+        );
         const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${awarenessQuery}`,
         );
