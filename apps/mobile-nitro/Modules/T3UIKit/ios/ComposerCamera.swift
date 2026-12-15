@@ -82,6 +82,8 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       movie.maxRecordedFileSize = max(1, Int64(options.maxVideoBytes * 0.95))
       let hold = UILongPressGestureRecognizer(target: self, action: #selector(holdShutter(_:)))
       hold.minimumPressDuration = 0.4
+      // Check the shutter bounds at recognition instead of failing after UIKit's 10-point drift.
+      hold.allowableMovement = .greatestFiniteMagnitude
       shutter.addGestureRecognizer(hold)
     }
   }
@@ -209,7 +211,9 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   @objc private func holdShutter(_ hold: UILongPressGestureRecognizer) {
     switch hold.state {
-    case .began: send(.hold(AVCaptureDevice.authorizationStatus(for: .audio)))
+    case .began:
+      guard shutter.bounds.contains(hold.location(in: shutter)) else { return }
+      send(.hold(AVCaptureDevice.authorizationStatus(for: .audio)))
     case .ended: send(.release)
     case .cancelled: send(.cancelHold)
     default: break

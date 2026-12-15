@@ -177,16 +177,17 @@ function ComposerCamera({ request }: { request: Capture }) {
     phase === "openingVideo" || phase === "cancelOpening" || recording || phase === "stopping";
   const canRecord = request.maxVideoBytes > 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the OS can stop the recorder and return a partial movie when the app backgrounds.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expo can return a partial movie as soon as iOS becomes inactive.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
-      if (state === "background" && !requestingMicrophone.current) request.resolve(null);
+      if (requestingMicrophone.current) return;
+      if (state === "background" || (state === "inactive" && video)) request.resolve(null);
     });
     return () => {
       clearTimeout(touch.current?.timer);
       subscription.remove();
     };
-  }, [request]);
+  }, [request, video]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a microphone prompt can outlive the gesture that requested it.
   useEffect(() => {

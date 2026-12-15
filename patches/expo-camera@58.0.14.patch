@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
-index a676d64e853b96fc838ea27165cf265929df91a1..2cb2e42b45942bc867224ac23e61cba3836c098f 100644
+index a676d64e853b96fc838ea27165cf265929df91a1..aa980991f8df026b665a7ce6a8ce3451000d18db 100644
 --- a/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 +++ b/android/src/main/java/expo/modules/camera/ExpoCameraView.kt
 @@ -369,2 +369,4 @@ class ExpoCameraView(
@@ -14,8 +14,13 @@ index a676d64e853b96fc838ea27165cf265929df91a1..2cb2e42b45942bc867224ac23e61cba3
 +            audioFailed = true
 +          }
            when (event) {
-@@ -401,2 +407,8 @@ class ExpoCameraView(
+@@ -401,2 +407,13 @@ class ExpoCameraView(
              is VideoRecordEvent.Finalize -> {
++              if (event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
++                file.delete()
++                promise.resolve(null)
++                return@start
++              }
 +              if (audioFailed || file.length() == 0L) {
 +                file.delete()
 +                val reason = if (audioFailed) "Could not record audio" else "No video data recorded"
@@ -23,7 +28,13 @@ index a676d64e853b96fc838ea27165cf265929df91a1..2cb2e42b45942bc867224ac23e61cba3
 +                return@start
 +              }
                when (event.error) {
-@@ -414,6 +426,5 @@ class ExpoCameraView(
+@@ -404,4 +421,3 @@ class ExpoCameraView(
+                 VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED,
+-                VideoRecordEvent.Finalize.ERROR_NONE,
+-                VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE -> {
++                VideoRecordEvent.Finalize.ERROR_NONE -> {
+                   promise.resolve(
+@@ -414,6 +430,5 @@ class ExpoCameraView(
 -                else -> promise.reject(
 -                  CameraExceptions.VideoRecordingFailed(
 -                    event.cause?.message ?: "Unknown error"
@@ -35,26 +46,49 @@ index a676d64e853b96fc838ea27165cf265929df91a1..2cb2e42b45942bc867224ac23e61cba3
 +                }
                }
 diff --git a/ios/Current/CameraVideoRecording.swift b/ios/Current/CameraVideoRecording.swift
-index ee1c0520c028fd43bcfd550f757391b911c61af2..8ad7bdd271649c5708d14e1e583abe1c5f7cb083 100644
+index ee1c0520c028fd43bcfd550f757391b911c61af2..b23f1c4ace75e0b66d7688ff3fcbf1d054ee3309 100644
 --- a/ios/Current/CameraVideoRecording.swift
 +++ b/ios/Current/CameraVideoRecording.swift
 @@ -5,2 +5,3 @@ import ExpoModulesCore
  protocol CameraVideoRecordingDelegate: AnyObject {
 +  var isMuted: Bool { get }
    var responsiveWhenOrientationLocked: Bool { get }
-@@ -19,2 +20,3 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+@@ -19,2 +20,4 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
    private var videoRecordedPromise: Promise?
 +  private var requireAudio = false
++  private var stopRequested = false
    private var videoCodecType: AVVideoCodecType?
-@@ -62,2 +64,3 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+@@ -62,2 +65,4 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
      videoRecordedPromise = promise
 +    requireAudio = delegate?.isMuted == false
++    stopRequested = false
      let maxDuration = options.maxDuration
-@@ -188,2 +191,7 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
-     if success {
-+      if requireAudio && !AVURLAsset(url: outputFileURL).tracks(withMediaType: .audio).contains(where: { $0.timeRange.duration.seconds > 0 }) {
-+        try? FileManager.default.removeItem(at: outputFileURL)
-+        videoRecordedPromise?.reject(CameraRecordingFailedException())
-+        return
-+      }
-       videoRecordedPromise?.resolve(["uri": outputFileURL.absoluteString])
+@@ -83,2 +88,3 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
+   func stopRecording(videoFileOutput: AVCaptureMovieFileOutput?) {
++    stopRequested = true
+     videoFileOutput?.stopRecording()
+@@ -185,9 +191,19 @@ class CameraVideoRecording: NSObject, AVCaptureFileOutputRecordingDelegate {
++    let code = (error as? AVError)?.code
++    let reachedLimit = code == .maximumFileSizeReached || code == .maximumDurationReached
+     let success = error == nil
+-      || (error as? NSError)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+-
+-    if success {
+-      videoRecordedPromise?.resolve(["uri": outputFileURL.absoluteString])
+-    } else {
++      || (reachedLimit && (error as? NSError)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true)
++    // Stopping the capture session can finalize a playable partial movie without an error.
++    if !stopRequested && error == nil {
++      try? FileManager.default.removeItem(at: outputFileURL)
++      videoRecordedPromise?.resolve()
++      return
++    }
++    guard success, !requireAudio || AVURLAsset(url: outputFileURL)
++      .tracks(withMediaType: .audio).contains(where: { $0.timeRange.duration.seconds > 0 })
++    else {
++      try? FileManager.default.removeItem(at: outputFileURL)
+       videoRecordedPromise?.reject(CameraRecordingFailedException())
++      return
+     }
++    videoRecordedPromise?.resolve(["uri": outputFileURL.absoluteString])
+   }
