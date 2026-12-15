@@ -905,6 +905,7 @@ export function catalogProviderFromServer(provider: ServerProvider): ComposerCat
       ...(model.shortName ? { shortName: model.shortName } : {}),
       ...(model.subProvider ? { subProvider: model.subProvider } : {}),
       ...(model.badge === undefined ? {} : { badge: model.badge }),
+      ...(model.supportsAudioInput === true ? { supportsAudioInput: true } : {}),
       descriptors: model.capabilities?.optionDescriptors ?? [],
     })),
     skills: provider.skills.map(catalogSkill),

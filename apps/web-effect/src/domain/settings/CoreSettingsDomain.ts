@@ -58,6 +58,11 @@ export const CoreDevicePreferences = Schema.Struct({
   voiceCloudProvider: Schema.NullOr(CloudSpeechProvider),
   voiceCloudModel: Schema.NullOr(Schema.String),
   voiceCleanupEnabled: Schema.Boolean,
+  /**
+   * apps/web's raw audio choice: attach a recording instead of transcribing it when the model
+   * hears audio. Unset and false both dictate; only unset still needs the first-use hint.
+   */
+  voiceRawAudio: Schema.NullOr(Schema.Boolean),
   /** Fit attached images to the provider's edge limit, as apps/web's useResizeImageAttachments. */
   resizeImageAttachments: Schema.Boolean,
 });
@@ -71,6 +76,7 @@ export const CoreDevicePreferencesPatch = Schema.Struct({
   voiceCloudProvider: Schema.optionalKey(Schema.NullOr(CloudSpeechProvider)),
   voiceCloudModel: Schema.optionalKey(Schema.NullOr(Schema.String)),
   voiceCleanupEnabled: Schema.optionalKey(Schema.Boolean),
+  voiceRawAudio: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   resizeImageAttachments: Schema.optionalKey(Schema.Boolean),
 });
 export type CoreDevicePreferencesPatch = typeof CoreDevicePreferencesPatch.Type;
@@ -83,6 +89,7 @@ export const DEFAULT_CORE_DEVICE_PREFERENCES: CoreDevicePreferences = {
   voiceCloudProvider: null,
   voiceCloudModel: null,
   voiceCleanupEnabled: false,
+  voiceRawAudio: null,
   resizeImageAttachments: true,
 };
 

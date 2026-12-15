@@ -172,6 +172,7 @@ import {
   preferredSpeechLanguages,
   retryDictation,
   startDictation,
+  startRawRecording,
   voiceErrorOf,
 } from "./desktop/speech/dictation.ts";
 import type { AppleSpeechError } from "./desktop/speech/appleSpeech.ts";
@@ -360,6 +361,7 @@ import { DraftReviewComments, ReviewCommentInbox } from "./composer/reviewCommen
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
+import { RAW_AUDIO_HINT_TOAST_ID, recordingFile } from "./composer/voiceRawAudio.ts";
 import {
   contextDetailsLabel,
   ContextDetailsPopover,
@@ -1151,6 +1153,59 @@ class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", 
           }),
         );
     }),
+  );
+}
+
+/** apps/web's raw audio recording: the microphone only, for a model that hears audio. */
+class StartRawVoice extends Command.Service<StartRawVoice>()("t3/ComposerStartRawVoice", {
+  args: {},
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return () =>
+        startRawRecording(api, core).pipe(
+          Effect.match({
+            onSuccess: () => ComposerMessage.StartedVoice(),
+            onFailure: (error) => ComposerMessage.FailedVoice({ error: voiceErrorOf(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** Ends a raw recording as the WAV it attaches, instead of transcribing it. */
+class StopRawVoice extends Command.Service<StopRawVoice>()("t3/ComposerStopRawVoice", {
+  args: {},
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      return () =>
+        Effect.gen(function* () {
+          const pcm = yield* api.voice.stopRecording;
+          if (pcm === null) return ComposerMessage.FoundVoiceOff();
+          const now = yield* Clock.currentTimeMillis;
+          return ComposerMessage.SucceededRawVoice({ file: recordingFile(pcm, now) });
+        });
+    }),
+  );
+}
+
+/** apps/web's first-use hint marks raw audio as declined, so the hint shows once. */
+class DeclineRawAudio extends Command.Service<DeclineRawAudio>()("t3/ComposerDeclineRawAudio", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SettingsCoreApi.SettingsCoreApi,
+      (core) => () =>
+        core.updateDevicePreferences({ voiceRawAudio: false }).pipe(Effect.as(Component.noop)),
+    ),
   );
 }
 
@@ -2744,6 +2799,8 @@ const FOOTER_FIELDS = [
   "sendAfterUpload",
   "notices",
   "voiceTarget",
+  "voiceRaw",
+  "voiceRawChoice",
   "voiceError",
   "voiceBusyElsewhere",
   "voiceSetup",
@@ -3219,6 +3276,12 @@ function ComposerFooter(
     onStop: ComposerMessage.PressedFinishVoice(),
     onPrewarm: ComposerMessage.ReachedVoiceMic(),
     download: voiceDownload,
+    rawAudio:
+      model.voiceTarget === "prompt" &&
+      (model.voiceRaw ||
+        (model.voice !== "recording" &&
+          model.voiceRawChoice === true &&
+          acceptsAudio(model, props))),
   });
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const runtimeModeReasons = runtimeModeReasonsOf(props, runtimeModes, runtimeModeLimits, m);
@@ -4127,6 +4190,16 @@ const voiceDestinationChanges = Stream.unwrap(
           noDestination: readiness.destination === "unset",
         }),
       ),
+    ),
+  ),
+);
+
+const voiceRawChoiceChanges = Stream.unwrap(
+  Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+    core.devicePreferences.pipe(
+      Stream.map((preferences) => preferences.voiceRawAudio),
+      Stream.changes,
+      Stream.map((choice) => ComposerMessage.ChangedVoiceRawChoice({ choice })),
     ),
   ),
 );
@@ -7487,14 +7560,56 @@ const voiceQuestionOf = (
 
 const finishVoice = ($: ComposerStep) =>
   $.evolve({ voice: "transcribing", voicePress: null, voiceStopQueued: false }).run(
-    StopVoice.make({ key: storageKeyOf($.props) }),
+    $.model.voiceRaw ? StopRawVoice.make({}) : StopVoice.make({ key: storageKeyOf($.props) }),
   );
+
+/**
+ * apps/web's acceptsAudio: one model that hears audio, a server that takes files, and no question
+ * waiting on the prompt.
+ */
+const acceptsAudio = (model: { readonly catalog: ComposerView["catalog"] }, props: ComposerProps) =>
+  model.catalog !== null &&
+  model.catalog.fileAttachmentMaxBytes !== null &&
+  props.selectedModels === undefined &&
+  props.pendingQuestion == null &&
+  findCatalogModel(model.catalog, props.provider, props.model)?.supportsAudioInput === true;
+
+/**
+ * apps/web's raw audio: with the choice on and a model that hears audio, the mic records a WAV
+ * for the draft. With the choice unset, the first press dictates and says raw audio exists.
+ */
+const startPromptVoice = ($: ComposerStep) => {
+  const accepts = acceptsAudio(viewOf($), $.props);
+  if (accepts && $.model.voiceRawChoice === true) {
+    return $.evolve({
+      ...VOICE_IDLE,
+      voice: "starting",
+      voiceRaw: true,
+      voiceDraftHadText: $.model.draft.trim().length > 0,
+      uploadError: null,
+    }).run(StartRawVoice.make({}));
+  }
+  if (!accepts || $.model.voiceRawChoice !== null) return startVoice($);
+  const m = messagesFor($.reads.i18n.locale);
+  return startVoice($)
+    .evolve({ voiceRawChoice: false })
+    .run(DeclineRawAudio.make({}))
+    .send(
+      Toast.Owner,
+      Toast.add({
+        id: RAW_AUDIO_HINT_TOAST_ID,
+        variant: "info",
+        title: m(msg("This model accepts audio. You can turn on raw audio in Voice settings.")),
+        timeout: 8000,
+      }),
+    );
+};
 
 /** A recording still starting finishes as soon as it starts, as apps/web waits on its start. */
 const toggleVoice = ($: ComposerStep) => {
   switch ($.model.voice) {
     case "idle":
-      return startVoice($);
+      return startPromptVoice($);
     case "recording":
       return finishVoice($);
     case "starting":
@@ -7633,6 +7748,7 @@ const voiceShown = (model: Pick<ComposerModel, "voice">) =>
 
 const VOICE_IDLE = {
   voice: "idle",
+  voiceRaw: false,
   voiceError: null,
   voiceTarget: "prompt",
   voiceQuestion: null,
@@ -7648,6 +7764,7 @@ const VOICE_IDLE = {
 const cancelVoice = ($: ComposerStep) =>
   $.evolve(VOICE_IDLE).run(
     Command.interrupt(StopVoice),
+    Command.interrupt(StopRawVoice),
     Command.interrupt(RetryVoice),
     Command.interrupt(CleanUpVoice),
     CancelVoice.make({ key: storageKeyOf($.props) }),
@@ -7930,6 +8047,8 @@ export const ComposerNoDeps = ComposerDef.make({
       voiceError: null,
       voiceTranscript: null,
       voiceStopQueued: false,
+      voiceRawChoice: null,
+      voiceRaw: false,
       voicePress: null,
       voiceSetup: null,
       stash: [],
@@ -9600,6 +9719,14 @@ export const ComposerNoDeps = ComposerDef.make({
         : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
     CancelledVoice: ($) => cancelVoice($),
+    ChangedVoiceRawChoice: ($, { choice }) =>
+      $.model.voiceRawChoice === choice ? $.model : $.evolve({ voiceRawChoice: choice }),
+    // The recording belongs to the thread's draft, so a question opened meanwhile does not take it.
+    SucceededRawVoice: ($, { file }) => {
+      if ($.model.voice !== "transcribing" || !$.model.voiceRaw) return $.model;
+      const { fields, uploads } = intake($, messagesFor($.reads.i18n.locale), [file]);
+      return $.evolve({ ...fields, ...VOICE_IDLE }).run(...uploads);
+    },
     StartedVoice: ($) =>
       $.model.voice !== "starting"
         ? $.run(CancelVoice.make({ key: null }))
@@ -10663,6 +10790,7 @@ export const ComposerNoDeps = ComposerDef.make({
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
       onScreen && Subscription.make("voice-destination", voiceDestinationChanges),
+      onScreen && Subscription.make("voice-raw-choice", voiceRawChoiceChanges),
       model.attachments.some((attachment) => attachment.type === "image") &&
         Subscription.make(
           "image-drawings",
@@ -11309,6 +11437,9 @@ export const Composer = ComposerNoDeps.pipe(
       PrewarmDictation.layer,
       OpenVoiceDestinationSettings.layer,
       StopVoice.layer,
+      StartRawVoice.layer,
+      StopRawVoice.layer,
+      DeclineRawAudio.layer,
       RetryVoice.layer,
       CancelVoice.layer,
       DropVoiceJob.layer,

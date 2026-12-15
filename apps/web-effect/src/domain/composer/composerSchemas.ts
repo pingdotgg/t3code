@@ -87,6 +87,8 @@ export const ComposerCatalogModel = Schema.Struct({
   isUnavailable: Schema.optional(Schema.Boolean),
   /** The backend it runs on, one of its provider's `subProviders`. */
   subProvider: Schema.optional(Schema.String),
+  /** It hears audio, so a recording can be attached instead of transcribed. */
+  supportsAudioInput: Schema.optional(Schema.Boolean),
 });
 export type ComposerCatalogModel = typeof ComposerCatalogModel.Type;
 

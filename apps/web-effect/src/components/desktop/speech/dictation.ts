@@ -341,6 +341,17 @@ export class PrewarmDictation extends Command.Service<PrewarmDictation>()("t3/Pr
   );
 }
 
+/**
+ * apps/web's raw audio: the microphone records for a model that hears audio, with no transcription
+ * destination, model or status check.
+ */
+export const startRawRecording = Effect.fn("dictation.startRaw")(function* (
+  api: ComposerApi.ComposerApi["Service"],
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+) {
+  yield* api.voice.start(microphoneOrder(yield* clientSettings(core)));
+});
+
 /** Ends the recording `startDictation` began and transcribes it where the user chose. */
 export const finishDictation = Effect.fn("dictation.finish")(function* (
   api: ComposerApi.ComposerApi["Service"],

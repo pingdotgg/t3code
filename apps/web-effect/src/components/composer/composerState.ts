@@ -686,6 +686,10 @@ export const ComposerModel = Schema.Struct({
   voiceTranscript: Schema.NullOr(Schema.String),
   /** Finish was asked for while the recording was still starting. */
   voiceStopQueued: Schema.Boolean,
+  /** apps/web's raw audio choice on this device; null until the first-use hint has shown. */
+  voiceRawChoice: Schema.NullOr(Schema.Boolean),
+  /** This recording is attached as audio for the model rather than transcribed. */
+  voiceRaw: Schema.Boolean,
   /** The dictation chord held down, for hold-to-talk; `at` is its key event's time stamp. */
   voicePress: Schema.NullOr(
     Schema.Struct({
@@ -1183,6 +1187,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedFinishVoice: {},
   CancelledVoice: {},
   StartedVoice: {},
+  ChangedVoiceRawChoice: { choice: Schema.NullOr(Schema.Boolean) },
+  /** A raw recording, as the WAV file it attaches to the draft. */
+  SucceededRawVoice: { file: Schema.instanceOf(File) },
   NeededVoiceModel: {
     modelId: Schema.String,
     benchmarkTier: SpeechBenchmarkTier,

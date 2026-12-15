@@ -3207,3 +3207,91 @@ it.effect(
       );
     }),
 );
+
+describe("Composer raw audio", () => {
+  const hearing = {
+    ...MEMORY_COMPOSER_CATALOG,
+    providers: MEMORY_COMPOSER_CATALOG.providers.map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({ ...model, supportsAudioInput: true })),
+    })),
+  };
+  const audioProps = {
+    ...props,
+    provider: ProviderInstanceId.make("devReplay"),
+    model: "showcase",
+  };
+  const start = (choice: boolean | null) => {
+    const s = Story.start(ComposerNoDeps, audioProps)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    s.loaded("catalog", hearing);
+    s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] }))
+      .send(ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }))
+      .send(ComposerMessage.ChangedVoiceRawChoice({ choice }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    return s;
+  };
+  const pendingNames = (s: ReturnType<typeof start>) =>
+    s.current.pending.map((pending) => pending.command.name);
+
+  it("records a voice note for a model that hears audio and attaches it, as apps/web", () => {
+    const s = start(true);
+    s.send(ComposerMessage.PressedVoice());
+    assert.include(pendingNames(s), "t3/ComposerStartRawVoice");
+    assert.isTrue(s.current.model.voiceRaw);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
+    assert.include(pendingNames(s), "t3/ComposerStopRawVoice");
+    assert.notInclude(pendingNames(s), "t3/ComposerStopVoice");
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.SucceededRawVoice({
+        file: new File([new Uint8Array(44 + 32_000)], "recording-1765000000000.wav", {
+          type: "audio/wav",
+        }),
+      }),
+    );
+    assert.strictEqual(s.current.model.voice, "idle");
+    assert.include(s.current.model.draft, "Voice");
+    assert.include(pendingNames(s), "t3/ComposerUploadFile");
+  });
+
+  it("a question prompt no longer discards a voice note being recorded, as apps/web (#56073)", () => {
+    const s = start(true);
+    s.send(ComposerMessage.PressedVoice());
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.StartedVoice())
+      .props({ ...audioProps, pendingQuestion })
+      .send(ComposerMessage.ArrivedQuestion({ requestId }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.voice, "recording");
+    assert.notInclude(pendingNames(s), "t3/ComposerCancelVoice");
+    s.send(ComposerMessage.PressedFinishVoice());
+    assert.include(pendingNames(s), "t3/ComposerStopRawVoice");
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.SucceededRawVoice({
+        file: new File([new Uint8Array(44 + 32_000)], "recording-1765000000000.wav", {
+          type: "audio/wav",
+        }),
+      }),
+    );
+    // The note belongs to the thread's draft, not the question's answer.
+    assert.include(s.current.model.draft, "Voice");
+    assert.deepStrictEqual(s.current.model.questionAttachments, []);
+  });
+
+  it("the first press on a model that hears audio dictates and says raw audio exists, once", () => {
+    const s = start(null);
+    s.send(ComposerMessage.PressedVoice());
+    assert.include(pendingNames(s), "t3/ComposerStartVoice");
+    assert.include(pendingNames(s), "t3/ComposerDeclineRawAudio");
+    assert.isFalse(s.current.model.voiceRaw);
+    assert.strictEqual(s.current.model.voiceRawChoice, false);
+  });
+});

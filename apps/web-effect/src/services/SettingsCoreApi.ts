@@ -478,6 +478,7 @@ const storedHiddenNavigationEntries = storedJson(
 const storedResizeImageAttachments = storedJson("t3code.resizeImageAttachments", Schema.Boolean);
 const storedVoiceAudioGrant = storedJson(VOICE_AUDIO_GRANT_KEY, Schema.Unknown);
 const storedVoiceCleanupGrant = storedJson(VOICE_CLEANUP_GRANT_KEY, Schema.Unknown);
+const storedVoiceRawAudio = storedJson("t3code:voice-raw-audio:v1", Schema.NullOr(Schema.Boolean));
 const storedThemePreference = storedString(THEME_STORAGE_KEY, Schema.String);
 const storedThemeHalves = storedJson(THEME_HALVES_STORAGE_KEY, Schema.Unknown);
 const storedCustomThemes = storedJson(CUSTOM_THEMES_STORAGE_KEY, Schema.Unknown);
@@ -544,6 +545,7 @@ function readDevicePreferences(): CoreDevicePreferences {
       DEFAULT_CORE_DEVICE_PREFERENCES.resizeImageAttachments,
     ),
     ...readVoicePreferences(),
+    voiceRawAudio: storedVoiceRawAudio.readOr(null),
   };
 }
 
@@ -606,6 +608,7 @@ function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevic
   if (previous.voiceCleanupEnabled !== next.voiceCleanupEnabled) {
     storedVoiceCleanupGrant.write(next.voiceCleanupEnabled ? newGrantId() : null);
   }
+  if (previous.voiceRawAudio !== next.voiceRawAudio) storedVoiceRawAudio.write(next.voiceRawAudio);
 }
 
 /**

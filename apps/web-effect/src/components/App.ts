@@ -1,4 +1,5 @@
 import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { RAW_AUDIO_HINT_TOAST_ID } from "./composer/voiceRawAudio.ts";
 import { projectScriptIdFromCommand } from "./thread/lastInvokedScripts.ts";
 import { rememberLastUsedProject, routeProjectOf } from "./newThread/lastUsedProject.ts";
 import { watchShortcutContext } from "./threadShortcutContext.ts";
@@ -2282,6 +2283,13 @@ export const AppNoDeps = Html.component({
                             }),
                           },
                         ];
+                  }
+                  // apps/web's raw audio hint opens Voice settings.
+                  if (toast.id === RAW_AUDIO_HINT_TOAST_ID) {
+                    return {
+                      label: messagesFor(model.locale)(msg("Voice settings")),
+                      onPress: AppMessage.RequestedSettingsSection({ section: "voice" }),
+                    };
                   }
                   // apps/web's linkedPrompt toast offers to replace the thread's draft.
                   const linkedThreadKey = parseLinkedPromptReadyToastId(toast.id);

@@ -210,24 +210,31 @@ export const DictationControl = <Msg = ComposerMessage>(
     readonly onPrewarm?: Msg | undefined;
     /** A first-use model download beside the mic, which waits as a spinner until it ends. */
     readonly download?: VoiceDownload | null | undefined;
+    /** apps/web's raw audio: the press records audio for the model instead of dictating. */
+    readonly rawAudio?: boolean | undefined;
   },
 ) => {
   const { voice, m } = options;
-  const download = options.download ?? null;
+  const rawAudio = options.rawAudio === true;
+  const download = rawAudio ? null : (options.download ?? null);
   const recording = voice === "recording";
   // With its notice floating, a failed dictation leaves the mic ready to record again.
   const idle = (voice === "idle" || voice === "failed") && download === null;
   // A failed transcription keeps its audio, so the next press retries it instead of recording.
-  const retries = voice === "failed" && options.error?.code === "transcription-failed";
+  const retries = !rawAudio && voice === "failed" && options.error?.code === "transcription-failed";
   const label = idle
     ? retries
       ? m(msg("Retry transcription"))
-      : m(msg("Start voice input"))
+      : rawAudio
+        ? m(msg("Record audio"))
+        : m(msg("Start voice input"))
     : recording
       ? m(msg("Stop voice input"))
-      : download !== null
-        ? downloadStatus(download, m)
-        : (voiceStatus(voice, m) ?? "");
+      : voice === "transcribing" && rawAudio
+        ? m(msg("Saving…"))
+        : download !== null
+          ? downloadStatus(download, m)
+          : (voiceStatus(voice, m) ?? "");
   const busy = !idle && !recording;
   const button = h.button
     .attr("type", "button")

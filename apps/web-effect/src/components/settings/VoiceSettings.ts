@@ -1799,6 +1799,18 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
           [!cleanup && "speech-post-processing-model", !cleanup && "speech-correction-word"],
         ),
+        Settings.Row(h, {
+          id: "voice-raw-audio",
+          title: m(msg("Raw audio")),
+          description: m(
+            msg("Attach a recording instead of transcribing it when the model supports audio."),
+          ),
+          control: Switch(h, {
+            checked: device.voiceRawAudio === true,
+            label: m(msg("Raw audio")),
+            onToggle: setDevice({ voiceRawAudio: device.voiceRawAudio !== true }),
+          }),
+        }),
         // apps/web keeps the rest under Advanced; it stays mounted once opened, so a microphone
         // test keeps recording while it closes.
         Settings.AdvancedFold(h, {

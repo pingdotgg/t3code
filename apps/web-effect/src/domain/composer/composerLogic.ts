@@ -42,6 +42,7 @@ import {
 } from "@t3tools/shared/assistantCitations";
 import { detectComposerTrigger, type ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -735,12 +736,18 @@ export const uploadsOnOtherMachine = <A extends Pick<UploadedAttachment, "enviro
 export const attachmentContextId = (attachment: AttachmentRef) =>
   toKindScopedComposerContextId(attachment.type, attachment.id);
 
-/** apps/web's imageContextReference / fileContextReference as prompt text: `![name](t3-context://…)`. */
+/**
+ * apps/web's imageContextReference / fileContextReference as prompt text: `![name](t3-context://…)`.
+ * A voice recording reads "Voice" in the app language.
+ */
 export const attachmentReference = (attachment: AttachmentRef) =>
   formatComposerContextReference({
     kind: attachment.type,
     contextId: attachmentContextId(attachment),
-    label: attachment.name,
+    label:
+      attachment.type === "file" && voiceMessageDuration(attachment) !== null
+        ? mSource(msg("Voice"))
+        : attachment.name,
   });
 
 /**
