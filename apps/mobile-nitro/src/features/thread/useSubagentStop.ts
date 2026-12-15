@@ -11,6 +11,7 @@ import {
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 
@@ -23,6 +24,8 @@ import type { TreeRowStop } from "../../ui/TreeRow.tsx";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 
+const CONSTANT_FALSE_ATOM = Atom.make(false);
+
 /** apps/mobile's useSubagentStop: Stop for a row, or null when nothing can be stopped by this viewer. */
 export function useSubagentStop(props: {
   readonly environmentId: EnvironmentId;
@@ -31,6 +34,8 @@ export function useSubagentStop(props: {
   readonly childShell?: OrchestrationV2ThreadShell | null;
   readonly active?: boolean;
   readonly stopTarget?: OverviewSubagentStopTarget | null;
+  readonly canStopWorkflow?: boolean;
+  readonly canInterrupt?: boolean;
 }): TreeRowStop | null {
   const m = useMessages();
   const target =
@@ -42,10 +47,17 @@ export function useSubagentStop(props: {
           childShell: props.childShell ?? null,
           active: props.active ?? false,
         });
-  const canStopWorkflow = useAtomValue(
-    orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId),
+  const canStopWorkflowSubscribed = useAtomValue(
+    props.canStopWorkflow === undefined && target?.kind === "workflow"
+      ? orchestrationEnvironment.stopWorkflow.permissionAtom(props.environmentId)
+      : CONSTANT_FALSE_ATOM,
   );
-  const canInterrupt = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const canInterruptSubscribed = useEnvironmentScope(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canStopWorkflow = props.canStopWorkflow ?? canStopWorkflowSubscribed;
+  const canInterrupt = props.canInterrupt ?? canInterruptSubscribed;
   const [busy, setBusy] = useState(false);
   const workflow = target?.kind === "workflow";
   if (target === null || !(workflow ? canStopWorkflow : canInterrupt)) return null;

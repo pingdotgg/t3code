@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
+import { type LayoutChangeEvent, PixelRatio, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
@@ -125,7 +125,7 @@ export function TreeRowBody(
     readonly onHeaderBandLayout?: ((event: LayoutChangeEvent) => void) | undefined;
   },
 ) {
-  const { fontScale } = useWindowDimensions();
+  const largeText = props.largeText ?? PixelRatio.getFontScale() >= 1.5;
   const level = props.level;
   return (
     <View
@@ -136,6 +136,14 @@ export function TreeRowBody(
         paddingLeft: indentOf(level),
       }}
     >
+      {props.trunkLines?.map((line) => (
+        <View
+          key={line.level}
+          pointerEvents="none"
+          className={cn("absolute top-0 bottom-0", lineFill(line.active))}
+          style={{ left: indentOf(line.level - 1) + MARK_CENTER, width: 1 }}
+        />
+      ))}
       <TreeRowLeading
         leading={props.leading}
         step={indentOf(level) - indentOf(level - 1)}
@@ -150,10 +158,7 @@ export function TreeRowBody(
             </AppText>
             {props.meta ? (
               <View
-                className={cn(
-                  "min-w-0 flex-row items-center gap-x-1.5",
-                  fontScale >= 1.5 && "flex-wrap",
-                )}
+                className={cn("min-w-0 flex-row items-center gap-x-1.5", largeText && "flex-wrap")}
               >
                 {props.meta}
               </View>
