@@ -9,7 +9,8 @@ import {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { AsyncResult } from "effect/reactivity";
-import { type ReactElement } from "react";
+import { type ReactElement, useState } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, userEvent } from "vite-plus/test/browser";
 
@@ -21,6 +22,7 @@ import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 import { markdownTree } from "../markdown/wordsHast";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
@@ -1156,6 +1158,55 @@ describe("ChatMarkdown copy", () => {
       expect(pasted.querySelectorAll("table th, table td")).toHaveLength(cells);
     },
   );
+
+  it("preserves list markers when copying a partial ordered list inside a pop-out window", async () => {
+    setup();
+    function PopOutMarkdown() {
+      const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+      const view = frame?.contentWindow;
+      return (
+        <>
+          <p data-main-text="true">Main window text</p>
+          <iframe title="Pop-out" ref={setFrame} sandbox="allow-same-origin" />
+          {view &&
+            createPortal(
+              <OwnerWindowContext value={view}>
+                <ChatMarkdown cwd="/tmp/project" text={"1. First\n2. Second\n3. Third"} />
+              </OwnerWindowContext>,
+              view.document.body,
+            )}
+        </>
+      );
+    }
+    await using screen = await render(<PopOutMarkdown />);
+    const mainRange = document.createRange();
+    mainRange.selectNodeContents(screen.container.querySelector('[data-main-text="true"]')!);
+    const mainSelection = window.getSelection()!;
+    mainSelection.removeAllRanges();
+    mainSelection.addRange(mainRange);
+
+    const frame = screen.getByTitle("Pop-out").element() as HTMLIFrameElement;
+    const popoutDoc = frame.contentDocument!;
+    const popoutWin = frame.contentWindow as Window & typeof globalThis;
+    const items = await vi.waitFor(() => {
+      const found = popoutDoc.querySelectorAll<HTMLLIElement>("ol > li");
+      expect(found).toHaveLength(3);
+      return found;
+    });
+
+    const range = popoutDoc.createRange();
+    range.setStart(items[1]!.firstChild!, 0);
+    range.setEnd(items[2]!.firstChild!, "Third".length);
+    const selection = popoutDoc.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const clipboardData = new popoutWin.DataTransfer();
+    items[1]!.dispatchEvent(
+      new popoutWin.ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe("2. Second\n3. Third");
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
