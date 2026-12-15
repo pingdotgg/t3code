@@ -25,6 +25,9 @@ import {
   type SurfaceGrant,
   type SurfaceJournalEntry,
   type ThreadId,
+  CommandId,
+  type OrchestrationV2PendingComputerApproval,
+  RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as CuaSdk from "@trycua/cua-driver";
@@ -980,6 +983,8 @@ export class ComputerControlService extends Context.Service<
   {
     readonly snapshotState: Effect.Effect<ComputerStateSnapshot>;
     readonly events: Stream.Stream<ComputerEvent>;
+    /** Every pending approval, now and after each change; never touches the driver. */
+    readonly pendingApprovalChanges: Stream.Stream<ReadonlyArray<ComputerApprovalRequest>>;
     readonly installDriver: (options?: {
       readonly reinstall?: boolean | undefined;
     }) => Effect.Effect<ComputerStateSnapshot["host"]>;
@@ -3508,6 +3513,23 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }),
   );
 
+  const pendingApprovalChanges: Stream.Stream<ReadonlyArray<ComputerApprovalRequest>> =
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(eventsPubSub);
+        return Stream.concat(
+          Stream.sync(() => Array.from(pendingApprovals.values(), (entry) => entry.request)),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter(
+              (event): event is Extract<ComputerEvent, { readonly type: "approvalsChanged" }> =>
+                event.type === "approvalsChanged",
+            ),
+            Stream.map((event) => event.pendingApprovals),
+          ),
+        );
+      }),
+    );
+
   const releaseThreadLease = Effect.fn("ComputerControlService.releaseThreadLease")(function* (
     threadId: ThreadId,
     cancelPendingApprovals: boolean,
@@ -3597,6 +3619,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
   return ComputerControlService.of({
     snapshotState: buildSnapshotState(),
     events: eventsStream,
+    pendingApprovalChanges,
     installDriver: Effect.fn("ComputerControlService.installDriver")(function* (options) {
       acquireFailureStreak = 0;
       nextAcquireRetryAtMs = 0;
@@ -3653,5 +3676,75 @@ export const layerThreadReactor = Layer.effectDiscard(
         ),
       ),
     );
+    yield* forkParked(mirrorPendingApprovals(computer, orchestrator));
   }),
+);
+
+/**
+ * Mirrors each thread's newest waiting approval onto the thread, so thread lists, the inbox and
+ * notifications count it like a provider approval. Each event carries every pending approval.
+ */
+const mirrorPendingApprovals = Effect.fn("ComputerControlService.mirrorPendingApprovals")(
+  function* (
+    computer: ComputerControlService["Service"],
+    orchestrator: Orchestrator.OrchestratorV2["Service"],
+  ) {
+    const random = yield* SecureRandom.SecureRandom;
+    const mirrored = new Map<ThreadId, string>();
+    const setApproval = Effect.fn("ComputerControlService.setThreadApproval")(function* (
+      threadId: ThreadId,
+      approval: ComputerApprovalRequest | null,
+    ) {
+      let pending: OrchestrationV2PendingComputerApproval | null = null;
+      if (approval !== null) {
+        const runId = (yield* orchestrator.getThreadShell(threadId))?.activeRunId ?? null;
+        // Without an active run the marker would never count; the composer card still shows it.
+        if (runId === null) return;
+        pending = {
+          requestId: RuntimeRequestId.make(approval.approvalId),
+          runId,
+          createdAt: approval.createdAt,
+        };
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.computer-approval.set",
+        commandId: CommandId.make(`computer-approval:${yield* random.uuidV4()}`),
+        threadId,
+        approval: pending,
+      });
+      if (approval === null) mirrored.delete(threadId);
+      else mirrored.set(threadId, approval.approvalId);
+    });
+    yield* Stream.runForEach(computer.pendingApprovalChanges, (approvals) => {
+      const newest = new Map<ThreadId, ComputerApprovalRequest>();
+      for (const approval of approvals) {
+        if (approval.threadId === undefined) continue;
+        const current = newest.get(approval.threadId);
+        if (current === undefined || current.createdAt < approval.createdAt) {
+          newest.set(approval.threadId, approval);
+        }
+      }
+      const changes = [
+        ...[...newest].filter(
+          ([threadId, approval]) => mirrored.get(threadId) !== approval.approvalId,
+        ),
+        ...[...mirrored.keys()]
+          .filter((threadId) => !newest.has(threadId))
+          .map((threadId) => [threadId, null] as const),
+      ];
+      return Effect.forEach(
+        changes,
+        ([threadId, approval]) =>
+          setApproval(threadId, approval).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not mirror a computer approval onto its thread", {
+                threadId,
+                cause,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+    });
+  },
 );

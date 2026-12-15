@@ -5,7 +5,6 @@ import type {
   ComputerControlState,
   ComputerStateSnapshot,
   EnvironmentId,
-  ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -72,31 +71,5 @@ export function useComputerThreadSummary(
 ): ComputerThreadSummary {
   return useAtomValue(
     environmentId === null ? idleSummaryAtom : computerThreadSummaryAtom(environmentId),
-  );
-}
-
-const idleApprovalPendingAtom = Atom.make(false);
-
-const computerApprovalPendingAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.family((threadId: ThreadId) =>
-    Atom.make((get) => {
-      const summary = get(computerThreadSummaryAtom(environmentId));
-      return (
-        summary.enabled &&
-        summary.pendingApprovals.some((approval) => approval.threadId === threadId)
-      );
-    }),
-  ),
-);
-
-/** Computer approvals live outside the thread projection, so the thread shell does not count them. */
-export function useComputerApprovalPending(
-  environmentId: EnvironmentId | null,
-  threadId: ThreadId,
-): boolean {
-  return useAtomValue(
-    environmentId === null
-      ? idleApprovalPendingAtom
-      : computerApprovalPendingAtom(environmentId)(threadId),
   );
 }

@@ -2146,6 +2146,23 @@ function pendingRuntimeRequestSummary(
   };
 }
 
+/** A Computer Use approval waits like a provider approval, but only while the run that asked is active. */
+function withPendingComputerApproval(
+  pending: OrchestrationV2PendingRuntimeRequestSummary | null,
+  approval: OrchestrationV2ThreadProjection["thread"]["pendingComputerApproval"],
+  activeRunId: RunId | null,
+): OrchestrationV2PendingRuntimeRequestSummary | null {
+  if (approval == null || approval.runId !== activeRunId) return pending;
+  if (pending !== null && pending.kind !== "user_input") return pending;
+  return {
+    id: approval.requestId,
+    kind: "permission",
+    createdAt: DateTime.makeUnsafe(approval.createdAt),
+    blocking: true,
+    userOnly: true,
+  };
+}
+
 function secretRequestAsPendingInput(
   item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
@@ -2276,6 +2293,11 @@ export function threadShellFromProjection(
       pendingRuntimeRequest = waitingCard;
     }
   }
+  pendingRuntimeRequest = withPendingComputerApproval(
+    pendingRuntimeRequest,
+    projection.thread.pendingComputerApproval,
+    activeRun?.id ?? null,
+  );
   const latestUserMessage = userMessages[0] ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
     latestRun,
@@ -12121,7 +12143,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
             row.last_error,
           ),
-          pendingRuntimeRequest,
+          pendingRuntimeRequest: withPendingComputerApproval(
+            pendingRuntimeRequest,
+            thread.pendingComputerApproval,
+            row.active_run_id === null ? null : RunId.make(row.active_run_id),
+          ),
           latestUserMessageAt:
             row.latest_user_message_at === null
               ? null
