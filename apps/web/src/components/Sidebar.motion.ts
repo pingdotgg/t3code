@@ -218,30 +218,42 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
+      // Returns the scroll shift to fold into row offsets, so the rows slide from where they were.
       const followActiveRow = () => {
-        const prev = positions;
-        if (!scroller || !prev || scroller.clientHeight === 0) return shift;
+        const previous = positions;
+        if (!scroller || !previous || scroller.clientHeight === 0) return shift;
         let row: Element | null = parent.querySelector('[aria-current="page"]');
         while (row && row.parentElement !== parent) row = row.parentElement;
         if (!(row instanceof HTMLElement)) return shift;
-        const oldPos = prev.get(row);
-        const nextPos = next.get(row);
-        if (!oldPos?.height || !nextPos?.height || crossed.has(row)) return shift;
-        const { scrollTop: curTop, clientHeight: viewH } = scroller;
-        const beforeTop = shift !== 0 ? scrollTop : curTop;
+        const before = previous.get(row);
+        const after = next.get(row);
+        if (!before?.height || !after?.height || crossed.has(row)) return shift;
+        const { scrollTop: currentTop, clientHeight: viewportHeight } = scroller;
+        const startTop = shift !== 0 ? scrollTop : currentTop;
         const listTop =
-          parent.getBoundingClientRect().top - scroller.getBoundingClientRect().top + curTop;
-        const oldTop = listTop + oldPos.top;
-        if (oldTop + oldPos.height <= beforeTop + 1 || oldTop >= beforeTop + viewH - 1)
+          parent.getBoundingClientRect().top - scroller.getBoundingClientRect().top + currentTop;
+        const beforeTop = listTop + before.top;
+        const wasVisible =
+          beforeTop + before.height > startTop + 1 && beforeTop < startTop + viewportHeight - 1;
+        if (!wasVisible) return shift;
+        const top = listTop + after.top;
+        const bottom = top + after.height;
+        if (top >= currentTop && bottom <= currentTop + viewportHeight) return shift;
+        // Same rows above it means rows above grew or shrank, not a reorder; leave scroll alone.
+        const aboveBefore = new Set(
+          oldOrder.slice(0, oldOrder.indexOf(row)).filter((node) => next.has(node)),
+        );
+        const aboveAfter = nextOrder
+          .slice(0, nextOrder.indexOf(row))
+          .filter((node) => previous.has(node));
+        if (
+          aboveAfter.length === aboveBefore.size &&
+          aboveAfter.every((node) => aboveBefore.has(node))
+        )
           return shift;
-        const top = listTop + nextPos.top;
-        const bottom = top + nextPos.height;
-        if (top >= curTop && bottom <= curTop + viewH) return shift;
-        const prior = new Set(oldOrder.slice(0, oldOrder.indexOf(row)).filter((n) => next.has(n)));
-        const after = nextOrder.slice(0, nextOrder.indexOf(row)).filter((n) => prev.has(n));
-        if (after.length === prior.size && after.every((n) => prior.has(n))) return shift;
-        scroller.scrollTop = top < curTop || nextPos.height > viewH ? top : bottom - viewH;
-        return scroller.scrollTop - beforeTop;
+        scroller.scrollTop =
+          top < currentTop || after.height > viewportHeight ? top : bottom - viewportHeight;
+        return scroller.scrollTop - startTop;
       };
       if (animate && released === null) shift = followActiveRow();
       const ridingDelta = (

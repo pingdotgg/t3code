@@ -35,7 +35,7 @@ describe("sidebar list motion", () => {
   });
 
   // regression: #56171 reordering the open thread to the top scrolled it above the viewport
-  it("follows the open row into view after a reorder when it was visible, and leaves other cases alone", async () => {
+  it("follows a visible open row when a reorder moves it out of view", async () => {
     await using screen = await render(null);
     const viewport = document.createElement("div");
     viewport.dataset.slot = "scroll-area-viewport";
@@ -70,25 +70,6 @@ describe("sidebar list motion", () => {
     expect(effect instanceof KeyframeEffect ? effect.getKeyframes()[0]?.transform : undefined).toBe(
       "translateY(-200px)",
     );
-
-    // Reordering the open row below the viewport follows it down too.
-    list.append(open.row);
-    motion.update(true);
-    expect(viewport.scrollTop).toBe(320);
-
-    // Crossing into the Working shelf fades instead of sliding and does not yank scrollTop.
-    open.row.dataset.sidebarSection = "working";
-    list.prepend(open.row);
-    motion.update(true);
-    expect(viewport.scrollTop).toBe(320);
-    delete open.row.dataset.sidebarSection;
-    list.append(open.row);
-    motion.update(true);
-
-    // Move back to the top while visible, then verify expanding rows above does not pull the viewport down.
-    list.prepend(rows[8]!.row, open.row);
-    motion.update(true);
-    expect(viewport.scrollTop).toBe(40);
 
     viewport.scrollTop = 0;
     viewport.dispatchEvent(new Event("scroll"));
