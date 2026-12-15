@@ -100,7 +100,9 @@ export function TimelineMinimap({
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
   );
   const hasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(gutter);
-  const navigationInteractive = hasPersistentGutter && !passThrough;
+  // The arrows fit at 46px, even when the rail still needs hover to appear.
+  const hasNavigationRoom = gutter >= 46;
+  const navigationInteractive = hasNavigationRoom && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
@@ -166,10 +168,10 @@ export function TimelineMinimap({
       <div
         className={cn(
           "grid h-full w-full items-center select-none",
-          hasPersistentGutter && "grid-cols-[minmax(0,max-content)_minmax(1.5rem,1fr)]",
+          hasNavigationRoom && "grid-cols-[minmax(0,max-content)_minmax(1.5rem,1fr)]",
         )}
       >
-        {hasPersistentGutter ? (
+        {hasNavigationRoom ? (
           <span
             className={cn("pl-(--workspace-gutter-start)", COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS)}
           />
@@ -177,7 +179,7 @@ export function TimelineMinimap({
         <div
           className={cn(
             "relative w-full",
-            hasPersistentGutter ? "max-w-10" : "max-w-2",
+            hasNavigationRoom ? "max-w-10" : "max-w-2",
             gutter > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
           )}
           ref={railRef}
