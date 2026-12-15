@@ -2,8 +2,10 @@ import {
   isSuggestedMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
+  mcpServerTransportSummary,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProjectOverride,
   type McpServerTransport,
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -20,7 +22,9 @@ export type McpServerNoteKind =
   | "no-sign-in"
   | "local"
   | "insecure"
-  | "turned-off";
+  | "turned-off"
+  | "project-on"
+  | "mixed";
 
 export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 
@@ -56,7 +60,7 @@ export function classifyMcpServerGroup(server: McpGatewayServer): McpServerGroup
  * Short row status when the group heading alone doesn't explain the server's state.
  * Active signed-in and needs-sign-in rows return null so the address can use the full width.
  */
-export function mcpServerNote(
+function mcpServerNote(
   server: McpGatewayServer,
   config: McpServerConfig | undefined,
 ): McpServerNote | null {
@@ -95,6 +99,91 @@ export function mcpServerNote(
       }
       return null;
   }
+}
+
+export interface ProjectMcpServerRow {
+  /** What the row groups and sorts by: the environment's server, or the project's replacement. */
+  readonly server: McpGatewayServer;
+  readonly note: McpServerNote | null;
+  readonly source: "environment" | "project" | "mixed";
+  /** The row's transport is the environment's, so its sign-in and icon still describe it. */
+  readonly environmentTransport: boolean;
+  readonly command: boolean;
+}
+
+/**
+ * One environment server as the selected checkouts get it. `overrides` holds each checkout's
+ * entry for the server, `undefined` where it inherits. Rows no checkout overrides come back as
+ * the environment's, so they read the same as under All projects.
+ */
+export function projectMcpServerRow(
+  server: McpGatewayServer,
+  config: McpServerConfig | undefined,
+  overrides: ReadonlyArray<McpServerProjectOverride | undefined>,
+  gatewayEnabled: boolean,
+): ProjectMcpServerRow {
+  const inherited: ProjectMcpServerRow = {
+    server,
+    note: mcpServerNote(server, config),
+    source: "environment",
+    environmentTransport: true,
+    command: config?.transport.type === "stdio",
+  };
+  if (config === undefined || overrides.every((override) => override === undefined)) {
+    return inherited;
+  }
+  const resolved = overrides.map((override) => ({
+    enabled: override?.enabled ?? config.enabled,
+    transport: override?.transport ?? config.transport,
+  }));
+  const first = resolved[0]!;
+  const firstKey = JSON.stringify(first);
+  if (resolved.some((entry) => JSON.stringify(entry) !== firstKey)) {
+    return { ...inherited, note: { kind: "mixed", tone: "warning" }, source: "mixed" };
+  }
+
+  const command = first.transport.type === "stdio";
+  if (JSON.stringify(first.transport) !== JSON.stringify(config.transport)) {
+    // The environment's sign-in, reachability and icon belong to the address it replaces.
+    const unavailable = command ? "runs-locally" : first.enabled ? undefined : "turned-off";
+    const replacement: McpGatewayServer = {
+      name: server.name,
+      summary: mcpServerTransportSummary(first.transport),
+      signIn: "no-sign-in",
+      ...(unavailable === undefined ? {} : { unavailable }),
+    };
+    return {
+      server: replacement,
+      note: unavailable === undefined ? null : mcpServerNote(replacement, undefined),
+      source: "project",
+      environmentTransport: false,
+      command,
+    };
+  }
+
+  // The server's own order of reasons: a command is local whether or not it is switched on.
+  const { unavailable: environmentUnavailable, ...rest } = server;
+  const unavailable =
+    environmentUnavailable === "runs-locally"
+      ? environmentUnavailable
+      : !first.enabled
+        ? "turned-off"
+        : environmentUnavailable !== "turned-off"
+          ? environmentUnavailable
+          : gatewayEnabled
+            ? undefined
+            : "labs-off";
+  const effective: McpGatewayServer = unavailable === undefined ? rest : { ...rest, unavailable };
+  const note = mcpServerNote(effective, config);
+  return {
+    ...inherited,
+    // An inherited-off server switched on has no off note left to say so.
+    note:
+      note === null && environmentUnavailable === "turned-off" && first.enabled
+        ? { kind: "project-on", tone: "ready" }
+        : note,
+    source: "project",
+  };
 }
 
 function serverSortRank(server: McpGatewayServer): number {

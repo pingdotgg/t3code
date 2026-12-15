@@ -8,6 +8,7 @@ import {
   type EnvironmentId,
   type McpGatewayServer,
   type McpServerConfig,
+  type McpServerProjectOverrides,
   type ProjectId,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -17,7 +18,14 @@ import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { BuildingIcon, CheckIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import {
+  BuildingIcon,
+  CheckIcon,
+  LayersIcon,
+  PencilIcon,
+  PlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { resolveThreadOpenRoute } from "../../lib/sideChatPane";
@@ -60,11 +68,12 @@ import {
   gatewayOffImpact,
   groupMcpServers,
   isAgentMcpServerInT3,
-  mcpServerNote,
+  projectMcpServerRow,
   sortAgentMcpServers,
   type McpServerGroup,
   type McpServerNote,
   type McpServerNoteTone,
+  type ProjectMcpServerRow,
 } from "./toolsSettings.logic";
 
 const TOOLS_GRID_ACTIONS =
@@ -131,6 +140,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     }
   }
   const configs = settings?.mcpServers ?? {};
+  const checkoutOverrides = projectScoped
+    ? scope.members
+        .filter((member) => member.environmentId === environmentId)
+        .map((member) => settings?.projectSettingsOverrides[member.id]?.mcpServers)
+    : [];
   const names = new Set(Object.keys(configs));
   // A server just added at an address signs in as soon as its row shows it offers one.
   const [signInNext, setSignInNext] = useState<string | null>(null);
@@ -275,6 +289,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
         <McpServerRows
           environmentId={environmentId}
           configs={configs}
+          checkoutOverrides={checkoutOverrides}
           canManage={canManage}
           canEdit={canEdit}
           editDisabledReason={editDisabledReason}
@@ -305,6 +320,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 function McpServerRows({
   environmentId,
   configs,
+  checkoutOverrides,
   canManage,
   canEdit,
   editDisabledReason,
@@ -315,6 +331,8 @@ function McpServerRows({
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
+  /** Each selected checkout's own server entries; empty under All projects. */
+  readonly checkoutOverrides: ReadonlyArray<McpServerProjectOverrides | undefined>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
   readonly editDisabledReason: string | undefined;
@@ -383,7 +401,24 @@ function McpServerRows({
   }
 
   const offImpact = gatewayOffImpact(query.data.enabled, query.data.servers);
-  const { groups, showGroupHeaders } = groupMcpServers(query.data.servers);
+  const gatewayEnabled = query.data.enabled;
+  const rows = new Map(
+    query.data.servers.map((server) => [
+      server.name,
+      {
+        environmentServer: server,
+        ...projectMcpServerRow(
+          server,
+          configOf(configs, server.name),
+          checkoutOverrides.map((overrides) =>
+            overrides && Object.hasOwn(overrides, server.name) ? overrides[server.name] : undefined,
+          ),
+          gatewayEnabled,
+        ),
+      },
+    ]),
+  );
+  const { groups, showGroupHeaders } = groupMcpServers([...rows.values()].map((row) => row.server));
   const gridCols = canManage ? TOOLS_GRID_ACTIONS : TOOLS_GRID_READONLY;
   const hasTopBanner = offImpact !== null || editDisabledReason !== undefined;
 
@@ -426,27 +461,32 @@ function McpServerRows({
                   </h3>,
                 ]
               : []),
-            ...servers.map((server, rowIndex) => (
-              <McpGatewayServerRow
-                key={`server:${server.name}`}
-                environmentId={environmentId}
-                server={server}
-                config={configOf(configs, server.name)}
-                canManage={canManage}
-                canEdit={canEdit}
-                isRefreshing={query.isPending}
-                divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
-                topRoundedOnNarrow={
-                  !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
-                }
-                lockedReason={lockedReason(server.name)}
-                editDisabledReason={editDisabledReason}
-                onEdit={onEdit}
-                signInNext={signInNext === server.name}
-                onSignInNextHandled={onSignInNextHandled}
-                onRecheck={() => query.refresh()}
-              />
-            )),
+            ...servers.flatMap((server, rowIndex) => {
+              const shown = rows.get(server.name);
+              if (shown === undefined) return [];
+              return (
+                <McpGatewayServerRow
+                  key={`server:${server.name}`}
+                  environmentId={environmentId}
+                  server={shown.environmentServer}
+                  shown={shown}
+                  config={configOf(configs, server.name)}
+                  canManage={canManage}
+                  canEdit={canEdit}
+                  isRefreshing={query.isPending}
+                  divided={rowIndex > 0 || (!showGroupHeaders && groupIndex > 0)}
+                  topRoundedOnNarrow={
+                    !hasTopBanner && !showGroupHeaders && groupIndex === 0 && rowIndex === 0
+                  }
+                  lockedReason={lockedReason(server.name)}
+                  editDisabledReason={editDisabledReason}
+                  onEdit={onEdit}
+                  signInNext={signInNext === server.name}
+                  onSignInNextHandled={onSignInNextHandled}
+                  onRecheck={() => query.refresh()}
+                />
+              );
+            }),
           ])}
         </div>
       </div>
@@ -616,6 +656,7 @@ function RemoveMcpServer({
 function McpGatewayServerRow({
   environmentId,
   server,
+  shown,
   config,
   canManage,
   canEdit,
@@ -630,7 +671,10 @@ function McpGatewayServerRow({
   onRecheck,
 }: {
   readonly environmentId: EnvironmentId;
+  /** The environment's server: sign-in, edit and remove act on it under any selection. */
   readonly server: McpGatewayServer;
+  /** The server as the selected checkouts get it. */
+  readonly shown: ProjectMcpServerRow;
   readonly config: McpServerConfig | undefined;
   readonly canManage: boolean;
   /** Changing the server also needs settings:write, and the environment selected. */
@@ -694,43 +738,42 @@ function McpGatewayServerRow({
     if (offersSignIn && canManage) void begin();
   }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
 
-  const note = mcpServerNote(server, config);
-  const turnedOff = server.unavailable === "turned-off";
+  const { note } = shown;
+  const turnedOff = note?.kind === "turned-off" || note?.kind === "signed-in-turned-off";
 
-  const signInControl =
-    server.signIn === "signed-in" ? (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={signingOut}
-        aria-busy={signingOut}
-        aria-label={gt`Sign out of ${{ server: server.name }}`}
-        onClick={() => void leave()}
-      >
-        {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
-      </Button>
-    ) : group === "needs-sign-in" ? (
-      <Button
-        variant={offersSignIn ? "default" : "outline"}
-        size="sm"
-        disabled={!offersSignIn}
-        aria-label={gt`Sign in to ${{ server: server.name }}`}
-        onClick={() => void begin()}
-      >
-        <T>Sign in</T>
-      </Button>
-    ) : note?.kind === "unreachable" ? (
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={isRefreshing}
-        aria-busy={isRefreshing}
-        aria-label={gt`Check ${{ server: server.name }} again`}
-        onClick={onRecheck}
-      >
-        {isRefreshing ? <T>Checking…</T> : <T>Check again</T>}
-      </Button>
-    ) : null;
+  const signInControl = !shown.environmentTransport ? null : server.signIn === "signed-in" ? (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={signingOut}
+      aria-busy={signingOut}
+      aria-label={gt`Sign out of ${{ server: server.name }}`}
+      onClick={() => void leave()}
+    >
+      {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
+    </Button>
+  ) : group === "needs-sign-in" ? (
+    <Button
+      variant={offersSignIn ? "default" : "outline"}
+      size="sm"
+      disabled={!offersSignIn}
+      aria-label={gt`Sign in to ${{ server: server.name }}`}
+      onClick={() => void begin()}
+    >
+      <T>Sign in</T>
+    </Button>
+  ) : note?.kind === "unreachable" ? (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={isRefreshing}
+      aria-busy={isRefreshing}
+      aria-label={gt`Check ${{ server: server.name }} again`}
+      onClick={onRecheck}
+    >
+      {isRefreshing ? <T>Checking…</T> : <T>Check again</T>}
+    </Button>
+  ) : null;
 
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
@@ -774,10 +817,25 @@ function McpGatewayServerRow({
         <div className="flex min-w-0 items-center gap-2">
           <McpServerTitle
             name={server.name}
-            icon={server.icon}
-            command={config?.transport.type === "stdio"}
+            icon={shown.server.icon}
+            command={shown.command}
             dimmed={turnedOff}
           />
+          {shown.source !== "project" ? null : (
+            <SharedTooltipTrigger
+              render={
+                <span
+                  tabIndex={0}
+                  role="img"
+                  aria-label={gt`Overridden for this project`}
+                  className="inline-flex shrink-0 cursor-default items-center rounded-xs text-primary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                />
+              }
+              label={gt`Overridden for this project`}
+            >
+              <LayersIcon aria-hidden className="size-3" />
+            </SharedTooltipTrigger>
+          )}
           {lockedReason === undefined ? null : (
             <SharedTooltipTrigger
               render={
@@ -806,7 +864,7 @@ function McpGatewayServerRow({
             note === null && "@min-[42rem]/tools-table:col-span-2",
           )}
         >
-          <ServerAddressText summary={server.summary} />
+          <ServerAddressText summary={shown.server.summary} />
         </div>
 
         {note === null ? null : (
@@ -907,6 +965,16 @@ function mcpServerNoteCopy(
       return {
         label: gt({ context: "MCP server status" })`Turned off`,
         detail: gt`Turned off in settings.`,
+      };
+    case "project-on":
+      return {
+        label: gt({ context: "MCP server status, switched on" })`On`,
+        detail: gt`Turned on for this project.`,
+      };
+    case "mixed":
+      return {
+        label: gt({ context: "MCP server set differently across checkouts" })`Mixed`,
+        detail: gt`The selected checkouts set this server differently.`,
       };
   }
 }
