@@ -28,8 +28,6 @@ import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logi
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
-type ThreadShell = EnvironmentThreadShell;
-
 function sameThreadIssues(
   previous: readonly ThreadIssueLink[] | undefined,
   next: readonly ThreadIssueLink[] | undefined,
@@ -107,7 +105,7 @@ export function ThreadLinkPicker({
 }: {
   environmentId: EnvironmentId;
   pending: boolean;
-  isLinked: (thread: ThreadShell) => boolean;
+  isLinked: (thread: EnvironmentThreadShell) => boolean;
   onSelect: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
@@ -125,7 +123,7 @@ export function ThreadLinkPicker({
       project.title,
     ]),
   );
-  const projectNameFor = (thread: ThreadShell) =>
+  const projectNameFor = (thread: EnvironmentThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
