@@ -76,6 +76,13 @@ const MISSING_SIGNATURE_ERROR = errorPayload(
 const INVALID_SIGNATURE_ERROR = errorPayload(
   'Error 400, Message: {"type":"error","error":{"type":"invalid_request_error","message":"messages.3.content.0: Invalid `signature` in `thinking` block"}}, Status: INVALID_ARGUMENT, Details: []',
 );
+// Antigravity 1.5.31 with a Google account refuses a native history holding over 24 MiB of read_file media.
+const MEDIA_BUDGET_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012agent executor error: generating and executing: resolving message[158] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
+);
+const COMPACT_MEDIA_BUDGET_ERROR = Buffer.from(
+  "Agent execution terminated due to error.\u0012agent executor error: pre-invocation hook: context summarization: resolving message[158] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -501,6 +508,14 @@ describe("watchAntigravityPromptOutcome", () => {
           [ERROR_MESSAGE, error],
         ]);
         assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.equal(outcome?.threadDisposition, "broken");
+      }
+      // Oversized media saved in the native history fails every later prompt and /compact alike.
+      for (const error of [MEDIA_BUDGET_ERROR, COMPACT_MEDIA_BUDGET_ERROR]) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
         assert.equal(outcome?.threadDisposition, "broken");
       }
       // A completed tool keeps its usage, and the turn still fails.
