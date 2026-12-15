@@ -772,6 +772,8 @@ export const layerWithOptions = (
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
+        /** Another instance holds the thread's credential, so this attachment must not stay. */
+        readonly yielded?: true;
       }
       /** ACP and OpenCode consume credentials during openSession; reserve them against revocation until publication. */
       const mcpCredentialReservations = new Map<string, number>();
@@ -835,10 +837,27 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
+        yieldToOtherInstance = false,
       ): Effect.Effect<PreparedMcpCredential> =>
         mcpPrepareLock.withLock(
           threadId,
           Effect.gen(function* () {
+            // Checked under the per-thread lock, which every instance shares, so another
+            // instance's attach or in-flight open cannot land between this and the rotation.
+            if (yieldToOtherInstance) {
+              const current = yield* mcpSessions.read(threadId);
+              const heldElsewhere =
+                (current !== undefined &&
+                  isMcpCredentialReserved(threadId, current.providerSessionId)) ||
+                Array.from((yield* Ref.get(sessions)).values()).some(
+                  (entry) =>
+                    entry.runtime.instanceId !== providerInstanceId &&
+                    entry.attachedThreadIds.has(threadId),
+                );
+              if (heldElsewhere) {
+                return { mcpCredentialId: undefined, issued: false, yielded: true };
+              }
+            }
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
@@ -2242,6 +2261,8 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
         readonly providerInstanceId: ProviderInstanceId;
+        /** Leave a credential alone that a live session on another instance holds. */
+        readonly yieldToOtherInstance?: boolean;
       }) =>
         Effect.suspend(() => {
           let attachedTo: ProviderAdapter.ProviderAdapterSessionRuntime | undefined;
@@ -2261,8 +2282,17 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const prepared = yield* prepareMcpSession(input.threadId, input.providerInstanceId);
+              const prepared = yield* prepareMcpSession(
+                input.threadId,
+                input.providerInstanceId,
+                input.yieldToOtherInstance,
+              );
               preparedForCleanup = prepared;
+              if (prepared.yielded === true) {
+                yield* removeThreadAttachment({ ...input, runtime: attached });
+                attachedTo = undefined;
+                return;
+              }
               if (prepared.mcpCredentialId !== undefined) {
                 const mcpCredentialId = prepared.mcpCredentialId;
                 const recorded = yield* Ref.modify(sessions, (current) => {
@@ -2916,31 +2946,45 @@ export const layerWithOptions = (
           run: () => Effect.Effect<A, E>,
         ): Effect.Effect<A, E> => {
           const threadId = providerThread.appThreadId;
-          if (threadId === null) {
-            return observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(run()),
-            );
-          }
-          return observeActivity(
+          const passThrough = observeActivity(
+            providerSessionId,
+            touchActivity(providerSessionId),
+          ).pipe(Effect.andThen(run()));
+          if (threadId === null) return passThrough;
+          // A historical request must not rotate the credential that a live session on another
+          // instance holds; this skips the attach, and prepareMcpSession re-checks under its lock.
+          const attachedToOtherInstance = Ref.get(sessions).pipe(
+            Effect.map((current) =>
+              Array.from(current.values()).some(
+                (entry) =>
+                  entry.runtime.instanceId !== runtime.instanceId &&
+                  entry.attachedThreadIds.has(threadId),
+              ),
+            ),
+          );
+          const prepared = observeActivity(
             providerSessionId,
             ensureThreadAttached({
               providerSessionId,
               threadId,
               providerInstanceId: runtime.instanceId,
+              yieldToOtherInstance: true,
             }),
           ).pipe(
             Effect.andThen(
-              holdThreadLoaded({
-                providerSessionId,
-                threadId,
-                providerThread,
-              }),
-            ),
-            Effect.andThen(
-              run().pipe(
-                Effect.ensuring(scheduleThreadUnload(providerSessionId, providerThread.id)),
+              Effect.acquireUseRelease(
+                holdThreadLoaded({
+                  providerSessionId,
+                  threadId,
+                  providerThread,
+                }),
+                run,
+                () => scheduleThreadUnload(providerSessionId, providerThread.id),
               ),
             ),
+          );
+          return attachedToOtherInstance.pipe(
+            Effect.flatMap((elsewhere) => (elsewhere ? passThrough : prepared)),
           );
         };
         return {
