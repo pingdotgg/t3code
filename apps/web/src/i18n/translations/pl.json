@@ -23376,6 +23376,30 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " czekający na zatwierdzenie nie zostanie wznowiony: zatwierdzenie zostanie anulowane."
+        ],
+        "few": [
+          ["count"],
+          " czekające na zatwierdzenie nie zostaną wznowione: zatwierdzenia zostaną anulowane."
+        ],
+        "many": [
+          ["count"],
+          " czekających na zatwierdzenie nie zostanie wznowionych: zatwierdzenia zostaną anulowane."
+        ],
+        "other": [
+          ["count"],
+          " czekających na zatwierdzenie nie zostanie wznowionych: zatwierdzenia zostaną anulowane."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Aktualizuj",
   "c8bac68c57d8335f": [
     "Serwery do",

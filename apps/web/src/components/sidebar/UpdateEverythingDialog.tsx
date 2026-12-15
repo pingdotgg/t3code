@@ -140,6 +140,7 @@ function UpdateEverythingDialogContent({
     runningThreadCountAtom(restarts.map((machine) => machine.environmentId).join("\n")),
   );
   const continuing = useAtomValue(resumableThreadCountAtom(continuingMachines));
+  const waitingOnApproval = useAtomValue(runningThreadCountAtom(continuingMachines)) - continuing;
   const stopped = running - continuing;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
@@ -329,6 +330,15 @@ function UpdateEverythingDialogContent({
                       other: part`${{ count: continuing }} can resume after the restart.`,
                     },
                   )}`}`}
+            {waitingOnApproval > 0
+              ? ` ${gt`${plural(
+                  { count: waitingOnApproval },
+                  {
+                    one: part`${{ count: waitingOnApproval }} waiting on an approval will not resume: its approval will be cancelled.`,
+                    other: part`${{ count: waitingOnApproval }} waiting on approvals will not resume: their approvals will be cancelled.`,
+                  },
+                )}`}`
+              : null}
           </p>
         ) : null}
         <AlertDialogClose ref={cancelRef} render={<Button variant="outline" disabled={busy} />}>

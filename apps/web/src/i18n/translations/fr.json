@@ -21842,6 +21842,22 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " en attente d'une approbation ne reprendra pas : son approbation sera annulée."
+        ],
+        "other": [
+          ["count"],
+          " en attente d'approbations ne reprendront pas : leurs approbations seront annulées."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Mettre à jour",
   "c8bac68c57d8335f": [
     "Serveurs vers",

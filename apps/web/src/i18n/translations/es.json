@@ -21723,6 +21723,22 @@
       }
     ]
   ],
+  "7ee4efd747c4e7d4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " en espera de una aprobación no se reanudará: su aprobación se cancelará."
+        ],
+        "other": [
+          ["count"],
+          " en espera de aprobaciones no se reanudarán: sus aprobaciones se cancelarán."
+        ]
+      }
+    ]
+  ],
   "14eb31f3eb6dda11": "Actualizar",
   "c8bac68c57d8335f": [
     "Servidores a",
