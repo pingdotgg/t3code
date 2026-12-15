@@ -53,10 +53,10 @@ const JOINER = /(?<=[\p{L}\p{M}])[\u200C\u200D](?=[\p{L}\p{M}])/u.source;
 const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[\p{L}\p{N}])|${JOINER})`;
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
-// Parenthesized path segments need a following slash to distinguish compiler locations.
-// A bare `name.ext` needs `:line:col`, a TS location, or a line-start Bash `: line N:` after it.
+// A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
+// A bare `name.ext` needs `:line:col`, a TS or C# location, or at line start a Bash `: line N:` or Terraform `on ... line N,`.
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)`,
+  String.raw`(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)${LINK_CHAR}+|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})${BARE_CHAR}+(?:(?:[\\/](?:\(\.{1,3}\))*(?:${BARE_CHAR}|\[{1,2}[\p{L}\p{M}\p{N}._-]+(?:=[\p{L}\p{N}_]+)?\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) (?:TS|CS)\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)|(?<=^[│ ]*on )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -78,6 +78,8 @@ const STRING_PREFIX_PATTERN = /(?<![\p{L}\p{N}_])[bfru]{1,2}$/iu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
 const POSITION_BEFORE_TEXT_PATTERN = /^.+?(?::\d+){1,2}(?=:)/u;
 const POSITIONS_ONLY_PATTERN = /^(?::\d+)+$/u;
+// The file name before the text that grep prints without `-n`, as in `./src/a.js:function f() {`.
+const NAME_BEFORE_TEXT_PATTERN = /^(?:[A-Za-z]:)?[^:]+?\.[\p{L}\p{N}_-]+(?=:(?:[^\d\\/]|\/[/*]))/u;
 // The `(line)` or `(line,col)` that MSBuild, MSVC and PHP stack frames put right after a file name.
 const PARENTHESIZED_POSITION_PATTERN = /(?<![\\/])\((\d+)(?:,(\d+))?\)$/u;
 // The `:[line]` or `:[line,col]` that Maven's compiler plugin puts there instead.
@@ -91,9 +93,16 @@ const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
 const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
 // The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
 const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
+// The `: 3: ` of dash, read only when one of dash's own messages runs to the end of the line:
+// `grep -H` prints the same `path: 3: text` for a file line that starts with ` 3:`.
+const DASH_LINE_AFTER_PATH_PATTERN =
+  /^: (\d+): (?:Syntax error: .+|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|[^:]+: (?:not found|Permission denied|parameter not set))\s*$/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
+// The ` 1:19  ` that Sass stack frames put between a bare path and the member, as in
+// `src/_mix.scss 1:19  m()`.
+const POSITION_BEFORE_MEMBER_PATTERN = /^ (\d+:\d+)(?= {2})/u;
 // Prose runs an en or em dash into the next word, as in `/src/a.ts—the handler`; only the
 // filesystem can tell that from a name such as `draft—final.md`.
 const FILE_BEFORE_DASH_PATTERN = /^(.+?(?:\.[\p{L}\p{N}_-]+|:\d+(?::\d+)?))[\u2013\u2014][^\\/]*$/u;
@@ -104,8 +113,9 @@ const REQUEST_ROUTE_PATTERN =
   /(?:^|[\s"'`])(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE|proxying)\s+["'`]?(?:\/|[A-Za-z0-9_-]+\/)[^\s?]*\?\S*/g;
 // The tail of `redis://host/0` or `file:///a.mjs` is not a path. One-letter schemes stay drives,
 // a diff's `+` or `-` may lead, and the lookbehind keeps runs from being rescanned at every suffix.
+// A scheme never starts inside a path or file name, so `src/my_lib.rs:/// docs` from grep keeps its file.
 const SCHEME_URL_PATTERN = new RegExp(
-  String.raw`(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
+  String.raw`(?<![A-Za-z\d_+.\\/-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/${LINK_CHAR}+`,
   "gu",
 );
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
@@ -129,7 +139,7 @@ function trimClosingDelimiters(rawValue: string, emphasis: string): string {
   const output = closesEmphasis
     ? unpunctuated.slice(0, -emphasis.length).replace(TRAILING_PUNCTUATION_PATTERN, "")
     : unpunctuated;
-  if (output.length === 0) return output;
+  if (!OPENER_BY_CLOSER.has(output.charAt(output.length - 1))) return output;
   // A closer with no opener before it belongs to a wrapper, so `a)b(c)` keeps its balanced `(c)`.
   const depth = new Map<string, number>();
   const unmatched = new Set<number>();
@@ -249,6 +259,7 @@ function collectMatches(
   kind: TerminalLinkKind,
   candidates: Iterable<LinkCandidate>,
   existing: TerminalLinkMatch[],
+  continues = false,
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
 
@@ -302,10 +313,18 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
+    const name =
+      kind === "path" && quotedPath === undefined
+        ? NAME_BEFORE_TEXT_PATTERN.exec(text)?.[0]
+        : undefined;
+    const afterPath = line.slice(start + trimmed.length);
     const lineAfterPath =
       kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
-        ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
-            line.slice(start + trimmed.length),
+        ? (quotedPath !== undefined
+            ? LINE_AFTER_QUOTE_PATTERN.exec(afterPath)
+            : (LINE_AFTER_PATH_PATTERN.exec(afterPath) ??
+              (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
+              POSITION_BEFORE_MEMBER_PATTERN.exec(afterPath))
           )?.[1]
         : undefined;
     const candidate: TerminalLinkMatch = {
@@ -325,7 +344,9 @@ function collectMatches(
                   end: start + frame.length,
                 },
               }
-            : {}),
+            : name !== undefined
+              ? { fallback: { text: name, end: start + name.length } }
+              : {}),
     };
 
     const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
@@ -375,7 +396,13 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-export function extractTerminalLinks(line: string, folder?: string): TerminalLinkMatch[] {
+// `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
+// does, so nothing may be read from where the text ends.
+export function extractTerminalLinks(
+  line: string,
+  folder?: string,
+  continues = false,
+): TerminalLinkMatch[] {
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]
@@ -420,16 +447,21 @@ export function extractTerminalLinks(line: string, folder?: string): TerminalLin
   ]).filter((match) => !isProse(match) || isPath(match));
   const folderMatches =
     folder !== undefined && /\s/u.test(folder)
-      ? collectMatches(line, "path", spacedFolderCandidates(line, separatedLine, folder), [
-          ...promptMatches,
-          ...urlMatches,
-        ])
+      ? collectMatches(
+          line,
+          "path",
+          spacedFolderCandidates(line, separatedLine, folder),
+          [...promptMatches, ...urlMatches],
+          continues,
+        )
       : [];
-  const bareMatches = collectMatches(line, "path", separatedLine.matchAll(FILE_PATH_PATTERN), [
-    ...promptMatches,
-    ...urlMatches,
-    ...folderMatches,
-  ]);
+  const bareMatches = collectMatches(
+    line,
+    "path",
+    separatedLine.matchAll(FILE_PATH_PATTERN),
+    [...promptMatches, ...urlMatches, ...folderMatches],
+    continues,
+  );
   const unquotedMatches: TerminalLinkMatch[] = [];
   for (const match of [...folderMatches, ...bareMatches]) {
     const quoted = quotedMatches.find((other) => overlaps(match, other));
@@ -452,12 +484,18 @@ export function isTerminalUrl(value: string): boolean {
 
 /**
  * Explicit OSC 8 targets may be `file://` URIs; everything else is a path relative to `cwd`.
- * `hostname` is the terminal's environment's, which producers such as GNU `ls` put in the URI.
+ * `hostname` is the terminal's environment's, which producers such as GNU `ls` put in the URI, and
+ * `homeDirectory` its home, which `~/` paths name.
  * A URI's path is the exact filename, so only its `#L12C3` hash is a position.
  */
-export function resolveTerminalLinkTarget(text: string, cwd: string, hostname?: string): string {
+export function resolveTerminalLinkTarget(
+  text: string,
+  cwd: string,
+  hostname?: string,
+  homeDirectory?: string,
+): string {
   const fileUrl = /^file:\/\//iu.test(text) ? parseFileUrlHref(text, hostname) : null;
-  if (!fileUrl) return resolvePathLinkTarget(text, cwd);
+  if (!fileUrl) return resolvePathLinkTarget(text, cwd, homeDirectory);
   // Keep URI identity until consumers decode the filename, separately from its position.
   const uri = new URL(text);
   if (!fileUrl.path.startsWith("\\")) uri.hostname = "";

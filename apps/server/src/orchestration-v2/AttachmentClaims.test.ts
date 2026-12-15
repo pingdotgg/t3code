@@ -70,6 +70,38 @@ describe("AttachmentClaims", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "refreshes extracted RTF text when claiming a pending upload from before the update",
+    () =>
+      Effect.gen(function* () {
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const id = ChatAttachmentId.make(createPendingAttachmentId("rtf"));
+        const path = NodePath.join(attachmentsDir, `${id}.rtf`);
+        const source = String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg21866 KOI8;}{\f1\cpg28605 Arial;}}\f0 \'a6\'a7 \f1 49 \'a4 {\field{\*\fldinst MACROBUTTON None name}}}`;
+        NodeFS.mkdirSync(attachmentsDir, { recursive: true });
+        NodeFS.writeFileSync(path, source);
+        NodeFS.writeFileSync(`${path}.txt`, "¦§ 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v2.txt`), "ії 49 ¤");
+        NodeFS.writeFileSync(NodePath.join(attachmentsDir, `${id}.rtf-v3.txt`), "ії 49 € ");
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: "thread-claims-rtf",
+          attachments: [
+            {
+              type: "file",
+              id,
+              name: "legacy.rtf",
+              mimeType: "application/rtf",
+              sizeBytes: source.length,
+            },
+          ],
+        });
+
+        expect(claimed.claimedPaths).toHaveLength(2);
+        expect(NodeFS.readFileSync(claimed.claimedPaths[1]!, "utf8")).toBe("ії 49 € name");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("rejects a size mismatch and cleans up earlier claims from the batch", () =>
     Effect.gen(function* () {
       const good = yield* stagePendingUpload({
