@@ -3,6 +3,7 @@ import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/sta
 import type {
   AssetResource,
   EnvironmentId,
+  MessageId,
   ProjectId,
   PullRequestActor,
   PullRequestListEntry,
@@ -201,11 +202,13 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly attachment: {
-      readonly id: string;
       readonly name: string;
       readonly mimeType: string;
       readonly sizeBytes: number;
-    };
+    } & (
+      | { readonly id: string }
+      | { readonly messageId: MessageId; readonly recordingIndex: number }
+    );
   };
   VideoPreview: { readonly url: string; readonly name: string; readonly mimeType: string };
   /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
