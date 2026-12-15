@@ -1067,6 +1067,12 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
                   : vibeApprovalResult("cancel"),
             })
             .pipe(
+              Effect.asVoid,
+              Effect.catchIf(
+                (cause) =>
+                  cause._tag === "VibeAppServerRequestError" && cause.code === "callback_closed",
+                () => Effect.void,
+              ),
               Effect.timeoutOption("2 seconds"),
               Effect.map(Option.isSome),
               Effect.orElseSucceed(() => false),
@@ -2358,7 +2364,13 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
                   inplace: true,
                 })
                 .pipe(Effect.timeoutOption("30 seconds"), Effect.result);
-        if (rewind?._tag === "Failure" && !unconfirmedRequest(rewind.failure)) {
+        // Vibe can cut the history and then answer `internal_error` while building its reply.
+        if (
+          rewind?._tag === "Failure" &&
+          rewind.failure._tag === "VibeAppServerRequestError" &&
+          rewind.failure.code !== "terminated" &&
+          rewind.failure.code !== "internal_error"
+        ) {
           return yield* rollbackError(rewind.failure);
         }
         const receipt = rewind?._tag === "Success" ? rewind.success : Option.none();
@@ -2370,7 +2382,9 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
           // A missing or malformed acknowledgement does not tell us whether Vibe removed the anchor.
           const lostReply =
             rewind._tag === "Failure"
-              ? protocolError(rewind.failure)
+              ? unconfirmedRequest(rewind.failure)
+                ? protocolError(rewind.failure)
+                : undefined
               : Option.isNone(rewind.success)
                 ? adapterError("Vibe did not answer the rewind in time.")
                 : undefined;

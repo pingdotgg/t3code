@@ -1013,7 +1013,10 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
                   ),
                 ],
               },
-              staleResume(method) ? [textAppended("answer", " answer")] : [],
+              // The snapshot already holds this append; replaying it would double the text.
+              method === "session/resume"
+                ? [textAppended("answer", " answer", version === "versioned" ? 10 : undefined)]
+                : [],
             );
           }
           if (method === "session/history/list") throw new Error("Resume must not page history");
@@ -1860,6 +1863,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     "unapplied",
     "applied before disconnect",
     "malformed reply",
+    "applied before internal error",
   ] as const)("reconciles a rewind with a lost reply (%s)", (mode) =>
     Effect.gen(function* () {
       const history = [
@@ -1867,19 +1871,22 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         { id: "checkpoint-rewind-earlier", type: "checkpoint", kind: "rewind" },
         userMessage("anchor", "removed", "Remove this"),
       ];
+      const answered = mode === "malformed reply" || mode === "applied before internal error";
       let rewinds = 0;
       let initializations = 0;
       const vibe = yield* openFakeVibe((method) => {
         if (method === "initialize") initializations++;
         if (method === "session/history/list") {
           // A child that swallowed the rewind answers nothing more.
-          if (rewinds === initializations && mode !== "malformed reply") return { noReply: true };
+          if (rewinds === initializations && !answered) return { noReply: true };
           return { result: { items: history } };
         }
         if (method === "session/rewind") {
           rewinds++;
           if (mode !== "unapplied") history.pop();
           if (mode === "malformed reply") return { result: {} };
+          if (mode === "applied before internal error")
+            return { error: { code: "internal_error", message: "Could not read the new state" } };
           return mode === "applied before disconnect" ? { disconnect: true } : { noReply: true };
         }
         return undefined;
@@ -1908,7 +1915,7 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         });
       }
       expect(rewinds).toBe(1);
-      expect(initializations).toBe(mode === "malformed reply" ? 1 : 2);
+      expect(initializations).toBe(answered ? 1 : 2);
     }),
   );
 
