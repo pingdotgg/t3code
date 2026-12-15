@@ -654,14 +654,14 @@ describe("ThreadView", () => {
           )
           .emitted(
             ThreadViewEvents.RequestedToggleDiffPanel({
-              ask: PanelAsk.OpenSurface({ kind: "subagents" }),
+              ask: PanelAsk.OpenSurface({ kind: "subagents", proactive: true }),
               proactive: true,
             }),
           )
           .resolve(recorded, Component.noop);
         assert.deepStrictEqual(
           s.model.panelRequest?.ask,
-          PanelAsk.OpenSurface({ kind: "subagents" }),
+          PanelAsk.OpenSurface({ kind: "subagents", proactive: true }),
         );
         assert.deepStrictEqual(s.model.proactiveSubagents, {
           active: true,
@@ -708,7 +708,7 @@ describe("ThreadView", () => {
           )
           .emitted(
             ThreadViewEvents.RequestedToggleDiffPanel({
-              ask: PanelAsk.OpenSurface({ kind: "subagents" }),
+              ask: PanelAsk.OpenSurface({ kind: "subagents", proactive: true }),
               proactive: true,
             }),
           )
@@ -720,7 +720,7 @@ describe("ThreadView", () => {
           );
         assert.deepStrictEqual(
           s.model.panelRequest?.ask,
-          PanelAsk.OpenSurface({ kind: "subagents" }),
+          PanelAsk.OpenSurface({ kind: "subagents", proactive: true }),
         );
       }),
   );
