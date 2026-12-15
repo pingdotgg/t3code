@@ -1500,7 +1500,7 @@ export const layer: Layer.Layer<
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
       // Opening a session does not prompt the provider, so the workspace is still unchanged.
-      const folders = resolvedRuntimePolicy.workspace?.folders ?? [];
+      const folders = resolvedRuntimePolicy.workspace?.folders;
       const baseline = yield* runExecution.forkBaseline({
         appThread: projection.thread,
         run,
