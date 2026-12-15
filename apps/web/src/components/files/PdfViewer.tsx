@@ -538,6 +538,12 @@ export default function PdfViewer(props: {
     // Several pinch events can arrive before React commits the previous zoom.
     const pending = zoomAnchor.current;
     const from = pending?.zoom ?? scale;
+    if (
+      factor === 1 ||
+      (factor < 1 && from <= PDF_MIN_ZOOM) ||
+      (factor > 1 && from >= PDF_MAX_ZOOM)
+    )
+      return;
     const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
     if (next === from) return;
     if (pending) {
