@@ -23,7 +23,7 @@ const ExactName = Schema.String.check(
   Schema.makeFilter((name: string) => name.trim().length > 0, { expected: "a non-blank string" }),
 );
 
-const WorkflowTool = Tool.make("t3_workflow", {
+const WorkflowTool = Tool.make("mn_workflow", {
   description:
     "Durable workflow runs and definitions on this server (`start`, `list`, `read`, `about`, `counts`, `questions`, `hooks`, `store`, `store_set`, `store_delete`, `signal`, `withdraw`, `resume`, `cancel`, `get_definition`, `save_definition`, `delete_definition`).",
   parameters: Schema.Struct({

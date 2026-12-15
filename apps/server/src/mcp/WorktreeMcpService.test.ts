@@ -388,7 +388,7 @@ const runHandoff = (
 
 const decodeHandoffInput = Schema.decodeUnknownEffect(WorktreeMcpHandoffInput);
 
-describe("t3_worktree_handoff", () => {
+describe("mn_worktree_handoff", () => {
   // regression: #22971 a separate send let the detach settle the run before its follow-up existed
   it.effect("commits the continuation with the thread binding", () => {
     const harness = makeHarness();
@@ -573,7 +573,7 @@ describe("t3_worktree_handoff", () => {
   );
 });
 
-describe("t3_worktree_status", () => {
+describe("mn_worktree_status", () => {
   // regression: #51676 status returned the recorded branch after the agent switched it in the shell
   it.effect("reports the branch Git has checked out in the thread's worktree", () => {
     const harness = makeHarness({

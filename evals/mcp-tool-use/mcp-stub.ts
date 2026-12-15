@@ -16,7 +16,7 @@ NodeReadline.createInterface({ input: process.stdin }).on("line", (line) => {
       ? {
           protocolVersion: params.protocolVersion ?? "2025-06-18",
           capabilities: { tools: {} },
-          serverInfo: { name: "t3-code", version: "0.0.0" },
+          serverInfo: { name: "mncode", version: "0.0.0" },
         }
       : message.method === "tools/list"
         ? { tools }

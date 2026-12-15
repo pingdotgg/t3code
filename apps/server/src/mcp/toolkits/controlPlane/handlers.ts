@@ -25,12 +25,12 @@ const toMcpFailure = (error: { readonly _tag?: string; readonly message?: string
   });
 
 export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
-  t3_tree_usage: McpToolAccess.reads((input) =>
+  mn_tree_usage: McpToolAccess.reads((input) =>
     Effect.flatMap(TreeObservatoryService.TreeObservatoryService, (observatory) =>
       observatory.getTreeSummary(input.rootThreadId).pipe(Effect.mapError(toMcpFailure)),
     ),
   ),
-  t3_agent_profiles: McpToolAccess.reads(() =>
+  mn_agent_profiles: McpToolAccess.reads(() =>
     Effect.flatMap(AgentProfileService.AgentProfileService, (profiles) =>
       profiles.listProfiles().pipe(
         Effect.map((list) => ({
@@ -41,7 +41,7 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
       ),
     ),
   ),
-  t3_attention_list: McpToolAccess.reads((input) =>
+  mn_attention_list: McpToolAccess.reads((input) =>
     Effect.flatMap(AttentionProjectionService.AttentionProjectionService, (attention) =>
       attention
         .listAttentionItems(input.limit === undefined ? undefined : { limit: input.limit })
@@ -54,7 +54,7 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
         ),
     ),
   ),
-  t3_mcp_audit_list: McpToolAccess.reads((input) =>
+  mn_mcp_audit_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const audit = yield* McpAuditStore.McpAuditStore;
@@ -143,7 +143,7 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
         .pipe(Effect.mapError(toMcpFailure));
     }),
   ),
-  t3_mcp_approvals_list: McpToolAccess.reads((input) =>
+  mn_mcp_approvals_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const approvals = yield* requireOptionalService(
         McpApprovalService.McpApprovalService,

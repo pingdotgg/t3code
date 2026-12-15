@@ -757,7 +757,7 @@ function EnvironmentControlPlaneSettings({
                       setAuditToolInput(next);
                       if (next.trim().length === 0) setAppliedAuditTool("");
                     }}
-                    placeholder={gt`Filter by tool name (e.g. t3_worktree_delete)`}
+                    placeholder={gt`Filter by tool name (e.g. mn_worktree_delete)`}
                     aria-label={gt`Filter audit by tool name`}
                   />
                   <Input

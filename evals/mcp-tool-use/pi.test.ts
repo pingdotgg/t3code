@@ -13,7 +13,7 @@ it("replays a transcript in Pi's chat shape, with Claude-shaped prior file calls
         { type: "thinking", thinking: "Look first.", field: "reasoning_content" },
         { type: "text", text: "Reading." },
         { type: "tool_use", id: "c1", name: "read", input: { file_path: "/a.ts" } },
-        { type: "tool_use", id: "c2", name: "mcp__t3-code__task_status", input: { taskId: "t" } },
+        { type: "tool_use", id: "c2", name: "mcp__mncode__task_status", input: { taskId: "t" } },
       ],
     },
     {
@@ -36,7 +36,7 @@ it("replays a transcript in Pi's chat shape, with Claude-shaped prior file calls
         {
           id: "c2",
           type: "function",
-          function: { name: "mcp__t3-code__task_status", arguments: '{"taskId":"t"}' },
+          function: { name: "mcp__mncode__task_status", arguments: '{"taskId":"t"}' },
         },
       ],
     },
@@ -106,7 +106,7 @@ it("puts this checkout's T3 section into Pi's prompt and grades Pi's tools by th
   );
   assert.deepStrictEqual(piParameters({}), { type: "object", properties: {} });
   assert.deepStrictEqual(
-    ["bash", "read", "edit", "write", "tool_search", "mcp__t3-code__delegate_task"].map(
+    ["bash", "read", "edit", "write", "tool_search", "mcp__mncode__delegate_task"].map(
       normalizeToolName,
     ),
     ["Bash", "Read", "Edit", "Write", "ToolSearch", "delegate_task"],

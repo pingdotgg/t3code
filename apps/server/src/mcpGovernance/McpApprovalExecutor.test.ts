@@ -54,7 +54,7 @@ describe("McpApprovalExecutor", () => {
       const auditStore = yield* McpAuditStore.McpAuditStore;
 
       const observed: Array<{ payload: unknown; threadId: ThreadId | undefined }> = [];
-      yield* executor.registerTool("t3_worktree_delete", (payload, scope) =>
+      yield* executor.registerTool("mn_worktree_delete", (payload, scope) =>
         Effect.sync(() => {
           observed.push({ payload, threadId: scope.thread?.threadId });
           return { ok: true };
@@ -66,8 +66,8 @@ describe("McpApprovalExecutor", () => {
         threadId: ThreadId.make("thread-replay-1"),
         agentProfileId: null,
         initiator: "user",
-        toolName: "t3_worktree_delete",
-        scopeKey: "mcp:t3_worktree_delete",
+        toolName: "mn_worktree_delete",
+        scopeKey: "mcp:mn_worktree_delete",
         params: { path: "/tmp/wt", force: false },
         why: "Remove merged feature worktree.",
         counterArgument: "Deleting a worktree removes untracked files inside it.",
@@ -89,7 +89,7 @@ describe("McpApprovalExecutor", () => {
         },
       ]);
 
-      const audits = yield* auditStore.queryAudit({ toolName: "t3_worktree_delete" });
+      const audits = yield* auditStore.queryAudit({ toolName: "mn_worktree_delete" });
       expect(audits.some((row) => row.outcome === "executed")).toBe(true);
     }).pipe(
       Effect.provide(
@@ -110,7 +110,7 @@ describe("McpApprovalExecutor", () => {
       const settings = yield* ServerSettings.ServerSettingsService;
 
       let calls = 0;
-      yield* executor.registerTool("t3_worktree_delete", () =>
+      yield* executor.registerTool("mn_worktree_delete", () =>
         Effect.sync(() => {
           calls += 1;
           return { ok: true };
@@ -122,8 +122,8 @@ describe("McpApprovalExecutor", () => {
         threadId: ThreadId.make("thread-replay-2"),
         agentProfileId: null,
         initiator: "user",
-        toolName: "t3_worktree_delete",
-        scopeKey: "mcp:t3_worktree_delete",
+        toolName: "mn_worktree_delete",
+        scopeKey: "mcp:mn_worktree_delete",
         params: { path: "/tmp/wt" },
         why: "Delete stale worktree.",
         counterArgument: "Could discard local changes.",
@@ -140,7 +140,7 @@ describe("McpApprovalExecutor", () => {
           rules: [
             {
               id: "deny-worktree-delete",
-              toolPattern: "t3_worktree_delete",
+              toolPattern: "mn_worktree_delete",
               effect: "deny",
             },
           ],
@@ -171,7 +171,7 @@ describe("McpApprovalExecutor", () => {
       const executor = yield* McpApprovalExecutor.McpApprovalExecutor;
 
       let calls = 0;
-      yield* executor.registerTool("t3_worktree_delete", () =>
+      yield* executor.registerTool("mn_worktree_delete", () =>
         Effect.sync(() => {
           calls += 1;
           return { ok: true };
@@ -182,8 +182,8 @@ describe("McpApprovalExecutor", () => {
         threadId: ThreadId.make("thread-replay-3"),
         agentProfileId: AgentProfileId.make("explorer"),
         initiator: "delegated",
-        toolName: "t3_worktree_delete",
-        scopeKey: "mcp:t3_worktree_delete",
+        toolName: "mn_worktree_delete",
+        scopeKey: "mcp:mn_worktree_delete",
         params: { path: "/tmp/wt" },
         why: "Explorer requested worktree deletion.",
         counterArgument: "Explorer is read-only and must not delete worktrees.",
@@ -217,7 +217,7 @@ describe("McpApprovalExecutor", () => {
       const executor = yield* McpApprovalExecutor.McpApprovalExecutor;
 
       let calls = 0;
-      yield* executor.registerTool("t3_worktree_delete", () =>
+      yield* executor.registerTool("mn_worktree_delete", () =>
         Effect.sync(() => {
           calls += 1;
           return { ok: true };
@@ -228,8 +228,8 @@ describe("McpApprovalExecutor", () => {
         threadId: ThreadId.make("thread-replay-4"),
         agentProfileId: AgentProfileId.make("deleted-profile-id"),
         initiator: "delegated",
-        toolName: "t3_worktree_delete",
-        scopeKey: "mcp:t3_worktree_delete",
+        toolName: "mn_worktree_delete",
+        scopeKey: "mcp:mn_worktree_delete",
         params: { path: "/tmp/wt" },
         why: "Deleted profile requested worktree deletion.",
         counterArgument: "Unknown profiles must fail closed.",
@@ -265,7 +265,7 @@ describe("McpApprovalExecutor", () => {
         const executor = yield* McpApprovalExecutor.McpApprovalExecutor;
         const auditStore = yield* McpAuditStore.McpAuditStore;
 
-        yield* executor.registerTool("t3_worktree_delete", () =>
+        yield* executor.registerTool("mn_worktree_delete", () =>
           Effect.succeed({
             isError: true,
             content: [{ type: "text", text: "parent_not_active" }],
@@ -277,8 +277,8 @@ describe("McpApprovalExecutor", () => {
           threadId: ThreadId.make("thread-replay-5"),
           agentProfileId: null,
           initiator: "user",
-          toolName: "t3_worktree_delete",
-          scopeKey: "mcp:t3_worktree_delete",
+          toolName: "mn_worktree_delete",
+          scopeKey: "mcp:mn_worktree_delete",
           params: { path: "/tmp/wt" },
           why: "Remove worktree.",
           counterArgument: "Worktree removal deletes local files.",
@@ -291,7 +291,7 @@ describe("McpApprovalExecutor", () => {
         const exit = yield* executor.executeApproved(created.approvalId).pipe(Effect.result);
         expect(exit._tag).toBe("Failure");
 
-        const audits = yield* auditStore.queryAudit({ toolName: "t3_worktree_delete" });
+        const audits = yield* auditStore.queryAudit({ toolName: "mn_worktree_delete" });
         expect(
           audits.some((row) => row.outcome === "failed" && row.reason === "parent_not_active"),
         ).toBe(true);
@@ -313,7 +313,7 @@ describe("McpApprovalExecutor", () => {
       const executor = yield* McpApprovalExecutor.McpApprovalExecutor;
 
       let calls = 0;
-      yield* executor.registerTool("t3_worktree_delete", () =>
+      yield* executor.registerTool("mn_worktree_delete", () =>
         Effect.sync(() => {
           calls += 1;
           return { ok: true };
@@ -324,8 +324,8 @@ describe("McpApprovalExecutor", () => {
         threadId: null,
         agentProfileId: null,
         initiator: "outside_client",
-        toolName: "t3_worktree_delete",
-        scopeKey: "mcp:t3_worktree_delete",
+        toolName: "mn_worktree_delete",
+        scopeKey: "mcp:mn_worktree_delete",
         params: { path: "/tmp/wt" },
         why: "Outside client asked to remove worktree.",
         counterArgument: "Outside client approvals lack a bound thread context.",
@@ -361,7 +361,7 @@ describe("McpApprovalExecutor", () => {
         const executor = yield* McpApprovalExecutor.McpApprovalExecutor;
 
         let calls = 0;
-        yield* executor.registerTool("t3_worktree_delete", () =>
+        yield* executor.registerTool("mn_worktree_delete", () =>
           Effect.sync(() => {
             calls += 1;
             return { ok: true };
@@ -373,8 +373,8 @@ describe("McpApprovalExecutor", () => {
           threadId: ThreadId.make("thread-missing"),
           agentProfileId: null,
           initiator: "user",
-          toolName: "t3_worktree_delete",
-          scopeKey: "mcp:t3_worktree_delete",
+          toolName: "mn_worktree_delete",
+          scopeKey: "mcp:mn_worktree_delete",
           params: { path: "/tmp/wt" },
           why: "Delete worktree.",
           counterArgument: "Missing thread cannot prove live runtime mode.",
@@ -396,8 +396,8 @@ describe("McpApprovalExecutor", () => {
           threadId: sandboxedThreadId,
           agentProfileId: null,
           initiator: "user",
-          toolName: "t3_worktree_delete",
-          scopeKey: "mcp:t3_worktree_delete",
+          toolName: "mn_worktree_delete",
+          scopeKey: "mcp:mn_worktree_delete",
           params: { path: "/tmp/wt" },
           why: "Delete worktree.",
           counterArgument: "Sandboxed threads are denied worktree deletion.",
@@ -419,7 +419,7 @@ describe("McpApprovalExecutor", () => {
               rules: [
                 {
                   id: "deny-sandboxed-worktree-delete",
-                  toolPattern: "t3_worktree_delete",
+                  toolPattern: "mn_worktree_delete",
                   sandboxed: true,
                   effect: "deny",
                 },

@@ -292,7 +292,7 @@ it.effect(
             workspaceRoot: projBDir,
           });
 
-          // 1. t3_thread_move_workspace: idle moves immediately; directory requires full-access; own active turn defers.
+          // 1. mn_thread_move_workspace: idle moves immediately; directory requires full-access; own active turn defers.
           const idleThreadId = ThreadId.make("exp-thread-idle");
           yield* seedRunningThread(idleThreadId, projAId, { activeRun: false });
           const approvalThreadId = ThreadId.make("exp-thread-approval");
@@ -302,7 +302,7 @@ it.effect(
           });
 
           const refusedDir = yield* callTool(
-            "t3_thread_move_workspace",
+            "mn_thread_move_workspace",
             {
               threadId: approvalThreadId,
               target: { type: "directory", path: customDir },
@@ -312,7 +312,7 @@ it.effect(
           expect(parseError(refusedDir)?.code).toBe("capability_denied");
 
           const moveToB = yield* callTool(
-            "t3_thread_move_workspace",
+            "mn_thread_move_workspace",
             {
               threadId: idleThreadId,
               target: { type: "project", projectId: projBId },
@@ -327,7 +327,7 @@ it.effect(
           });
 
           const moveToScratch = yield* callTool(
-            "t3_thread_move_workspace",
+            "mn_thread_move_workspace",
             {
               threadId: idleThreadId,
               target: { type: "scratch" },
@@ -346,7 +346,7 @@ it.effect(
           const activeSelfId = ThreadId.make("exp-thread-active-self");
           yield* seedRunningThread(activeSelfId, projAId, { activeRun: true });
           const deferredSelf = yield* callTool(
-            "t3_thread_move_workspace",
+            "mn_thread_move_workspace",
             {
               target: { type: "project", projectId: projBId },
             },
@@ -359,7 +359,7 @@ it.effect(
             movesWhenTurnEnds: true,
           });
 
-          // 2. t3_project_create_from_thread promotes an idle scratch thread into a project in place.
+          // 2. mn_project_create_from_thread promotes an idle scratch thread into a project in place.
           const scratchRoot = yield* fs.realPath(
             Option.getOrThrow(yield* managedFolders.scratchRoot),
           );
@@ -372,7 +372,7 @@ it.effect(
             activeRun: false,
           });
           const promoted = yield* callTool(
-            "t3_project_create_from_thread",
+            "mn_project_create_from_thread",
             { threadId: promoThreadId },
             clientScope("full-access"),
           );
@@ -389,7 +389,7 @@ it.effect(
               ?.workspaceRoot,
           ).toBe(promoFolder);
 
-          // 3. t3_thread_configure mutates modes and refuses escalation above caller or ceiling.
+          // 3. mn_thread_configure mutates modes and refuses escalation above caller or ceiling.
           const restrictedThreadId = ThreadId.make("exp-thread-restricted");
           yield* seedRunningThread(restrictedThreadId, projAId, {
             runtimeMode: "approval-required",
@@ -397,21 +397,21 @@ it.effect(
             activeRun: true,
           });
           const escalatedByCaller = yield* callTool(
-            "t3_thread_configure",
+            "mn_thread_configure",
             { threadId: idleThreadId, runtimeMode: "full-access" },
             threadScope(restrictedThreadId),
           );
           expect(escalatedByCaller.isError).toBe(true);
 
           const ceilingBlocked = yield* callTool(
-            "t3_thread_configure",
+            "mn_thread_configure",
             { threadId: idleThreadId, runtimeMode: "full-access" },
             clientScope("full-access", { runtimeModeCeiling: "auto" }),
           );
           expect(parseError(ceilingBlocked)?.code).toBe("runtime_mode_escalation_denied");
 
           const validConfigure = yield* callTool(
-            "t3_thread_configure",
+            "mn_thread_configure",
             { threadId: idleThreadId, interactionMode: "plan", runtimeMode: "auto" },
             clientScope("full-access"),
           );
@@ -420,9 +420,9 @@ it.effect(
           expect(configuredShell?.interactionMode).toBe("plan");
           expect(configuredShell?.runtimeMode).toBe("auto");
 
-          // 4. t3_project_files allows contained reads/lists and rejects traversal/absolute escapes.
+          // 4. mn_project_files allows contained reads/lists and rejects traversal/absolute escapes.
           const readOk = yield* callTool(
-            "t3_project_files",
+            "mn_project_files",
             { action: "read_file", projectId: projAId, relativePath: "sub/hello.txt" },
             clientScope("read-only"),
           );
@@ -434,22 +434,22 @@ it.effect(
 
           for (const badPath of ["/etc/passwd", "../outside-dir/secret.txt", "sub/../../outside"]) {
             const rejectedRead = yield* callTool(
-              "t3_project_files",
+              "mn_project_files",
               { action: "read_file", projectId: projAId, relativePath: badPath },
               clientScope("read-only"),
             );
             expect(rejectedRead.isError).toBe(true);
           }
           const rejectedDirList = yield* callTool(
-            "t3_project_files",
+            "mn_project_files",
             { action: "list_entries", projectId: projAId, directoryPath: "../project-b" },
             clientScope("read-only"),
           );
           expect(rejectedDirList.isError).toBe(true);
 
-          // 5. t3_vcs_worktree rejects create with explicit path outside known workspaces.
+          // 5. mn_vcs_worktree rejects create with explicit path outside known workspaces.
           const badWorktreeCreate = yield* callTool(
-            "t3_vcs_worktree",
+            "mn_vcs_worktree",
             {
               action: "create",
               projectId: projAId,
@@ -460,7 +460,7 @@ it.effect(
           );
           expect(badWorktreeCreate.isError).toBe(true);
 
-          // 6. t3_scheduled_task_webhooks redacts headers/query and strips webhook secrets, plus refuses mismatched env.
+          // 6. mn_scheduled_task_webhooks redacts headers/query and strips webhook secrets, plus refuses mismatched env.
           const taskId = ScheduledTaskId.make("exp-webhook-task");
           const createdWebhook = yield* tasks.upsert({
             id: taskId,
@@ -490,7 +490,7 @@ it.effect(
             )
           `;
           const deliveryRes = yield* callTool(
-            "t3_scheduled_task_webhooks",
+            "mn_scheduled_task_webhooks",
             { action: "get_delivery", id: taskId, deliveryId: "deliv-1" },
             clientScope("read-only"),
           );
@@ -511,7 +511,7 @@ it.effect(
           expect(deliveryPayload.headers["x-safe"]).toBe("visible");
 
           const toggleRes = yield* callTool(
-            "t3_scheduled_task_webhooks",
+            "mn_scheduled_task_webhooks",
             { action: "set_enabled", id: taskId, enabled: false },
             clientScope("full-access"),
           );
@@ -523,7 +523,7 @@ it.effect(
           ).toBe(false);
 
           const wrongEnvRes = yield* callTool(
-            "t3_scheduled_task_webhooks",
+            "mn_scheduled_task_webhooks",
             { action: "list_deliveries", id: taskId },
             clientScope("read-only", { environmentId: EnvironmentId.make("wrong-env") }),
           );
@@ -602,9 +602,9 @@ it.effect(
           expect(listedRoutines).toHaveLength(1);
           expect("webhook" in listedRoutines[0]!.task).toBe(false);
 
-          // 8. t3_preview_control_get returns read-only preview control state.
+          // 8. mn_preview_control_get returns read-only preview control state.
           const previewControl = yield* callTool(
-            "t3_preview_control_get",
+            "mn_preview_control_get",
             {},
             threadScope(idleThreadId),
           );

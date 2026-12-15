@@ -347,6 +347,40 @@ trap - EXIT
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/t3"
 launchers="${t3_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
+for alias_cmd in mncode mn; do
+  alias_path="${bin_dir}/${alias_cmd}"
+  alias_owned=true
+  if [ -e "$alias_path" ] || [ -L "$alias_path" ]; then
+    alias_owned=false
+    if [ -L "$alias_path" ]; then
+      alias_existing="$(readlink "$alias_path" 2>/dev/null || true)"
+      case "$alias_existing" in /*) ;; *) alias_existing="${bin_dir}/${alias_existing}" ;; esac
+    else
+      alias_existing="$(script_t3 "$alias_path")"
+    fi
+    if [ -n "${alias_existing:-}" ]; then
+      alias_existing_dir="$(CDPATH='' cd -P -- "$(dirname -- "$alias_existing")" 2>/dev/null && pwd || true)"
+      case "$alias_existing" in
+        */./* | */../* | */. | */..) ;;
+        *)
+          if version_t3 "$alias_existing" "$versions_dir" || version_t3 "$alias_existing" "$real_versions_dir" ||
+            [ "$alias_existing" = "${t3_home}/bin/t3" ]; then alias_owned=true; fi
+          ;;
+      esac
+      if [ -n "$alias_existing_dir" ] && version_t3 "${alias_existing_dir}/${alias_existing##*/}" "$real_versions_dir"; then
+        alias_owned=true
+      fi
+    fi
+  fi
+  if "$alias_owned"; then
+    alias_tmp="$(mktemp "${bin_dir}/.${alias_cmd}.XXXXXX")"
+    launcher_script "${target_dir}/t3" > "$alias_tmp"
+    chmod 755 "$alias_tmp"
+    mv -f "$alias_tmp" "$alias_path"
+    alias_canonical="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${alias_cmd}"
+    grep -qxF "$alias_canonical" "$launchers" 2>/dev/null || printf '%s\n' "$alias_canonical" >> "$launchers"
+  fi
+done
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalled T3 Code %s%s\n\n' "$green" "$version" "$reset" >&2
 # The folder a shell reads its startup file from: $1 when set and safe to paste, else $2 when

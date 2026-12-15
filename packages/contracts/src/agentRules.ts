@@ -175,43 +175,43 @@ export const AGENT_RULES_CATALOG: ReadonlyArray<AgentRuleDefinition> = [
     providers: "All providers",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
-    curatedText: `- Each delegated review or re-check needs a fresh \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small findings yourself. If asked for fewer or no delegates, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). For replaced or unneeded runs use \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
+    curatedText: `- Each delegated review or re-check needs a fresh \`delegate_task\` (brief, findings, objections), never a \`mn_thread_send\`. Fix small findings yourself. If asked for fewer or no delegates, \`task_cancel\` the extras. Start no replacement.
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). For replaced or unneeded runs use \`task_cancel\`, never \`mn_thread_interrupt\` on a \`childThreadId\`.
 - Children must work alone unless explicitly asked to delegate.`,
-    strictText: `- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`t3_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
-- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
+    strictText: `- Every new delegate review or re-check is a new \`delegate_task\` (brief, findings, objections), never a \`mn_thread_send\`. Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
+- Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`mn_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
   },
   {
     id: "1.4",
     group: "orchestration",
     category: "structural",
-    title: "Top-level thread creation (t3_thread_launch / create_threads)",
+    title: "Top-level thread creation (mn_thread_launch / create_threads)",
     summary: "Prevents spawning sidebar threads unless requested and documents workspaceStrategy.",
     providers: "All providers",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      '- `t3_thread_launch` and `create_threads` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy`. Honor a requested base. Otherwise independent work uses the default branch as `remote/branch` with `startFromOrigin:true`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don\'t bind it, and no checkout setup in its prompt. No `workspaceStrategy`: project root, not your worktree.',
+      '- `mn_thread_launch` and `create_threads` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy`. Honor a requested base. Otherwise independent work uses the default branch as `remote/branch` with `startFromOrigin:true`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don\'t bind it, and no checkout setup in its prompt. No `workspaceStrategy`: project root, not your worktree.',
     strictText:
-      '- `t3_thread_launch` and `create_threads` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy`. Honor a requested base. Otherwise independent work uses the default branch as `remote/branch` with `startFromOrigin:true`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don\'t bind it, and no checkout setup in its prompt. No `workspaceStrategy`: project root, not your worktree.',
+      '- `mn_thread_launch` and `create_threads` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set `workspaceStrategy`. Honor a requested base. Otherwise independent work uses the default branch as `remote/branch` with `startFromOrigin:true`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don\'t bind it, and no checkout setup in its prompt. No `workspaceStrategy`: project root, not your worktree.',
   },
   {
     id: "1.5",
     group: "orchestration",
     category: "structural",
     title: "Thread reading, links verbatim & linked environments",
-    summary: "Use t3_thread_read, verbatim thread links, and t3_environment_links/handoff.",
+    summary: "Use mn_thread_read, verbatim thread links, and mn_environment_links/handoff.",
     providers: "All providers",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
-    curatedText: `- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to mncode tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
+    curatedText: `- Given a thread id, \`mn_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`mn_thread_organize\`.
+- Another machine: \`mn_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to mncode tools. Continuing this thread there: \`mn_thread_handoff\`, not a delegate.
+- Unlinked ("delegate this to my vps"): \`mn_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.`,
-    strictText: `- Given a thread id, \`t3_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`t3_thread_organize\`.
-- Another machine: \`t3_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to mncode tools. Continuing this thread there: \`t3_thread_handoff\`, not a delegate.
-- Unlinked ("delegate this to my vps"): \`t3_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
+    strictText: `- Given a thread id, \`mn_thread_read\` it before you answer about it. Asked to settle a thread, this one too: \`mn_thread_organize\`.
+- Another machine: \`mn_environment_links\` lists linked ones. Pass its \`environmentId\` and that machine's \`threadId\` to mncode tools. Continuing this thread there: \`mn_thread_handoff\`, not a delegate.
+- Unlinked ("delegate this to my vps"): \`mn_environment_link\` with a \`hint\` from the user's words, never a pairing code in chat. No link tools: say to enable Settings → Labs → Linked environments.
 - In your reply, mention a thread by its \`link\`, verbatim, never a plain title or bare id.`,
   },
   {
@@ -232,16 +232,16 @@ export const AGENT_RULES_CATALOG: ReadonlyArray<AgentRuleDefinition> = [
     id: "1.7",
     group: "orchestration",
     category: "policy",
-    title: "MCP server updates (t3_mcp_server_update)",
+    title: "MCP server updates (mn_mcp_server_update)",
     summary:
-      "Curated: prefer t3_mcp_server_update for mncode's own MCP config without blocking other harnesses.",
+      "Curated: prefer mn_mcp_server_update for mncode's own MCP config without blocking other harnesses.",
     providers: "All providers",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      "- For mncode agents' MCP server changes, prefer `t3_mcp_server_update` over live `settings.json` edits.",
+      "- For mncode agents' MCP server changes, prefer `mn_mcp_server_update` over live `settings.json` edits.",
     strictText:
-      "- Adding or changing an MCP server for mncode's agents: `t3_mcp_server_update`, never settings.json.",
+      "- Adding or changing an MCP server for mncode's agents: `mn_mcp_server_update`, never settings.json.",
   },
   {
     id: "1.8",
@@ -373,9 +373,9 @@ Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wra
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      "Deferred mncode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any mncode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.",
+      "Deferred mncode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any mncode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `mn_thread_*`, `mn_project_*`, `mn_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.",
     strictText:
-      "Deferred mncode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any mncode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.",
+      "Deferred mncode tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any mncode tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `mn_thread_*`, `mn_project_*`, `mn_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.",
   },
   {
     id: "5.1",
@@ -415,7 +415,7 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
     strictDefaultEnabled: true,
     curatedText: "",
     strictText:
-      "`t3_feedback` reports are wanted and cheap. Send one, then continue, when a mncode tool or `t3` command fails or gives a wrong result, the user corrects how you use mncode, or a T3 capability you looked for is missing.",
+      "`mn_feedback` reports are wanted and cheap. Send one, then continue, when a mncode tool or `t3` command fails or gives a wrong result, the user corrects how you use mncode, or a T3 capability you looked for is missing.",
   },
   {
     id: "6.3",
@@ -442,14 +442,14 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
     strictDefaultEnabled: true,
     curatedText: `### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor you started (tests, a build), call \`mn_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
 
 ### Text the user must read mid-turn
 
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.`,
     strictText: `### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor you started (tests, a build), call \`mn_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
 
 ### Text the user must read mid-turn
 
@@ -460,28 +460,28 @@ Text you write before a tool call may reach the user only as a one-line summary.
     group: "adapters",
     category: "structural",
     title: "Cursor background shell wait",
-    summary: "Teaches Cursor to call t3_background_wait for background shells.",
+    summary: "Teaches Cursor to call mn_background_wait for background shells.",
     providers: "Cursor",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      "To wait for a background shell you started (tests, a build), call `t3_background_wait` with its shell ID or pid before you end your turn. It returns at once, and mncode wakes you when the shell exits. Do not mark work you leave running, or PRs.",
+      "To wait for a background shell you started (tests, a build), call `mn_background_wait` with its shell ID or pid before you end your turn. It returns at once, and mncode wakes you when the shell exits. Do not mark work you leave running, or PRs.",
     strictText:
-      "To wait for a background shell you started (tests, a build), call `t3_background_wait` with its shell ID or pid before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.",
+      "To wait for a background shell you started (tests, a build), call `mn_background_wait` with its shell ID or pid before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.",
   },
   {
     id: "7.3",
     group: "adapters",
     category: "structural",
-    title: "Structured output schema (t3_submit_output)",
+    title: "Structured output schema (mn_submit_output)",
     summary: "Injected only when a programmatic run declares an outputSchema.",
     providers: "All providers (structured runs)",
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      "A program reads the result of this turn, not a person. When the work is done, call `t3_submit_output` with JSON matching the declared JSON Schema.",
+      "A program reads the result of this turn, not a person. When the work is done, call `mn_submit_output` with JSON matching the declared JSON Schema.",
     strictText:
-      "A program reads the result of this turn, not a person. When the work is done, call `t3_submit_output` with JSON matching the declared JSON Schema.",
+      "A program reads the result of this turn, not a person. When the work is done, call `mn_submit_output` with JSON matching the declared JSON Schema.",
   },
   {
     id: "7.4",
@@ -529,9 +529,9 @@ Text you write before a tool call may reach the user only as a one-line summary.
     id: "8.3",
     group: "mcpTools",
     category: "policy",
-    title: "MCP t3_feedback upstream team description",
+    title: "MCP mn_feedback upstream team description",
     summary: "Disabled in curated mode; disables upstream mncode team feedback framing.",
-    providers: "MCP t3_feedback tool",
+    providers: "MCP mn_feedback tool",
     curatedDefaultEnabled: false,
     strictDefaultEnabled: true,
     curatedText: "",

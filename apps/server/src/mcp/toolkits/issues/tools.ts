@@ -391,7 +391,7 @@ const ListThreadIssuesTool = Tool.make("list_thread_issues", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
-const IssueManageTool = Tool.make("t3_issue_manage", {
+const IssueManageTool = Tool.make("mn_issue_manage", {
   description:
     "Manage issue updates, reactions, templates, candidates, linked threads, and connected trackers (`update`, `react`, `templates`, `candidates`, `linked_threads`, `trackers_list`).",
   parameters: Schema.Struct({

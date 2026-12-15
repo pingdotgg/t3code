@@ -8,7 +8,7 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeVM from "node:vm";
 
-/** The T3 thread id the capture names its MCP server after: `t3-code-<thread id>`. */
+/** The T3 thread id the capture names its MCP server after: `mncode-<thread id>`. */
 export const OPENCODE_THREAD_ID = "00000000-0000-4000-8000-000000000001";
 
 /** Which T3 tools the session lists: T3 hides some from children and from link-less sessions. */

@@ -13,7 +13,7 @@ import { addHomeWidgetToHomeScreen } from "../../widgets/addHomeWidget.ts";
 
 const MAX_PREVIEW_ELEMENTS = 5;
 
-/** A widget an agent saved with `t3_widget_set`, shown as it is now, with a way to place it. */
+/** A widget an agent saved with `mn_widget_set`, shown as it is now, with a way to place it. */
 export function HomeWidgetCard(props: {
   readonly environmentId: EnvironmentId;
   readonly widgetId: string;

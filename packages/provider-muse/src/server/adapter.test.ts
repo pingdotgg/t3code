@@ -135,7 +135,7 @@ describe("MuseAdapter", () => {
         const call = yield* fake.takeCall(nativeId ? "session/resume" : "session/start");
         assert.deepStrictEqual(call.params.config, {
           mcpServers: {
-            "t3-code": {
+            mncode: {
               transport: "streamableHttp",
               mode: "optional",
               url: "http://127.0.0.1:43210/mcp",
@@ -162,7 +162,7 @@ describe("MuseAdapter", () => {
           agentRules: { ...DEFAULT_AGENT_RULES_SETTINGS, overrides: { "6.2": { enabled: true } } },
         });
         const turnInputJson = JSON.stringify((yield* fake.takeCall("turn/start")).params.input);
-        assert.match(turnInputJson, /t3_feedback/);
+        assert.match(turnInputJson, /mn_feedback/);
         assert.equal(turnInputJson.includes("## Shared browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),

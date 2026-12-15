@@ -71,8 +71,8 @@ it.effect("list and close require the preview capability before closing a tab", 
       );
 
     for (const result of [
-      yield* call("t3_preview_list", {}, []),
-      yield* call("t3_preview_close", { tabId: tab.tabId }, []),
+      yield* call("mn_preview_list", {}, []),
+      yield* call("mn_preview_close", { tabId: tab.tabId }, []),
     ]) {
       expect(result).toMatchObject({
         _tag: "PreviewAutomationUnavailableError",
@@ -82,11 +82,11 @@ it.effect("list and close require the preview capability before closing a tab", 
     }
     expect((yield* manager.list({ threadId })).sessions).toEqual([tab]);
 
-    expect(yield* call("t3_preview_list", {}, ["preview"])).toMatchObject({
+    expect(yield* call("mn_preview_list", {}, ["preview"])).toMatchObject({
       sessions: [tab],
       nextCursor: null,
     });
-    expect(yield* call("t3_preview_close", { tabId: tab.tabId }, ["preview"])).toEqual({});
+    expect(yield* call("mn_preview_close", { tabId: tab.tabId }, ["preview"])).toEqual({});
     expect((yield* manager.list({ threadId })).sessions).toEqual([]);
   }),
 );

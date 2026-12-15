@@ -1,4 +1,4 @@
-// `t3_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
+// `mn_worktree_handoff` through its real access declaration, the real WorktreeMcpService,
 // the real TaskFolders, real ProjectService, and real ThreadManagement over real Git.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -275,7 +275,7 @@ const handoffFrom = <A, E>(
     );
     return yield* test({
       handoff: toolkit
-        .handle("t3_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
+        .handle("mn_worktree_handoff", { branch: "handed-off", startFromOrigin: false })
         .pipe(
           Stream.unwrap,
           Stream.runCollect,
@@ -303,7 +303,7 @@ const handoffFrom = <A, E>(
 };
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
+  "mn_worktree_handoff from a $runtimeMode/$interactionMode thread leaves an approved layout command unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -321,7 +321,7 @@ it.live.each(belowFullAccess)(
 );
 
 it.live.each(belowFullAccess)(
-  "t3_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
+  "mn_worktree_handoff from a $runtimeMode/$interactionMode thread leaves the setup script unrun",
   (modes) =>
     handoffFrom(modes, ({ handoff, setupScriptRuns }) =>
       Effect.gen(function* () {
@@ -335,7 +335,7 @@ it.live.each(belowFullAccess)(
     ),
 );
 
-it.live("t3_worktree_handoff from a Full access thread runs an approved layout command", () =>
+it.live("mn_worktree_handoff from a Full access thread runs an approved layout command", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, approveLayout, layoutRan, setupScriptRuns }) =>
@@ -359,7 +359,7 @@ const limitedToAuto: ManagedPolicySummary = {
 };
 
 it.live(
-  "t3_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
+  "mn_worktree_handoff from a Full access thread above the administrator's limit leaves an approved layout command unrun",
   () =>
     handoffFrom(
       fullAccess,
@@ -380,7 +380,7 @@ it.live(
     ),
 );
 
-it.live("t3_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
+it.live("mn_worktree_handoff neither runs nor approves a layout command nobody approved", () =>
   handoffFrom(
     { runtimeMode: "full-access", interactionMode: "default" },
     ({ handoff, writeLayout, layoutRan }) =>

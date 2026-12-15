@@ -18,7 +18,7 @@ import {
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
-const HOME_WIDGET_SET_TOOL_NAME = "t3_widget_set";
+const HOME_WIDGET_SET_TOOL_NAME = "mn_widget_set";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
 export const SEND_TO_USER_MAX_LENGTH = 4_000;
 
@@ -153,7 +153,7 @@ export function compactDynamicToolOutput(
   value: unknown,
   toolName?: string | null,
 ): CompactToolOutput | undefined {
-  const readsThread = resolveT3McpToolId(toolName) === "t3_thread_read";
+  const readsThread = resolveT3McpToolId(toolName) === "mn_thread_read";
   const budget: ResultReadBudget = {
     // Thread-read pages can exceed the generic envelope budget before JSON escaping.
     remainingBytes: readsThread ? 128 * 1024 : MAX_PARSED_BYTES,
@@ -464,7 +464,7 @@ export function omitToolOutputImageData(value: unknown): unknown {
   return omit(value);
 }
 
-/** The widget `t3_widget_set` saved, which clients show as a card the user can place. */
+/** The widget `mn_widget_set` saved, which clients show as a card the user can place. */
 export function homeWidgetIdFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;

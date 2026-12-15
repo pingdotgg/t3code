@@ -317,7 +317,7 @@ const make = Effect.gen(function* () {
     list_thread_issues: McpToolAccess.reads((input) =>
       requireThread(input.threadId).pipe(Effect.map(listThreadIssues)),
     ),
-    t3_issue_manage: McpToolAccess.either(
+    mn_issue_manage: McpToolAccess.either(
       (input) =>
         input.action === "templates" ||
         input.action === "candidates" ||

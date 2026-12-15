@@ -86,7 +86,7 @@ const projectCommandsForVcsCall = Effect.gen(function* () {
 });
 
 const handlers = {
-  t3_worktree_list: McpToolAccess.reads((input) =>
+  mn_worktree_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       yield* requireWorktreeCap;
       const { threadId, ...refs } = input;
@@ -106,21 +106,21 @@ const handlers = {
         .pipe(Effect.mapError(unavailable));
     }),
   ),
-  t3_worktree_handoff: McpToolAccess.actsAsCaller((input) =>
+  mn_worktree_handoff: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
       return yield* service.handoff(scope, input);
     }),
   ),
-  t3_worktree_status: McpToolAccess.readsAsCaller(() =>
+  mn_worktree_status: McpToolAccess.readsAsCaller(() =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* WorktreeMcpService.WorktreeMcpService;
       return yield* service.status(scope);
     }),
   ),
-  t3_vcs_worktree: McpToolAccess.writesEnvironment((input) =>
+  mn_vcs_worktree: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       yield* requireWorktreeCap;
       const cwd = yield* resolveVcsCwd(input);
@@ -182,7 +182,7 @@ const handlers = {
       return { result: { removed: true, path: input.path } };
     }),
   ),
-  t3_vcs_git: McpToolAccess.either(
+  mn_vcs_git: McpToolAccess.either(
     (input) => input.action === "status" || input.action === "resolve_pr",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {

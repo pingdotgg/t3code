@@ -18,6 +18,7 @@ export function toolGroupForMcpTool(toolName: string): AgentProfileToolGroup {
   if (toolName.startsWith("memory_")) return "memory";
   if (
     toolName.startsWith("preview_") ||
+    toolName.startsWith("mn_preview_") ||
     toolName.startsWith("t3_preview_") ||
     toolName === "html_preview" ||
     toolName === HTML_RENDER_TOOL_NAME
@@ -27,23 +28,42 @@ export function toolGroupForMcpTool(toolName: string): AgentProfileToolGroup {
   if (toolName.startsWith("device_")) return "device";
   if (
     toolName.startsWith("worktree_") ||
+    toolName.startsWith("mn_worktree_") ||
     toolName.startsWith("t3_worktree_") ||
+    toolName.startsWith("mn_vcs_") ||
     toolName.startsWith("t3_vcs_")
   ) {
     return "worktree";
   }
   if (
+    toolName.startsWith("mn_project_") ||
     toolName.startsWith("t3_project_") ||
     toolName.startsWith("project_") ||
+    toolName.startsWith("mn_workspace_") ||
     toolName.startsWith("t3_workspace_")
   ) {
     return "project";
   }
   if (toolName.includes("attachment")) return "attachment";
-  if (toolName.startsWith("t3_thread_") || toolName.startsWith("thread_")) return "thread";
-  if (toolName.startsWith("t3_workflow") || toolName.startsWith("workflow_")) return "workflow";
+  if (
+    toolName.startsWith("mn_thread_") ||
+    toolName.startsWith("t3_thread_") ||
+    toolName.startsWith("thread_")
+  )
+    return "thread";
+  if (
+    toolName.startsWith("mn_workflow") ||
+    toolName.startsWith("t3_workflow") ||
+    toolName.startsWith("workflow_")
+  )
+    return "workflow";
   if (toolName.startsWith("training_")) return "training";
-  if (toolName === "send_to_user" || toolName.startsWith("t3_message")) return "message";
+  if (
+    toolName === "send_to_user" ||
+    toolName.startsWith("mn_message") ||
+    toolName.startsWith("t3_message")
+  )
+    return "message";
   if (
     toolName.startsWith("pr_") ||
     toolName.startsWith("pull_request") ||
@@ -53,6 +73,7 @@ export function toolGroupForMcpTool(toolName: string): AgentProfileToolGroup {
     return "pullRequests";
   }
   if (
+    toolName.startsWith("mn_issue_") ||
     toolName.startsWith("t3_issue_") ||
     toolName.startsWith("issue_") ||
     toolName.includes("_issue") ||
@@ -134,10 +155,10 @@ export const MANDATORY_CONSENT_MUTATIONS: ReadonlySet<string> = new Set([
 const HIGH_IMPACT_MUTATIONS: ReadonlySet<string> = new Set([
   "pull_request_merge",
   "delete_scheduled_task",
-  "t3_thread_move_workspace",
-  "t3_thread_checkpoint_rollback",
-  "t3_vcs_worktree",
-  "t3_project_create_from_thread",
+  "mn_thread_move_workspace",
+  "mn_thread_checkpoint_rollback",
+  "mn_vcs_worktree",
+  "mn_project_create_from_thread",
   "bot_create",
   "bot_update",
 ]);

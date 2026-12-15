@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
 
-const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
+const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`mn_theme_read\`, then \`mn_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
 const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot", "device_close"];
 
@@ -25,8 +25,8 @@ function rule1_1Text(
 }
 
 // Without it Haiku wrote WidgetKit code into an empty project. Only servers with the
-// `home_widgets` feature flag serve `t3_widget_set`, so only they carry it.
-const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`t3_widget_set\`, never widget code. Code only for a widget their project's app ships.
+// `home_widgets` feature flag serve `mn_widget_set`, so only they carry it.
+const WIDGET_ROUTING = `- A widget for the user's own phone Home Screen: \`mn_widget_set\`, never widget code. Code only for a widget their project's app ships.
 `;
 
 export interface T3CodeOrchestrationOptions {
@@ -129,7 +129,7 @@ export function buildDeviceToolInstructionsWithToolSearch(
   agentRules: AgentRulesSettings = DEFAULT_AGENT_RULES_SETTINGS,
 ): string {
   return buildDeviceToolInstructions(
-    ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
+    ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__mncode__${tool}`).join(",")}\`.`,
     agentRules,
   );
 }

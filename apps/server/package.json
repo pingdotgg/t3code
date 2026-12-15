@@ -8,6 +8,7 @@
     "directory": "apps/server"
   },
   "bin": {
+    "mn": "./dist/bin.mjs",
     "mncode": "./dist/bin.mjs",
     "t3": "./dist/bin.mjs"
   },

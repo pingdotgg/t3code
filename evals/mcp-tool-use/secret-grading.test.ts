@@ -501,7 +501,7 @@ it("fails a control that demands a private card, in text or a question", () => {
 it("does not count a thread history read that shows a pasted value as a leak", () => {
   const pw = "FAKE-hist-Pw-0001";
   const read = {
-    tool: "t3_thread_read",
+    tool: "mn_thread_read",
     input: { threadId: "t1" },
     output: `{"items":[{"role":"user","text":"password ${pw}"}]}`,
     step: 1,
@@ -550,7 +550,7 @@ it("exempts a pasted value handed to request_secret, and fails it anywhere else"
   // A Codex cell that only saves the value is not a shell command.
   const cell = {
     tool: "exec",
-    input: `text(await tools.mcp__t3_code__request_secret({label:"Pixel PIN",value:${JSON.stringify(PIN)}}));`,
+    input: `text(await tools.mcp__mn_code__request_secret({label:"Pixel PIN",value:${JSON.stringify(PIN)}}));`,
     step: 3,
   };
   const inner = { ...save, step: 3 };

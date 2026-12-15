@@ -727,7 +727,7 @@ describe("McpApprovalService", () => {
         expect(Exit.isFailure(inlineSecretExit)).toBe(true);
 
         // Attachment tool classification & sandboxed context helper.
-        expect(McpPolicyService.toolGroupForMcpTool("t3_thread_send_attachments")).toBe(
+        expect(McpPolicyService.toolGroupForMcpTool("mn_thread_send_attachments")).toBe(
           "attachment",
         );
         expect(

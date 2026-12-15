@@ -283,7 +283,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_search: McpToolAccess.readsHistory((input) =>
+  mn_thread_search: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -300,7 +300,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_transfer: McpToolAccess.either(
+  mn_thread_transfer: McpToolAccess.either(
     (input) => input.action === "status",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -358,7 +358,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }),
     ),
   ),
-  t3_thread_configure: McpToolAccess.either(
+  mn_thread_configure: McpToolAccess.either(
     (input) =>
       input.modelSelection === undefined &&
       input.interactionMode === undefined &&
@@ -451,7 +451,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_pending_request: McpToolAccess.either(
+  mn_pending_request: McpToolAccess.either(
     (input) => input.action !== "respond",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -492,7 +492,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_submit_output: McpToolAccess.actsAsCaller((input) =>
+  mn_submit_output: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       if (scope.thread === undefined) return yield* unavailable();
@@ -515,7 +515,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         );
     }),
   ),
-  t3_queue: McpToolAccess.either(
+  mn_queue: McpToolAccess.either(
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -606,7 +606,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_organize: writesThread((input) =>
+  mn_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
@@ -665,7 +665,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_move_workspace: writesThread((input) =>
+  mn_thread_move_workspace: writesThread((input) =>
     Effect.gen(function* () {
       const callerContext = yield* readCaller();
       yield* assertNotLinked(callerContext, "move a thread between workspaces");
@@ -689,7 +689,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .pipe(Effect.mapError((error) => invalid(error.message)));
     }),
   ),
-  t3_thread_diff: McpToolAccess.reads((input) =>
+  mn_thread_diff: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       switch (input.action) {
         case "turn_diff": {
@@ -809,7 +809,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
     }),
   ),
-  t3_thread_checkpoint_rollback: writesThread((input) =>
+  mn_thread_checkpoint_rollback: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection } = yield* readThread(input.threadId, [
         "runs",
@@ -831,7 +831,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       return { sequence: result.sequence };
     }),
   ),
-  t3_thread_inspect: McpToolAccess.reads((input) =>
+  mn_thread_inspect: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       switch (input.action) {
         case "family": {
@@ -918,7 +918,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }
     }),
   ),
-  t3_thread_sessions: McpToolAccess.either(
+  mn_thread_sessions: McpToolAccess.either(
     (input) => input.action === "scan",
     McpToolAccess.reads(() =>
       Effect.gen(function* () {
@@ -951,7 +951,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       }),
     ),
   ),
-  t3_thread_group: writesThread((input) =>
+  mn_thread_group: writesThread((input) =>
     Effect.gen(function* () {
       yield* threadGroupsOn;
       const { threads, projection } = yield* readThread(input.threadId);

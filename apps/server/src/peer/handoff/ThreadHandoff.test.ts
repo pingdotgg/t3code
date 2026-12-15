@@ -337,7 +337,7 @@ const makeLaptop = (
                 call: (scope, tool, environmentId, input) =>
                   peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
+                      tool.name === "mn_thread_import"
                         ? Ref.getAndUpdate(lostImportReplies, (count) =>
                             Math.max(0, count - 1),
                           ).pipe(
@@ -1596,7 +1596,7 @@ it.live("upload refuses 3xx redirects from a linked peer", () =>
               PeerForwarding.PeerForwarding.of({
                 ...real,
                 call: (_scope, tool) =>
-                  tool.name === "t3_attachment_prepare_upload"
+                  tool.name === "mn_attachment_prepare_upload"
                     ? Effect.succeed({
                         attachmentId: "att_1",
                         relativeUrl: "/upload",
@@ -1759,13 +1759,13 @@ it.live(
                 PeerForwarding.PeerForwarding.of({
                   ...real,
                   call: (_scope, tool, _envId, input) => {
-                    if (tool.name === "t3_attachment_prepare_upload") {
+                    if (tool.name === "mn_attachment_prepare_upload") {
                       return Effect.succeed({
                         attachmentId: "att_subagent_1",
                         relativeUrl: "/upload",
                       } as never);
                     }
-                    if (tool.name === "t3_thread_import") {
+                    if (tool.name === "mn_thread_import") {
                       importCalls++;
                       importedInputs.push(input);
                       if (importCalls === 1) {

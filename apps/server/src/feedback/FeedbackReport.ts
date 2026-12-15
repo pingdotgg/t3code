@@ -64,7 +64,7 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
-/** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
+/** What `mn_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
   note: Schema.String,
@@ -226,17 +226,23 @@ export type FeedbackInput = typeof FeedbackInput.Type;
 export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
-// Codex also registers `t3-code-direct` for mncode tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
+// Codex also registers `mncode-direct` (legacy `t3-code-direct`) for mncode tools outside Code Mode.
+const T3_PREFIX = /^(?:mcp[-_]{1,2})?(?:mncode|t3[-_]?code)(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered mncode tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {
-  const tool = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+  const raw = resolveT3McpToolId(name) ?? name.replace(T3_PREFIX, "");
+  const tool = !toolNames.includes(raw) && raw.startsWith("t3_") ? `mn_${raw.slice(3)}` : raw;
   if (toolNames.includes(tool)) return tool;
-  // OpenCode 2 prefixes tools with `t3-code-<thread>_`, underscores and all: the longest name wins.
-  if (!/^t3-code-/iu.test(name)) return undefined;
+  // OpenCode 2 prefixes tools with `<server>-<thread>_`, underscores and all: the longest name wins.
+  if (!/^(?:mncode|t3-code)-/iu.test(name)) return undefined;
   return toolNames
-    .filter((candidate) => name.endsWith(`_${candidate}`))
+    .filter((candidate) => {
+      const legacy = candidate.startsWith("mn_") ? `t3_${candidate.slice(3)}` : undefined;
+      return (
+        name.endsWith(`_${candidate}`) || (legacy !== undefined && name.endsWith(`_${legacy}`))
+      );
+    })
     .toSorted((a, b) => b.length - a.length)[0];
 };
 

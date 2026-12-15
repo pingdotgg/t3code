@@ -189,7 +189,7 @@ const make = Effect.gen(function* () {
             RETURNING widget_id AS "id"
           `;
         if (updated.length === 0) {
-          return yield* fail(`No Home Screen widget has id ${id}. Call t3_widget_list.`, {
+          return yield* fail(`No Home Screen widget has id ${id}. Call mn_widget_list.`, {
             widgetId: id,
           });
         }

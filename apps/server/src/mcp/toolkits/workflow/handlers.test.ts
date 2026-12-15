@@ -74,7 +74,7 @@ const emptyRun = { run: makeRun("run-1"), steps: [], references: [], questions: 
 const call = (input: WorkflowCallInput) =>
   Effect.gen(function* () {
     const toolkit = yield* WorkflowToolkit;
-    return yield* toolkit.handle("t3_workflow", input).pipe(
+    return yield* toolkit.handle("mn_workflow", input).pipe(
       Stream.unwrap,
       Stream.runCollect,
       Effect.map((parts) => parts.at(-1)?.result),
@@ -192,7 +192,7 @@ it.effect(
         const answer = (invocation: McpInvocationContext.McpInvocationScope) =>
           server
             .callTool({
-              name: "t3_workflow",
+              name: "mn_workflow",
               arguments: {
                 action: "signal",
                 runId: "run-1",
@@ -248,8 +248,8 @@ it.effect(
         ),
       );
       expect(result.refusals).toEqual([
-        "Tool 't3_workflow' not found",
-        "Tool 't3_workflow' not found",
+        "Tool 'mn_workflow' not found",
+        "Tool 'mn_workflow' not found",
       ]);
       expect(result.sent).toBe(false);
       expect(named).toEqual(["t3 CLI"]);

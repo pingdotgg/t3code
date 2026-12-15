@@ -13,7 +13,7 @@ Use one requested playbook. Take role preferences from the selected stack's exis
 
 1. Check which tools this session exposes. Outside MCP clients cannot call `delegate_task`. If unavailable, prepare a self-contained brief for an in-app lead and report the missing capability. Do not start a bot, schedule or external integration to compensate.
 2. Call `orchestrator_capabilities` once per environment. The first list is short. Use `search` for missing preferences. Match the provider instance, model and options together. Report unavailable required models. A catalog entry alone does not prove a working login.
-3. When exposed, use `t3_agent_profiles` to check provider restrictions. A profile name is not a delegate role. Map builder to `implementation`, playtester to `test`, independent reviewer to `review`. Keep integration with the lead. For cross-model review, verify the reviewer uses a different model from the author.
+3. When exposed, use `mn_agent_profiles` to check provider restrictions. A profile name is not a delegate role. Map builder to `implementation`, playtester to `test`, independent reviewer to `review`. Keep integration with the lead. For cross-model review, verify the reviewer uses a different model from the author.
 
 ## Hand off a bounded task
 
@@ -31,6 +31,6 @@ Keep credentials out of briefs. Use one writer per checkout. For independent wri
 
 ## Collect evidence
 
-Save each task ID. On completion wake, read `task_status` and retain its summary. Summaries preview up to 2,000 characters each. If `summariesTruncated` is true, request `fullSummaries: true` for that task to read and acknowledge the full result. A wait timeout leaves the child running. Do not resubmit or poll. Inspect `t3_attention_list` for blocked work when available. Use `task_cancel` for a specific obsolete task you own.
+Save each task ID. On completion wake, read `task_status` and retain its summary. Summaries preview up to 2,000 characters each. If `summariesTruncated` is true, request `fullSummaries: true` for that task to read and acknowledge the full result. A wait timeout leaves the child running. Do not resubmit or poll. Inspect `mn_attention_list` for blocked work when available. Use `task_cancel` for a specific obsolete task you own.
 
-Reproduce findings against the exact diff. Keep review to two rounds. Use mneves-verify when available for an independent acceptance check. Report the integrated SHA or working diff, checks actually run, remaining blockers and any active tasks. If requested, use `t3_tree_usage` for measured tokens and estimated cost. Apply the repository's separate approval rules for publishing or shipping.
+Reproduce findings against the exact diff. Keep review to two rounds. Use mneves-verify when available for an independent acceptance check. Report the integrated SHA or working diff, checks actually run, remaining blockers and any active tasks. If requested, use `mn_tree_usage` for measured tokens and estimated cost. Apply the repository's separate approval rules for publishing or shipping.

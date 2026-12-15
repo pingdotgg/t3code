@@ -31,9 +31,9 @@ const dependencies = [
 
 const WorktreeToolFailure = Schema.Union([WorktreeMcpFailure, OrchestratorMcpFailure]);
 
-const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
+const WorktreeHandoffTool = Tool.make("mn_worktree_handoff", {
   description:
-    "Move THIS thread into a new git worktree on a new branch. Runs the setup script by default. A separate agent in a worktree: `t3_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The worktree stays after the thread is deleted. Fails if this thread has a worktree.",
+    "Move THIS thread into a new git worktree on a new branch. Runs the setup script by default. A separate agent in a worktree: `mn_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The worktree stays after the thread is deleted. Fails if this thread has a worktree.",
   parameters: WorktreeMcpHandoffInput,
   success: WorktreeMcpHandoffResult,
   failure: WorktreeToolFailure,
@@ -47,9 +47,9 @@ const WorktreeHandoffTool = Tool.make("t3_worktree_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeStatusTool = Tool.make("t3_worktree_status", {
+const WorktreeStatusTool = Tool.make("mn_worktree_status", {
   description:
-    "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `t3_worktree_handoff`.",
+    "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `mn_worktree_handoff`.",
   // No `parameters`: Tool.make defaults to Tool.EmptyParams, which serializes
   // to a top-level `type: "object"` JSON Schema. An explicit empty
   // Schema.Struct({}) serializes to `anyOf: [object, array]`, which is not a
@@ -66,7 +66,7 @@ const WorktreeStatusTool = Tool.make("t3_worktree_status", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-const WorktreeListTool = Tool.make("t3_worktree_list", {
+const WorktreeListTool = Tool.make("mn_worktree_list", {
   description:
     "List branch refs and checkout paths for a thread's workspace. Omit `threadId` for this thread. Detached worktrees with no branch are left out.",
   parameters: Schema.Struct({
@@ -90,7 +90,7 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
-const VcsWorktreeTool = Tool.make("t3_vcs_worktree", {
+const VcsWorktreeTool = Tool.make("mn_vcs_worktree", {
   description:
     "Create or remove a git worktree / task folder in a registered project (`create`, `remove`). Never bypasses project layout command approvals.",
   parameters: Schema.Struct({
@@ -118,7 +118,7 @@ const VcsWorktreeTool = Tool.make("t3_vcs_worktree", {
   .annotate(Tool.Title, "Create or remove git worktree")
   .annotate(Tool.Destructive, true);
 
-const VcsGitTool = Tool.make("t3_vcs_git", {
+const VcsGitTool = Tool.make("mn_vcs_git", {
   description:
     "Run VCS/Git status or repository actions inside a registered project or worktree (`status`, `pull`, `create_ref`, `switch_ref`, `init`, `resolve_pr`, `stacked_action`).",
   parameters: Schema.Struct({
