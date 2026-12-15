@@ -8558,16 +8558,46 @@ describe("PiAdapterV2", () => {
         yield* fs.writeFileString(sessionFile, live);
         const fake = yield* makeFakePi;
         fake.reloadExtensions(sessionFile);
+        const footer =
+          "\n\n\x1b[38;2;136;136;136m✻ Turn took 4s (Total time 141h 29m 39s · 147 turns)\x1b[0m";
         const forkFake = yield* makeFakePiWithResponses((record, response) =>
           record["type"] === "prompt"
             ? Effect.gen(function* () {
                 yield* forkFake.emit(response);
                 yield* forkFake.emit({
+                  type: "message_start",
+                  message: { role: "assistant" },
+                });
+                yield* forkFake.emit({
+                  type: "message_update",
+                  assistantMessageEvent: {
+                    type: "text_delta",
+                    contentIndex: 0,
+                    delta: "  add tests ",
+                  },
+                });
+                yield* forkFake.emit({
+                  type: "message_update",
+                  assistantMessageEvent: {
+                    type: "text_delta",
+                    contentIndex: 0,
+                    delta: "for subtract",
+                  },
+                });
+                yield* forkFake.emit({
+                  type: "message_update",
+                  assistantMessageEvent: {
+                    type: "text_end",
+                    contentIndex: 0,
+                    content: "  add tests for subtract",
+                  },
+                });
+                yield* forkFake.emit({
                   type: "message_end",
                   message: {
                     role: "assistant",
                     stopReason: "stop",
-                    content: [{ type: "text", text: "  add tests for subtract\n" }],
+                    content: [{ type: "text", text: `  add tests for subtract${footer}` }],
                   },
                 });
                 return { type: "agent_settled" };
