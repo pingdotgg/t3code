@@ -31,6 +31,7 @@ const TITLE_TAG = "t3_thread_title";
 const PROJECT_TAG = "t3_thread_project";
 const SEALED_TAG = "t3_thread_sealed";
 const NOTE_TAG = "t3_thread_note";
+const OWNER_REF_TAG = "t3_thread_owner_ref";
 const REDEEM_TAG = "t3_thread_redeem";
 const RESULT_TAG = "t3_thread_invite_result";
 const STATE_TAG = "t3_thread_invite_state";
@@ -62,6 +63,8 @@ export interface InviteRecord {
   readonly note?: string;
   /** Title and project sealed per reader key (NIP-44) for a `people` invite. */
   readonly sealed: ReadonlyMap<string, string>;
+  /** The local thread id, sealed to each of the owner's keys. */
+  readonly ownerRef: ReadonlyMap<string, string>;
 }
 
 interface Meta {
@@ -114,6 +117,9 @@ export const inviteDraft = (input: {
   readonly readers: ReadonlyArray<string>;
   readonly meta: Meta;
   readonly note?: string | undefined;
+  readonly threadId: string;
+  /** The owner's keys, which may open the thread id. */
+  readonly ownerKeys: ReadonlyArray<string>;
 }) => {
   const sealed =
     input.scope === "people"
@@ -145,6 +151,11 @@ export const inviteDraft = (input: {
           ]
         : sealed),
       ...(input.note ? [[NOTE_TAG, input.note]] : []),
+      ...[...new Set(input.ownerKeys)].map((key) => [
+        OWNER_REF_TAG,
+        key,
+        nip44Encrypt(input.threadId, nip44ConversationKey(input.secretKey, key)),
+      ]),
     ],
     content: inviteFallback({
       scope: input.scope,
@@ -175,9 +186,12 @@ export const parseInvite = (event: NostrEvent): InviteRecord | null => {
   const expiresAt = expires ? Number(expires) : null;
   if (expiresAt !== null && !Number.isFinite(expiresAt)) return null;
   const sealed = new Map<string, string>();
-  for (const candidate of event.tags)
-    if (candidate[0] === SEALED_TAG && candidate[1] && HEX.test(candidate[1]) && candidate[2])
-      sealed.set(candidate[1], candidate[2]);
+  const ownerRef = new Map<string, string>();
+  for (const candidate of event.tags) {
+    if (!candidate[1] || !HEX.test(candidate[1]) || !candidate[2]) continue;
+    if (candidate[0] === SEALED_TAG) sealed.set(candidate[1], candidate[2]);
+    if (candidate[0] === OWNER_REF_TAG) ownerRef.set(candidate[1], candidate[2]);
+  }
   const title = scope === "conversation" ? tagValue(event, TITLE_TAG) : undefined;
   const project = scope === "conversation" ? tagValue(event, PROJECT_TAG) : undefined;
   const note = tagValue(event, NOTE_TAG);
@@ -200,7 +214,19 @@ export const parseInvite = (event: NostrEvent): InviteRecord | null => {
     ...(project === undefined ? {} : { project }),
     ...(note === undefined ? {} : { note }),
     sealed,
+    ownerRef,
   };
+};
+
+/** The owner's local thread id, for the owner's own keys only. */
+export const inviteThreadIdFor = (
+  invite: InviteRecord,
+  secretKey: Uint8Array,
+  me: string,
+): string | undefined => {
+  const sealed = invite.ownerRef.get(me);
+  if (!sealed) return undefined;
+  return nip44Decrypt(sealed, nip44ConversationKey(secretKey, invite.author)) ?? undefined;
 };
 
 /** Title and project for this key: plain on a conversation invite, else only if sealed to it. */

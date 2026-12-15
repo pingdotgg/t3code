@@ -1,5 +1,6 @@
 import {
   TEAM_RELAY_AGENT_REF_ID,
+  ThreadId,
   type TeamRelayAttachment,
   type TeamRelayChatMessage,
   type TeamRelayReaction,
@@ -10,6 +11,7 @@ import { KIND, tagValue, tagValues, threadRefsOf, type NostrEvent } from "./nost
 import type { RelayConnection } from "./relayConnection.ts";
 import {
   inviteMetaFor,
+  inviteThreadIdFor,
   parseInvite,
   parseInviteReaction,
   reactionTarget,
@@ -164,6 +166,7 @@ const inviteView = (
       });
   }
   const meta = inviteMetaFor(invite, secretKey, me);
+  const threadId = inviteThreadIdFor(invite, secretKey, me);
   return {
     inviteId: invite.inviteId,
     groupId: invite.groupId,
@@ -173,6 +176,7 @@ const inviteView = (
     expiresAt: invite.expiresAt,
     ...(meta ? { title: meta.title, ...(meta.project ? { project: meta.project } : {}) } : {}),
     ...(invite.note === undefined ? {} : { note: invite.note }),
+    ...(threadId === undefined ? {} : { threadId: ThreadId.make(threadId) }),
     state,
     redemptions: [...new Set([...requested.keys(), ...answers.keys()])].map((pubkey) => {
       const requestedAt = requested.get(pubkey);

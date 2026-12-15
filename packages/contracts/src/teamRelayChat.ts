@@ -127,6 +127,8 @@ export const TeamRelayThreadInvite = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   project: Schema.optionalKey(Schema.String),
   note: Schema.optionalKey(Schema.String),
+  /** The owner's local thread, shown only to the owner (sealed to their keys). */
+  threadId: Schema.optionalKey(ThreadId),
   /** `revoked` by the owner, or `deleted` with its thread. */
   state: Schema.Literals(["open", "revoked", "deleted"]),
   /** Requests to join and the owner's answers, one entry per key, newest answer wins. */
@@ -628,10 +630,7 @@ export const TeamRelayThreadShareAction = Schema.Union([
     ),
   }),
   /** Stops new joins from an invite; people who joined keep their access. */
-  Schema.TaggedStruct("revokeInvite", {
-    threadId: ThreadId,
-    inviteId: TeamRelayThreadInviteId,
-  }),
+  Schema.TaggedStruct("revokeInvite", { inviteId: TeamRelayThreadInviteId }),
   /** Ends one person's direct share and keeps them from rejoining through an invite. */
   Schema.TaggedStruct("removePerson", {
     threadId: ThreadId,

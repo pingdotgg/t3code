@@ -246,7 +246,9 @@ function createTeamRelayChatAtoms<R, E>(
       },
       onSettled: ({ environmentId, input }, registry) =>
         Effect.sync(() => {
-          registry.refresh(threadSharing({ environmentId, input: { threadId: input.threadId } }));
+          // A revoke from an invite card names only the invite; its card updates live.
+          if ("threadId" in input)
+            registry.refresh(threadSharing({ environmentId, input: { threadId: input.threadId } }));
           registry.refresh(chatOverview({ environmentId, input: {} }));
         }),
     }),

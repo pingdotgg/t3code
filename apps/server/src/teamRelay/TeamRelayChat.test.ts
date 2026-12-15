@@ -50,7 +50,7 @@ import { verifyWakeProof, WAKE_MAX_AGE_SECONDS, WAKE_MAX_FUTURE_SECONDS } from "
 import * as TeamRelayChat from "./TeamRelayChat.ts";
 import * as TeamRelayHost from "./TeamRelayHost.ts";
 import * as TeamRelayThreadInvites from "./TeamRelayThreadInvites.ts";
-import { inviteMetaFor, parseInvite, redeemTags } from "./threadInvites.ts";
+import { inviteMetaFor, inviteThreadIdFor, parseInvite, redeemTags } from "./threadInvites.ts";
 import * as TeamRelaySocket from "./TeamRelaySocket.ts";
 
 const RELAY_URL = "wss://relay.example.test/";
@@ -2347,6 +2347,7 @@ describe("Thread invites", () => {
           title: "Fix the login bug",
           project: "trusphere-api · fix/login",
           note: "Come watch",
+          threadId,
           state: "open",
           expiresAt: null,
           invitees: [BOB],
@@ -2403,11 +2404,7 @@ describe("Thread invites", () => {
           expiresInSeconds: 3600,
         });
         const revoked = lastInvite(fake);
-        yield* invites.act({
-          _tag: "revokeInvite",
-          threadId,
-          inviteId: parseInvite(revoked)!.inviteId,
-        });
+        yield* invites.act({ _tag: "revokeInvite", inviteId: parseInvite(revoked)!.inviteId });
         const after = yield* asks(fake, CAROL_KEY, revoked, NOW + 7200);
         expect(yield* answerTo(fake, after)).toEqual(["refused", "the invite was revoked"]);
         expect(fake.shares.get(groupId)?.size ?? 0).toBe(0);
@@ -2462,6 +2459,9 @@ describe("Thread invites", () => {
         const invite = parseInvite(event)!;
         expect(inviteMetaFor(invite, BOB_KEY, BOB)?.title).toBe("Fix the login bug");
         expect(inviteMetaFor(invite, CAROL_KEY, CAROL)).toBeUndefined();
+        // Only the owner learns which local thread it is.
+        expect(inviteThreadIdFor(invite, BOB_KEY, BOB)).toBeUndefined();
+        expect(inviteThreadIdFor(invite, ALICE_KEY, ALICE)).toBe(threadId);
         const page = yield* chat.history({ conversation: { _tag: "group", groupId: channel } });
         expect(page.messages.at(-1)?.threadInvite).toMatchObject({
           scope: "people",

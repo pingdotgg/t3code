@@ -219,6 +219,8 @@ const make = Effect.gen(function* () {
       readers: [...chosen.flatMap(keysOf), ...keysOf(overview.me)],
       meta: { title: shell.title.slice(0, 200) || "T3 thread", ...(project ? { project } : {}) },
       ...(action.note?.trim() ? { note: action.note.trim() } : {}),
+      threadId: action.threadId,
+      ownerKeys: keysOf(overview.me),
     });
     yield* publish({ kind: KIND.chat, ...draft });
   });
@@ -249,7 +251,7 @@ const make = Effect.gen(function* () {
       case "invite":
         return yield* invite(action);
       case "revokeInvite": {
-        const found = (yield* invitesOf(action.threadId)).find(
+        const found = (yield* myInvites()).find(
           (entry) => entry.invite.inviteId === action.inviteId,
         );
         if (!found) return yield* refused("No such invite for this thread.");
