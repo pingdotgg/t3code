@@ -64,6 +64,7 @@ describe("add project shared logic", () => {
   it("derives the clone folder name from any pasted clone URL", () => {
     expect(getCloneDirectoryName("demo::team/repo?v2.git")).toBe("repo?v2");
     expect(getCloneDirectoryName("demo::ssh://host/team#1/spec.git")).toBe("spec");
+    expect(getCloneDirectoryName("demo::git+ssh://host/team#1/spec.git")).toBe("spec");
     expect(getCloneDirectoryName("https://github.com/owner/repo.git")).toBe("repo");
     expect(getCloneDirectoryName("https://github.com/owner/repo")).toBe("repo");
     expect(getCloneDirectoryName("https://github.com/owner/repo/")).toBe("repo");

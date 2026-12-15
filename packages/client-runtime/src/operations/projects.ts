@@ -12,7 +12,6 @@ import type {
 } from "@t3tools/contracts";
 import { FilesystemBrowseError, SourceControlProviderKind } from "@t3tools/contracts";
 import {
-  cloneUrlProtocol,
   cloneUrlRepositoryPath,
   isGitRemoteHelperUrl,
   isScpLikeCloneUrl,
@@ -302,7 +301,7 @@ export function getCloneDirectoryName(repositoryOrRemoteUrl: string | null | und
     ? trimmed
     : isScpLikeCloneUrl(trimmed)
       ? withoutScpQuery(trimmed)
-      : trimmed.split(cloneUrlProtocol(trimmed) === "ssh" ? "?" : /[?#]/, 1)[0]!;
+      : trimmed.split(/^(?:ssh|git\+ssh|ssh\+git):\/\//.test(trimmed) ? "?" : /[?#]/, 1)[0]!;
   const schemeIndex = withoutQuery.indexOf("://");
   const hasHost =
     (schemeIndex >= 0 && !/^file:\/\/\//i.test(withoutQuery)) ||
