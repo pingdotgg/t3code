@@ -438,6 +438,8 @@ interface ActivePiTurn {
   rejectedPromptFailure: ReturnType<typeof makeProviderFailure> | null;
   /** User steers are read in order; delegated custom messages are matched by ID. */
   readonly unreadSteers: Array<{ messageId: MessageId; delegated: boolean }>;
+  /** Pi suppresses duplicate deliveries, but acknowledges every retry, even after a read. */
+  readonly delegatedReceipts: Set<MessageId>;
   stopTreeRefs?: PiTurnTreeRefs | null;
   /** The provider/model Pi reported on its latest assistant message. */
   reportedModel?: string;
@@ -490,7 +492,6 @@ interface PiPromptSend {
   readonly record: PiRpcRecord;
   readonly messageId?: MessageId;
   readonly delegated?: boolean;
-  readBeforeAck?: boolean;
 }
 
 interface PiThreadState {
@@ -2652,7 +2653,13 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                   prompt.providerTurnId === turn.providerTurn.id &&
                   prompt.messageId === delegatedId,
               );
-              if (pending) pending.readBeforeAck = true;
+              if (
+                pending?.messageId !== undefined &&
+                !turn.delegatedReceipts.has(pending.messageId)
+              ) {
+                turn.delegatedReceipts.add(pending.messageId);
+                yield* emitSteerStatus(turn, pending.messageId, "completed", true);
+              }
             }
             return;
           }
@@ -3030,9 +3037,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 (disposition === "queued" || (delegated && disposition === "handled"))
               ) {
                 const { messageId } = pendingPrompt;
-                if (pendingPrompt.readBeforeAck) {
-                  yield* emitSteerStatus(responseTurn, messageId, "completed", true);
-                } else {
+                if (!delegated || !responseTurn.delegatedReceipts.has(messageId)) {
+                  if (delegated) responseTurn.delegatedReceipts.add(messageId);
                   responseTurn.unreadSteers.push({ messageId, delegated });
                   yield* emitSteerStatus(responseTurn, messageId, "pending");
                 }
@@ -4373,6 +4379,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               failure: null,
               rejectedPromptFailure: null,
               unreadSteers: [],
+              delegatedReceipts: new Set<MessageId>(),
             };
             // Lock only install/send/start events; correlated setup must leave the pump free for dialogs.
             while (true) {

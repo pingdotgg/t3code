@@ -51,6 +51,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
+// Pi 1.10.0 RPC, real T3 extension and a loopback model. Only the timestamps were normalized.
+import delegatedResult from "./fixtures/delegated-result.json" with { type: "json" };
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -3703,16 +3705,16 @@ describe("PiAdapter", () => {
   );
 
   piEach(
-    ["read", "exit", "read before ack"] as const,
+    ["read", "exit", "read before ack", "retry"] as const,
     "tracks delegated results separately from user steering: %s",
     (outcome) =>
       Effect.gen(function* () {
         const { fake, harness, thread } = yield* openPi();
         const turn = yield* beginTurn(thread, fake);
-        fake.deferNextLifecycle("prompt");
-        const text = "Delegated task example finished";
-        const messageId = MessageId.make("message:thread-pi-test:child-result");
-        yield* harness.session.steerTurn({
+        const { ack, read, end } = delegatedResult;
+        const text = read.message.content;
+        const messageId = MessageId.make(read.message.details.messageId);
+        const steer = harness.session.steerTurn({
           threadId: turn.threadId,
           runId: turn.runId,
           providerThread: turn.providerThread,
@@ -3730,16 +3732,19 @@ describe("PiAdapter", () => {
             },
           },
         });
-        const delivered = yield* fake.takeRequest("prompt");
+        const deliver = Effect.gen(function* () {
+          fake.deferNextLifecycle("prompt");
+          yield* steer;
+          const prompt = yield* fake.takeRequest("prompt");
+          if (outcome === "read before ack") yield* fake.emitAll(read, end);
+          yield* fake.emit({ ...ack, id: prompt["id"] });
+          return prompt;
+        });
+        const delivered = yield* deliver;
         const key = fake.lastSpawn().env[T3_PI_DELEGATED_RESULT_KEY_ENV];
         if (typeof key !== "string") return assert.fail("Missing delegated result transport key");
         assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
-        const read = {
-          type: "message_start",
-          message: { role: "custom", customType: "t3-delegated-result", details: { messageId } },
-        };
-        if (outcome === "read before ack") yield* fake.emit(read);
-        yield* fake.emit(pi.promptAck({ id: delivered["id"], data: { disposition: "handled" } }));
+        if (outcome === "retry") yield* deliver;
         if (outcome !== "read before ack") {
           assert.equal(
             (yield* harness.awaitEventOf("steer.updated", (e) => e.status === "pending")).messageId,
@@ -3771,7 +3776,7 @@ describe("PiAdapter", () => {
             "cancelled",
           );
         } else {
-          if (outcome === "read") yield* fake.emit(read);
+          if (outcome !== "read before ack") yield* fake.emitAll(read, end);
           assert.deepInclude(
             yield* harness.awaitEventOf(
               "steer.updated",
@@ -3779,6 +3784,18 @@ describe("PiAdapter", () => {
             ),
             { atPromptStart: true },
           );
+          if (outcome === "retry") {
+            yield* deliver;
+            yield* fake.closeStdout;
+            yield* turn.awaitTerminal();
+            assert.deepEqual(
+              harness
+                .eventsOf("steer.updated")
+                .filter((e) => e.messageId === messageId)
+                .map((e) => e.status),
+              ["pending", "completed"],
+            );
+          }
         }
       }),
   );
