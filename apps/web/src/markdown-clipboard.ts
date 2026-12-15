@@ -729,14 +729,10 @@ function csvCellText(cell: Element): string {
 }
 
 function csvCell(value: string): string {
-  // Nonbreaking spaces mark verbatim code spacing; restore them after collapsing prose.
-  const normalized = value
-    .replace(COLLAPSIBLE_WHITESPACE, " ")
-    .replace(/^ +| +$/g, "")
-    .replaceAll("\u00a0", " ");
-  return /[",\n\u2028\u2029]/.test(normalized) || normalized !== normalized.trim()
-    ? `"${normalized.replaceAll('"', '""')}"`
-    : normalized;
+  // Edge spaces from inline code are quoted so a CSV reader keeps them.
+  return /[",\n\u2028\u2029]/.test(value) || value !== value.trim()
+    ? `"${value.replaceAll('"', '""')}"`
+    : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -804,9 +800,11 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
+        // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
         const text = csvCellText(cell)
           .replace(COLLAPSIBLE_WHITESPACE, " ")
-          .replace(/^ +| +$/g, "");
+          .replace(/^ +| +$/g, "")
+          .replaceAll("\u00a0", " ");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -835,9 +833,7 @@ export function serializeTableElementForChat(table: Element): MarkdownClipboardP
   if (rows.length === 0) return { text: "", html: "" };
   const columns = rows.reduce((max, row) => Math.max(max, row.length), 0);
   const texts = rows.map((gridRow) =>
-    Array.from({ length: columns }, (_, column) =>
-      (gridRow[column]?.text ?? "").replaceAll("\u00a0", " "),
-    ),
+    Array.from({ length: columns }, (_, column) => gridRow[column]?.text ?? ""),
   );
   const widths = Array.from({ length: columns }, (_, column) =>
     texts.reduce((max, cells) => Math.max(max, monospaceWidth(cells[column] ?? "")), 1),
