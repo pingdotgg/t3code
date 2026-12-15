@@ -413,6 +413,8 @@ export const CLI_SUBCOMMANDS = [
   "test",
 ];
 const COMMAND_WORDS = new Set([...CLI_ONLY_COMMANDS, ...CLI_SUBCOMMANDS, "cargo", "git"]);
+/** Their argument is a branch or ref, where `fix--login` and `feature/fix.auth--login` are names. */
+const REF_COMMANDS = new Set(["branch", "checkout", "diff", "log", "merge", "rebase", "switch"]);
 
 const isDash = (piece: Piece | undefined) => piece?.sym === true && piece.text === "-";
 const isWord = (piece: Piece | undefined) => piece?.sym === false;
@@ -441,6 +443,7 @@ function flagStarts(pieces: ReadonlyArray<Piece>, prev: string | undefined): Rea
   const head = pair === undefined ? [] : pieces.slice(0, pair.start);
   const afterCommand =
     pair !== undefined &&
+    !(prev !== undefined && REF_COMMANDS.has(norm(prev))) &&
     (hasSymbol(head, ".")
       ? !hasSymbol(pieces.slice(pair.start + 2), "./\\")
       : afterCommandWord(prev) && !hasSymbol(head, "/"));
