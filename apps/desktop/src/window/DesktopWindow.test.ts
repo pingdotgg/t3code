@@ -1058,7 +1058,7 @@ describe("DesktopWindow", () => {
 describe("resolvePopoutBounds", () => {
   const size = { width: 1080, height: 800 };
   const right = () => ({ x: 1920, y: 0, width: 1920, height: 1040 });
-  const at = (x: number, y: number) => ({ x, y });
+  const at = (x: number, y: number) => () => ({ x, y });
 
   it("is null without a position", () => {
     assert.strictEqual(

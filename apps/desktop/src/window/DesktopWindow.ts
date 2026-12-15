@@ -307,10 +307,11 @@ function buildConnectingSplashDataUrl(
 export function resolvePopoutBounds(
   features: string,
   size: { readonly width: number; readonly height: number },
-  cursor: { readonly x: number; readonly y: number },
+  cursorAt: () => { readonly x: number; readonly y: number },
   workAreaAt: (point: { x: number; y: number }) => Electron.Rectangle,
 ): Electron.Rectangle | null {
   if (!/(?:^|,)\s*left=/.test(features) || !/(?:^|,)\s*top=/.test(features)) return null;
+  const cursor = cursorAt();
   const area = workAreaAt({ x: cursor.x, y: cursor.y });
   const width = Math.min(size.width, area.width);
   const height = Math.min(size.height, area.height);
@@ -861,7 +862,7 @@ export const make = Effect.gen(function* () {
       const dropped = resolvePopoutBounds(
         details.features,
         THREAD_POPOUT_SIZE,
-        Electron.screen.getCursorScreenPoint(),
+        () => Electron.screen.getCursorScreenPoint(),
         (point) => Electron.screen.getDisplayNearestPoint(point).workArea,
       );
       return {
