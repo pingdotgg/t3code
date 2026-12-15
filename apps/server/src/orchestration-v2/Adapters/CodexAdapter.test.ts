@@ -2902,6 +2902,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "unrecorded-prompt", maxRetries: 0, outcome: "failed" },
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
     { mode: "new-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "reasoning-only", maxRetries: 2, outcome: "completed" },
     { mode: "stop-preparing", maxRetries: 2, outcome: "interrupted" },
     { mode: "stop-starting", maxRetries: 2, outcome: "interrupted" },
     { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
@@ -2978,7 +2979,19 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                 if (mode === "first-in-goal" && index === 0) {
                   yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
                 }
-                if (progress && index > 0 && !beforeGoal) {
+                if (index === 1 && (mode === "reasoning-only" || mode === "no-progress")) {
+                  yield* controller.emitItem({
+                    phase: "completed",
+                    threadId,
+                    turnId,
+                    item: {
+                      type: "reasoning",
+                      id: "completion-only",
+                      summary: [mode === "reasoning-only" ? "Progress" : ""],
+                      content: [],
+                    },
+                  });
+                } else if (progress && index > 0 && !beforeGoal) {
                   for (const status of ["inProgress", "completed"] as const) {
                     yield* controller.emitCommand({
                       threadId,
@@ -3063,7 +3076,11 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             harness
               .turnItems()
               .filter((item) => item.type === "command_execution" && item.status === "completed"),
-            mode === "progress-before-goal" || outcome === "interrupted" ? 1 : 2,
+            mode === "progress-before-goal" ||
+              mode === "reasoning-only" ||
+              outcome === "interrupted"
+              ? 1
+              : 2,
           );
         } else {
           assert.lengthOf(retryItems, maxRetries === 0 ? 0 : 1);

@@ -6678,8 +6678,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // A non-streaming reply may carry its first text only on completion.
             if (
               !settled &&
-              (payload.item.type === "agentMessage" || payload.item.type === "plan") &&
-              payload.item.text.length > 0
+              (((payload.item.type === "agentMessage" || payload.item.type === "plan") &&
+                payload.item.text.length > 0) ||
+                (payload.item.type === "reasoning" &&
+                  (payload.item.summary?.some(Boolean) || payload.item.content?.some(Boolean))))
             ) {
               yield* completeProviderRetry(context, yield* DateTime.now);
             }
