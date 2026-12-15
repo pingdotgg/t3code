@@ -26,12 +26,19 @@ const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 // A bare root has no folder or file name to show or open.
 const ROOT_ONLY_PATH_PATTERN = /^(?:~\/|\.{1,2}\/|\/|[A-Za-z]:[\\/]|\\\\)$/;
 
+// A SvelteKit matcher (`[id=integer]`) is the only place `=` may appear. It takes one bracket
+// pair; `[[lang=locale]]` gets its outer pair from the name class, which keeps the match linear.
+const PARAM_MATCHER_ATOM = String.raw`\[[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]`;
+
 // Names may use any script (`線性代數/考試.pdf`), routing punctuation (`posts.$id.tsx`,
 // `(group)/[id]/+page.svelte`, `@scope/pkg`) and `&',!` (`docs/R&D/notes.md`). A `#`, `%` or `?`
 // here was percent-encoded in the link. The final segment is optional so an explicit
 // folder link may end in `/` (`patches/`, `docs/My Folder/`). A bare name with no slash still fails.
-const RELATIVE_FILE_PATH_PATTERN =
-  /^(?:(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+)*\/)+(?:(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
+const RELATIVE_PATH_NAME = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+)*`;
+const RELATIVE_FILE_PATH_PATTERN = new RegExp(
+  String.raw`^(?:${RELATIVE_PATH_NAME}\/)+(?:${RELATIVE_PATH_NAME}(?::\d+(?::\d+|-\d+)?)?)?$`,
+  "u",
+);
 
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_PATTERN =
@@ -150,7 +157,7 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
-const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]{1,2})`;
+const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(

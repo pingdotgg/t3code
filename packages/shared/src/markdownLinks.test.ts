@@ -312,6 +312,12 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
     expect(parseMarkdownFileLink("a=b/c.ts")).toBeNull();
   });
+
+  it("rejects repeated optional matchers without backtracking", () => {
+    const text = `${"[[a=b]]".repeat(30)}/x=`;
+    expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+    expect(parseMarkdownFileLink(text)).toBeNull();
+  });
 });
 
 describe("absoluteFilePathMatches", () => {
