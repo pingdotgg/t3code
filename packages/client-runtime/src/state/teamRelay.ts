@@ -244,6 +244,12 @@ function createTeamRelayChatAtoms<R, E>(
   });
   return {
     chatOverview,
+    /** People who can be named in a team bot's access list, by relay person id. */
+    peopleCandidates: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:team-relay:people-candidates",
+      tag: WS_METHODS.teamRelayPeopleCandidates,
+      staleTimeMs: 60_000,
+    }),
     /** One page of a conversation; `before` pages back from the oldest message shown. */
     chatHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:team-relay:chat-history",

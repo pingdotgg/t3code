@@ -9,15 +9,14 @@ import * as Path from "effect/Path";
 
 import { mayChangeRoutines } from "./BotThreads.ts";
 import { CORE_MEMORY_MAX_BYTES, resolveInsideBrain } from "./BotWorkspace.ts";
-import { mcpToolName, T3_MCP_SERVER_NAME } from "./toolPolicy.ts";
+import { BOT_SHELL_TOOLS, mcpToolName, T3_MCP_SERVER_NAME } from "./toolPolicy.ts";
 
 /** The code a refused memory write carries, so the audit and the bot can name it. */
 const BOT_MEMORY_FENCE_CODE = "BOT_MEMORY_FENCE";
 
 const ASKERS_FOLDER = "askers";
 const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-// Monitor runs a command too; PowerShell is the shell on Windows.
-const SHELL_TOOLS = new Set(["Bash", "PowerShell", "Monitor"]);
+const SHELL_TOOLS = new Set(BOT_SHELL_TOOLS);
 const BOT_ROUTINES_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_routines");
 /** What any turn may do with its bot's routines: read them, or propose changes for the owner. */
 const OPEN_ROUTINE_ACTIONS = new Set(["list", "read_memory", "propose"]);
@@ -55,12 +54,16 @@ export const scopeTurn = Effect.fnUntraced(function* (
   if (bot.brainPath === undefined || isOwnerTurn(asker)) return undefined;
   const folder = askerMemoryFolder(asker);
   const remembered = yield* readAskerMemory(bot.brainPath, folder);
+  const operator = asker.operator === true;
   return {
     folder,
+    operator,
     mayChangeRoutines: bot.kind !== undefined && mayChangeRoutines(bot.kind, asker),
     instructions: [
       "## This turn's asker",
-      `This requester has a separate memory folder. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about this requester in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
+      operator
+        ? `This requester is an operator of this bot, not your owner, and has a separate memory folder. You may use the shell and change your shared brain files for them. Routines run as your owner, so propose routine changes with bot_routines \`propose\` for your owner to approve. Keep what you learn about this requester in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`
+        : `This requester has a separate memory folder. Your shared brain files are read-only in this turn, and the shell is off. Keep what you learn about this requester in \`${folder}/MEMORY.md\`, which only their turns see. Long-term memory tools automatically keep this person's facts separate.`,
       ...(remembered === null ? [] : [`### What you remember about this requester`, remembered]),
     ].join("\n\n"),
   };
@@ -76,6 +79,7 @@ export const memoryFenceRefusal = Effect.fnUntraced(function* (
     readonly brainPath?: string | undefined;
     readonly askerFolder?: string | undefined;
     readonly askerMayChangeRoutines?: boolean | undefined;
+    readonly askerOperator?: boolean | undefined;
   },
   toolName: string,
   toolInput: Readonly<Record<string, unknown>>,
@@ -90,6 +94,8 @@ export const memoryFenceRefusal = Effect.fnUntraced(function* (
   ) {
     return `${BOT_MEMORY_FENCE_CODE}: this turn wasn't started by this bot's owner, so it can't change routines directly. Call bot_routines with action \`propose\` and the routines in \`routines\` instead: your owner gets the proposal in their main chat with you and approves it with one click. Don't ask them to type anything.`;
   }
+  // A team bot's operator acts with the owner's rights for the shell and the brain.
+  if (bot.askerOperator === true) return undefined;
   if (SHELL_TOOLS.has(toolName)) {
     return `${BOT_MEMORY_FENCE_CODE}: ${toolName} doesn't run in a turn for someone other than this bot's owner.`;
   }

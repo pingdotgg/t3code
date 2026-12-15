@@ -247,3 +247,77 @@ describe("bot runtimeMode auto-approval after fencing", () => {
     assert.isFalse(ClaudeAdapterV2.claudeBotToolAutoAllowed("auto", "Bash"));
   });
 });
+
+describe("a team bot operator's turn", () => {
+  it("still never offers the tools no bot may use, whatever the policy allows", () => {
+    const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+        bot: {
+          ...bot,
+          toolPolicy: { mcpServers: [], allow: ["*"], deny: [] },
+          askerFolder: "askers/abc",
+          askerOperator: true,
+        },
+      }),
+    );
+    const tools = policy.tools as ReadonlyArray<string>;
+    assert.include(tools, "Bash");
+    for (const never of ["Agent", "Task", "Workflow", "CronCreate", "SendMessage"]) {
+      assert.notInclude(tools, never);
+    }
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession,
+      readOnlySandbox: false,
+      bot: { mcpServers: [], allow: ["*"], deny: [] },
+    });
+    assert.include(overrides.disallowedTools ?? [], "mcp__t3-code__t3_bot_kill_switch");
+  });
+
+  it.effect("asks before every write, even in full access, unless the asker's window is open", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const brainPath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-op-" });
+      const toolPolicy = { mcpServers: ["tracker"], allow: ["*"], deny: [] };
+      const unasked = (
+        toolName: string,
+        input: Record<string, unknown> = {},
+        options: {
+          readonly askEveryWrite?: boolean;
+          readonly window?: boolean;
+          readonly mode?: "full-access" | "approval-required";
+        } = {},
+      ) =>
+        ClaudeAdapterV2.claudeBotCallRunsUnasked(
+          { brainPath, toolPolicy, askEveryWrite: options.askEveryWrite ?? true },
+          options.mode ?? "full-access",
+          toolName,
+          input,
+          () => Effect.succeed(options.window === true),
+        );
+      const merge = { command: "git merge upstream/main" };
+      const brainWrite = { file_path: path.join(brainPath, "MEMORY.md") };
+      // A listed user's or operator's turn with no window: asked, whatever the bot's mode.
+      assert.isFalse(yield* unasked("Bash", merge));
+      assert.isFalse(yield* unasked("Write", brainWrite));
+      assert.isFalse(yield* unasked("mcp__tracker__create_item"));
+      // An open window restores what the bot's mode runs unasked, and nothing more.
+      assert.isTrue(yield* unasked("Bash", merge, { window: true }));
+      assert.isTrue(yield* unasked("Write", brainWrite, { window: true }));
+      assert.isFalse(yield* unasked("Bash", merge, { window: true, mode: "approval-required" }));
+      assert.isTrue(
+        yield* unasked("Write", brainWrite, { window: true, mode: "approval-required" }),
+      );
+      assert.isFalse(yield* unasked("AskUserQuestion", {}, { window: true }));
+      // NEVER_FOR_BOTS and the hard nos stay refused inside a window.
+      assert.isFalse(yield* unasked("Agent", {}, { window: true }));
+      assert.isFalse(yield* unasked("mcp__t3-code__t3_workflow", {}, { window: true }));
+      assert.isFalse(yield* unasked("mcp__payroll__run_payroll", {}, { window: true }));
+      // The owner's turn runs in the bot's own mode.
+      assert.isTrue(yield* unasked("Bash", merge, { askEveryWrite: false }));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});

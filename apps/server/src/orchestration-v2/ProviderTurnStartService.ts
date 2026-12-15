@@ -1376,6 +1376,7 @@ export const layer: Layer.Layer<
                   instructions: `${resolvedRuntimePolicy.bot.instructions}\n\n${scoped.success.instructions}`,
                   askerFolder: scoped.success.folder,
                   ...(scoped.success.mayChangeRoutines ? { askerMayChangeRoutines: true } : {}),
+                  ...(scoped.success.operator ? { askerOperator: true } : {}),
                 },
               };
             }

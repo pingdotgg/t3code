@@ -206,19 +206,25 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   return policy.allow.some((glob) => globMatches(glob, toolName));
 }
 
+/** The tools that run commands: Monitor runs one too, and PowerShell is the shell on Windows. */
+export const BOT_SHELL_TOOLS: ReadonlyArray<string> = ["Bash", "PowerShell", "Monitor"];
+
 /**
- * Full access is its owner's: a turn the owner started, or the owner's routine, gets every tool.
- * Anyone else's turn gets the policy's other allow globs, which an older bot kept when it accepted
- * full access, or else what a new bot got before full access was the default. A policy the owner
- * narrowed applies as written to every turn.
+ * Full access is for the owner's turns and routines. Anyone else gets the policy's other allow
+ * globs, else the pre-full-access default; a team bot's operator also gets the shell, still asked
+ * before each call. A policy the owner narrowed applies as written to every turn.
  */
 export function botTurnToolPolicy(
   policy: BotToolPolicy,
-  input: { readonly ownerTurn: boolean },
+  input: { readonly ownerTurn: boolean; readonly operator?: boolean },
 ): BotToolPolicy {
   if (input.ownerTurn || !policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return policy;
   const kept = policy.allow.filter((glob) => glob !== BOT_FULL_ACCESS_GLOB);
-  return { ...policy, allow: kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS] };
+  const allow = kept.length > 0 ? kept : [...BOT_SHARED_ALLOW_GLOBS];
+  return {
+    ...policy,
+    allow: input.operator === true ? [...new Set([...allow, ...BOT_SHELL_TOOLS])] : allow,
+  };
 }
 
 export function botMcpServerAllowed(policy: BotToolPolicy, server: string): boolean {

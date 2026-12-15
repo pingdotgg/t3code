@@ -1,4 +1,6 @@
 import {
+  BOT_WRITE_WINDOW_CHOICES,
+  type BotWriteWindowChoice,
   TEAM_RELAY_AGENT_REF_ID,
   type TeamRelayAttachment,
   type TeamRelayChatMessage,
@@ -56,12 +58,40 @@ const sentByAgentOf = (event: NostrEvent): TeamRelayChatMessage["sentByAgent"] =
     : {};
 };
 
+/** Tag `["t3_write_windows", ...choices]` on a bot's approval question: what a Yes may open. */
+export const WRITE_WINDOWS_TAG = "t3_write_windows";
+/** Tag `["t3_write_window", botThread, grantId, expiresAt seconds | "ended"]`. */
+export const WRITE_WINDOW_TAG = "t3_write_window";
+
+const isWindowChoice = (value: string): value is BotWriteWindowChoice =>
+  (BOT_WRITE_WINDOW_CHOICES as ReadonlyArray<string>).includes(value);
+
+const writeWindowOf = (
+  event: NostrEvent,
+  holders: ReadonlyArray<string>,
+): TeamRelayChatMessage["writeWindow"] => {
+  const tag = event.tags.find((candidate) => candidate[0] === WRITE_WINDOW_TAG);
+  const [, groupId, grantId, state] = tag ?? [];
+  if (groupId === undefined || grantId === undefined || state === undefined) return undefined;
+  if (!GROUP_ID.test(groupId)) return undefined;
+  if (state === "ended") return { groupId, grantId, holders: [...holders], ended: true };
+  const expiresAt = Number(state);
+  return Number.isFinite(expiresAt)
+    ? { groupId, grantId, holders: [...holders], expiresAt }
+    : undefined;
+};
+
 const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
   const botThread = tagValue(event, "t3_thread");
   const sentByAgent = sentByAgentOf(event);
   const approval = event.tags.find((tag) => tag[0] === "approval");
   const refs = threadRefsOf(event);
   const mentions = [...new Set(tagValues(event, "p").filter((p) => HEX.test(p)))];
+  const writeWindows = event.tags
+    .find((tag) => tag[0] === WRITE_WINDOWS_TAG)
+    ?.slice(1)
+    .filter(isWindowChoice);
+  const writeWindow = writeWindowOf(event, mentions);
   return {
     ...(refs.rootId && HEX.test(refs.rootId)
       ? {
@@ -85,9 +115,11 @@ const messageOf = (event: NostrEvent): TeamRelayChatMessage => {
             groupId: approval[1],
             requestId: approval[2],
             askers: mentions,
+            ...(writeWindows !== undefined && writeWindows.length > 0 ? { writeWindows } : {}),
           },
         }
       : {}),
+    ...(writeWindow === undefined ? {} : { writeWindow }),
   };
 };
 

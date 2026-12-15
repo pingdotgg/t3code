@@ -70,7 +70,9 @@ const gateway = {
 const defaultAskerForMessage = (_threadId: ThreadId, id: MessageId): BotAsker =>
   id === "owner"
     ? BotThreads.T3_OWNER_ASKER
-    : { channel: "team-relay", id: "other", displayName: "Visitor" };
+    : id === "operator"
+      ? { channel: "team-relay", id: "bryant", displayName: "Bryant", operator: true }
+      : { channel: "team-relay", id: "other", displayName: "Visitor" };
 
 const layer = (
   enabled = true,
@@ -591,6 +593,109 @@ it.effect("shares the owner's gateway with someone else's turn when the owner tu
           ownerGateway: { inherit: true, exclude: [], shareWithOthers: true },
         },
       }).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),
+    ),
+  ),
+);
+
+it.effect(
+  "asks everyone but the owner before each write on a full-access team bot; only operators get windows",
+  () =>
+    Effect.gen(function* () {
+      const turn = (asker: string, kind: "team" | "personal" = "team") =>
+        resolve(botThreadId, claude, asker).pipe(
+          Effect.map((policy) => ({
+            askEveryWrite: policy.bot?.askEveryWrite === true,
+            writeWindow: policy.bot?.writeWindow,
+          })),
+          Effect.provide(layer(true, false, { kind, runtimeMode: "full-access" })),
+        );
+      assert.deepStrictEqual(yield* turn("other"), { askEveryWrite: true, writeWindow: undefined });
+      assert.deepStrictEqual(yield* turn("operator"), {
+        askEveryWrite: true,
+        writeWindow: { botId: "bot-1", asker: "team-relay:bryant" },
+      });
+      assert.deepStrictEqual(yield* turn("owner"), {
+        askEveryWrite: false,
+        writeWindow: undefined,
+      });
+      assert.deepStrictEqual(yield* turn("other", "personal"), {
+        askEveryWrite: false,
+        writeWindow: undefined,
+      });
+    }),
+);
+
+it.effect(
+  "gives an operator on a full-access team bot the shell, never full access, and asks every call",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const operator = (yield* resolve(botThreadId, claude, "operator")).bot!;
+      assert.isTrue(operator.askEveryWrite);
+      assert.deepStrictEqual(operator.writeWindow, { botId: "bot-1", asker: "team-relay:bryant" });
+      assert.notInclude(operator.toolPolicy.allow, "*");
+      assert.isTrue(botToolAllowed(operator.toolPolicy, "Bash"));
+      assert.isTrue(botToolAllowed(operator.toolPolicy, "PowerShell"));
+      assert.isFalse(botToolAllowed(operator.toolPolicy, "Agent"));
+      assert.isFalse(
+        botToolAllowed(operator.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_workflow")),
+      );
+      assert.isFalse(
+        botToolAllowed(operator.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, "t3_project_delete")),
+      );
+      const visitor = (yield* resolve(botThreadId, claude, "other")).bot!;
+      assert.isFalse(botToolAllowed(visitor.toolPolicy, "Bash"));
+      // A helper the operator's turn started asks as that turn does.
+      const helper = yield* policy.resolve({
+        thread: {
+          ...thread(botThreadId),
+          lineage: {
+            parentThreadId: plainThreadId,
+            rootThreadId: plainThreadId,
+            relationshipToParent: "subagent",
+          },
+        },
+        modelSelection: { instanceId: claude, model: "model" },
+        messageId: MessageId.make("operator"),
+      });
+      assert.isTrue(helper.bot?.askEveryWrite);
+      const owner = (yield* resolve(botThreadId)).bot!;
+      assert.isUndefined(owner.askEveryWrite);
+      assert.include(owner.toolPolicy.allow, "*");
+    }).pipe(
+      Effect.provide(
+        layer(true, false, {
+          kind: "team",
+          runtimeMode: "full-access",
+          toolPolicy: fullAccessPolicy,
+        }),
+      ),
+    ),
+);
+
+it.effect("does not ask a team bot's owner over Team Relay, but keeps full access back", () =>
+  Effect.gen(function* () {
+    const relayOwner = (yield* resolve(botThreadId, claude, "relay-owner")).bot!;
+    assert.isUndefined(relayOwner.askEveryWrite);
+    assert.isUndefined(relayOwner.writeWindow);
+    // Full access needs the owner's own T3 Code turn; a relay message isn't one.
+    assert.notInclude(relayOwner.toolPolicy.allow, "*");
+  }).pipe(
+    Effect.provide(
+      layer(
+        true,
+        false,
+        { kind: "team", runtimeMode: "full-access", toolPolicy: fullAccessPolicy },
+        (threadId, id) =>
+          id === "relay-owner"
+            ? {
+                channel: "team-relay",
+                id: "p-owner",
+                displayName: "Owner",
+                verifiedOwnerDm: true,
+              }
+            : defaultAskerForMessage(threadId, id),
+      ),
     ),
   ),
 );

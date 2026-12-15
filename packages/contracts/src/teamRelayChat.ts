@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { BotWriteWindowChoice } from "./bots.ts";
 import {
   TeamRelayChannelKind,
   TeamRelayShareSubjectType,
@@ -104,10 +105,29 @@ export const TeamRelayChatMessage = Schema.Struct({
   ),
   /**
    * A bot asking Yes/No: answering sends `answer_approval` to `groupId`, the bot thread. Only
-   * the asker's keys (`askers`) can answer; the bot's host checks that itself.
+   * the asker's keys (`askers`) can answer; the bot's host checks that itself. `writeWindows`, for
+   * a team bot's operator only, are the windows a Yes may open for their further writes.
    */
   approval: Schema.optionalKey(
-    Schema.Struct({ groupId: GroupId, requestId: Schema.String, askers: Schema.Array(Pubkey) }),
+    Schema.Struct({
+      groupId: GroupId,
+      requestId: Schema.String,
+      askers: Schema.Array(Pubkey),
+      writeWindows: Schema.optionalKey(Schema.Array(BotWriteWindowChoice)),
+    }),
+  ),
+  /**
+   * A bot saying an operator's write window opened (`expiresAt`, seconds) or ended (`ended`).
+   * Its `holders` may end it early by sending `answer_approval` with `endWriteWindow` to `groupId`.
+   */
+  writeWindow: Schema.optionalKey(
+    Schema.Struct({
+      groupId: GroupId,
+      grantId: Schema.String,
+      holders: Schema.Array(Pubkey),
+      expiresAt: Schema.optionalKey(Schema.Number),
+      ended: Schema.optionalKey(Schema.Boolean),
+    }),
   ),
   /** A thread reply (NIP-10): the thread's first message, and the message it answers if not that. */
   rootId: Schema.optionalKey(EventId),
@@ -423,6 +443,10 @@ export const TeamRelayChatAction = Schema.Union([
     text: Schema.optionalKey(Schema.String),
     requestId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
+    /** With an accepted `answer_approval` on a team bot: how long the operator's writes skip asking. */
+    writeWindow: Schema.optionalKey(BotWriteWindowChoice),
+    /** With `answer_approval` on a bot thread: ends this write window now. */
+    endWriteWindow: Schema.optionalKey(Schema.String),
   }),
   /** NIP-25 reaction. To take it back, `delete` the reaction's event (`myEventId`). */
   Schema.TaggedStruct("react", {
@@ -530,6 +554,12 @@ export const TeamRelayThreadSharing = Schema.Struct({
   caps: Schema.NullOr(Schema.Record(TeamRelayOrgRole, TeamRelayThreadShareLevel)),
 });
 export type TeamRelayThreadSharing = typeof TeamRelayThreadSharing.Type;
+
+/** The org's people this person can name, by relay person id (`teamrelay.sharetargets`). */
+export const TeamRelayPeopleCandidates = Schema.Struct({
+  people: Schema.Array(Schema.Struct({ id: Schema.String, displayName: Schema.String })),
+});
+export type TeamRelayPeopleCandidates = typeof TeamRelayPeopleCandidates.Type;
 
 export const TeamRelayThreadShareAction = Schema.Union([
   Schema.TaggedStruct("share", {

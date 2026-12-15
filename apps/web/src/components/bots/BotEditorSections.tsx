@@ -1,6 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { AbilityAccessLevel, Bot, EnvironmentId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
   type LucideIcon,
   WrenchIcon,
@@ -10,10 +10,13 @@ import {
   BrainIcon,
   ChevronRightIcon,
   FolderIcon,
+  UsersIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
+import { teamRelayEnvironment } from "../../state/teamRelay";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
@@ -41,6 +44,8 @@ import {
 } from "./botAbilities.logic";
 import { summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
+import { BotAccessList } from "./BotAccessList";
+import { BotWriteGrants } from "./BotWriteWindows";
 import { BotOwnerGateway } from "./BotOwnerGateway";
 import {
   BotApprovalPolicySelect,
@@ -368,6 +373,46 @@ function Abilities({
         set={set}
         canOperate={canOperate}
         gatewayServers={ownerGateway.ownerGatewayServers}
+      />
+    </Section>
+  );
+}
+
+function Access({
+  environmentId,
+  savedBot,
+  ...props
+}: SectionProps & { readonly environmentId: EnvironmentId; readonly savedBot: Bot | undefined }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const listed = props.draft.access.mode === "listed";
+  const candidates = useEnvironmentQuery(
+    listed ? teamRelayEnvironment.peopleCandidates({ environmentId, input: {} }) : null,
+    messages,
+  );
+  const count = props.draft.access.people.length;
+  return (
+    <Section
+      icon={UsersIcon}
+      title={gt`Who can use it`}
+      description={
+        listed
+          ? gt`Only you and ${plural(
+              { count },
+              { one: part`${{ count }} listed person`, other: part`${{ count }} listed people` },
+            )}`
+          : gt`Everyone in the org`
+      }
+    >
+      <BotAccessList
+        candidates={candidates.data?.people ?? null}
+        candidatesFailed={candidates.error !== null}
+        openWindows={
+          savedBot?.kind === "team" ? (
+            <BotWriteGrants environmentId={environmentId} botId={savedBot.id} />
+          ) : null
+        }
+        {...props}
       />
     </Section>
   );
@@ -825,6 +870,9 @@ export function BotEditorSections({
         tools={tools}
         ownerGateway={{ ownerGatewayServers, environmentId, savedBot }}
       />
+      {props.draft.kind === "team" ? (
+        <Access {...props} environmentId={environmentId} savedBot={savedBot} />
+      ) : null}
       <Wake {...props} />
       <Safety {...props} />
       <Workspace {...props} projects={projects} selectedProject={selectedProject} />

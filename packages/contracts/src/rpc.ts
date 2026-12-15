@@ -278,6 +278,7 @@ import {
   TeamRelayThreadShareAction,
   TeamRelayThreadShareInput,
   TeamRelayThreadSharing,
+  TeamRelayPeopleCandidates,
 } from "./teamRelayChat.ts";
 import {
   PullRequestActionInput,
@@ -536,6 +537,9 @@ import {
   BotDeleteResult,
   BotKillSwitchInput,
   BotKillSwitchResult,
+  BotEndWriteGrantInput,
+  BotWriteGrantsInput,
+  BotWriteGrantsResult,
   BotError,
   BotListInput,
   BotListResult,
@@ -814,6 +818,8 @@ export const WS_METHODS = {
   botsRunProactiveNow: "bots.runProactiveNow",
   botsAuditList: "bots.auditList",
   botsKillSwitch: "bots.killSwitch",
+  botsWriteGrants: "bots.writeGrants",
+  botsEndWriteGrant: "bots.endWriteGrant",
   botsSecretRequestList: "bots.secretRequestList",
   botsSecretRequestAnswer: "bots.secretRequestAnswer",
   botsSecretRequestCancel: "bots.secretRequestCancel",
@@ -902,6 +908,7 @@ export const WS_METHODS = {
   teamRelayChatSubscribe: "teamRelay.chatSubscribe",
   teamRelayChatAction: "teamRelay.chatAction",
   teamRelayThreadSharing: "teamRelay.threadSharing",
+  teamRelayPeopleCandidates: "teamRelay.peopleCandidates",
   teamRelayThreadShareAction: "teamRelay.threadShareAction",
 
   sourceControlLookupRepository: "sourceControl.lookupRepository",
@@ -1935,6 +1942,13 @@ const WsTeamRelayThreadSharingRpc = Rpc.make(WS_METHODS.teamRelayThreadSharing, 
   error: TeamRelayRpcError,
 });
 
+/** Who this person can name in a team bot's access list. */
+const WsTeamRelayPeopleCandidatesRpc = Rpc.make(WS_METHODS.teamRelayPeopleCandidates, {
+  payload: Schema.Struct({}),
+  success: TeamRelayPeopleCandidates,
+  error: TeamRelayRpcError,
+});
+
 /** Shares, re-levels or revokes a local thread; the first share starts mirroring it. */
 const WsTeamRelayThreadShareActionRpc = Rpc.make(WS_METHODS.teamRelayThreadShareAction, {
   payload: TeamRelayThreadShareAction,
@@ -2918,6 +2932,20 @@ const WsBotsKillSwitchRpc = Rpc.make(WS_METHODS.botsKillSwitch, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+/** A team bot's open write windows, for its owner. */
+const WsBotsWriteGrantsRpc = Rpc.make(WS_METHODS.botsWriteGrants, {
+  payload: BotWriteGrantsInput,
+  success: BotWriteGrantsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+/** The owner ends an operator's write window now; their next write asks again. */
+const WsBotsEndWriteGrantRpc = Rpc.make(WS_METHODS.botsEndWriteGrant, {
+  payload: BotEndWriteGrantInput,
+  success: BotWriteGrantsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsSecretRequestListRpc = Rpc.make(WS_METHODS.botsSecretRequestList, {
   payload: BotSecretRequestListInput,
   success: BotSecretRequestListResult,
@@ -3204,6 +3232,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayChatSubscribeRpc,
   WsTeamRelayChatActionRpc,
   WsTeamRelayThreadSharingRpc,
+  WsTeamRelayPeopleCandidatesRpc,
   WsTeamRelayThreadShareActionRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
@@ -3298,6 +3327,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsAnswerFullAccessOfferRpc,
   WsBotsAuditListRpc,
   WsBotsKillSwitchRpc,
+  WsBotsWriteGrantsRpc,
+  WsBotsEndWriteGrantRpc,
   WsBotsSecretRequestListRpc,
   WsBotsSecretRequestAnswerRpc,
   WsBotsSecretRequestCancelRpc,

@@ -18,7 +18,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import * as BotAccess from "../bots/BotAccess.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
+import { writeWindowAskerKey } from "../bots/BotWriteWindows.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
@@ -423,12 +425,25 @@ export const layerEnforcingBotPolicy: Layer.Layer<
         // The bot's own mode, still under the managed ceiling and the provider's supported modes.
         const thread = { ...input.thread, runtimeMode: bot.runtimeMode };
         const policy = yield* base.resolve({ ...input, thread });
+        // Anyone but the owner on a team bot is asked before every write; an operator may open a
+        // write window. A team bot's owner over Team Relay was matched when the message came in,
+        // so is not asked, though full access and secrets still need `effectiveAsker`.
+        const asksEveryWrite = BotAccess.asksEveryWrite(asker, bot);
+        const operator = asksEveryWrite && asker.operator === true;
+        // A helper records the asker of the turn that started it, so it asks as that turn would.
+        const asks = {
+          ...(asksEveryWrite ? { askEveryWrite: true } : {}),
+          ...(operator
+            ? { writeWindow: { botId: bot.botId, asker: writeWindowAskerKey(asker) } }
+            : {}),
+        };
         if (isHelper) {
           return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
             ...policy,
             bot: {
               toolPolicy: helperToolPolicy(bot.toolPolicy, bot.gateway?.name),
               instructions: identity.instruction,
+              ...asks,
             },
           });
         }
@@ -437,14 +452,17 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           bot.kind === "personal"
             ? identity.ownerGatewayEligible
             : BotThreads.ownerGatewayTurn(effectiveAsker);
-        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn });
+        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn, operator });
         const instructions = botInstructions(
           { ...bot, toolPolicy: turnPolicy },
           yield* coreContextOf(bot.brainPath),
           fenced,
           identity.instruction,
         );
-        const brain = bot.brainPath === undefined ? {} : { brainPath: bot.brainPath };
+        const turnBot = {
+          ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
+          ...asks,
+        };
         const toolPolicy = withOwnerGateway(turnPolicy, {
           kind: bot.kind,
           gatewayServers: yield* gatewayServersOf(input.thread.projectId),
@@ -455,7 +473,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           ...policy,
           bot:
             bot.gateway === undefined
-              ? { toolPolicy, instructions, ...brain }
+              ? { toolPolicy, instructions, ...turnBot }
               : {
                   // The gateway's server is the bot's own; its tools still need an allow glob.
                   toolPolicy: {
@@ -466,7 +484,7 @@ export const layerEnforcingBotPolicy: Layer.Layer<
                     ],
                   },
                   instructions,
-                  ...brain,
+                  ...turnBot,
                   gateway: bot.gateway.name,
                 },
         });

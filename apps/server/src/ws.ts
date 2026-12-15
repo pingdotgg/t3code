@@ -2734,6 +2734,7 @@ export const layerWsRpc = (
           teamRelayChat.subscribe(input, { present: true }),
         [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
         [WS_METHODS.teamRelayThreadSharing]: (input) => teamRelayHost.sharing(input.threadId),
+        [WS_METHODS.teamRelayPeopleCandidates]: () => teamRelayHost.peopleCandidates,
         [WS_METHODS.teamRelayThreadShareAction]: (action) => teamRelayHost.shareAction(action),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
@@ -3270,6 +3271,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsBundleExport]: (input) => botBundles.export(input),
         [WS_METHODS.botsBundleImport]: (input) => botBundles.import(input),
         [WS_METHODS.botsDelete]: (input) => bots.delete(input),
+        [WS_METHODS.botsWriteGrants]: (input) => bots.writeGrants(input),
+        [WS_METHODS.botsEndWriteGrant]: (input) => bots.endWriteGrant(input),
         [WS_METHODS.botsMessage]: (input) => bots.message(input),
         [WS_METHODS.botsBrainFiles]: (input) => bots.brainFiles(input),
         [WS_METHODS.botsBrainFileRead]: (input) => bots.brainFileRead(input),

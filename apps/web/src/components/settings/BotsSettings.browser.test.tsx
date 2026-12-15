@@ -355,6 +355,7 @@ describe("BotsSection", () => {
       wake: { mentions: false, directMessages: true, routines: false },
       enabled: false,
       gateway,
+      access: { mode: "everyone", people: [] },
     } as const;
     state.bots = [{ ...bot, ...input, gateway: { ...gateway, clientSecretSet: true } }];
     await using _ = await render(<BotsSection />);

@@ -123,6 +123,52 @@ describe("BotMemoryScope", () => {
       ),
   );
 
+  it.effect(
+    "gives an operator's turn the shell and the shared brain, but only proposals for routines",
+    () =>
+      withBrain((brain) =>
+        Effect.gen(function* () {
+          const scope = yield* BotMemoryScope.scopeTurn(
+            { brainPath: brain, kind: "team" },
+            { ...pat, operator: true },
+          );
+          assert.isTrue(scope!.operator);
+          assert.isFalse(scope!.mayChangeRoutines);
+          assert.include(scope!.instructions, "operator");
+          const listedUser = yield* BotMemoryScope.scopeTurn(
+            { brainPath: brain, kind: "team" },
+            pat,
+          );
+          assert.isFalse(listedUser!.operator);
+
+          const operator = {
+            brainPath: brain,
+            askerFolder: scope!.folder,
+            askerOperator: true,
+          };
+          const routines = "mcp__t3-code__bot_routines";
+          assert.isUndefined(
+            yield* BotMemoryScope.memoryFenceRefusal(operator, "Bash", { command: "git merge" }),
+          );
+          assert.isUndefined(
+            yield* BotMemoryScope.memoryFenceRefusal(operator, "Write", { file_path: "MEMORY.md" }),
+          );
+          assert.include(
+            yield* BotMemoryScope.memoryFenceRefusal(operator, routines, { action: "save" }),
+            "BOT_MEMORY_FENCE",
+          );
+          assert.isUndefined(
+            yield* BotMemoryScope.memoryFenceRefusal(operator, routines, { action: "propose" }),
+          );
+          const user = { brainPath: brain, askerFolder: listedUser!.folder };
+          assert.include(
+            yield* BotMemoryScope.memoryFenceRefusal(user, "Bash", { command: "ls" }),
+            "BOT_MEMORY_FENCE",
+          );
+        }),
+      ),
+  );
+
   describe("routines from a sibling bot", () => {
     const routines = "mcp__t3-code__bot_routines";
     const fromSibling = {

@@ -47,6 +47,7 @@ import * as BotService from "./BotService.ts";
 import * as BotSkills from "./BotSkills.ts";
 import * as BotThreads from "./BotThreads.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
+import * as BotWriteWindows from "./BotWriteWindows.ts";
 import * as ForkDefaultBots from "./ForkDefaultBots.ts";
 
 const BOTS_PROJECT_ID = ProjectId.make("project-bots");
@@ -465,6 +466,7 @@ const makeHarness = Effect.fnUntraced(function* (options: HarnessOptions = {}) {
         botGatewayLayer,
         orchestratorLayer,
         providerAdaptersLayer,
+        BotWriteWindows.layer,
         NodeServices.layer,
         NodeCrypto.layer,
       ),

@@ -75,6 +75,10 @@ export function createBotsEnvironmentAtoms<R, E>(
       registry.refresh(routineProposals({ environmentId, input: { botId: input.botId } }));
       registry.refresh(routines({ environmentId, input: { botId: input.botId } }));
     });
+  const writeGrants = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:bots:write-grants",
+    tag: WS_METHODS.botsWriteGrants,
+  });
   const skills = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:bots:skills",
     tag: WS_METHODS.botSkillsList,
@@ -185,6 +189,19 @@ export function createBotsEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: ({ environmentId }, registry) => refreshList(environmentId, registry),
+    }),
+    /** A team bot's open write windows: operators whose writes run without asking for now. */
+    writeGrants,
+    /** The owner ends an operator's write window now. */
+    endWriteGrant: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:end-write-grant",
+      tag: WS_METHODS.botsEndWriteGrant,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: ({ environmentId, input }, registry) =>
+        Effect.sync(() =>
+          registry.refresh(writeGrants({ environmentId, input: { botId: input.botId } })),
+        ),
     }),
     /** Routines a bot proposed from a turn its owner didn't start, waiting for the owner. */
     routineProposals,

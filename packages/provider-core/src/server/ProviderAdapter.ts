@@ -107,6 +107,21 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
        */
       askerMayChangeRoutines: Schema.optional(Schema.Boolean),
       /**
+       * Set with `askerFolder` for a team bot's operator: the shell runs and brain writes are not
+       * limited to the folder. Routines still only take proposals, and every other fence holds.
+       */
+      askerOperator: Schema.optional(Schema.Boolean),
+      /**
+       * The turn asks its asker before every call the bot's mode would otherwise run unasked,
+       * brain writes included: anyone's turn on a team bot but its owner's.
+       */
+      askEveryWrite: Schema.optional(Schema.Boolean),
+      /**
+       * With `askEveryWrite`, for a team bot's operator: whose write window, if open when a call
+       * comes, lets that call run as the bot's mode would. Checked per call, never per turn.
+       */
+      writeWindow: Schema.optional(Schema.Struct({ botId: Schema.String, asker: Schema.String })),
+      /**
        * Set when the owner's turn may use the secrets they saved for the bot; changes with them.
        * Adapters that can give a process environment take the values from the thread's MCP
        * session (`botSecrets`) and open a new process when this changes. Never the values.

@@ -1,12 +1,14 @@
 import {
   type Bot,
+  DEFAULT_BOT_ACCESS,
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
   ProjectId,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
+  addAccessPerson,
   botToDraft,
   botUpsertInput,
   EMPTY_BOT_DRAFT,
@@ -14,6 +16,8 @@ import {
   ownerGatewayOfferShown,
   ownerGatewayServers,
   ownerGatewayState,
+  removeAccessPerson,
+  setAccessLevel,
   setOwnerGatewayInherit,
   toggleOwnerGatewayServer,
 } from "./botEditor.logic";
@@ -184,4 +188,31 @@ it("offers full access to whoever may change a bot the server marks, before the 
   const { fullAccessOffer: _answered, ...rest } = legacy;
   expect(fullAccessOfferShown(rest, true)).toBe(false);
   expect(ownerGatewayOfferShown(rest, true)).toBe(true);
+});
+
+describe("team bot access", () => {
+  const bryant = { id: "p-bryant", displayName: "Bryant" };
+
+  it("lists people once, as users first, and changes or removes them", () => {
+    const added = addAccessPerson(addAccessPerson(DEFAULT_BOT_ACCESS, bryant), bryant);
+    expect(added.people).toEqual([{ personId: "p-bryant", displayName: "Bryant", level: "user" }]);
+    const operator = setAccessLevel(added, "p-bryant", "operator");
+    expect(operator.people[0]?.level).toBe("operator");
+    expect(removeAccessPerson(operator, "p-bryant").people).toEqual([]);
+  });
+
+  it("sends the access list for team bots only, with no window cap until the owner picks one", () => {
+    const access = {
+      ...addAccessPerson(DEFAULT_BOT_ACCESS, bryant),
+      mode: "listed" as const,
+    };
+    const team = botUpsertInput(
+      { ...EMPTY_BOT_DRAFT, name: "Sync", kind: "team", access },
+      selection,
+    );
+    expect(team.access).toEqual(access);
+    expect(team.access?.maxWriteWindow).toBeUndefined();
+    const personal = botUpsertInput({ ...EMPTY_BOT_DRAFT, name: "Pal", access }, selection);
+    expect(personal.access).toBeUndefined();
+  });
 });

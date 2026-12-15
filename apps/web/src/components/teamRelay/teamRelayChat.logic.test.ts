@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activeWriteWindows,
   applyMention,
   channelPeople,
   channelTimeline,
@@ -251,5 +252,29 @@ describe("operationIdFor", () => {
     const first = operationIdFor(null, "hello", () => "id-1-aaaa");
     expect(operationIdFor(first, "hello", () => "id-2-bbbb")).toBe(first);
     expect(operationIdFor(first, "changed", () => "id-2-bbbb").id).toBe("id-2-bbbb");
+  });
+});
+
+describe("activeWriteWindows", () => {
+  const BOB = "b".repeat(64);
+  const notice = (id: string, at: number, window: Record<string, unknown>) => ({
+    kind: "message" as const,
+    id,
+    removed: false,
+    message: {
+      ...message(id, at),
+      writeWindow: { groupId: "t3-bot", holders: [ALICE], ...window } as never,
+    },
+  });
+
+  it("shows my open windows until they end or run out, and never someone else's", () => {
+    const opened = notice("m1", 1, { grantId: "w1", expiresAt: 4_000 });
+    const bobs = notice("m2", 2, { grantId: "w2", expiresAt: 4_000, holders: [BOB] });
+    expect(activeWriteWindows([opened, bobs], ALICE, 1_000)).toEqual([
+      { groupId: "t3-bot", grantId: "w1", expiresAt: 4_000 },
+    ]);
+    expect(activeWriteWindows([opened], ALICE, 4_000)).toEqual([]);
+    const ended = notice("m3", 3, { grantId: "w1", ended: true });
+    expect(activeWriteWindows([opened, ended], ALICE, 1_000)).toEqual([]);
   });
 });

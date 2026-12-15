@@ -16,6 +16,7 @@ import * as BotGateway from "./bots/BotGateway.ts";
 import * as BotSkills from "./bots/BotSkills.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotWorkspace from "./bots/BotWorkspace.ts";
+import * as BotWriteWindows from "./bots/BotWriteWindows.ts";
 import * as KevBinding from "./bots/KevBinding.ts";
 import * as TruSphereGateway from "./bots/TruSphereGateway.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -917,6 +918,8 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
       ResetCreditCoordinator.layer,
       ProviderLatestVersions.layer,
       McpProviderSessions.layer,
+      // One store: the Claude adapter checks team bots' write windows per call, BotService opens them.
+      BotWriteWindows.layer,
     ),
   ),
   Layer.provideMerge(

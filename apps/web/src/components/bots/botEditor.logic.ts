@@ -1,5 +1,7 @@
 import type {
   Bot,
+  BotAccess,
+  BotAccessLevel,
   BotOwnerGateway,
   BotAvatarCharacter,
   BotAvatarColor,
@@ -14,6 +16,8 @@ import type {
   ServerSettings,
 } from "@t3tools/contracts";
 import {
+  BOT_ACCESS_MAX_PEOPLE,
+  DEFAULT_BOT_ACCESS,
   DEFAULT_BOT_ALLOW_GLOBS,
   DEFAULT_BOT_OWNER_GATEWAY,
   LEGACY_BOT_OWNER_GATEWAY,
@@ -92,6 +96,8 @@ export interface BotDraft {
   readonly gateway: BotGatewayDraft | null;
   /** The bot had a gateway when the editor opened, so turning it off removes it. */
   readonly hadGateway: boolean;
+  /** Who a team bot serves, and who may drive it like its owner. */
+  readonly access: BotAccess;
 }
 
 export const EMPTY_GATEWAY: BotGatewayDraft = {
@@ -179,6 +185,7 @@ export const EMPTY_BOT_DRAFT: BotDraft = {
   enabled: true,
   gateway: null,
   hadGateway: false,
+  access: DEFAULT_BOT_ACCESS,
 };
 
 /**
@@ -221,6 +228,7 @@ export const botToDraft = (bot: Bot): BotDraft => ({
   enabled: bot.enabled,
   gateway: bot.gateway === undefined ? null : gatewayToDraft(bot.gateway),
   hadGateway: bot.gateway !== undefined,
+  access: bot.access ?? DEFAULT_BOT_ACCESS,
 });
 
 export function botUpsertInput(
@@ -270,6 +278,7 @@ export function botUpsertInput(
       routines: draft.wakeRoutines,
     },
     enabled: draft.enabled,
+    ...(draft.kind === "team" ? { access: draft.access } : {}),
     ...(draft.gateway !== null
       ? { gateway: gatewayInput(draft.gateway) }
       : draft.hadGateway
@@ -368,3 +377,40 @@ export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
 /** Whether to offer full access to a bot made before it was the default; like the gateway offer. */
 export const fullAccessOfferShown = (bot: Bot, canOperate: boolean) =>
   canOperate && bot.fullAccessOffer === true;
+
+/** Adds someone to a team bot's list as a user; nobody is listed twice. */
+export function addAccessPerson(
+  access: BotAccess,
+  person: { readonly id: string; readonly displayName: string },
+): BotAccess {
+  if (
+    access.people.some((listed) => listed.personId === person.id) ||
+    access.people.length >= BOT_ACCESS_MAX_PEOPLE
+  ) {
+    return access;
+  }
+  return {
+    ...access,
+    people: [
+      ...access.people,
+      { personId: person.id, displayName: person.displayName.trim() || person.id, level: "user" },
+    ],
+  };
+}
+
+export function removeAccessPerson(access: BotAccess, personId: string): BotAccess {
+  return { ...access, people: access.people.filter((person) => person.personId !== personId) };
+}
+
+export function setAccessLevel(
+  access: BotAccess,
+  personId: string,
+  level: BotAccessLevel,
+): BotAccess {
+  return {
+    ...access,
+    people: access.people.map((person) =>
+      person.personId === personId ? { ...person, level } : person,
+    ),
+  };
+}

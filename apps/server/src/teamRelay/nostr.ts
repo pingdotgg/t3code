@@ -11,6 +11,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex, concatBytes, randomBytes } from "@noble/hashes/utils";
 import * as Schema from "effect/Schema";
 import {
+  BotWriteWindowChoice,
   TeamRelayReadCursor,
   type TeamRelayChannelRole,
   type TeamRelayChatSearchInput,
@@ -419,6 +420,8 @@ export const ThreadActionPayload = Schema.fromJsonString(
     text: Schema.optionalKey(Schema.String),
     requestId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["accept", "decline"])),
+    writeWindow: Schema.optionalKey(BotWriteWindowChoice),
+    endWriteWindow: Schema.optionalKey(Schema.String),
   }),
 );
 

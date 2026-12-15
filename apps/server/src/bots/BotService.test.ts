@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import {
   BotId,
   type BotUpsertInput,
@@ -51,6 +51,7 @@ import * as ProactiveGate from "./ProactiveGate.ts";
 import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
 import * as BotWorkspace from "./BotWorkspace.ts";
+import * as BotWriteWindows from "./BotWriteWindows.ts";
 
 const projectId = ProjectId.make("project-1");
 const botsProjectId = ProjectId.make("project-bots");
@@ -225,6 +226,7 @@ const serviceLayer = (
           Layer.provide(NodeCrypto.layer),
         );
   return BotService.layer.pipe(
+    Layer.provideMerge(BotWriteWindows.layer),
     Layer.provideMerge(BotGateway.layer),
     Layer.provideMerge(BotThreads.layer),
     Layer.provide(brains),
@@ -287,7 +289,21 @@ const serviceLayer = (
                   `reply:${input.conversationKey}:${input.wakeId}:${input.text}:for ${input.asker?.displayName ?? "?"}`,
                 ]),
               askApproval: (input) =>
-                Ref.update(world.told, (all) => [...all, `ask:${input.summary ?? ""}`]),
+                Ref.update(world.told, (all) => [
+                  ...all,
+                  `ask:${input.summary ?? ""}${
+                    input.writeWindows === undefined
+                      ? ""
+                      : ` windows:${input.writeWindows.join(",")}`
+                  }`,
+                ]),
+              writeWindowChanged: (change) =>
+                Ref.update(world.told, (all) => [
+                  ...all,
+                  `window:${change._tag}:${change.grant.displayName}:${change.grant.choice}${
+                    change._tag === "ended" ? `:${change.reason}` : ""
+                  }`,
+                ]),
               linkToThread: (threadId) => `/env/${threadId}`,
               botChanged: (change) =>
                 Effect.gen(function* () {
@@ -423,7 +439,14 @@ const auditRows = (botId: string) =>
 
 const run = <A, E>(
   world: World,
-  body: Effect.Effect<A, E, BotService.BotService | BotThreads.BotThreads | SqlClient.SqlClient>,
+  body: Effect.Effect<
+    A,
+    E,
+    | BotService.BotService
+    | BotThreads.BotThreads
+    | BotWriteWindows.BotWriteWindows
+    | SqlClient.SqlClient
+  >,
   options?: Parameters<typeof serviceLayer>[1],
 ) => body.pipe(Effect.provide(serviceLayer(world, options)));
 
@@ -1521,6 +1544,322 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
       );
     }),
   );
+
+  it.effect("serves only the people a listed team bot names, and records who asked", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* run(
+        world,
+        Effect.gen(function* () {
+          const bots = yield* BotService.BotService;
+          const access = {
+            mode: "listed" as const,
+            people: [
+              { personId: "bryant", displayName: "Bryant", level: "operator" as const },
+              { personId: "person-1", displayName: "Pat", level: "user" as const },
+            ],
+            maxWriteWindow: "1h" as const,
+          };
+          const { bot } = yield* bots.upsert(botInput({ kind: "team", access }));
+          assert.deepStrictEqual(bot.access, access);
+          const kept = yield* bots.upsert(botInput({ id: bot.id, kind: "team" }));
+          assert.deepStrictEqual(kept.bot.access, access);
+          const wake = (id: string, wakeId: string) =>
+            bots.wake({
+              botId: bot.id,
+              channel: "team-relay",
+              conversationKey: `dm-${id}`,
+              asker: { channel: "team-relay", id, displayName: id, operator: true },
+              text: "merge upstream",
+              wakeId,
+            });
+
+          const refused = yield* wake("stranger", "event-stranger").pipe(Effect.flip);
+          assert.strictEqual(refused.reason, "not-allowed");
+          assert.lengthOf(yield* Ref.get(world.launches), 0);
+
+          const threads = yield* BotThreads.BotThreads;
+          const asker = (threadId: ThreadId, wakeId: string) =>
+            threads.askerForMessage(threadId, MessageId.make(`bot-wake:${bot.id}:${wakeId}`));
+          const user = yield* wake("person-1", "event-pat");
+          assert.isUndefined((yield* asker(user.threadId, "event-pat")).operator);
+          const operator = yield* wake("bryant", "event-bryant");
+          assert.isTrue((yield* asker(operator.threadId, "event-bryant")).operator);
+
+          const audit = (yield* auditRows(bot.id)).filter((row) => row.kind === "wake");
+          assert.deepStrictEqual(
+            audit.map((row) => [row.asker, row.outcome]),
+            [
+              ["team-relay:stranger", "refused-not-listed"],
+              ["team-relay:person-1", "ok"],
+              ["team-relay:bryant", "ok-operator"],
+            ],
+          );
+        }),
+      );
+    }),
+  );
+
+  describe("write windows on a team bot", () => {
+    const bryant = { channel: "team-relay", id: "bryant", displayName: "Bryant" };
+    const pat = { channel: "team-relay", id: "person-1", displayName: "Pat" };
+    const people = [
+      { personId: "bryant", displayName: "Bryant", level: "operator" as const },
+      { personId: "person-1", displayName: "Pat", level: "user" as const },
+    ];
+    const listedBot = botInput({
+      kind: "team",
+      runtimeMode: "full-access",
+      access: { mode: "listed", people },
+    });
+
+    /** Wakes the bot for `asker` and puts a pending write in front of them. */
+    const pendingWrite = (
+      world: World,
+      botId: BotId,
+      asker: typeof bryant,
+      wakeId: string,
+      requestId: string,
+    ) =>
+      Effect.gen(function* () {
+        const bots = yield* BotService.BotService;
+        const { threadId } = yield* bots.wake({
+          botId,
+          channel: "team-relay",
+          conversationKey: `dm-${asker.id}`,
+          asker,
+          text: "merge upstream",
+          wakeId,
+        });
+        yield* Ref.set(world.runMessage, `bot-wake:${botId}:${wakeId}`);
+        const request = pendingRequest(requestId);
+        yield* Ref.update(world.requests, (all) => new Map(all).set(request.id, request));
+        const card = {
+          id: `card-${requestId}`,
+          type: "approval_request",
+          nodeId: "node-1",
+          requestId: request.id,
+          requestKind: "command",
+          prompt: "git merge upstream/main",
+        };
+        yield* Ref.set(world.approvalItems, [card]);
+        yield* bots.handle({
+          type: "runtime-request.updated",
+          threadId,
+          payload: request,
+        } as never);
+        yield* bots.handle({ type: "turn-item.updated", threadId, payload: card } as never);
+        return { threadId, requestId: request.id };
+      });
+
+    const covers = (
+      botId: BotId,
+      asker: typeof bryant,
+      toolUseId: string,
+      threadId = ThreadId.make("thread:bot:no-window-expected"),
+    ) =>
+      BotWriteWindows.BotWriteWindows.pipe(
+        Effect.flatMap((windows) =>
+          windows.coversCall({
+            botId,
+            threadId,
+            askerKey: BotWriteWindows.writeWindowAskerKey(asker),
+            toolName: "Bash",
+            toolUseId,
+          }),
+        ),
+      );
+
+    it.effect("asks an operator with window choices, and a listed user without", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(listedBot);
+            yield* Ref.set(world.told, []);
+            yield* pendingWrite(world, bot.id, bryant, "event-1", "request-1");
+            yield* pendingWrite(world, bot.id, pat, "event-2", "request-2");
+            assert.deepStrictEqual(
+              (yield* Ref.get(world.told)).filter((line) => line.startsWith("ask:")),
+              ["ask:git merge upstream/main windows:once,15m,1h,4h", "ask:git merge upstream/main"],
+            );
+          }),
+        );
+      }),
+    );
+
+    it.effect("after 1 hour is chosen, writes run unasked and audited until it runs out", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(listedBot);
+            const asked = yield* pendingWrite(world, bot.id, bryant, "event-1", "request-1");
+            assert.isFalse(yield* covers(bot.id, bryant, "tool-0"));
+
+            // A listed user can't open one, and nobody answers for someone else.
+            const patsAsk = yield* pendingWrite(world, bot.id, pat, "event-2", "request-2");
+            const fromPat = yield* bots
+              .answerApproval({ ...patsAsk, asker: pat, decision: "accept", writeWindow: "1h" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(fromPat));
+            yield* Ref.set(world.runMessage, `bot-wake:${bot.id}:event-1`);
+
+            yield* bots.answerApproval({
+              ...asked,
+              asker: bryant,
+              decision: "accept",
+              writeWindow: "1h",
+            });
+            const responds = (yield* Ref.get(world.commands)).filter(
+              (command) => command.type === "runtime-request.respond",
+            );
+            assert.deepStrictEqual(
+              responds.map((command) =>
+                command.type === "runtime-request.respond" ? command.decision : null,
+              ),
+              ["accept"],
+            );
+            const { grants } = yield* bots.writeGrants({ botId: bot.id });
+            assert.lengthOf(grants, 1);
+            const grant = grants[0]!;
+            assert.include(grant, { personId: "bryant", displayName: "Bryant", choice: "1h" });
+            assert.include(yield* Ref.get(world.told), "window:opened:Bryant:1h");
+
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-1", asked.threadId));
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-2", asked.threadId));
+            assert.isFalse(yield* covers(bot.id, pat, "tool-3"));
+            const granted = (yield* auditRows(bot.id)).filter(
+              (row) => row.outcome === "granted-by-window",
+            );
+            assert.deepStrictEqual(
+              granted.map((row) => [row.asker, row.subject]),
+              [
+                ["team-relay:bryant", `tool:Bash window:${grant.id}`],
+                ["team-relay:bryant", `tool:Bash window:${grant.id}`],
+              ],
+            );
+
+            const opened = () =>
+              Ref.get(world.told).pipe(
+                Effect.map((all) => all.filter((line) => line === "window:opened:Bryant:1h")),
+              );
+            assert.lengthOf(yield* opened(), 1);
+            // The window covers Bryant's other conversations with the bot, which hear of it once.
+            const elsewhere = ThreadId.make("thread:bot:other-conversation");
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-5", elsewhere));
+            assert.isTrue(yield* covers(bot.id, bryant, "tool-6", elsewhere));
+            yield* TestClock.adjust("1 millis");
+            assert.lengthOf(yield* opened(), 2);
+
+            yield* TestClock.adjust("61 minutes");
+            assert.isFalse(yield* covers(bot.id, bryant, "tool-4"));
+            assert.lengthOf((yield* bots.writeGrants({ botId: bot.id })).grants, 0);
+
+            // A window choice clicked on a question already answered opens nothing.
+            yield* Ref.update(world.requests, (all) =>
+              new Map(all).set(asked.requestId, {
+                ...all.get(asked.requestId)!,
+                status: "resolved",
+              }),
+            );
+            const late = yield* bots
+              .answerApproval({ ...asked, asker: bryant, decision: "accept", writeWindow: "4h" })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(late));
+            assert.lengthOf((yield* bots.writeGrants({ botId: bot.id })).grants, 0);
+          }),
+        );
+        // Its own clock, so the hour passing here doesn't age other tests' requests.
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+
+    it.effect("End now, losing operator status and the kill switch end a window for good", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const { bot } = yield* bots.upsert(listedBot);
+            let wakes = 0;
+            const openWindow = Effect.gen(function* () {
+              wakes += 1;
+              const asked = yield* pendingWrite(
+                world,
+                bot.id,
+                bryant,
+                `event-${wakes}`,
+                `request-${wakes}`,
+              );
+              yield* bots.answerApproval({
+                ...asked,
+                asker: bryant,
+                decision: "accept",
+                writeWindow: "4h",
+              });
+              assert.isTrue(yield* covers(bot.id, bryant, `tool-${wakes}`, asked.threadId));
+              return (yield* bots.writeGrants({ botId: bot.id })).grants[0]!;
+            });
+
+            // End now: another person can't end it; its holder or the owner can.
+            const first = yield* openWindow;
+            const byPat = yield* bots
+              .endWriteGrant({ botId: bot.id, grantId: first.id, asker: pat })
+              .pipe(Effect.exit);
+            assert.isTrue(Exit.isFailure(byPat));
+            yield* bots.endWriteGrant({ botId: bot.id, grantId: first.id, asker: bryant });
+            assert.isFalse(yield* covers(bot.id, bryant, "after-end"));
+            const second = yield* openWindow;
+            yield* bots.endWriteGrant({ botId: bot.id, grantId: second.id });
+            assert.isFalse(yield* covers(bot.id, bryant, "after-revoke"));
+
+            // Demoted and promoted again inside the hour: still asked.
+            yield* openWindow;
+            const demoted = people.map((person) => ({ ...person, level: "user" as const }));
+            yield* bots.upsert({
+              ...listedBot,
+              id: bot.id,
+              access: { mode: "listed", people: demoted },
+            });
+            yield* bots.upsert({ ...listedBot, id: bot.id });
+            assert.isFalse(yield* covers(bot.id, bryant, "after-demote"));
+
+            // Removed from the list.
+            yield* openWindow;
+            yield* bots.upsert({
+              ...listedBot,
+              id: bot.id,
+              access: { mode: "listed", people: people.slice(1) },
+            });
+            yield* bots.upsert({ ...listedBot, id: bot.id });
+            assert.isFalse(yield* covers(bot.id, bryant, "after-removal"));
+
+            // The kill switch, then back on inside the hour.
+            yield* openWindow;
+            yield* bots.setEnabled({ id: bot.id, enabled: false });
+            yield* bots.setEnabled({ id: bot.id, enabled: true });
+            assert.isFalse(yield* covers(bot.id, bryant, "after-kill"));
+
+            const ended = (yield* Ref.get(world.told)).filter((line) =>
+              line.startsWith("window:ended"),
+            );
+            assert.deepStrictEqual(ended, [
+              "window:ended:Bryant:4h:ended-by-holder",
+              "window:ended:Bryant:4h:revoked-by-owner",
+              "window:ended:Bryant:4h:no-longer-operator",
+              "window:ended:Bryant:4h:no-longer-operator",
+              "window:ended:Bryant:4h:bot-disabled",
+            ]);
+          }),
+        );
+      }),
+    );
+  });
 
   it.effect.each(["create", "change model", "convert"] as const)(
     "refuses to save an unfenced team bot (%s)",

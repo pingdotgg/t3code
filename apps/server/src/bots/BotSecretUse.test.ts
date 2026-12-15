@@ -97,10 +97,11 @@ describe("BotSecretUse", () => {
       yield* turn(T3_OWNER_ASKER);
       for (const asker of [
         { channel: "team-relay", id: "p-mallory", displayName: "Mallory" },
+        { channel: "team-relay", id: "p-bryant", displayName: "Bryant", operator: true },
         { channel: "slack", id: OWNER, displayName: "Owner?" },
         { channel: "bot", id: "bot:other", displayName: "Other bot" },
       ] satisfies ReadonlyArray<BotAsker>) {
-        assert.isUndefined(yield* turn(asker, `message-${asker.channel}`));
+        assert.isUndefined(yield* turn(asker, `message-${asker.channel}-${asker.id}`));
         assert.lengthOf(yield* held, 0);
       }
     }).pipe(Effect.provide(layer)),

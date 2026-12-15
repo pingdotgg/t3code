@@ -74,7 +74,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { BUILTIN_TOOL_NAMES as CLAUDE_BUILTIN_TOOL_NAMES } from "@anthropic-ai/claude-agent-sdk";
-import type { BotToolPolicy } from "@t3tools/contracts";
+import { BotId, type BotToolPolicy } from "@t3tools/contracts";
 import type {
   AskUserQuestionInput,
   WebSearchOutput,
@@ -110,6 +110,7 @@ import {
 } from "../../bots/botSecretEnvironment.ts";
 import { botSecretRedactor, rememberBotSecrets } from "../../bots/botSecretRedaction.ts";
 import { resolveInsideBrain } from "../../bots/BotWorkspace.ts";
+import * as BotWriteWindows from "../../bots/BotWriteWindows.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -4582,6 +4583,31 @@ export const claudeBotBrainWriteAllowed = Effect.fnUntraced(function* (
   return (yield* resolveInsideBrain(brainPath, target)) !== undefined;
 });
 
+/**
+ * Whether a bot's fenced call runs without asking: its mode allows it, or it writes inside the
+ * bot's brain. A turn that must ask before every write (anyone's on a team bot but the owner's)
+ * runs such a call unasked only while `coveredByWindow` says the asker's write window is open,
+ * and never a call the bot's policy refuses.
+ */
+export const claudeBotCallRunsUnasked = Effect.fnUntraced(function* (
+  bot: {
+    readonly brainPath?: string | undefined;
+    readonly askEveryWrite?: boolean | undefined;
+    readonly toolPolicy: BotToolPolicy;
+  },
+  runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+  toolName: string,
+  toolInput: Readonly<Record<string, unknown>>,
+  coveredByWindow: () => Effect.Effect<boolean> = () => Effect.succeed(false),
+) {
+  const modeRunsIt =
+    claudeBotToolAutoAllowed(runtimeMode, toolName) ||
+    (yield* claudeBotBrainWriteAllowed(bot.brainPath, toolName, toolInput));
+  if (!modeRunsIt) return false;
+  if (bot.askEveryWrite !== true) return true;
+  return botToolAllowed(bot.toolPolicy, toolName) && (yield* coveredByWindow());
+});
+
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
   // CLI-forwarded requests need a person's decision even under bypass (ask rules,
   // safety checks, or settings fallback). Do not wait for queued init/status updates.
@@ -6799,6 +6825,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const writeWindows = yield* Effect.serviceOption(BotWriteWindows.BotWriteWindows);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -14522,11 +14549,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Honor the bot's runtimeMode (and always allow brain writes) after the fence checks above.
           if (
             botPolicy !== undefined &&
-            (claudeBotToolAutoAllowed(context.input.runtimePolicy.runtimeMode, toolName) ||
-              (yield* claudeBotBrainWriteAllowed(botPolicy.brainPath, toolName, toolInput).pipe(
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              )))
+            (yield* claudeBotCallRunsUnasked(
+              botPolicy,
+              context.input.runtimePolicy.runtimeMode,
+              toolName,
+              toolInput,
+              () => {
+                const holder = botPolicy.writeWindow;
+                return holder === undefined || Option.isNone(writeWindows)
+                  ? Effect.succeed(false)
+                  : writeWindows.value.coversCall({
+                      botId: BotId.make(holder.botId),
+                      threadId: context.input.threadId,
+                      askerKey: holder.asker,
+                      toolName,
+                      toolUseId: callbackOptions.toolUseID,
+                    });
+              },
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            ))
           ) {
             return {
               behavior: "allow",
