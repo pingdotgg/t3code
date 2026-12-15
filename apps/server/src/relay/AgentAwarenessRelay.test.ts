@@ -665,6 +665,36 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("keeps a finished thread's completion time when only its model changes", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed" }));
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const completion = publications.at(-1)?.state;
+      assert.equal(completion?.phase, "completed");
+
+      // thread.meta-updated: a new model and a later thread time, but no new run.
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "completed",
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "other-model" },
+          updatedAt: DateTime.makeUnsafe("2026-09-04T12:30:00.000Z"),
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      const republished = publications.at(-1)?.state;
+      assert.equal(republished?.modelTitle, "other-model");
+      // The relay rings for a fresh completed row, so the time must stay the run's.
+      assert.equal(republished?.updatedAt, completion?.updatedAt);
+    }),
+  );
+
   it.effect(
     "re-publishes a long running thread every few minutes so its card never goes stale",
     () =>
