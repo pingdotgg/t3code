@@ -2965,6 +2965,39 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #56610 a second thread/archive fails once the rollout moved to archived_sessions
+  it.effect("treats archiving an already archived thread as archived", () =>
+    Effect.gen(function* () {
+      const requests: Array<string> = [];
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "archive-missing-rollout",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            requests.push(method);
+            if (method === "thread/archive") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              return Effect.fail(
+                codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+              );
+            }
+            if (method === "thread/unsubscribe") {
+              return Effect.succeed({ status: "unsubscribed" });
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      assert.deepEqual(requests.filter((method) => method.startsWith("thread/")).slice(-2), [
+        "thread/archive",
+        "thread/unsubscribe",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {

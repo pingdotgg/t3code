@@ -380,8 +380,11 @@ interface LiveSessionEntry {
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
-  /** Native threads already archived; the provider rejects a second archive of the same rollout. */
-  readonly archivedProviderThreadKeys: ReadonlySet<string>;
+  /**
+   * Native threads this runtime loaded and has not archived yet. A child loaded only by an
+   * earlier runtime was archived (or left) there; a second archive of a moved rollout fails.
+   */
+  readonly archivableProviderThreadKeys: ReadonlySet<string>;
 }
 
 interface IdleThreadUnload {
@@ -2240,21 +2243,19 @@ export const layerWithOptions = (
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
-          // A reloaded thread can be archived again once it finishes.
-          const archivedProviderThreadKeys = new Set(entry.archivedProviderThreadKeys);
-          archivedProviderThreadKeys.delete(
+          const archivableProviderThreadKeys = new Set(entry.archivableProviderThreadKeys);
+          archivableProviderThreadKeys.add(
             providerThreadRuntimeKeyOfLoadKey(input.providerThreadKey),
           );
           const updated = new Map(current);
           updated.set(key, {
             ...entry,
             loadedProviderThreadKeyByThread,
-            archivedProviderThreadKeys,
+            archivableProviderThreadKeys,
           });
           return updated;
         });
 
-      // Recorded after a failed archive too: a retry fails the same way once the rollout moved.
       const markProviderThreadArchived = (input: {
         readonly providerSessionId: ProviderSessionId;
         readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
@@ -2264,9 +2265,9 @@ export const layerWithOptions = (
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
           if (entry?.runtime !== input.runtime) return current;
-          const archivedProviderThreadKeys = new Set(entry.archivedProviderThreadKeys);
-          archivedProviderThreadKeys.add(providerThreadRuntimeKey(input.providerThread));
-          return new Map(current).set(key, { ...entry, archivedProviderThreadKeys });
+          const archivableProviderThreadKeys = new Set(entry.archivableProviderThreadKeys);
+          archivableProviderThreadKeys.delete(providerThreadRuntimeKey(input.providerThread));
+          return new Map(current).set(key, { ...entry, archivableProviderThreadKeys });
         });
 
       const ensureThreadAttached = (input: {
@@ -2593,14 +2594,14 @@ export const layerWithOptions = (
               }
               // An unattached child has no idle unload of its own, so archive a delivered one here.
               const archive =
-                !entry.archivedProviderThreadKeys.has(providerThreadRuntimeKey(providerThread)) &&
+                entry.archivableProviderThreadKeys.has(providerThreadRuntimeKey(providerThread)) &&
                 (yield* delegatedChildArchive(ownerThreadId)) === "ready";
               const unload = (archiveThread: boolean) =>
                 unloadThread({ providerThread, archive: archiveThread }).pipe(
                   Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS),
                 );
               yield* unload(archive).pipe(
-                Effect.ensuring(
+                Effect.tap(() =>
                   archive
                     ? markProviderThreadArchived({
                         providerSessionId: input.providerSessionId,
@@ -2719,7 +2720,7 @@ export const layerWithOptions = (
                   archive: archiveThread,
                 }).pipe(Effect.timeout(UNLOAD_THREAD_TIMEOUT_MS));
               yield* unload(archive).pipe(
-                Effect.ensuring(
+                Effect.tap(() =>
                   archive
                     ? markProviderThreadArchived({
                         providerSessionId: input.providerSessionId,
@@ -3821,7 +3822,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
-                archivedProviderThreadKeys: new Set(),
+                archivableProviderThreadKeys: new Set(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.

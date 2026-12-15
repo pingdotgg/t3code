@@ -532,6 +532,15 @@ function isCodexThreadNotFoundError(error: unknown): boolean {
   );
 }
 
+// thread/archive once the rollout already moved to archived_sessions.
+function isCodexRolloutMissingError(error: unknown): boolean {
+  return (
+    isCodexAppServerRequestError(error) &&
+    error.code === -32600 &&
+    error.errorMessage.startsWith("no rollout found for thread id")
+  );
+}
+
 function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
   return seconds === null || seconds === undefined
     ? DateTime.nowUnsafe()
@@ -10055,8 +10064,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
-              if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
+              // A rollout that is already archived counts as archived; unsubscribe in case it stayed loaded.
+              const archived =
+                unloadInput.archive === true &&
+                (yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+                  Effect.as(true),
+                  Effect.catchIf(isCodexRolloutMissingError, () => Effect.succeed(false)),
+                ));
+              if (archived) {
                 loadedConfig.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
