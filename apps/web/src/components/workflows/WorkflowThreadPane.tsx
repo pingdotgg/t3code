@@ -1,13 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
-import { type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { useThreadWorkspace } from "../../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
-import { environmentThreadShells } from "../../state/threads";
 import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
 import { useThreadPopout } from "../../threadPopoutStore";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -16,13 +14,6 @@ import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { LinkedThread } from "../chat/LinkedThreadPane";
 import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
-
-const threadExistsAtomFamily = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  return Atom.make(
-    (get) => get(environmentThreadShells.threadWorkspaceAtom({ environmentId, threadId })) !== null,
-  ).pipe(Atom.setIdleTTL(5 * 60_000));
-});
 
 /** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
 function useOpenThreadPage(): (
@@ -67,9 +58,8 @@ export default function WorkflowThreadPane({
 function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const openThreadPage = useOpenThreadPage();
-  const hasThread = useAtomValue(
-    threadExistsAtomFamily(JSON.stringify([threadRef.environmentId, threadRef.threadId])),
-  );
+  // The workspace holds through other shell updates, so ChatView's panel is not rebuilt on each one.
+  const hasThread = useThreadWorkspace(threadRef) !== null;
   const snapshotLoaded = useEnvironmentShellHasSnapshot(threadRef.environmentId);
   const poppedOut = useThreadPopout(threadRef) !== undefined;
   const openFull = () => openThreadPage(threadRef);
