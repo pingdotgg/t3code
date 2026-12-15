@@ -2939,6 +2939,7 @@ export const layerWithOptions = (
               ),
             ),
           );
+        const activeAttachedOps = new Map<ProviderThreadId, number>();
         // These calls can resume an unloaded native thread, so re-attach first: a detach revoked
         // its MCP gateway routes, and the resumed thread would start its MCP servers without them.
         const withAttachedThread = <A, E>(
@@ -2977,9 +2978,27 @@ export const layerWithOptions = (
                   providerSessionId,
                   threadId,
                   providerThread,
-                }),
+                }).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      activeAttachedOps.set(
+                        providerThread.id,
+                        (activeAttachedOps.get(providerThread.id) ?? 0) + 1,
+                      );
+                    }),
+                  ),
+                ),
                 run,
-                () => scheduleThreadUnload(providerSessionId, providerThread.id),
+                () =>
+                  Effect.suspend(() => {
+                    const remaining = (activeAttachedOps.get(providerThread.id) ?? 1) - 1;
+                    if (remaining <= 0) {
+                      activeAttachedOps.delete(providerThread.id);
+                      return scheduleThreadUnload(providerSessionId, providerThread.id);
+                    }
+                    activeAttachedOps.set(providerThread.id, remaining);
+                    return Effect.void;
+                  }),
               ),
             ),
           );
