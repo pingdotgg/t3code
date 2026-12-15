@@ -3685,38 +3685,85 @@ describe("PiAdapterV2", () => {
       }),
   );
 
-  piTest(
-    "routes verified child results through the bridge but leaves user steering unchanged",
-    Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
-      const turn = yield* beginTurn(thread, fake);
-      const text = "Delegated task example finished";
-      const messageId = MessageId.make("message:thread-pi-test:child-result");
-      yield* harness.session.steerTurn({
-        threadId: turn.threadId,
-        runId: turn.runId,
-        providerThread: turn.providerThread,
-        providerTurnId: (yield* turn.awaitStarted()).id,
-        message: {
-          messageId,
-          text,
-          attachments: [],
-          createdBy: "system",
-          creationSource: "server",
-          delegatedCompletion: {
-            parentRunId: turn.runId,
-            generation: 1,
-            taskIds: [NodeId.make("child")],
+  piEach(
+    ["read", "exit", "read before ack"] as const,
+    "tracks delegated results separately from user steering: %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const turn = yield* beginTurn(thread, fake);
+        fake.deferNextLifecycle("prompt");
+        const text = "Delegated task example finished";
+        const messageId = MessageId.make("message:thread-pi-test:child-result");
+        yield* harness.session.steerTurn({
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThread: turn.providerThread,
+          providerTurnId: (yield* turn.awaitStarted()).id,
+          message: {
+            messageId,
+            text,
+            attachments: [],
+            createdBy: "system",
+            creationSource: "server",
+            delegatedCompletion: {
+              parentRunId: turn.runId,
+              generation: 1,
+              taskIds: [NodeId.make("child")],
+            },
           },
-        },
-      });
-      const delivered = yield* fake.takeRequest("prompt");
-      const key = fake.lastSpawn().env[T3_PI_DELEGATED_RESULT_KEY_ENV];
-      if (typeof key !== "string") return assert.fail("Missing delegated result transport key");
-      assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
-      yield* turn.steer(text);
-      assert.equal((yield* fake.takeRequest("prompt"))["message"], text);
-    }),
+        });
+        const delivered = yield* fake.takeRequest("prompt");
+        const key = fake.lastSpawn().env[T3_PI_DELEGATED_RESULT_KEY_ENV];
+        if (typeof key !== "string") return assert.fail("Missing delegated result transport key");
+        assert.equal(delivered["message"], piDelegatedResultPrompt(key, messageId, text));
+        const read = {
+          type: "message_start",
+          message: { role: "custom", customType: "t3-delegated-result", details: { messageId } },
+        };
+        if (outcome === "read before ack") yield* fake.emit(read);
+        yield* fake.emit(pi.promptAck({ id: delivered["id"], data: { disposition: "handled" } }));
+        if (outcome !== "read before ack") {
+          assert.equal(
+            (yield* harness.awaitEventOf("steer.updated", (e) => e.status === "pending")).messageId,
+            messageId,
+          );
+        }
+        fake.setStreaming(true);
+        const userId = yield* turn.steer(text);
+        const user = yield* fake.takeRequest("prompt");
+        assert.equal(user["message"], text);
+        yield* fake.emit({
+          type: "message_start",
+          message: { role: "user" },
+        });
+        assert.equal(
+          (yield* harness.awaitEventOf(
+            "steer.updated",
+            (e) => e.messageId === userId && e.status === "completed",
+          )).atPromptStart,
+          true,
+        );
+        if (outcome === "exit") {
+          yield* fake.closeStdout;
+          assert.equal(
+            (yield* harness.awaitEventOf(
+              "steer.updated",
+              (e) => e.messageId === messageId && e.status !== "pending",
+            )).status,
+            "cancelled",
+          );
+        } else {
+          if (outcome === "read") yield* fake.emit(read);
+          assert.deepInclude(
+            yield* harness.awaitEventOf(
+              "steer.updated",
+              (e) => e.messageId === messageId && e.status === "completed",
+            ),
+            { atPromptStart: true },
+          );
+        }
+      }),
   );
 
   piTest(

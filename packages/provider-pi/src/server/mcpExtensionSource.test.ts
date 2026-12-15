@@ -699,7 +699,12 @@ it("delivers an authenticated delegated result once as Pi context that wakes a s
   await deliver!(`${signature} ${encoded}`);
   assert.deepEqual(sent, [
     [
-      { customType: "t3-delegated-result", content: text, display: false },
+      {
+        customType: "t3-delegated-result",
+        content: text,
+        details: { messageId: "receipt-1" },
+        display: false,
+      },
       { deliverAs: "steer", triggerTurn: true },
     ],
   ]);
