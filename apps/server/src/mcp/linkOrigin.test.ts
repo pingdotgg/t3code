@@ -652,16 +652,21 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
   );
 
   it.effect(
-    "an auto agent can group a full-access thread, but a link still cannot group work it did not start",
+    "an auto agent can group a full-access thread without snoozing it, while link fencing still applies",
     () =>
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const autoCaller = ThreadId.make("thread:auto-organizer");
+        const autoTarget = ThreadId.make("thread:auto-group-target");
         const fullTarget = ThreadId.make("thread:full-access-target");
-        for (const [threadId, runtimeMode] of [
-          [autoCaller, "auto"],
-          [fullTarget, "full-access"],
+        const snoozedMember = ThreadId.make("thread:snoozed-group-member");
+        const group = { id: "sidebar-cleanup", name: "Sidebar cleanup" };
+        for (const [threadId, runtimeMode, initialGroup] of [
+          [autoCaller, "auto", undefined],
+          [autoTarget, "auto", undefined],
+          [fullTarget, "full-access", undefined],
+          [snoozedMember, "auto", group],
         ] as const) {
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -674,10 +679,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
             interactionMode: "default",
             branch: null,
             worktreePath: null,
+            ...(initialGroup ? { group: initialGroup } : {}),
             createdBy: "user",
             creationSource: "web",
           });
         }
+        const snoozedUntil = "2099-07-25T09:00:00.000Z";
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("snooze:group-member"),
+          threadId: snoozedMember,
+          snoozedUntil,
+        });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -702,14 +715,25 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           issuedAt: 0,
           threadGroups: true,
         };
-        const group = { id: "sidebar-cleanup", name: "Sidebar cleanup" };
+        const groupedAuto = yield* call(callerScope, "t3_thread_group", {
+          threadId: autoTarget,
+          action: "group",
+          group,
+        });
+        assert.equal(groupedAuto.isError, false, JSON.stringify(groupedAuto.content));
+        const autoShell = yield* projections.getThreadShell(autoTarget);
+        assert.deepEqual(autoShell?.group, group);
+        assert.equal(DateTime.formatIso(autoShell!.snoozedUntil!), snoozedUntil);
+
         const grouped = yield* call(callerScope, "t3_thread_group", {
           threadId: fullTarget,
           action: "group",
           group,
         });
         assert.equal(grouped.isError, false, JSON.stringify(grouped.content));
-        assert.deepEqual((yield* projections.getThreadShell(fullTarget))?.group, group);
+        const fullShell = yield* projections.getThreadShell(fullTarget);
+        assert.deepEqual(fullShell?.group, group);
+        assert.isNull(fullShell?.snoozedUntil ?? null);
 
         const fenced: McpInvocationContext.McpInvocationScope = {
           ...laptop,

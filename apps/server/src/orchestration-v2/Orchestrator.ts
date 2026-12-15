@@ -5593,9 +5593,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.settledAt === null &&
       (thread.snoozedUntil == null || DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now))
     ) {
-      const members = (yield* projectionStore
-        .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: command.group.id })
-        .pipe(mapDispatchError(command))).threads;
+      // Cross-mode grouping is metadata-only and does not inherit a group's snooze.
+      const modeLimit = narrowToCeiling(yield* DispatchModeLimit, runtimeModeCeiling);
+      const canInheritGroupSnooze =
+        modeLimit === undefined || exceededDispatchModeLimit(modeLimit, thread) === undefined;
+      const members = canInheritGroupSnooze
+        ? (yield* projectionStore
+            .getShellSnapshot({
+              location: "active",
+              unsettledOnly: true,
+              groupId: command.group.id,
+            })
+            .pipe(mapDispatchError(command))).threads
+        : [];
       const nowMs = DateTime.toEpochMillis(now);
       // As the client shows it: a wait marked for the user after the snooze wakes the member.
       const asleep = (member: (typeof members)[number]) =>
@@ -18712,7 +18722,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
-    if (limit !== undefined) {
+    if (
+      limit !== undefined &&
+      !(limit.allowGroupMetadata === true && command.type === "thread.group.set")
+    ) {
       // Fork and merge-back sources are unlocked; validate the modes copied by their dispatch.
       const threadId = commandThreadId(command);
       const shell = yield* projectionStore

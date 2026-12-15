@@ -21,6 +21,7 @@ import type { Tool, Toolkit } from "effect/ai";
 
 import {
   DispatchModeLimit,
+  type DispatchModeLimitValue,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -252,6 +253,24 @@ const assertTargets = Effect.fn("McpToolAccess.assertTargets")(function* (
   }
 });
 
+const withDispatchModeLimit = Effect.fn("McpToolAccess.withDispatchModeLimit")(function* <A, E, R>(
+  limit: Omit<DispatchModeLimitValue, "refused">,
+  effect: Effect.Effect<A, E, R>,
+) {
+  // Modes can rise after preflight; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
+  const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+  return yield* effect.pipe(
+    Effect.provideService(DispatchModeLimit, { ...limit, refused }),
+    Effect.catch((error) =>
+      Effect.flatMap(Ref.get(refused), (refusal) =>
+        Effect.fail<E | OrchestratorMcpFailure>(
+          refusal === undefined ? error : escalationDenied(refusal),
+        ),
+      ),
+    ),
+  );
+});
+
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -261,24 +280,14 @@ export const writesThreads = <P, A, E, R>(
       Effect.gen(function* () {
         const caller = yield* writingCaller;
         yield* assertTargets(caller, threads(params), "within-limits");
-        // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
-        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-        return yield* handle(params).pipe(
-          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
-          Effect.catch((error) =>
-            Effect.flatMap(Ref.get(refused), (refusal) =>
-              Effect.fail<E | OrchestratorMcpFailure>(
-                refusal === undefined ? error : escalationDenied(refusal),
-              ),
-            ),
-          ),
-        );
+        return yield* withDispatchModeLimit(caller.limits, handle(params));
       }),
     () => writingCaller,
   );
 
 // Group metadata has no execution side effects, so target modes are not checked.
-// Active-writer and link fencing still apply.
+// Active-writer and link fencing still apply; the caller's limits still travel to
+// the orchestrator so cross-mode grouping cannot inherit a group's snooze.
 export const groupsThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
@@ -286,8 +295,12 @@ export const groupsThreads = <P, A, E, R>(
   declare(
     (params: P) =>
       Effect.gen(function* () {
-        yield* assertTargets(yield* writingCaller, threads(params), "any");
-        return yield* handle(params).pipe(Effect.provideService(DispatchModeLimit, undefined));
+        const caller = yield* writingCaller;
+        yield* assertTargets(caller, threads(params), "any");
+        return yield* withDispatchModeLimit(
+          { ...caller.limits, allowGroupMetadata: true },
+          handle(params),
+        );
       }),
     () => writingCaller,
   );

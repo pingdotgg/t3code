@@ -314,7 +314,13 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
     (input) => [input.threadId],
     () =>
       Effect.gen(function* () {
-        return { ran: (yield* DispatchModeLimit) === undefined ? "ran" : "limited" };
+        const limit = yield* DispatchModeLimit;
+        return {
+          ran:
+            limit?.allowGroupMetadata === true
+              ? `${limit.runtimeMode}/${limit.interactionMode}`
+              : "unexpected",
+        };
       }),
   ),
   starts_threads: McpToolAccess.startsThreads(
@@ -488,9 +494,14 @@ it.layer(probeServer())("local tool access", (it) => {
     ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
 
     ["groups_threads", ended, { threadId: supervisedThreadId }, "parent_not_active"],
-    ["groups_threads", supervised, { threadId: fullAccessThreadId }, "ran"],
-    ["groups_threads", plan, { threadId: supervisedThreadId }, "ran"],
-    ["groups_threads", supervisedClient, { threadId: fullAccessThreadId }, "ran"],
+    ["groups_threads", supervised, { threadId: fullAccessThreadId }, "approval-required/default"],
+    ["groups_threads", plan, { threadId: supervisedThreadId }, "approval-required/plan"],
+    [
+      "groups_threads",
+      supervisedClient,
+      { threadId: fullAccessThreadId },
+      "approval-required/default",
+    ],
 
     ["starts_threads", supervised, {}, "approval-required/default"],
     [
