@@ -1123,7 +1123,7 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 // Words and remark can pair a dollar in a filename with one in the destination or later text.
-// Escape only links with matching file labels and map parser offsets back to the authored Markdown.
+// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
 export function escapeFileLinkDollars(
   text: string,
   mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
@@ -1135,27 +1135,30 @@ export function escapeFileLinkDollars(
   const dollar = "&#36;";
   const linkStarts = new Set<number>();
   let needsEscape = false;
+  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
   let delimiters: Set<number> | undefined;
   const offsets: number[] = [];
   visitLinkTails(text, (href, from, to, start, image) => {
     if (image) return;
+    const link = text.slice(start + 1, to);
     const label = text.slice(start + 1, from - 1);
-    if (!label.includes("$") || label.includes("`")) return;
+    if (!link.includes("$") || label.includes("`")) return;
     // Composer labels escape `_`, `*`, `&` and brackets in file names.
     const shown = decodeString(label);
     const matches = (path: string) =>
       isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    if (!matches(href)) {
-      const decoded = decodeString(href);
-      if (decoded === href || !matches(decoded)) return;
-    }
+    const fileLink = matches(href) || matches(decodeString(href));
     // A literal link inside math or raw HTML has no math delimiter of its own.
-    delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
-    const markers = delimiters;
-    const link = text.slice(start + 1, to);
+    const formulas = (ranges ??= mathRanges(linkStarts));
+    const markers = (delimiters ??= new Set(
+      formulas.flatMap(({ start, end }) => [start, end - 1]),
+    ));
+    // Other links keep their formulas whole and give up only plain dollars.
     const dollars = Array.from(
       link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
       (match) => start + match.index + match[0].length,
+    ).filter(
+      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
     );
     // Reparse can move an earlier closing dollar into a previously intact link.
     if (dollars.some((index) => markers.has(index))) needsEscape = true;
