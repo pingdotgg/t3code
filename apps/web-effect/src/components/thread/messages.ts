@@ -405,6 +405,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   DismissedBranchMismatch: { key: Schema.String },
   PressedHandoffAction: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },
+  /** The thread moved to a machine that is not turned off: the view follows it there. */
+  ReceivedHandoffDestination: { turnedOff: Schema.Boolean },
   FailedHandoffAction: {
     action: Schema.Literals(["cancel", "adopt"]),
     description: Schema.String,

@@ -1589,6 +1589,7 @@ describe("ThreadView handoff", () => {
         .keepPending("serverOrigin")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
+        .keepPending("handoffDestination")
         .send(ThreadViewMessage.PressedHandoffAction({ action: "open" }))
         .expectExact(
           Router.Push.make({
@@ -1602,6 +1603,61 @@ describe("ThreadView handoff", () => {
           }),
         )
         .resolve(Router.Push, "navigated");
+    }),
+  );
+});
+
+describe("ThreadView handoff follower", () => {
+  const there = EnvironmentId.make("env-there");
+  const moved = ThreadId.make("thread-there");
+  const departed = {
+    ...props,
+    fallbackThread: thread({
+      handoff: {
+        state: "departed",
+        handoffId: "handoff-1",
+        environmentId: there,
+        label: "Studio",
+        threadId: moved,
+      },
+    }),
+  };
+  it.effect("a moved thread follows itself to the machine it continues on, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, departed);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("serverOrigin")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("handoffDestination", false)
+        .expectExact(
+          Router.Replace.make({
+            route: AppRoute.LinkedThread({
+              params: {
+                viaEnvironmentId: memoryEnvironmentId,
+                linkedEnvironmentId: there,
+                linkedThreadId: moved,
+              },
+            }),
+          }),
+        )
+        .resolve(Router.Replace, "navigated");
+    }),
+  );
+
+  it.effect("stays when the machine it moved to is turned off (#54732)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, departed);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("serverOrigin")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("handoffDestination", true)
+        .expectNone();
     }),
   );
 });

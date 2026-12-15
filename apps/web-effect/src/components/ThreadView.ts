@@ -275,6 +275,7 @@ import {
   SaveDraftPick,
   writeDraftPick,
 } from "./composer/draftPicks.ts";
+import { LiveEnvironmentTurnedOff } from "../queries/LiveEnvironmentTurnedOff.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { projectDefaultProviderSelection } from "../lib/projectDefaultModel.ts";
@@ -2140,6 +2141,22 @@ const ThreadViewBase = Html.component({
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    // apps/web ThreadHandoffFollower: a moved thread's copy follows it to where it continues,
+    // unless the user switched that machine off. Only the thread on screen navigates.
+    handoffDestination: {
+      query: LiveEnvironmentTurnedOff,
+      args: ({ props }) => {
+        const handoff = props.fallbackThread?.handoff;
+        return handoff?.state === "departed" && props.onScreen !== false
+          ? { environmentId: handoff.environmentId }
+          : undefined;
+      },
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result)
+          ? ThreadViewMessage.ReceivedHandoffDestination({ turnedOff: result.value })
+          : undefined,
+    },
     // The snapshot is the whole timeline; Back reads it again from the open stream instead of
     // encoding megabytes into history on every switch.
     thread: {
@@ -2361,6 +2378,23 @@ const ThreadViewBase = Html.component({
         $.reads.dismissedBranchMismatches.includes(key)
           ? $
           : $.run(DismissedBranchMismatches.set([...$.reads.dismissedBranchMismatches, key])),
+      ReceivedHandoffDestination: ($, { turnedOff }) => {
+        const handoff = $.props.fallbackThread?.handoff;
+        if (turnedOff || handoff?.state !== "departed" || $.props.onScreen === false) return $;
+        // App opens it in place where this client is connected to that machine.
+        return $.run(
+          Router.replace(
+            AppRoute,
+            AppRoute.LinkedThread({
+              params: {
+                viaEnvironmentId: $.props.environmentId,
+                linkedEnvironmentId: handoff.environmentId,
+                linkedThreadId: handoff.threadId,
+              },
+            }),
+          ).pipe(Command.asNoop),
+        );
+      },
       PressedHandoffAction: ($, { action }) => {
         if (action === "cancel" || action === "adopt") {
           return $.run(RunHandoffAction.make({ threadId: $.props.threadId, action }));
@@ -4998,6 +5032,7 @@ const ThreadViewBase = Html.component({
   })
   .pipe(
     Component.provide([
+      LiveEnvironmentTurnedOff.layer,
       CloseFloatingDevice.layer,
       ExpandFloatingDevice.layer,
       SendMessage.layer,
