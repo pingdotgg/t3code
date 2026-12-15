@@ -12,6 +12,10 @@ type EditorDefinition = {
   readonly launchStyle: EditorLaunchStyle;
   readonly remoteScheme?: string;
   readonly jetbrainsProductCode?: string;
+  // Offered only for a workspace whose root holds this directory, and never as the default.
+  readonly workspaceMarker?: string;
+  // Opened through the OS URL handler as `<openUrl>?path=<absolute path>`.
+  readonly openUrl?: string;
 };
 
 export const EDITORS = [
@@ -147,10 +151,32 @@ export const EDITORS = [
   },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
+  {
+    id: "obsidian",
+    label: "Obsidian",
+    commands: null,
+    launchStyle: "direct-path",
+    workspaceMarker: ".obsidian",
+    openUrl: "obsidian://open",
+  },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
 export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
 export type EditorId = typeof EditorId.Type;
+
+export const WORKSPACE_EDITORS = EDITORS.flatMap((editor) =>
+  "workspaceMarker" in editor ? [{ id: editor.id, marker: editor.workspaceMarker }] : [],
+);
+
+export const isWorkspaceEditor = (id: EditorId): boolean =>
+  WORKSPACE_EDITORS.some((editor) => editor.id === id);
+
+export const editorOpenUrl = (id: EditorId, absolutePath: string): string | undefined => {
+  const editor = EDITORS.find((candidate) => candidate.id === id);
+  return editor !== undefined && "openUrl" in editor
+    ? `${editor.openUrl}?path=${encodeURIComponent(absolutePath)}`
+    : undefined;
+};
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
