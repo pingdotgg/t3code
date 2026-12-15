@@ -1,12 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { pipe } from "effect/Function";
+import { Atom } from "effect/reactivity";
 import type {
   AssistantCitation,
   OrchestrationV2ThreadShell,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
-import { useRouter, type AnyRouter } from "@tanstack/react-router";
+import { useRouter, type AnyRouter, type useNavigate } from "@tanstack/react-router";
 import {
   formatAssistantCitationHref,
   MAX_CITATION_HREF_LENGTH,
@@ -17,7 +20,7 @@ import * as Result from "effect/Result";
 import { useEffect } from "react";
 
 import { useRightPanelStore } from "../rightPanelStore";
-import { useQuietThreadShell } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import { randomUUID } from "./utils";
 
 declare module "@tanstack/react-router" {
@@ -59,19 +62,39 @@ export function withoutAssistantCitationHash(href: string) {
   return href.slice(0, hashIndex);
 }
 
-type SourceThread = Pick<OrchestrationV2ThreadShell, "lineage"> | null;
-
-function sideChatParentId(sourceThread: SourceThread) {
+/** The thread a side chat quote opens on, or null when the source is not a side chat. */
+export function sideChatParentId(
+  sourceThread: Pick<OrchestrationV2ThreadShell, "lineage"> | null,
+): ThreadId | null {
   return sourceThread?.lineage.sideChat ? sourceThread.lineage.parentThreadId : null;
 }
 
+const NO_SIDE_CHAT_PARENT_ATOM = Atom.make<ThreadId | null>(null);
+
+const sideChatParentIdAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) =>
+    sideChatParentId(get(environmentThreadShells.quietThreadShellAtom(ref))),
+  ).pipe(Atom.withLabel(`web-side-chat-parent-id:${key}`));
+});
+
+/** Holds through shell updates that leave the thread's side chat lineage alone. */
+export function useSideChatParentId(ref: ScopedThreadRef | null): ThreadId | null {
+  return useAtomValue(
+    ref === null ? NO_SIDE_CHAT_PARENT_ATOM : sideChatParentIdAtomFamily(threadKey(ref)),
+  );
+}
+
 /** Side chat quotes open on their parent thread, where the side chat is a tab. */
-export function assistantCitationRoute(citation: AssistantCitation, sourceThread: SourceThread) {
+export function assistantCitationRoute(
+  citation: AssistantCitation,
+  parentThreadId: ThreadId | null,
+) {
   return {
     to: "/$environmentId/$threadId" as const,
     params: {
       environmentId: citation.environmentId,
-      threadId: sideChatParentId(sourceThread) ?? citation.threadId,
+      threadId: parentThreadId ?? citation.threadId,
     },
     hash: assistantCitationHash(citation),
     resetScroll: false,
@@ -81,12 +104,20 @@ export function assistantCitationRoute(citation: AssistantCitation, sourceThread
 /** A fresh activation lets the same link reveal its source again after dismissal. */
 export function assistantCitationNavigation(
   citation: AssistantCitation,
-  sourceThread: SourceThread,
+  parentThreadId: ThreadId | null,
 ) {
   return {
-    ...assistantCitationRoute(citation, sourceThread),
+    ...assistantCitationRoute(citation, parentThreadId),
     state: { assistantCitationActivation: randomUUID() },
   };
+}
+
+export function openAssistantCitation(
+  navigate: ReturnType<typeof useNavigate>,
+  citation: AssistantCitation,
+  parentThreadId: ThreadId | null,
+) {
+  void navigate(assistantCitationNavigation(citation, parentThreadId));
 }
 
 /**
@@ -134,7 +165,7 @@ export function useSideChatCitationReveal(
     routeThreadRef && citation?.environmentId === routeThreadRef.environmentId
       ? scopeThreadRef(citation.environmentId, citation.threadId)
       : null;
-  const parentThreadId = sideChatParentId(useQuietThreadShell(sourceRef));
+  const parentThreadId = useSideChatParentId(sourceRef);
   const environmentId = routeThreadRef?.environmentId;
   const threadId = routeThreadRef?.threadId;
   const sideChatThreadId = sourceRef?.threadId;

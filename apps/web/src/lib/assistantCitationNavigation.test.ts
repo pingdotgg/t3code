@@ -22,6 +22,7 @@ import {
   assistantCitationFromLocation,
   assistantCitationNavigation,
   revealSideChatCitation,
+  sideChatParentId,
 } from "./assistantCitationNavigation";
 
 const citation: AssistantCitation = {
@@ -99,7 +100,9 @@ describe("assistant citation navigation", () => {
   it("opens a side chat citation as a tab of its parent thread", async () => {
     resetRightPanels();
     const router = createCitationRouter("/environment-one/thread-parent");
-    await router.navigate(assistantCitationNavigation(sideChatCitation, sideChatShell));
+    await router.navigate(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(sideChatShell)),
+    );
     expect(router.state.location.pathname).toBe("/environment-one/thread-parent");
     await revealAtRoute(router);
 
@@ -134,9 +137,9 @@ describe("assistant citation navigation", () => {
   it("keeps quotes from forks on their own thread", () => {
     const forkShell = { lineage: { ...sideChatShell.lineage, sideChat: false } };
 
-    expect(assistantCitationNavigation(sideChatCitation, forkShell).params.threadId).toBe(
-      sideChatCitation.threadId,
-    );
+    expect(
+      assistantCitationNavigation(sideChatCitation, sideChatParentId(forkShell)).params.threadId,
+    ).toBe(sideChatCitation.threadId);
   });
 
   it("leaves an unrelated route alone", async () => {
