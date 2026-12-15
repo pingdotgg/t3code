@@ -34,7 +34,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { ATOMIC_WRITE_TEMP_PREFIX, writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1132,9 +1132,11 @@ export const make = Effect.gen(function* () {
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
       yield* fileSystem.remove(path.join(config.stateDir, fileName)).pipe(Effect.ignore);
     }
-    const tempPrefixes = [SCAN_CACHE_FILE_NAME, ...LEGACY_SCAN_CACHE_FILE_NAMES].map(
-      (fileName) => `${fileName}.`,
-    );
+    // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
+    const tempPrefixes = [
+      ATOMIC_WRITE_TEMP_PREFIX,
+      ...[SCAN_CACHE_FILE_NAME, ...LEGACY_SCAN_CACHE_FILE_NAMES].map((fileName) => `${fileName}.`),
+    ];
     const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_TEMP_DIRECTORY_MS;
     for (const name of yield* fileSystem.readDirectory(config.stateDir)) {
       if (!tempPrefixes.some((prefix) => name.startsWith(prefix))) continue;

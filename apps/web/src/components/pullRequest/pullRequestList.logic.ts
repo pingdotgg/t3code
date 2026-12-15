@@ -807,10 +807,10 @@ export function rankPullRequestMatches<Entry extends PullRequestListEntry>(
   query: string,
 ): ReadonlyArray<Entry> {
   if (query.trim().length === 0) return entries;
-  return entries.toSorted((left, right) => {
-    const byScore = scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query);
-    return byScore !== 0 ? byScore : comparePullRequestsByRecency(left, right);
-  });
+  return entries
+    .map((entry) => ({ entry, score: scorePullRequestMatch(entry, query) }))
+    .sort((a, b) => b.score - a.score || comparePullRequestsByRecency(a.entry, b.entry))
+    .map(({ entry }) => entry);
 }
 
 export function rankPullRequestsByMergeReadiness<Entry extends PullRequestListEntry>(

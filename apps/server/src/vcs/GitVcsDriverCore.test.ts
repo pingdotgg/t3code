@@ -2341,6 +2341,17 @@ describe("rejected git refs", () => {
       reason: "push_rejected_non_fast_forward" as const,
       detail: "Pull or rebase",
     },
+    {
+      label: "a non-fast-forward push with color forced on",
+      stderr: [
+        `To ${remoteUrl}`,
+        " ! [rejected]        private-branch -> private-branch (non-fast-forward)",
+        `\u001b[31m${failedPush}`,
+        "\u001b[m\u001b[33mhint: Updates were rejected because a pushed branch tip is behind its remote\u001b[m",
+      ],
+      reason: "push_rejected_non_fast_forward" as const,
+      detail: "Pull or rebase",
+    },
   ])("names $label without quoting stderr", ({ stderr, reason, detail }) =>
     Effect.gen(function* () {
       const error = yield* failWith(stderr.join("\n"));
@@ -10006,6 +10017,70 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo.cwd, ["commit", "-m", "More"]);
         yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(olderGit);
         assert.equal(repo.hooksRun(), "pre-push\n");
+      }),
+    );
+
+    // regression: #56332 a failed pre-push hook whose output has its own `error:` line
+    it.effect("names a pre-push hook that stopped the push", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(
+          hook,
+          `#!/bin/sh\necho 'error: script "test" exited with code 1' >&2\nexit 1\n`,
+          { mode: 0o755 },
+        );
+        const failures = [
+          yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.flip),
+          yield* repo.driver
+            .execute({
+              operation: "GitVcsDriver.test.push",
+              cwd: repo.cwd,
+              args: ["push", "origin", "topic"],
+              pushes: true,
+            })
+            .pipe(Effect.flip),
+        ];
+        for (const error of failures) {
+          assert.deepInclude(error, { reason: "push_hook_failed" });
+          assert.include(error.message, "pre-push hook exited with status 1");
+          assert.notInclude(error.message, "script");
+        }
+      }),
+    );
+
+    it.effect("does not blame the push on a failed hook of a Git its own hook ran", () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const repo = yield* repoToPush();
+        yield* git(repo.cwd, ["push", "origin", "topic"]);
+        yield* git(repo.cwd, ["commit", "--amend", "-m", "Diverged"]);
+        const nested = yield* makeTmpDir("git-nested-");
+        yield* initRepoWithCommit(nested);
+        NodeFS.writeFileSync(
+          NodePath.join(nested, ".git", "hooks", "pre-push"),
+          "#!/bin/sh\nexit 7\n",
+          {
+            mode: 0o755,
+          },
+        );
+        const remote = yield* git(repo.cwd, ["remote", "get-url", "origin"]);
+        NodeFS.writeFileSync(
+          NodePath.join(repo.cwd, ".git", "hooks", "pre-push"),
+          `#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE\ngit -C '${nested}' push --dry-run '${remote}' HEAD:refs/heads/check || true\nexit 0\n`,
+          { mode: 0o755 },
+        );
+
+        const error = yield* repo.driver
+          .execute({
+            operation: "GitVcsDriver.test.push",
+            cwd: repo.cwd,
+            args: ["push", "origin", "topic"],
+            pushes: true,
+          })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { reason: "push_rejected_non_fast_forward" });
       }),
     );
 

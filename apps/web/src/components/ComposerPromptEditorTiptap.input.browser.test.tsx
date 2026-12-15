@@ -15,7 +15,7 @@ import {
 import { type ServerProviderSkill } from "@t3tools/contracts";
 import type { Editor } from "@tiptap/core";
 import { closeHistory } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -310,6 +310,51 @@ it.each([true])(
       editor.view.dom.dispatchEvent(new CompositionEvent("compositionend", { data: "ö" }));
     });
     expect(serializeEditorDoc(editor.state.doc).value).toBe("ö");
+  },
+);
+
+it.each([
+  { richText: false, prefix: "", key: "a" },
+  { richText: true, prefix: "---\n**bold** ", key: "Process" },
+])(
+  "selects the whole draft on the first composing Cmd+A (rich text: $richText)",
+  async ({ richText, prefix, key: selectKey }) => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+    await using screen = await mountEditor(prefix, richText);
+    const { editor } = screen;
+    const { dom } = editor.view;
+    using _timers = fakeTimers();
+    const chord = { code: "KeyA", metaKey: true, keyCode: 229, isComposing: true };
+    const compose = async (data: string, key: string, release = false) => {
+      await act(async () => {
+        editor.view.focus();
+        dom.dispatchEvent(new CompositionEvent("compositionstart"));
+        const text = document.createTextNode(data);
+        dom.querySelector("p")!.append(text);
+        window.getSelection()?.collapse(text, 1);
+      });
+      await act(async () => {
+        const press = new KeyboardEvent("keydown", { ...chord, key, cancelable: true });
+        expect(dom.dispatchEvent(press)).toBe(true);
+        if (release) dom.dispatchEvent(new KeyboardEvent("keyup", { key }));
+        // Blink CommitText dispatches compositionupdate before compositionend.
+        dom.dispatchEvent(new CompositionEvent("compositionupdate", { data }));
+        dom.dispatchEvent(new CompositionEvent("compositionend", { data }));
+      });
+    };
+    await compose("가", "q"); // Cmd+Q on AZERTY
+    expect(editor.state.selection.empty).toBe(true);
+    await compose("나", selectKey, true);
+    expect(editor.state.selection.empty).toBe(true);
+    await compose("다", selectKey);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prefix}가나다`);
+    expect(editor.state.selection).toBeInstanceOf(AllSelection);
+    await act(async () => {
+      vi.runOnlyPendingTimers();
+    });
+    expect(editor.state.selection).toBeInstanceOf(AllSelection);
+    await userEvent.keyboard("{Backspace}");
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
   },
 );
 
@@ -1014,4 +1059,35 @@ describe("Backspace at the start of a nested item", () => {
     await userEvent.keyboard("{Backspace}");
     await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
   });
+});
+
+it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
+  if (popoutWindow === null) throw new Error("expected pop-out window to open");
+  using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using _screen = await render(
+    createPortal(
+      <OwnerWindowContext value={popoutWindow}>
+        <Composer value="alpha beta" richTextEnabled={false} skills={[]} editorRef={editorRef} />
+      </OwnerWindowContext>,
+      popoutWindow.document.body,
+    ),
+  );
+  await act(async () => {
+    editorRef.current!.focusAt(5);
+  });
+  const press = (key: string) =>
+    act(async () => {
+      const PopoutKeyboardEvent = (popoutWindow as typeof window).KeyboardEvent;
+      popoutWindow.document.activeElement?.dispatchEvent(
+        new PopoutKeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      );
+    });
+
+  await press("Home");
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 0, end: 0 });
+  await press("End");
+  expect(editorRef.current!.readSelectionRange()).toEqual({ start: 10, end: 10 });
 });

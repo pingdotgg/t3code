@@ -1,3 +1,4 @@
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -224,21 +225,18 @@ export const findEasProjectId = Effect.fn("easProjectId.findEasProjectId")(funct
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const isDirectory = (child: string) =>
-    fs.stat(child).pipe(
-      Effect.map((info) => info.type === "Directory"),
-      Effect.orElseSucceed(() => false),
-    );
   // Only a directory can be an app; a README or .DS_Store beside them is not one.
   const children = (parent: string) =>
-    fs.readDirectory(path.join(workspaceRoot, parent)).pipe(
-      Effect.map((names) => names.map((name) => path.join(workspaceRoot, parent, name))),
-      Effect.flatMap((paths) =>
-        Effect.forEach(paths, (child) =>
-          Effect.map(isDirectory(child), (directory) => (directory ? [child] : [])),
+    fs.readDirectoryEntries(path.join(workspaceRoot, parent)).pipe(
+      Effect.flatMap((entries) =>
+        Effect.filter(entries, ({ name, type }) =>
+          resolveEntryType(fs, path.join(workspaceRoot, parent, name), type).pipe(
+            Effect.map((kind) => kind === "Directory"),
+            Effect.orElseSucceed(() => false),
+          ),
         ),
       ),
-      Effect.map((kept) => kept.flat()),
+      Effect.map((kept) => kept.map(({ name }) => path.join(workspaceRoot, parent, name))),
       Effect.orElseSucceed(() => []),
     );
   const directories = [

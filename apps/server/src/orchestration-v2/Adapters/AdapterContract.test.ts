@@ -22,6 +22,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../../config.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { makeAntigravityAdapter } from "./AntigravityAdapter.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
@@ -212,7 +213,7 @@ const makeTestCodexAdapter = (clientOptions: FakeCodexClientOptions = {}) =>
       environment: [],
       enabled: true,
       config: DEFAULT_CODEX_SETTINGS,
-    }).pipe(Effect.provide(fake.factoryLayer));
+    }).pipe(Effect.provide(Layer.merge(fake.factoryLayer, ServerSettings.layerTest())));
     return { adapter, controller: fake.controller };
   });
 

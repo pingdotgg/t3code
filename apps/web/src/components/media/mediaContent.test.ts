@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { readMediaPng } from "./mediaContent";
+import { readMediaBlob, readMediaPng } from "./mediaContent";
 
 const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -47,4 +47,12 @@ it("skips canvas re-encoding for PNG bytes served with a generic MIME type", asy
   expect(fetch).toHaveBeenCalledOnce();
   expect(png.type).toBe("image/png");
   expect([...new Uint8Array(await png.arrayBuffer())]).toEqual(PNG_BYTES);
+});
+
+it("decodes data URL escapes as raw bytes and keeps malformed ones literal", async () => {
+  const blob = await readMediaBlob("data:text/plain,%89a%2%zzé%4%41");
+
+  expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([
+    0x89, 0x61, 0x25, 0x32, 0x25, 0x7a, 0x7a, 0xc3, 0xa9, 0x25, 0x34, 0x41,
+  ]);
 });

@@ -384,10 +384,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
       return events;
     });
 
-    const stateActivity = Effect.fn("GitLabIssueTracker.stateActivity")(function* (input: {
+    const pagedEvents = Effect.fn("GitLabIssueTracker.pagedEvents")(function* (input: {
       readonly cwd: string;
       readonly host: string;
       readonly path: string;
+      readonly decode: typeof decodeStateEventsJson;
     }) {
       const events: IssueEvent[] = [];
       let page = 1;
@@ -395,11 +396,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         const result = yield* read({
           ...input,
           operation: "getIssue",
-          path: paged(`${input.path}/resource_state_events`, page),
+          path: paged(input.path, page),
           includeHeaders: true,
           decode: (raw) => {
             const { body, nextPage } = splitPagedResponse(raw);
-            return Result.map(decodeStateEventsJson(body), (decoded) => ({
+            return Result.map(input.decode(body), (decoded) => ({
               events: decoded.events,
               nextPage:
                 nextPage === undefined && decoded.rawCount >= PAGE_SIZE ? page + 1 : nextPage,
@@ -587,14 +588,18 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
                   operation: "getIssue",
                 }),
                 activity({ cwd: input.cwd, host: input.host, path }),
-                read({
+                pagedEvents({
                   cwd: input.cwd,
                   host: input.host,
-                  operation: "getIssue",
-                  path: paged(`${path}/resource_label_events`, 1),
+                  path: `${path}/resource_label_events`,
                   decode: decodeLabelEventsJson,
                 }),
-                stateActivity({ cwd: input.cwd, host: input.host, path }),
+                pagedEvents({
+                  cwd: input.cwd,
+                  host: input.host,
+                  path: `${path}/resource_state_events`,
+                  decode: decodeStateEventsJson,
+                }),
                 linked({ cwd: input.cwd, host: input.host, path, endpoint: "closed_by" }),
                 linked({
                   cwd: input.cwd,

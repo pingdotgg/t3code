@@ -7,6 +7,7 @@ import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
+  resolveOlderSettledScopes,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadGroupHeadingsEqual,
@@ -102,6 +103,11 @@ import {
 } from "../../platform/startupTrace.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -235,6 +241,7 @@ type Rows = {
   };
   showMore: {
     readonly hiddenCount: number;
+    readonly state: "loading" | "failed" | undefined;
     readonly onPress: () => void;
     readonly sidebarPane: boolean;
   };
@@ -281,6 +288,7 @@ const chatRenderers: ListRenderers<Rows> = {
   showMore: ({ item }) => (
     <ShowMoreRow
       hiddenCount={item.data.hiddenCount}
+      state={item.data.state}
       onPress={item.data.onPress}
       sidebarPane={item.data.sidebarPane}
     />
@@ -403,6 +411,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
     left.data.sidebarPane === right.data.sidebarPane,
   showMore: (left, right) =>
     left.data.hiddenCount === right.data.hiddenCount &&
+    left.data.state === right.data.state &&
     left.data.sidebarPane === right.data.sidebarPane,
   empty: (left, right) =>
     left.data.title === right.data.title && left.data.detail === right.data.detail,
@@ -879,6 +888,38 @@ function ChatsContent() {
     () => new Set(threadListToggledGroups),
     [threadListToggledGroups],
   );
+  // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
+  const olderSettledScopes = useMemo(
+    () =>
+      resolveOlderSettledScopes({
+        environmentIds:
+          environmentFilter === "all" ? [...settlementEnvironmentIds] : [environmentFilter],
+        projectRefs,
+      }),
+    [environmentFilter, projectRefs, settlementEnvironmentIds],
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderSettledScopes,
+    expanded: settledShelfExpanded,
+    // A search lists only matches, so the shelf would page forever; loaded pages stay.
+    visibleCount: searchQuery.length === 0 ? settledVisibleCount : 0,
+  });
+  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  const unloadedSettledCount = useMemo(
+    () =>
+      countUnloadedSettled(
+        threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            olderSettledScopes.some(
+              (scope) =>
+                scope.environmentId === thread.environmentId &&
+                (scope.projectIds === null || scope.projectIds.includes(thread.projectId)),
+            ),
+        ),
+      ),
+    [countUnloadedSettled, threads, olderSettledScopes],
+  );
   const layout = useMemo(
     () =>
       buildThreadListItems({
@@ -905,6 +946,8 @@ function ChatsContent() {
         settledShelfExpanded,
         selectedThreadKey,
         toggledGroupKeys,
+        isListedSettled,
+        unloadedSettledCount,
       }),
     [
       pendingOrder,
@@ -927,7 +970,13 @@ function ChatsContent() {
       snoozedShelfExpanded,
       settledShelfExpanded,
       toggledGroupKeys,
+      isListedSettled,
+      unloadedSettledCount,
     ],
+  );
+  const olderSettledFailed = useOlderSettledShelfGrowth(
+    olderSettledShelf,
+    layout.listedSettledThreads,
   );
   const pendingTasks = useMemo(() => {
     const scopedProjectKeys =
@@ -1227,9 +1276,18 @@ function ChatsContent() {
     selectNewChatProject(project.environmentId, project.id);
     openNewChatWithDraft();
   }, []);
+  const olderSettledState = olderSettledShelf.loading
+    ? "loading"
+    : olderSettledFailed
+      ? "failed"
+      : undefined;
+  const retryOlderSettled = olderSettledShelf.retry;
   const showMoreSettled = useCallback(
-    () => setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
-    [],
+    () =>
+      showMoreOlderSettled({ retry: retryOlderSettled }, olderSettledFailed, () =>
+        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
+      ),
+    [retryOlderSettled, olderSettledFailed],
   );
 
   const selectedEnvironmentLabel =
@@ -1455,7 +1513,12 @@ function ChatsContent() {
       listRows.push({
         type: "showMore",
         key: "show-more",
-        data: { hiddenCount: hiddenSettledCount, onPress: showMoreSettled, sidebarPane: inSidebar },
+        data: {
+          hiddenCount: hiddenSettledCount,
+          state: olderSettledState,
+          onPress: showMoreSettled,
+          sidebarPane: inSidebar,
+        },
       });
     }
     const next: ListItem<Rows>[] = [...chips, ...listRows];
@@ -1511,6 +1574,7 @@ function ChatsContent() {
     emptyDetail,
     settledShelfExpanded,
     hiddenSettledCount,
+    olderSettledState,
     showMoreSettled,
     rows,
     inSidebar,

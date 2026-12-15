@@ -761,9 +761,9 @@ export function Composer(props: {
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(composerKey);
   const uploadStatuses = useAttachmentUploadStatuses();
-  const hasServerConfig = useAtomValue(
+  const supportsFiles = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
-    (config) => config !== null,
+    (config) => config?.environment.capabilities.fileAttachments !== undefined,
   );
 
   const keptAttachments = queuedEdit?.existingAttachments ?? [];
@@ -866,12 +866,9 @@ export function Composer(props: {
     !uploading &&
     !handingOff;
   const canSend = hasContent && sendOpen && !dictating;
-  // Dictation's send finishes the recording; the draft's content is checked once the transcript lands.
+  // Send stops the microphone. Check the draft again once the recording or transcript lands.
   const canSendDictation =
-    sendOpen &&
-    !dictation.rawAudio &&
-    (phase === "recording" || transcribing) &&
-    !dictation.sendQueued;
+    sendOpen && (recording || (transcribing && !dictation.rawAudio)) && !dictation.sendQueued;
   const controls = props.run?.controls;
   const redirectsApproval = (props.run?.approvals.length ?? 0) > 0;
   // `/side`, `/clear`, `/usage` and Codex's `/feedback` run here, so they never queue or steer.
@@ -1114,9 +1111,9 @@ export function Composer(props: {
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && dictation.queueSend()) queuedFollowUp.current = followUp;
   };
-  // The voice session commits the transcript outside React; this render holds that draft.
+  // The voice session updates the draft outside React. This render holds the result.
   useEffect(() => {
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed transcript
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- fires once per committed recording or transcript
     if (!dictation.sendReady || !dictation.takeQueuedSend()) return;
     void send(queuedFollowUp.current);
   }, [dictation.sendReady]);
@@ -1299,7 +1296,7 @@ export function Composer(props: {
     <AttachButton
       size={BUTTON}
       enabled={editable && !dictating}
-      supportsFiles={hasServerConfig}
+      supportsFiles={supportsFiles}
       onPick={(source) => void pickDraftAttachments({ key: composerKey, environmentId, source })}
     />
   );

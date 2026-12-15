@@ -7,6 +7,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientResponse } from "effect/http";
@@ -86,6 +87,14 @@ export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
 const PROMPT_STEERING_RELEASE = [1, 5, 0] as const;
 // `agy` 1.5.26 lazy-loads client MCP servers via `call_mcp_tool` unless `_meta` names them eager.
 const EAGER_MCP_SERVERS_RELEASE = [1, 5, 26] as const;
+// `agy` 1.5.30 expands a leading `~` in the user's skills.json; older runtimes keep it relative.
+const SKILLS_CONFIG_HOME_RELEASE = [1, 5, 30] as const;
+
+/** False for an unknown version, so an unverified runtime keeps the older resolution. */
+export const antigravityExpandsSkillsConfigHome = (version: string | null | undefined) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed !== undefined && compareVersions(parsed, SKILLS_CONFIG_HOME_RELEASE) >= 0;
+};
 
 export const antigravitySteersWithPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,
@@ -685,9 +694,10 @@ export const readAntigravityProfileMcpNames = Effect.fn("readAntigravityProfileM
     const names = yield* readEnabledMcpNames(path.join(configDirectory, "mcp_config.json"));
 
     const pluginsDirectory = path.join(configDirectory, "plugins");
-    const plugins = yield* fs
-      .readDirectory(pluginsDirectory)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const plugins = yield* fs.readDirectoryEntries(pluginsDirectory).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     if (plugins.length === 0) return names;
     const preferences = yield* fs
       .readFileString(path.join(configDirectory, "config.json"))

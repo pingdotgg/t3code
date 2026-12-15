@@ -30,9 +30,12 @@ function isRelevantForPlatform(filePath: string, platform: Platform): boolean {
 }
 
 function collectSourceFiles(dir: string, out: string[] = []): string[] {
-  for (const entry of NodeFS.readdirSync(dir)) {
-    const filePath = NodePath.join(dir, entry);
-    if (NodeFS.statSync(filePath).isDirectory()) {
+  for (const entry of NodeFS.readdirSync(dir, { withFileTypes: true })) {
+    const filePath = NodePath.join(dir, entry.name);
+    if (
+      entry.isDirectory() ||
+      (entry.isSymbolicLink() && NodeFS.statSync(filePath).isDirectory())
+    ) {
       collectSourceFiles(filePath, out);
     } else if (isGraphFile(filePath)) {
       out.push(filePath);

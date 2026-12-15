@@ -31,6 +31,18 @@ describe("absolute paths in prose", () => {
     for (const decoded of [String.raw`See /tmp/a\_b.md.`, "See /tmp/a&copy;.md."])
       expect(rewrite(decoded)).toBe(decoded);
   });
+
+  it("links drive paths as written, except on a host that cannot open them", () => {
+    const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
+    const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
+      markdownWithInlineFileLinks(markdown, inlineCodeFileLinkRegexFor(windowsDrivePaths));
+    expect(rewriteFor(undefined)).toBe(
+      String.raw`See [C:\\me\\.t3\\a.png](<C:\\me\\.t3\\a.png>) and [/home/a/b.ts](</home/a/b.ts>).`,
+    );
+    expect(rewriteFor(false)).toBe(
+      String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
+    );
+  });
 });
 
 describe("inline code that names a file", () => {

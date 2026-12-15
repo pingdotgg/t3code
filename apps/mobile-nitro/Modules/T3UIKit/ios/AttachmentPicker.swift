@@ -16,8 +16,22 @@ extension HybridT3UIKit {
 
   func takePhoto(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
     return .async {
-      let picked = try await AttachmentPicker.presentCamera(options.shutterLabel)
-      return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
+      guard let capture = try await AttachmentPicker.presentCamera(options) else {
+        return AttachmentPickResult(attachments: [], failedNames: [])
+      }
+      let pick: PendingPick
+      switch capture {
+      case .photo(let data):
+        pick = PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }
+      case .movie(let url):
+        pick = PendingPick(name: "video.mov") { destination in
+          try FileManager.default.moveItem(at: url, to: destination)
+        }
+      }
+      defer {
+        if case .movie(let url) = capture { try? FileManager.default.removeItem(at: url) }
+      }
+      return await AttachmentPicker.copy([pick], options: options, fromDocuments: false)
     }
   }
 
@@ -76,21 +90,19 @@ private enum AttachmentPicker {
   }
 
   @MainActor
-  static func presentCamera(_ shutterLabel: String) async throws -> [PendingPick] {
-    guard let presenter = presenterViewController(), !(presenter is ComposerCamera) else { return [] }
+  static func presentCamera(_ options: AttachmentPickerOptions) async throws -> ComposerCamera.Capture? {
+    guard let presenter = presenterViewController(), !(presenter is ComposerCamera) else { return nil }
     guard await AVCaptureDevice.requestAccess(for: .video) else {
       throw RuntimeError("Camera access was denied.")
     }
     guard presenter === presenterViewController(), let window = presenter.viewIfLoaded?.window,
       !presenter.isBeingDismissed
-    else { return [] }
+    else { return nil }
     window.endEditing(true)
-    let data: Data? = try await withCheckedThrowingContinuation { continuation in
-      let camera = ComposerCamera(shutterLabel: shutterLabel, completion: continuation)
+    return try await withCheckedThrowingContinuation { continuation in
+      let camera = ComposerCamera(options: options, completion: continuation)
       presenter.present(camera, animated: false)
     }
-    guard let data else { return [] }
-    return [PendingPick(name: "photo.jpg") { destination in try data.write(to: destination) }]
   }
 
   @MainActor

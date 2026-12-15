@@ -183,6 +183,7 @@
         "react-native-reanimated",
         "@react-native-menu/menu",
         "expo-audio",
+        "expo-camera",
         "expo-video",
         "expo-network",
         "expo-sharing"
