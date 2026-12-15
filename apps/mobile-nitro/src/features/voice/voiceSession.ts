@@ -256,6 +256,10 @@ class GlobalVoiceSession {
     return true;
   }
 
+  cancelPendingSend(ownerKey: string): void {
+    if (this.snapshot.pendingSend?.ownerKey === ownerKey) this.setPendingSend(null);
+  }
+
   cancel(ownerKey?: string | null): void {
     if (ownerKey !== undefined && ownerKey !== null && this.target?.ownerKey !== ownerKey) return;
     this.setPendingSend(null);

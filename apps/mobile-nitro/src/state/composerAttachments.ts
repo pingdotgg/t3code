@@ -596,30 +596,38 @@ async function importPastedImages(input: {
   readonly key: string;
   readonly environmentId: EnvironmentId;
   readonly fileURLs: ReadonlyArray<string>;
+  readonly providerFailed: boolean;
+  readonly onFailure: () => void;
 }): Promise<void> {
   const title = mNow(msg("Could not paste images"));
+  const fail = (message: string) => {
+    // Cancel the held send before trackImport releases the draft.
+    input.onFailure();
+    void showAlert(title, message);
+  };
+  const unreadable = msg("Some images could not be read.");
+  if (input.fileURLs.length === 0) return fail(mNow(unreadable));
   const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
-  if (remaining <= 0) {
-    void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
-    return;
-  }
-  picker ??= new T3UIKit();
+  if (remaining <= 0) return fail(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  const files = input.fileURLs.slice(0, remaining);
   let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
   try {
-    result = await picker.importAttachmentFiles(
-      input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining),
-    );
+    picker ??= new T3UIKit();
+    result = await picker.importAttachmentFiles(files, pickerOptions(remaining));
   } catch {
-    void showAlert(title, mNow(msg("Try again.")));
-    return;
+    return fail(mNow(msg("Try again.")));
   }
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
-  const problems = [
-    ...(input.fileURLs.length > remaining ? [mNow(ATTACHMENT_LIMIT_MESSAGE)] : []),
-    ...(result.failedNames.length > 0 ? [mNow(msg("Some images could not be read."))] : []),
-  ];
+  const problems: string[] = [];
+  if (input.fileURLs.length > remaining) problems.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  if (
+    input.providerFailed ||
+    result.failedNames.length > 0 ||
+    result.attachments.length < files.length
+  ) {
+    problems.push(mNow(unreadable));
+  }
   for (const picked of result.attachments) {
     const kind = picked.kind === "image" ? "image" : "file";
     if (kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
@@ -638,7 +646,7 @@ async function importPastedImages(input: {
   if (accepted.length > 0) {
     setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
   }
-  if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
+  if (problems.length > 0) fail(problems.join("\n\n"));
 }
 
 /**

@@ -1642,9 +1642,18 @@ export function Composer(props: {
                       : undefined,
                   )
                 }
-                onPasteImages={(fileURLs, loading) => {
-                  if ((editable || dictation.sendQueued) && fileURLs.length > 0) {
-                    void addPastedImages({ key: composerKey, environmentId, fileURLs });
+                onPasteImages={(fileURLs, loading, providerFailed) => {
+                  if (
+                    (editable || dictation.sendQueued) &&
+                    (fileURLs.length > 0 || providerFailed)
+                  ) {
+                    void addPastedImages({
+                      key: composerKey,
+                      environmentId,
+                      fileURLs,
+                      providerFailed,
+                      onFailure: () => globalVoiceSession.cancelPendingSend(composerKey),
+                    });
                   }
                   loadingPasteRef.current = loading;
                   setLoadingPaste(loading);
