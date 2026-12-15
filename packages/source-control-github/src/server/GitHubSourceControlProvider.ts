@@ -1123,14 +1123,15 @@ export const make = Effect.gen(function* () {
     kind: SourceControlProviderKind.make("github"),
     refineRepositoryIdentity,
     // The context keeps the remote's configured URL. Git fetches from its `url.<base>.insteadOf`
-    // rewrite, which can be a proxy holding the credential, so pull requests are read there.
+    // rewrite, which can be a proxy holding the credential, so pull requests are read there. An SSH
+    // rewrite (e.g. ssh.github.com:443) only changes transport and never names an API host.
     resolveRemoteWebHost: Effect.fn("GitHubSourceControlProvider.resolveRemoteWebHost")(function* ({
       cwd,
       context,
     }) {
       const fetched = yield* Cache.get(fetchedRemoteUrls, `${cwd}\u0000${context.remoteName}`);
       return (
-        (fetched === "" ? null : gitHubApiHostForRemote(fetched)) ??
+        (fetched === "" || isSshRemoteUrl(fetched) ? null : gitHubApiHostForRemote(fetched)) ??
         gitHubApiHostForRemote(context.remoteUrl)
       );
     }),

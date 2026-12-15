@@ -369,26 +369,38 @@ describe("GitHubSourceControlProvider repository resolution", () => {
 });
 
 describe("GitHubSourceControlProvider remote web host", () => {
-  it.effect("reads a remote rewritten by insteadOf through the host git fetches from", () => {
-    const remoteUrl = "https://github.com/acme/web.git";
-    const { layer } = harness({
-      remotes: remotesOutput(["origin", remoteUrl]),
-      fetchedUrl: "https://github.proxy.example/acme/web.git\n",
-    });
+  const remoteUrl = "https://github.com/acme/web.git";
+  const resolveWith = (fetchedUrl: string) => {
+    const { layer } = harness({ remotes: remotesOutput(["origin", remoteUrl]), fetchedUrl });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const resolveWebHost = gh.resolveRemoteWebHost;
       assert.ok(resolveWebHost);
+      return yield* resolveWebHost({
+        cwd: "/repo",
+        context: { ...githubContext("github.com"), remoteUrl },
+        resolveContext: () => Effect.succeed(null),
+      });
+    }).pipe(Effect.provide(layer));
+  };
+
+  it.effect("reads a remote rewritten by insteadOf through the host git fetches from", () =>
+    Effect.gen(function* () {
       assert.strictEqual(
-        yield* resolveWebHost({
-          cwd: "/repo",
-          context: { ...githubContext("github.com"), remoteUrl },
-          resolveContext: () => Effect.succeed(null),
-        }),
+        yield* resolveWith("https://github.proxy.example/acme/web.git\n"),
         "github.proxy.example",
       );
-    }).pipe(Effect.provide(layer));
-  });
+    }),
+  );
+
+  it.effect("keeps the configured host when insteadOf only switches to SSH", () =>
+    Effect.gen(function* () {
+      assert.strictEqual(
+        yield* resolveWith("ssh://git@ssh.github.com:443/acme/web.git\n"),
+        "github.com",
+      );
+    }),
+  );
 });
 
 describe("GitHubSourceControlProvider change request lookups by head", () => {
