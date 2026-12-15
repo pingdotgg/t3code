@@ -320,6 +320,7 @@ const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+  Layer.provide(ScheduledTaskService.layerLocalClock),
   Layer.provide(
     Layer.mergeAll(
       layerThreadLaunchProvided,
