@@ -33,6 +33,7 @@ const template = JSON.stringify({
       local: "node_modules/.bin/protoc-gen-es",
       out: ".",
       include_imports: true,
+      exclude_types: ["elixirpb"],
       opt: ["target=ts", "import_extension=ts"],
     },
   ],
