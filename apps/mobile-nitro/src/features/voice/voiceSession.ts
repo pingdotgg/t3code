@@ -138,7 +138,7 @@ export type VoiceInputSnapshot = {
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly focusedOwners: ReadonlySet<string>;
-  /** A send tapped during dictation; `committed` once the transcript is in that owner's draft. */
+  /** A send waits until the recording or transcript is in the owner's draft. */
   readonly pendingSend: { readonly ownerKey: string; readonly committed: boolean } | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
@@ -237,12 +237,11 @@ class GlobalVoiceSession {
     void this.controller?.stop();
   }
 
-  /** Finishes the owner's recording and holds a send until its transcript reaches the draft. */
+  /** Finish recording and hold the send until the audio or transcript reaches the draft. */
   queueSend(ownerKey: string): boolean {
     const phase = this.controller?.currentState.phase;
     if (
       this.target?.ownerKey !== ownerKey ||
-      this.snapshot.rawAudio ||
       this.snapshot.pendingSend !== null ||
       (phase !== "recording" && phase !== "transcribing" && phase !== "post-processing")
     ) {
@@ -343,10 +342,9 @@ class GlobalVoiceSession {
         const draft = this.target?.readDraft() ?? null;
         return draft?.text === this.startText ? draft : null;
       },
-      commitDraft: (text, selection) => {
-        this.target?.commitDraft(text, selection);
+      commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
+      onDraftCommitted: () => {
         const pending = this.snapshot.pendingSend;
-        // Set before the controller goes idle, so the queued send sees the transcript.
         if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
         }
