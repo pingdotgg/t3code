@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
@@ -96,6 +96,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -185,7 +186,13 @@ import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  deferredUserInputAtom,
+  deferredUserInputId,
+  deferDictationQuestions,
+  openDictationQuestion,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import type {
   PendingApproval,
@@ -237,6 +244,7 @@ import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
+import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
@@ -477,7 +485,8 @@ function ThreadDetailBody(
   const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const openInspector = useOpenThreadInspector();
-  const { session: voiceInputSession, pendingSendOwnerKey } = useGlobalVoiceInput();
+  const voice = useGlobalVoiceInput();
+  const voiceInputSession = voice.session;
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceSupportEnabled =
     !props.draftMode && props.serverConfig?.settings.enableDeviceSupport === true;
@@ -888,7 +897,36 @@ function ThreadDetailBody(
     setGoalSheetThreadKey(null);
   }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
+  const dictating =
+    voice.isBusy && voice.ownerKey === (props.composerDraftKey ?? selectedThreadKey);
+  const [deferredId, setDeferredId] = useAtom(deferredUserInputAtom(selectedThreadKey));
+  const requestId =
+    props.activePendingUserInput?.requestId ??
+    (contentPresentationKind === "ready" ? null : undefined);
+  const deferred = deferredUserInputId(deferredId, requestId, dictating);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the deferred request in the thread registry across composer unmounts
+  useLayoutEffect(() => {
+    if (deferredId !== deferred) setDeferredId(deferred);
+  }, [deferredId, deferred, setDeferredId]);
+  const visibleUserInput = deferred === null ? props.activePendingUserInput : null;
   const floatingStatus = ((): FloatingWorkingStatus | null => {
+    const question =
+      deferred !== null && props.activePendingUserInput !== null
+        ? {
+            kind: "question" as const,
+            label: gt`Agent has a question`,
+            disabled: dictating,
+            onPress: () => {
+              const current = voice.session.getSnapshot();
+              const busy =
+                current.ownerKey === (props.composerDraftKey ?? selectedThreadKey) &&
+                voiceInputBlocksSubmission(current.state);
+              if (openDictationQuestion(appAtomRegistry, selectedThreadKey, deferred, busy)) {
+                Keyboard.dismiss();
+              }
+            },
+          }
+        : null;
     const connectionStatus = connectionFloatingStatus(
       {
         connectionError: props.connectionError,
@@ -898,8 +936,14 @@ function ThreadDetailBody(
       },
       messages,
     );
-    if (connectionStatus !== null && !props.draftMode) {
-      return connectionStatus;
+    if (connectionStatus?.kind === "connection" && !props.draftMode) {
+      // A cached question can be opened without reconnecting.
+      return question === null
+        ? connectionStatus
+        : {
+            ...connectionStatus,
+            action: { ...question, accessibilityLabel: question.label },
+          };
     }
     // Before the request check: an agent stuck on an approval may also ignore Stop.
     if (runStop !== null && contentPresentationKind === "ready") {
@@ -927,6 +971,7 @@ function ThreadDetailBody(
             : null,
       };
     }
+    if (question !== null) return question;
     if (props.activePendingApproval !== null || props.activePendingUserInput !== null) {
       return null;
     }
@@ -1059,7 +1104,7 @@ function ThreadDetailBody(
     readonly requestId: RuntimeRequestId;
     readonly collapsed: boolean;
   } | null>(null);
-  const activeUserInputRequestId = props.activePendingUserInput?.requestId ?? null;
+  const activeUserInputRequestId = visibleUserInput?.requestId ?? null;
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null ||
@@ -1068,7 +1113,7 @@ function ThreadDetailBody(
   const pendingMessageEditBlocked =
     composerSlotHidden ||
     queuedRunEditBlockedReason(
-      { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
+      { openQuestionCount: props.activePendingUserInput === null ? 0 : 1 },
       messages,
     ) !== null;
   const [usageLimitsPanel, setUsageLimitsPanel] = useState<{
@@ -1364,6 +1409,7 @@ function ThreadDetailBody(
       : [];
   })();
 
+  const detailRef = props.selectedThreadDetailRef;
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
       ? []
@@ -1495,7 +1541,7 @@ function ThreadDetailBody(
     !composerSlotHidden &&
     !props.isSavingQueuedEdit &&
     !props.draftMode?.interactionLocked &&
-    pendingSendOwnerKey !== props.composerDraftKey;
+    voice.pendingSendOwnerKey !== props.composerDraftKey;
   const handleCiteAssistantText = (citation: AssistantCitation) => {
     if (!canCiteAssistantText || props.composerDraftKey === null) return;
     const target = captureComposerDraftInsertion(props.composerDraftKey);
@@ -1967,7 +2013,7 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       threadId={props.selectedThread.id}
                     />
-                    {props.activePendingApproval || props.activePendingUserInput ? (
+                    {props.activePendingApproval || visibleUserInput ? (
                       <Animated.View
                         className="shrink-0 gap-3 px-4 pb-3"
                         style={
@@ -1999,13 +2045,13 @@ function ThreadDetailBody(
                             />
                           </Animated.ScrollView>
                         ) : null}
-                        {props.activePendingUserInput ? (
+                        {visibleUserInput ? (
                           <PendingUserInputCard
                             environmentId={props.environmentId}
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
                             canOperateThread={props.canOperateThread}
-                            pendingUserInput={props.activePendingUserInput}
+                            pendingUserInput={visibleUserInput}
                             maxHeight={pendingUserInputMaxHeight}
                             collapsed={userInputCollapsed}
                             onToggleCollapsed={handleToggleUserInputCollapsed}
@@ -2076,6 +2122,16 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        watchQuestions={
+                          detailRef === null
+                            ? undefined
+                            : () =>
+                                deferDictationQuestions(
+                                  appAtomRegistry,
+                                  selectedThreadKey,
+                                  environmentThreadDetails.pendingRequestsAtom(detailRef),
+                                )
+                        }
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

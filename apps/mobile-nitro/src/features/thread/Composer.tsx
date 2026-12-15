@@ -11,6 +11,7 @@ import {
   type ActiveTurnComposerAction,
   composerRunsDraftLocally,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { deferDictationQuestions } from "@t3tools/client-runtime/state/pending-user-input";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -118,6 +119,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { getNativeVoice } from "../../state/voice.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
@@ -131,7 +133,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { environmentThreadDetails, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -786,6 +788,7 @@ export function Composer(props: {
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && audioModel?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;
+  const questionThread = props.run === undefined ? null : props.threadRef;
   const dictation = useDictation({
     disabled: !canEdit,
     ownerKey: composerKey,
@@ -802,6 +805,14 @@ export function Composer(props: {
             })
         : null,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
+    watchQuestions: () =>
+      questionThread === null
+        ? null
+        : deferDictationQuestions(
+            appAtomRegistry,
+            composerKey,
+            environmentThreadDetails.pendingRequestsAtom(questionThread),
+          ),
     readDraft: () => {
       const loader = draftLoaders.get(composerKey);
       const live = loader?.editor.current?.readDocument();
@@ -1427,6 +1438,7 @@ export function Composer(props: {
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
           request={props.run.userInput}
+          dictating={dictating}
           canOperate={canOperate}
           onStop={onStop}
           composerShowsStop={showStop}

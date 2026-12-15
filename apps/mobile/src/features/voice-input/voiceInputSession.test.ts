@@ -167,7 +167,7 @@ describe("global voice input", () => {
       registry.set(requests, { userInputs: [{ requestId: "away" }] });
       registry.set(requests, null);
       await session.controller.stop();
-      expect(commit).toHaveBeenCalledWith("spoken text", expect.anything());
+      expect(commit).toHaveBeenCalledWith("spoken text", expect.anything(), expect.any(Function));
       expect(registry.get(deferredUserInputAtom("remote:thread"))).toBeNull();
       expect(deferredUserInputId(registry.get(held), "away", false)).toBe("away");
       registry.set(held, null);

@@ -17,6 +17,11 @@ import {
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
 
+export function isDictating(ownerKey: string): boolean {
+  const snapshot = globalVoiceSession.getSnapshot();
+  return snapshot.ownerKey === ownerKey && voiceInputBlocksSubmission(snapshot.state);
+}
+
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
