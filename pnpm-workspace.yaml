@@ -45,6 +45,7 @@ catalog:
   "@clerk/react": 6.22.1
   "@clerk/shared": 4.53.3
   "@cloudflare/workers-types": 5.20261129.1
+  "@distilled.cloud/axiom": 1.0.0-rc.23
   # Must match the version alchemy depends on: the relay overrides its
   # Cloudflare retry policy through this package's Retry service.
   "@distilled.cloud/cloudflare": 1.0.0-rc.23
