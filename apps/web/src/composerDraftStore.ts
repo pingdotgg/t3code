@@ -521,15 +521,6 @@ export interface ComposerThreadDraftState {
   interactionMode: ProviderInteractionMode | null;
 }
 
-function hasNonWhitespace(text: string): boolean {
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code === 32 || (code >= 9 && code <= 13)) continue;
-    if (code < 128 || !/\s/.test(text[index]!)) return true;
-  }
-  return false;
-}
-
 export function composerDraftHasNonPromptContent(
   draft: ComposerThreadDraftState | null | undefined,
 ): boolean {
@@ -555,7 +546,7 @@ export function composerDraftHasUserContent(
   if (!draft) {
     return false;
   }
-  return hasNonWhitespace(draft.prompt) || composerDraftHasNonPromptContent(draft);
+  return /\S/.test(draft.prompt) || composerDraftHasNonPromptContent(draft);
 }
 
 export interface DraftSessionState {

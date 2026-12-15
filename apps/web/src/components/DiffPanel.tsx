@@ -416,13 +416,16 @@ export default function DiffPanel({
     projectFoldersQuery.data,
     !visible,
   );
-  const changedRepositories = useRetainedScopedValue(
+  const retainedRepositoryStructure = useRetainedScopedValue(
     threadRef ? JSON.stringify([threadRef.environmentId, threadRef.threadId]) : null,
-    repositoryStructure === null ? null : threadChangedRepositories(repositoryStructure.projection),
+    repositoryStructure,
     !visible,
   );
   const gitRepositories = threadGitRepositories({
-    changed: changedRepositories ?? NO_GIT_REPOSITORIES,
+    changed:
+      retainedRepositoryStructure === null
+        ? NO_GIT_REPOSITORIES
+        : threadChangedRepositories(retainedRepositoryStructure.projection),
     taskFolder: taskFolderData?.taskFolder ?? null,
     folders: projectFoldersData?.folders ?? null,
     threadCwd: activeCwd ?? null,
