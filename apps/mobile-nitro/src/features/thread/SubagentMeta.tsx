@@ -216,12 +216,12 @@ export function SubagentMetadataSegments(props: {
   const subagentProvider = useSubagentProvider(environmentId, subagent);
   const { provider } = subagentProvider;
   const parent = useAtomValue(
-    environmentThreadShells.threadShellAtom(scopeThreadRef(environmentId, subagent.threadId)),
+    environmentThreadShells.threadWorkspaceAtom(scopeThreadRef(environmentId, subagent.threadId)),
   );
   const child = useAtomValue(
     subagent.childThreadId === null
       ? NO_THREAD_SHELL_ATOM
-      : environmentThreadShells.threadShellAtom(
+      : environmentThreadShells.quietThreadShellAtom(
           scopeThreadRef(environmentId, subagent.childThreadId),
         ),
   );
