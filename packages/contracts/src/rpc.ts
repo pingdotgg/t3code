@@ -1571,7 +1571,10 @@ const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
 });
 
 const WsPullRequestsActivityRpc = Rpc.make(WS_METHODS.pullRequestsActivity, {
-  payload: PullRequestRef,
+  payload: Schema.Struct({
+    ...PullRequestRef.fields,
+    background: Schema.optionalKey(Schema.Boolean),
+  }),
   success: PullRequestActivity,
   error: PullRequestRpcError,
 });

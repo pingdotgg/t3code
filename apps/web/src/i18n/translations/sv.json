@@ -23560,6 +23560,12 @@
   "fa98c79005d67207": "Utkorg",
   "e8e4dcfa02a681c9": "Inga väntande åtgärder",
   "c237763b1075b047": "Markera som klar",
+  "75ddd28e7c72d1af": [
+    "Gränsen för GitHub-förfrågningar har nåtts. Automatiska försök återupptas kl. ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "Gränsen för GitHub-förfrågningar har nåtts. Inkorgen försöker igen automatiskt.",
   "87c50b51f61a3f93": "Synkroniseringen med GitHub är försenad. Ett nytt försök görs automatiskt.",
   "b5b2e9c63d4694dc": "GitHub-aviseringar är inte tillgängliga. Uppdatera innan du markerar dina egna objekt som klara.",
   "6c3c89144d289743": "Vissa GitHub-data är inte tillgängliga. Uppdatera för att försöka igen.",

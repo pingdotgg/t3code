@@ -4500,8 +4500,10 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.preview(input)),
           [WS_METHODS.pullRequestsChecks]: (input) =>
             withPullRequestViewer(input, pullRequests.checks(input)),
-          [WS_METHODS.pullRequestsActivity]: (input) =>
-            withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
+          [WS_METHODS.pullRequestsActivity]: ({ background, ...input }) => {
+            const read = pullRequests.activity(input);
+            return withPullRequestViewer(input, background ? read : openedPullRequestRead(read));
+          },
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
             withPullRequestViewer(input, reviewGuides.get(input)),
           [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>

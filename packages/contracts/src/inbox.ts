@@ -60,6 +60,7 @@ export type InboxDoneInput = typeof InboxDoneInput.Type;
 
 export class InboxError extends Schema.TaggedError<InboxError>()("InboxError", {
   reason: Schema.Literals(["unavailable", "account-changed", "denied", "rate-limited", "failed"]),
+  retryAt: Schema.optionalKey(NonNegativeInt),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {
   override get message(): string {
@@ -106,6 +107,7 @@ export const InboxListResult = Schema.Struct({
   hasMore: Schema.Boolean,
   pollAfterSeconds: Schema.optionalKey(PositiveInt),
   syncedAt: Schema.optionalKey(Schema.Number),
+  retryAt: Schema.optionalKey(NonNegativeInt),
   stale: Schema.optionalKey(InboxError.fields.reason),
   outbox: Schema.optionalKey(Schema.Array(InboxOutboxEntry)),
   /** An authored item may match a notification on a later page. */

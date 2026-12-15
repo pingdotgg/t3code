@@ -1153,6 +1153,7 @@ export class PullRequestOperationError extends Schema.TaggedError<PullRequestOpe
     operation: Schema.String,
     detail: TrimmedNonEmptyString,
     reason: Schema.optional(Schema.Literal("not-found")),
+    retryAt: Schema.optionalKey(Schema.Number),
     /** Absent where the host gave no reason worth acting on, which is most failures. */
     refusal: Schema.optional(PullRequestRefusal),
     listResult: Schema.optional(PullRequestListResult),

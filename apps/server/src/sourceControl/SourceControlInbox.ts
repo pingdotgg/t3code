@@ -9,6 +9,7 @@ import {
   type ProjectId,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
@@ -20,6 +21,7 @@ import * as PubSub from "effect/PubSub";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
@@ -53,6 +55,10 @@ class PageKey extends Data.Class<{
   readonly ownIssues: boolean;
   readonly ownPullRequests: boolean;
 }> {}
+class CredentialKey extends Data.Class<{
+  readonly accountId: string;
+  readonly credentialFingerprint: string;
+}> {}
 const encodePage = Schema.encodeEffect(Schema.fromJsonString(InboxListResult));
 const encodeKeys = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -67,6 +73,10 @@ const encodeKeys = Schema.encodeEffect(
 );
 const retryable = (reason: InboxError["reason"] | undefined) =>
   reason === "failed" || reason === "rate-limited";
+
+function backoffSeconds(failures: number) {
+  return failures ? Math.min(900, 30 * 2 ** failures) : 0;
+}
 
 function itemKey(item: {
   readonly repository: string;
@@ -200,12 +210,28 @@ const make = Effect.gen(function* () {
     return saved?.accountId === accountId ? { ...saved, syncedAt: row.synced_at } : undefined;
   });
 
-  const read = Effect.fn("SourceControlInbox.read")(function* (
+  // Shared across filters, pages, and socket lifetimes. A different credential has its own quota.
+  const cooldowns = yield* Cache.make({
+    capacity: 8,
+    lookup: (_key: CredentialKey) =>
+      Effect.sync(() => ({
+        gate: Semaphore.makeUnsafe(1),
+        retryAt: 0,
+        failures: 0,
+      })),
+  });
+
+  const readPage = Effect.fn("SourceControlInbox.readPage")(function* (
     input: InboxListInput,
     identity: Effect.Success<ReturnType<typeof resolveIdentity>>,
-    watching = false,
+    watching: boolean,
+    cooldown: { retryAt: number; failures: number },
   ) {
-    const { inbox, account, stale } = identity;
+    const { inbox, account } = identity;
+    const stale =
+      cooldown.retryAt > (yield* Clock.currentTimeMillis)
+        ? new InboxError({ reason: "rate-limited", retryAt: cooldown.retryAt })
+        : identity.stale;
     const { accountId, credentialFingerprint } = account;
     const fetched = stale
       ? Result.fail(stale)
@@ -216,20 +242,37 @@ const make = Effect.gen(function* () {
       }
       if (!retryable(fetched.failure.reason)) return yield* fetched.failure;
       const saved = yield* savedPage(accountId, credentialFingerprint, input);
-      if (saved) return { ...saved, stale: fetched.failure.reason };
-      if (!watching) return yield* fetched.failure;
+      const { reason } = fetched.failure;
+      if (reason === "rate-limited") {
+        const now = yield* Clock.currentTimeMillis;
+        if (cooldown.retryAt <= now) {
+          cooldown.failures++;
+          cooldown.retryAt =
+            now + 1000 * Math.max(saved?.pollAfterSeconds ?? 60, backoffSeconds(cooldown.failures));
+        }
+        cooldown.retryAt = Math.max(cooldown.retryAt, fetched.failure.retryAt ?? 0);
+      }
+      const pause = reason === "rate-limited" ? { retryAt: cooldown.retryAt } : {};
+      if (saved) return { ...saved, stale: reason, ...pause };
+      if (!watching)
+        return yield* reason === "rate-limited"
+          ? new InboxError({ reason, ...pause, cause: fetched.failure })
+          : fetched.failure;
       return {
         accountId,
         viewer: account.viewer,
         entries: [],
         projectId: null,
         hasMore: false,
-        stale: fetched.failure.reason,
-        partial: { notifications: fetched.failure.reason },
+        stale: reason,
+        ...pause,
+        partial: { notifications: reason },
       };
     }
     if (fetched.success.accountId !== accountId)
       return yield* new InboxError({ reason: "account-changed" });
+    cooldown.retryAt = 0;
+    cooldown.failures = 0;
     const result = { ...fetched.success, projectId: null };
     if (result.partial) {
       if (
@@ -256,6 +299,19 @@ const make = Effect.gen(function* () {
         AND filters=${filters(input)} AND page > ${page}`.pipe(Effect.mapError(storageError));
     }
     return { ...result, syncedAt: now };
+  });
+
+  const read = Effect.fn("SourceControlInbox.read")(function* (
+    input: InboxListInput,
+    identity: Effect.Success<ReturnType<typeof resolveIdentity>>,
+    watching = false,
+  ) {
+    const { accountId, credentialFingerprint } = identity.account;
+    const cooldown = yield* Cache.get(
+      cooldowns,
+      new CredentialKey({ accountId, credentialFingerprint }),
+    );
+    return yield* cooldown.gate.withPermit(readPage(input, identity, watching, cooldown));
   });
 
   const present = Effect.fn("SourceControlInbox.present")(function* (
@@ -353,14 +409,31 @@ const make = Effect.gen(function* () {
             yield* resolveIdentity({ accountId, credentialFingerprint }),
             true,
           );
-          failures = current.stale || current.partial ? failures + 1 : 0;
-          const backoff = failures ? Math.min(900, 30 * 2 ** failures) : 0;
-          due =
-            (yield* Clock.currentTimeMillis) +
-            1000 * Math.max(current.pollAfterSeconds ?? 60, backoff);
+          const now = yield* Clock.currentTimeMillis;
+          const limited = Object.values(current.partial ?? {}).includes("rate-limited");
+          const deferred = limited && current.retryAt !== undefined && current.retryAt > now;
+          failures = current.stale || (current.partial && !deferred) ? failures + 1 : 0;
+          // The newest page carries new notifications. Stagger historical refreshes to avoid a burst.
+          const offset = (page - 1) % 60;
+          const interval = Math.max(current.pollAfterSeconds ?? 60, page === 1 ? 0 : 300);
+          due = now + 1000 * (Math.max(interval, backoffSeconds(failures)) + offset);
+          if (current.stale === "rate-limited" && current.retryAt !== undefined) {
+            due = current.retryAt + 1000 * offset;
+            current = { ...current, retryAt: due };
+          } else if (limited) {
+            // A resource-specific pause must not prevent updates from the healthy sources.
+            current = { ...current, retryAt: Math.max(current.retryAt ?? 0, due) };
+          }
         } else {
           const { stale } = yield* resolveIdentity({ accountId, credentialFingerprint });
-          if (stale) current = { ...current, stale: stale.reason };
+          if (stale) {
+            if (stale.reason === "rate-limited") due = Math.max(due, stale.retryAt ?? 0);
+            current = {
+              ...current,
+              stale: stale.reason,
+              ...(stale.reason === "rate-limited" && { retryAt: due }),
+            };
+          }
         }
         return yield* present(current, page);
       });

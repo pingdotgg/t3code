@@ -24,6 +24,7 @@ import {
   type ProviderChangeRequest,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
 import { resolveTarget } from "./pullRequestTarget.ts";
 
@@ -2768,6 +2769,58 @@ const activityListing = (
       })),
     }),
 });
+
+it.effect("opening a pull request bypasses a pending background activity read", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const reads: boolean[] = [];
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestActivity: (input, mode) =>
+            Effect.gen(function* () {
+              const interactive = yield* SourceControlRateLimit.Interactive;
+              reads.push(interactive);
+              if (!interactive) {
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(release);
+                return yield* new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "getChangeRequestActivity",
+                  reason: "rate-limited",
+                  detail: "HTTP 429",
+                });
+              }
+              return yield* activityListing().getChangeRequestActivity(input, mode);
+            }),
+        }),
+      ],
+    });
+
+    const preview = service.activity(reference).pipe(Effect.flip);
+    const open = service
+      .activity(reference)
+      .pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
+    const pending = yield* Effect.all([preview, preview], { concurrency: 2 }).pipe(
+      Effect.forkChild(),
+    );
+    yield* Deferred.await(started);
+    const opened = yield* Effect.forkChild(open);
+    yield* TestClock.adjust(0);
+    assert.deepStrictEqual(reads, [false, true]);
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(pending);
+    const activity = yield* Fiber.join(opened);
+    assert.deepStrictEqual(yield* service.activity(reference), activity);
+    assert.deepStrictEqual(reads, [false, true]);
+    yield* service.invalidate({ reference });
+    yield* open;
+    assert.deepStrictEqual(reads, [false, true, true]);
+  }),
+);
 
 it.effect("reads a commit's diff only for a commit the change request lists", () =>
   Effect.gen(function* () {

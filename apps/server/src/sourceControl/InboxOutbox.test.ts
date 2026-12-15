@@ -29,7 +29,7 @@ it.effect(
         Effect.gen(function* () {
           const first = yield* InboxOutbox.make((input) => {
             sent.push(input);
-            return Effect.fail(new InboxError({ reason: "rate-limited" }));
+            return Effect.fail(new InboxError({ reason: "rate-limited", retryAt: 120_000 }));
           }, signal);
           yield* first.done(action);
           yield* Queue.take(changes);
@@ -37,7 +37,9 @@ it.effect(
           const [entry] = yield* first.list("42");
           assert.equal(entry?.reason, "rate-limited");
           assert.equal(entry?.attempts, 1);
-          assert.equal(entry?.retryAt, 60_000);
+          assert.equal(entry?.retryAt, 120_000);
+          yield* first.retry(action);
+          assert.deepEqual(yield* first.list("42"), [entry]);
           assert.deepEqual(yield* first.list("43"), []);
         }),
       );
@@ -51,7 +53,7 @@ it.effect(
       );
       yield* next.done(action);
       yield* Queue.take(changes);
-      yield* TestClock.adjust("59 seconds");
+      yield* TestClock.adjust("119 seconds");
       assert.deepEqual(sent, [action]);
       yield* TestClock.adjust("1 second");
       assert.deepEqual(yield* Queue.take(changes), action);

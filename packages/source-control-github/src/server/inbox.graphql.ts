@@ -130,9 +130,7 @@ export interface PullRequestReview extends Schema.Struct.Type<typeof PullRequest
 export const NodesPullRequestReviewThread = Schema.Struct({
   __typename: Schema.Literal("PullRequestReviewThread"),
   /** The Node ID of the PullRequestReviewThread object */
-  id: Shared.ID,
-  /** A list of pull request comments associated with the thread. */
-  comments: InboxInlineComments
+  id: Shared.ID
 })
 export interface NodesPullRequestReviewThread extends Schema.Struct.Type<typeof NodesPullRequestReviewThread.fields> {}
 
@@ -263,12 +261,11 @@ export const InboxActivity = GraphQL.query("InboxActivity", {
       { name: "before", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id comments(last:20){...InboxInlineComments}}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){issueOrPullRequest(number:$", "number", "){__typename...on Issue{...InboxMessage author{__typename login avatarUrl}issueActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}}}}...on PullRequest{...InboxMessage author{__typename login avatarUrl}headRefOid baseRefOid pullActivity:timelineItems(last:100 before:$", "before", " itemTypes:[ISSUE_COMMENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW PULL_REQUEST_REVIEW_THREAD REVIEW_REQUESTED_EVENT]){pageInfo{...InboxPageInfo}nodes{__typename...on IssueComment{...InboxMessage}...on PullRequestReview{...InboxMessage submittedAt}...on PullRequestReviewThread{id}...on ReviewRequestedEvent{createdAt requestedReviewer{__typename...on User{login}}}...on PullRequestCommit{commit{committedDate author{user{login}}}}}}}}}"] }
     ],
     fragments: [
       { name: "InboxMessage", body: ["on Comment{__typename createdAt viewerDidAuthor bodyText}"] },
-      { name: "InboxPageInfo", body: ["on PageInfo{hasPreviousPage startCursor}"] },
-      { name: "InboxInlineComments", body: ["on PullRequestReviewCommentConnection{pageInfo{...InboxPageInfo}nodes{...InboxMessage}}"] }
+      { name: "InboxPageInfo", body: ["on PageInfo{hasPreviousPage startCursor}"] }
     ]
   },
   variables: {
@@ -306,7 +303,7 @@ export const InboxThreadActivity = GraphQL.query("InboxThreadActivity", {
   document: {
     variables: [
       { name: "id", body: "ID!" },
-      { name: "before", body: "String!" }
+      { name: "before", body: "String" }
     ],
     selections: [
       { name: "node", body: ["(id:$", "id", "){__typename...on PullRequestReviewThread{comments(last:100 before:$", "before", "){...InboxInlineComments}}}"] }
@@ -319,7 +316,7 @@ export const InboxThreadActivity = GraphQL.query("InboxThreadActivity", {
   },
   variables: {
     id: Shared.ID,
-    before: Schema.String
+    before: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
     /** Fetches an object given its ID. */

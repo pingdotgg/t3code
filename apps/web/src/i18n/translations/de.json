@@ -23786,6 +23786,12 @@
   "fa98c79005d67207": "Postausgang",
   "e8e4dcfa02a681c9": "Keine ausstehenden Aktionen",
   "c237763b1075b047": "Als erledigt markieren",
+  "75ddd28e7c72d1af": [
+    "GitHub-Anfragelimit erreicht. Automatische Wiederholungen ab ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "GitHub-Anfragelimit erreicht. Der Posteingang versucht es automatisch erneut.",
   "87c50b51f61a3f93": "Die GitHub-Synchronisierung verzögert sich. Ein neuer Versuch erfolgt automatisch.",
   "b5b2e9c63d4694dc": "GitHub-Benachrichtigungen sind nicht verfügbar. Aktualisiere den Posteingang, bevor du eigene Einträge als erledigt markierst.",
   "6c3c89144d289743": "Einige GitHub-Daten sind nicht verfügbar. Aktualisiere den Posteingang, um es erneut zu versuchen.",

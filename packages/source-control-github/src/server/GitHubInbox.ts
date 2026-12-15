@@ -3,6 +3,7 @@ import {
   InboxDoneInput,
   type InboxEntry,
   type InboxListInput,
+  type InboxPatchInput,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
@@ -12,7 +13,11 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { GraphQLClientError } from "effect/graphql";
 
-import { makeInboxActivity, type ActivityFields } from "./GitHubInboxActivity.ts";
+import {
+  activityBatchSize,
+  makeInboxActivity,
+  type ActivityFields,
+} from "./GitHubInboxActivity.ts";
 import { makeInboxPatch } from "./GitHubInboxPatch.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -20,7 +25,7 @@ import * as GitHubRest from "./GitHubRest.ts";
 
 const host = "github.com";
 // GitHub notifications require a personal credential before the account is verified and pinned.
-const inboxIdentity = { host, cwd: ".", personal: true } as const;
+const inboxIdentity = { host, cwd: ".", personal: true, allowReserve: false } as const;
 const notificationPageSize = 50;
 const searchPageSize = 100;
 const lastSearchPage = 1000 / searchPageSize;
@@ -77,7 +82,13 @@ function inboxError(
       return new InboxError({ reason: "unavailable", cause });
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
-      return new InboxError({ reason: "rate-limited", cause });
+      return new InboxError({
+        reason: "rate-limited",
+        cause,
+        ...(cause.retryAt !== undefined &&
+          Number.isSafeInteger(cause.retryAt) &&
+          cause.retryAt >= 0 && { retryAt: cause.retryAt }),
+      });
     case "GitHubApiResponseError":
       if (GitHubRequestPolicy.isForbiddenResponse(cause))
         return new InboxError({ reason: "denied", cause });
@@ -126,7 +137,8 @@ interface SearchPage {
   entries: InboxEntry[];
   hasMore: boolean;
   truncated: boolean;
-  etag: string;
+  etag: string | undefined;
+  nextPoll: number;
 }
 
 function makeFeed() {
@@ -296,14 +308,21 @@ export const make = Effect.gen(function* () {
     const q = encodeURIComponent(`author:${viewer} is:open${kind}`);
     const path = `search/issues?q=${q}&sort=updated&order=desc&per_page=${searchPageSize}&page=${page}`;
     const previous = searches.get(path);
+    if (previous && previous.nextPoll > (yield* Clock.currentTimeMillis)) return previous;
     const response = yield* api.rest({
       host,
       operation: "inboxAuthored",
       path,
-      ...(previous ? { ifNoneMatch: previous.etag } : {}),
+      ...(previous?.etag ? { ifNoneMatch: previous.etag } : {}),
       allowReserve: false,
     });
-    if (response.status === 304 && previous) return previous;
+    const nextPoll = (yield* Clock.currentTimeMillis) + intervalSeconds(response) * 1000;
+    const etag = response.headers["etag"];
+    if (response.status === 304 && previous) {
+      previous.nextPoll = nextPoll;
+      previous.etag = etag ?? previous.etag;
+      return previous;
+    }
     const { items, total_count, incomplete_results } = yield* authored(response.body);
     for (const row of items) {
       const repository = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(row.repository_url)?.[1];
@@ -326,9 +345,9 @@ export const make = Effect.gen(function* () {
       hasMore: page < lastSearchPage && hasNext(response),
       truncated: (total_count ?? 0) > 1000 || incomplete_results === true,
     };
-    const etag = response.headers["etag"];
-    if (etag && !incomplete_results) searches.set(path, { ...current, etag });
-    else searches.delete(path);
+    // Respect the polling interval even for a partial search. Revalidate
+    // without its ETag so a 304 cannot keep the incomplete result alive.
+    searches.set(path, { ...current, etag: incomplete_results ? undefined : etag, nextPoll });
     return current;
   });
 
@@ -345,8 +364,20 @@ export const make = Effect.gen(function* () {
           );
           const pending = Result.getOrNull(notificationsResult);
           const own = Result.getOrNull(authoredResult);
-          if (Result.isFailure(notificationsResult) && !own)
-            return yield* notificationsResult.failure;
+          const notificationsError = Result.isFailure(notificationsResult)
+            ? inboxError(notificationsResult.failure)
+            : undefined;
+          const authoredError = Result.isFailure(authoredResult)
+            ? inboxError(authoredResult.failure)
+            : undefined;
+          if (notificationsError && !own) {
+            if (
+              authoredError?.reason === "rate-limited" &&
+              (authoredError.retryAt ?? 0) > (notificationsError.retryAt ?? 0)
+            )
+              return yield* authoredError;
+            return yield* notificationsError;
+          }
           const extras = new Map(own?.entries.map((item) => [itemKey(item), item]));
           const rows = (pending?.entries ?? []).map((item) => {
             const key = itemKey(item);
@@ -361,8 +392,17 @@ export const make = Effect.gen(function* () {
             };
           });
           rows.push(...extras.values());
-          const enriched = yield* Effect.all(
-            rows.map((item) => {
+          const paused = [notificationsResult, authoredResult].find(
+            (result) =>
+              result._tag === "Failure" &&
+              (result.failure._tag === "GitHubApiRateLimitError" ||
+                result.failure._tag === "SourceControlRateLimitPausedError") &&
+              result.failure.resource === undefined,
+          );
+          let activityError: InboxError | undefined;
+          const entries = yield* Effect.forEach(
+            rows,
+            (item) => {
               if (item.type === "notification") return Effect.succeed(item);
               const key = itemKey(item);
               const cached = feed.activity.get(key);
@@ -376,6 +416,15 @@ export const make = Effect.gen(function* () {
                 feed.activity.set(key, cached);
                 return Effect.succeed(combine(cached.fields));
               }
+              const fallback = () => {
+                if (!cached || Date.parse(cached.updatedAt) > Date.parse(item.updatedAt))
+                  return item;
+                // Old ping timestamps would override the current notification reason.
+                const { author, authorAvatarUrl } = cached.fields;
+                return combine({ author, ...avatar(authorAvatarUrl) });
+              };
+              if (paused?._tag === "Failure") activityError ??= inboxError(paused.failure);
+              if (activityError?.reason === "rate-limited") return Effect.succeed(fallback());
               return readActivity(item, viewer).pipe(
                 // A transient failure must not advance the client's notification watermark.
                 Effect.catchTags({
@@ -389,9 +438,14 @@ export const make = Effect.gen(function* () {
                   feed.activity.set(key, { updatedAt: item.updatedAt, fields });
                   return combine(fields);
                 }),
+                Effect.catch((cause) => {
+                  const error = inboxError(cause);
+                  if (!activityError || error.reason === "rate-limited") activityError = error;
+                  return Effect.succeed(fallback());
+                }),
               );
-            }),
-            { concurrency: "unbounded", mode: "result" },
+            },
+            { concurrency: activityBatchSize },
           );
           if (feed.activity.size > 5000) {
             for (const key of feed.activity.keys()) {
@@ -399,18 +453,15 @@ export const make = Effect.gen(function* () {
               if (feed.activity.size <= 5000) break;
             }
           }
-          const authorFailure = enriched.find(Result.isFailure);
           const partial = {
-            ...(Result.isFailure(notificationsResult) && {
-              notifications: inboxError(notificationsResult.failure).reason,
-            }),
-            ...(Result.isFailure(authoredResult) && {
-              authored: inboxError(authoredResult.failure).reason,
-            }),
-            ...(authorFailure && { authors: inboxError(authorFailure.failure).reason }),
+            ...(notificationsError && { notifications: notificationsError.reason }),
+            ...(authoredError && { authored: authoredError.reason }),
+            ...(activityError && { authors: activityError.reason }),
           };
-          const entries = enriched.map((result, index) =>
-            Result.isSuccess(result) ? result.success : rows[index]!,
+          const retryAt = Math.max(
+            notificationsError?.retryAt ?? 0,
+            authoredError?.retryAt ?? 0,
+            activityError?.retryAt ?? 0,
           );
           return {
             viewer,
@@ -421,6 +472,7 @@ export const make = Effect.gen(function* () {
             pollAfterSeconds: pending
               ? Math.max(1, Math.ceil((pending.nextPoll - (yield* Clock.currentTimeMillis)) / 1000))
               : 60,
+            ...(retryAt > 0 && { retryAt }),
             ...(own?.truncated && { truncated: true as const }),
             ...(Object.keys(partial).length > 0 && { partial }),
           };
@@ -438,7 +490,7 @@ export const make = Effect.gen(function* () {
         host,
         operation: "inboxThread",
         path,
-        allowReserve: true,
+        allowReserve: false,
       });
       const current = notificationEntry(yield* thread(response.body));
       if (
@@ -487,11 +539,12 @@ export const make = Effect.gen(function* () {
       ),
     Effect.mapError(inboxError),
   );
+  const patch = makeInboxPatch(api, identity);
   return {
     list,
     done,
     getIdentity,
     getCredentialFingerprint,
-    patch: makeInboxPatch(api, identity),
+    patch: (input: InboxPatchInput) => patch(input).pipe(Effect.mapError(inboxError)),
   };
 });

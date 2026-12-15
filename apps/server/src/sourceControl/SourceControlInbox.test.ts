@@ -80,13 +80,107 @@ function serviceLayer(inbox: NonNullable<SourceControlDriverInstance["inbox"]>) 
 
 const subscribe = Effect.fn("test.subscribe")(function* (
   service: SourceControlInbox.SourceControlInbox["Service"],
+  index = 1,
 ) {
   const events = yield* Queue.unbounded<InboxListResult>();
-  const reader = yield* service.watch(input).pipe(
+  const reader = yield* service.watch({ ...input, page: index }).pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped({ startImmediately: true }),
   );
   return { events, reader };
+});
+
+it.effect(
+  "a GitHub pause survives refreshes and remounts without blocking another credential",
+  () => {
+    let calls = 0;
+    let active = identity;
+    const retryAt = 30 * 60_000;
+    const layer = serviceLayer({
+      getCredentialFingerprint: () => Effect.succeed(active.credentialFingerprint),
+      getIdentity: () => Effect.succeed(active),
+      list: () =>
+        Effect.suspend(() => {
+          calls++;
+          return calls === 2
+            ? Effect.fail(new InboxError({ reason: "rate-limited", retryAt }))
+            : Effect.succeed(page);
+        }),
+      done: () => Effect.void,
+    });
+    return Effect.gen(function* () {
+      const service = yield* SourceControlInbox.SourceControlInbox;
+      const first = yield* subscribe(service);
+      const initial = yield* Queue.take(first.events);
+      yield* TestClock.adjust("75 seconds");
+      const limited = yield* Queue.take(first.events);
+      assert.deepEqual(limited, { ...initial, stale: "rate-limited", retryAt });
+      yield* Fiber.interrupt(first.reader);
+      assert.deepEqual(yield* service.list(input), limited);
+      const otherPage = yield* Effect.flip(service.list({ ...input, page: 2, ownIssues: true }));
+      assert.equal(otherPage.retryAt, retryAt);
+      assert.equal(calls, 2);
+      active = { ...identity, credentialFingerprint: "alternative" };
+      assert.isUndefined((yield* service.list({ ...input, ownIssues: true })).stale);
+      active = identity;
+      const restarted = yield* subscribe(service);
+      assert.deepEqual(yield* Queue.take(restarted.events), limited);
+      yield* TestClock.adjust(retryAt - 75_000 - 1);
+      assert.equal(calls, 3);
+      yield* TestClock.adjust(1);
+      assert.equal(calls, 4);
+      const recovered = yield* Queue.take(restarted.events);
+      assert.isUndefined(recovered.stale);
+      assert.isUndefined(recovered.retryAt);
+    }).pipe(Effect.provide(layer.pipe(Layer.provide(SqlitePersistence.layerMemory))));
+  },
+);
+
+it.effect("a pause on author lookups leaves notifications on the normal schedule", () => {
+  let calls = 0;
+  const layer = serviceLayer({
+    getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
+    getIdentity: () => Effect.succeed(identity),
+    list: () =>
+      Effect.sync(() => {
+        calls++;
+        return { ...page, partial: { authors: "rate-limited" as const }, retryAt: 600_000 };
+      }),
+    done: () => Effect.void,
+  });
+  return Effect.gen(function* () {
+    const service = yield* SourceControlInbox.SourceControlInbox;
+    const newest = yield* subscribe(service);
+    assert.equal((yield* Queue.take(newest.events)).retryAt, 600_000);
+    yield* TestClock.adjust("150 seconds");
+    assert.equal(calls, 3);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(SqlitePersistence.layerMemory))));
+});
+
+it.effect("the newest page keeps polling while older pages refresh less often", () => {
+  const calls: number[] = [];
+  const layer = serviceLayer({
+    getCredentialFingerprint: () => Effect.succeed(identity.credentialFingerprint),
+    getIdentity: () => Effect.succeed(identity),
+    list: ({ page: index }) =>
+      Effect.sync(() => {
+        calls.push(index ?? 1);
+        return { ...page, hasMore: index === 1 };
+      }),
+    done: () => Effect.void,
+  });
+  return Effect.gen(function* () {
+    const service = yield* SourceControlInbox.SourceControlInbox;
+    const newest = yield* subscribe(service);
+    yield* Queue.take(newest.events);
+    const older = yield* subscribe(service, 2);
+    yield* Queue.take(older.events);
+    assert.deepEqual(calls, [1, 2]);
+    yield* TestClock.adjust("225 seconds");
+    assert.deepEqual(calls, [1, 2, 1, 1, 1]);
+    yield* TestClock.adjust("105 seconds");
+    assert.equal(calls.filter((index) => index === 2).length, 2);
+  }).pipe(Effect.provide(layer.pipe(Layer.provide(SqlitePersistence.layerMemory))));
 });
 
 it.effect("one scheduled read serves both clients until the final reader leaves", () => {
@@ -271,6 +365,7 @@ it.effect(
         const watcher = yield* subscribe(service);
         const first = yield* Queue.take(watcher.events);
         assert.equal(first.stale, "rate-limited");
+        assert.equal(first.retryAt, 75_000);
         assert.isTrue(first.hasMore);
         assert.equal(reads, 2);
         failure = undefined;

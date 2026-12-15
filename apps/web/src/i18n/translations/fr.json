@@ -23831,6 +23831,12 @@
   "fa98c79005d67207": "Boîte d’envoi",
   "e8e4dcfa02a681c9": "Aucune action en attente",
   "c237763b1075b047": "Marquer comme terminé",
+  "75ddd28e7c72d1af": [
+    "Limite de requêtes GitHub atteinte. Reprise des tentatives automatiques à ",
+    ["time"],
+    "."
+  ],
+  "f26bbccf40c27760": "Limite de requêtes GitHub atteinte. La boîte de réception réessaiera automatiquement.",
   "87c50b51f61a3f93": "La synchronisation avec GitHub est retardée. Une nouvelle tentative aura lieu automatiquement.",
   "b5b2e9c63d4694dc": "Les notifications GitHub sont indisponibles. Actualisez la boîte de réception avant de marquer vos éléments comme traités.",
   "6c3c89144d289743": "Certaines données GitHub sont indisponibles. Actualisez la boîte de réception pour réessayer.",

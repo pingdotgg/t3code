@@ -71,9 +71,16 @@ const inboxDiff = createEnvironmentQueryAtomFamily(connectionAtomRuntime, {
   }),
 });
 
+// One preview RPC can fan out to several GitHub reads.
+const PREVIEW_INTERVAL_MS = 20_000;
+const MAX_ATTEMPTS = 3;
 const MAX_COMMENTS = 10;
 const MAX_PATCH = 32_768;
 const MAX_LINES = 400;
+
+function pauseKeyOf(item: InboxItem) {
+  return JSON.stringify([item.environmentId, item.host, item.accountId]);
+}
 
 function keyOf(item: InboxItem) {
   return JSON.stringify([
@@ -142,9 +149,11 @@ const isPullRequestError = Schema.is(PullRequestOperationError);
 function retryable(failure: Parameters<typeof squashAtomCommandFailure>[0]) {
   const error = squashAtomCommandFailure(failure);
   if (permanent(error)) return false;
-  if ((isInboxError(error) || isIssueError(error)) && error.reason === "rate-limited") {
-    const reset = isIssueError(error) ? error.retryAt : undefined;
-    return Math.max(reset ?? 0, Date.now() + 60_000);
+  if (
+    ((isInboxError(error) || isIssueError(error)) && error.reason === "rate-limited") ||
+    (isPullRequestError(error) && error.retryAt !== undefined)
+  ) {
+    return Math.max(error.retryAt ?? 0, Date.now() + 60_000);
   }
   if (isInboxError(error)) return error.reason === "failed";
   if (isIssueError(error)) return !error.reason;
@@ -207,11 +216,12 @@ async function readPreview(
     expectedAccountId: item.accountId,
     allowStale: false,
   };
-  let discussionPreview: Preview;
-  if (current) {
-    discussionPreview = current;
-  } else {
-    const result = await executeAtomQuery(registry, activity({ environmentId, input }), options);
+  if (!current) {
+    const result = await executeAtomQuery(
+      registry,
+      activity({ environmentId, input: { ...input, background: true } }),
+      options,
+    );
     if (result._tag === "Failure") return retryable(result);
     if (signal.aborted) return false;
     const threads = pullRequestConversationThreads(result.value);
@@ -223,7 +233,7 @@ async function readPreview(
         byId.set(comment.id, { ...comment, path: thread.path });
       }
     }
-    discussionPreview = {
+    const discussionPreview: Preview = {
       comments: discussion(
         [...byId.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
       ),
@@ -233,6 +243,8 @@ async function readPreview(
         !!result.value.reviewThreadsTruncated ||
         threads.some((thread) => !!thread.nextCommentsCursor),
     };
+    savePreview(registry, item, discussionPreview, protectedEntries);
+    return "patch" as const;
   }
   const { baseOid, headOid } = item;
   const changes =
@@ -248,7 +260,6 @@ async function readPreview(
       : await executeAtomQuery(registry, inboxDiff({ environmentId, input }), options);
   if (signal.aborted) return false;
   if (changes._tag === "Failure" || !changes.value) {
-    if (!cached) savePreview(registry, item, discussionPreview, protectedEntries);
     return changes._tag === "Failure" ? retryable(changes) : true;
   }
   const { patch, truncated } = changes.value;
@@ -257,10 +268,10 @@ async function readPreview(
     registry,
     item,
     {
-      comments: discussionPreview.comments,
+      comments: current.comments,
       patch: savedPatch,
       partial:
-        discussionPreview.partial ||
+        current.partial ||
         truncated ||
         ("nextCursor" in changes.value && !!changes.value.nextCursor) ||
         ("omittedFileStats" in changes.value && !!changes.value.omittedFileStats?.length) ||
@@ -271,22 +282,28 @@ async function readPreview(
   return false;
 }
 
+interface PreviewBudget {
+  nextReadAt: number;
+  attempts: Map<string, number>;
+  pausedUntil: Map<string, number>;
+}
+
 function schedule(
   registry: AtomRegistry.AtomRegistry,
   items: readonly InboxItem[],
-  exhausted: Set<string>,
-  pausedUntil: Map<string, number>,
+  budget: PreviewBudget,
 ) {
+  const { attempts, pausedUntil } = budget;
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout>;
   const remaining = new Map<string, number>();
   const protectedEntries = new Set<string>();
   const active = new Set(items.map(keyOf));
-  for (const key of exhausted) if (!active.has(key)) exhausted.delete(key);
+  for (const key of attempts.keys()) if (!active.has(key)) attempts.delete(key);
   const queue = [...items].reverse();
   const deferred: InboxItem[] = [];
-  const retries = new Map<string, number>();
   const advance = async () => {
+    while (deferred.length) queue.push(deferred.pop()!);
     while (queue.length && !controller.signal.aborted) {
       const item = queue.pop()!;
       const key = keyOf(item);
@@ -297,25 +314,42 @@ function schedule(
         cached?.version === previewVersion(item) &&
         (item.type === "issue" || cached.preview.patch !== undefined);
       if (cached) protectedEntries.add(previewKeyOf(item));
-      if (ready || exhausted.has(key) || available < 128_000) {
+      const count = attempts.get(key) ?? 0;
+      if (ready || count >= MAX_ATTEMPTS || available < 128_000) {
         remaining.set(id, available - (cached?.bytes ?? 0));
         continue;
       }
-      if ((pausedUntil.get(item.accountId) ?? 0) > Date.now()) {
+      const pauseKey = pauseKeyOf(item);
+      if ((pausedUntil.get(pauseKey) ?? 0) > Date.now()) {
         deferred.push(item);
         continue;
       }
-      const retry = await readPreview(registry, item, controller.signal, protectedEntries);
-      if (controller.signal.aborted) return;
-      const attempts = retries.get(key) ?? 0;
-      if (typeof retry === "number") pausedUntil.set(item.accountId, retry);
-      if (retry && attempts < 2) {
-        retries.set(key, attempts + 1);
+      // Reserve before dispatch so selection or page changes cannot restart the clock.
+      const wait = budget.nextReadAt - Date.now();
+      if (wait > 0) {
         queue.push(item);
-        timer = setTimeout(advance, attempts === 0 ? 5000 : 30_000);
+        timer = setTimeout(advance, wait);
         return;
       }
+      budget.nextReadAt = Date.now() + PREVIEW_INTERVAL_MS;
+      const retry = await readPreview(registry, item, controller.signal, protectedEntries);
+      if (controller.signal.aborted) return;
+      if (typeof retry === "number") {
+        pausedUntil.set(pauseKey, retry);
+        deferred.push(item);
+        continue;
+      }
       const entry = savedPreview(registry.get(snapshots).get(id), item);
+      if (retry === "patch" && entry?.version === previewVersion(item)) {
+        attempts.delete(key);
+        queue.push(item);
+        continue;
+      }
+      if (retry === true && count + 1 < MAX_ATTEMPTS) {
+        attempts.set(key, count + 1);
+        queue.push(item);
+        continue;
+      }
       remaining.set(id, available - (entry?.bytes ?? 0));
       if (entry) protectedEntries.add(previewKeyOf(item));
       if (
@@ -323,16 +357,12 @@ function schedule(
         retry ||
         (item.type === "pullRequest" && entry.preview.patch === undefined)
       )
-        exhausted.add(key);
-      if (queue.length) {
-        timer = setTimeout(advance, 3000);
-        return;
-      }
+        attempts.set(key, MAX_ATTEMPTS);
+      else attempts.delete(key);
     }
     if (deferred.length && !controller.signal.aborted) {
       let next = Infinity;
-      for (const item of deferred) next = Math.min(next, pausedUntil.get(item.accountId) ?? 0);
-      while (deferred.length) queue.push(deferred.pop()!);
+      for (const item of deferred) next = Math.min(next, pausedUntil.get(pauseKeyOf(item)) ?? 0);
       timer = setTimeout(advance, Math.max(3000, Math.min(86_400_000, next - Date.now())));
     }
   };
@@ -346,8 +376,11 @@ function schedule(
 export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, offline: boolean) {
   const registry = useContext(RegistryContext);
   const selected = useAtomValue(priority);
-  const exhausted = useRef(new Set<string>());
-  const pausedUntil = useRef(new Map<string, number>());
+  const budget = useRef<PreviewBudget>({
+    nextReadAt: 0,
+    attempts: new Map(),
+    pausedUntil: new Map(),
+  });
   const saved = useAtomValue(pages);
   const targets =
     enabled && !offline
@@ -373,10 +406,10 @@ export function useInboxPrefetch(items: readonly InboxItem[], enabled: boolean, 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel outstanding reads on disconnect, account changes or opt-out.
   useEffect(() => {
     if (windowKey === null) {
-      exhausted.current.clear();
+      budget.current.attempts.clear();
       return;
     }
-    return schedule(registry, currentTargets(), exhausted.current, pausedUntil.current);
+    return schedule(registry, currentTargets(), budget.current);
   }, [registry, windowKey]);
 }
 
