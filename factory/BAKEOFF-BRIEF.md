@@ -12,9 +12,10 @@ Never: a dark theme or dark panels; gradients, purple, glossy 3D, emoji; T3 Code
 IMAGES. No photographs on this screen. You may generate non-photographic supporting art only: contour linework, ruled paper texture, small illustrated marks, an Infinite Arch monogram built from type. Save each generated asset's prompt next to it. Pick each direction's assets ONCE and share them between both builds in the bake-off.
 
 BAKE-OFF: impeccable vs taste. Build every direction twice, once with each design skill, so the skills compete on the same brief.
+
 - impeccable: `.agents/skills/impeccable/`. Builds go in factory/bakeoff/impeccable/v1/ ... impeccable/v5/.
 - taste: the design-taste-frontend skill (install with `npx skills add https://github.com/Leonxlnx/taste-skill --skill "design-taste-frontend"`). Builds go in factory/bakeoff/taste/v1/ ... taste/v5/.
-Keep it fair. Same data and generated assets for both builds of a direction, so the skill is the only variable. Each build uses only its own design skill: no peeking at the other build, and no borrowing from it. Same copy, intent, guardrails and direction brief for both. Do NOT blend directions. Each version commits fully to its own aesthetic.
+  Keep it fair. Same data and generated assets for both builds of a direction, so the skill is the only variable. Each build uses only its own design skill: no peeking at the other build, and no borrowing from it. Same copy, intent, guardrails and direction brief for both. Do NOT blend directions. Each version commits fully to its own aesthetic.
 
 --- DIRECTION 1 (v1): The Almanac ---
 Aesthetic: a farmer's almanac for software. Dated entries, two-column ledger pages, small caps section heads, gold rules between sections, the day's weather replaced by the day's crew conditions (live, capped, reset times), jobs listed like the day's tasks with marginal notes.
@@ -37,6 +38,7 @@ Aesthetic: a cream pegboard in a craftsman's shop. Columns for queued, building,
 Hero: the board itself with the Needs you column first and highlighted in gold.
 
 When done:
+
 1. Screenshot all ten builds at 1440, 768 and 390.
 2. Judge every pair with neutral tools that belong to neither side: web-design-guidelines findings, Lighthouse (performance and accessibility), a check that every spec section and every job, crew and model from the snapshot appears, and a count of guardrail misses.
 3. Cross-check: run impeccable's critique on the taste builds and taste's audit on the impeccable builds.
