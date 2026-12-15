@@ -76,4 +76,17 @@ describe("chat canvas model", () => {
     expect(store.getState().measurements.narrowestWidth).toBe(900);
     expect(store.getState()).not.toBe(measured);
   });
+
+  it("updates the composer height alone, for the panel state already measured", () => {
+    const store = createChatCanvasStore();
+    store.getState().setComposerHeight(220, false);
+    expect(store.getState().measurementsByRightPanel.closed).toBeUndefined();
+    store.getState().setMeasurements(measurements(1400), false);
+    const measured = store.getState();
+    store.getState().setComposerHeight(180, false);
+    expect(store.getState()).toBe(measured);
+    store.getState().setComposerHeight(220, false);
+    expect(store.getState().measurements).toEqual({ ...measurements(1400), composerHeight: 220 });
+    expect(store.getState().measurementsByRightPanel.closed).toBe(store.getState().measurements);
+  });
 });
