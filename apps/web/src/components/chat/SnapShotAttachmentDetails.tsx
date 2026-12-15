@@ -1,4 +1,5 @@
 import type { SnapShotSource } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
 import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
@@ -238,7 +239,10 @@ export function SnapShotAttachmentDetails({
             onCopySnapshot={onCopySnapshot}
           />
         </div>
-        <div className="truncate text-3xs leading-3.5 text-white/70">
+        <div
+          className="truncate text-3xs leading-3.5 text-white/70"
+          dir={source.windowTitle ? textDirection(source.windowTitle) : undefined}
+        >
           {source.windowTitle || gt`Captured window`}
         </div>
       </div>
