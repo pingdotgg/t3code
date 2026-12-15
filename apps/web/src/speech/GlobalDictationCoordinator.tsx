@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { msg, useMessages, type M } from "gt-react";
+import { resolveVoiceInputState } from "@t3tools/client-runtime/voice-input";
 import type { DesktopGlobalDictationEvent } from "@t3tools/contracts";
 import { toastManager } from "../components/ui/toast";
 import { useClientSettings, useClientSettingsHydrated } from "../hooks/useSettings";
@@ -44,7 +45,7 @@ function listenForGlobalDictation(
       if (!current || active !== current) return;
       if (session.ownerKey !== current.ownerKey) return settle(true);
       if (session.state.phase === "error") {
-        reportError(session.state.error);
+        reportError(resolveVoiceInputState(session.state, m).error);
         settle(true);
       } else if (session.state.phase === "idle") {
         if (current.released || current.text === null) settle(false);

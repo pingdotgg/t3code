@@ -931,7 +931,7 @@ it.each([true, false])(
   async (granted) => {
     const { bridge, send } = setupGlobalDictation(granted ? "env-a" : null);
     using _bridge = stubGlobal("desktopBridge", bridge);
-    await using _screen = await render(<GlobalDictationCoordinator />);
+    await using _screen = await render(<GlobalDictationCoordinator />, { locale: "de" });
     vi.mocked(toastManager.add).mockClear();
     mocks.transcripts.push(new Error("failed"));
     await act(async () => {
@@ -944,6 +944,13 @@ it.each([true, false])(
       expect(bridge.finishGlobalDictation).toHaveBeenCalledExactlyOnceWith("external", null),
     );
     expect(toastManager.add).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+    if (granted) {
+      expect(toastManager.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: "Diese Aufnahme konnte nicht transkribiert werden.",
+        }),
+      );
+    }
     expect(mocks.microphoneRequests).toEqual(granted ? ["env-a"] : []);
   },
 );
