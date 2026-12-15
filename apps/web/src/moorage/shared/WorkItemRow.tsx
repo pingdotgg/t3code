@@ -1,4 +1,6 @@
 /* oxlint-disable t3code/no-untranslated-copy -- prototype copy, English only */
+import { useGT } from "gt-react";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge } from "~/components/ui/badge";
@@ -7,6 +9,7 @@ import { cn } from "~/lib/utils";
 import { itemKey, KIND_LABEL } from "../panel/workItem";
 import type { WorkRowView } from "../products/model";
 import { KIND_ICON, STATUS_LOOK, itemStatus } from "./look";
+import { workSortDescending, type WorkSort, type WorkSortKey } from "./workSort";
 
 const PRIORITY_LABEL = { p0: "Urgent", p1: "High", p2: "Medium", p3: "Low" } as const;
 
@@ -31,19 +34,91 @@ const COLUMN = {
 
 const LINE = "flex w-full min-w-0 items-center gap-3 px-4 text-left";
 
+/** A column's name; with `onSort`, a click sorts by it and the sorted one shows which way. */
+function ColumnName({
+  column,
+  className,
+  sort,
+  onSort,
+  children,
+}: {
+  readonly column: WorkSortKey;
+  readonly className: string;
+  readonly sort: WorkSort | undefined;
+  readonly onSort: ((key: WorkSortKey) => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  if (!onSort) return <span className={className}>{children}</span>;
+  const sorted = sort?.key === column;
+  const descending = sorted && workSortDescending(sort);
+  const Arrow = descending ? ArrowDownIcon : ArrowUpIcon;
+  return (
+    <span className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={cn(
+          "relative rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          sorted && "text-foreground",
+        )}
+      >
+        {children}
+        {sorted ? (
+          <>
+            {/* Drawn in the gap beside the name: ID and Size have no width to spare. */}
+            <Arrow aria-hidden className="absolute top-1/2 left-full size-3 -translate-y-1/2" />
+            <span className="sr-only">
+              {descending ? gt`sorted descending` : gt`sorted ascending`}
+            </span>
+          </>
+        ) : null}
+      </button>
+    </span>
+  );
+}
+
 /** The names of the columns, above a list of items. */
-export function WorkItemHead({ showProject = false }: { readonly showProject?: boolean }) {
+export function WorkItemHead({
+  showProject = false,
+  sort,
+  onSort,
+}: {
+  readonly showProject?: boolean;
+  /** The list's order, shown on its column. */
+  readonly sort?: WorkSort;
+  readonly onSort?: (key: WorkSortKey) => void;
+}) {
+  const name = { sort, onSort };
   return (
     <div className="@container/row sticky top-0 z-[1] bg-background">
       <div className={cn(LINE, "h-9 border-b text-xs text-muted-foreground @max-lg/row:hidden")}>
-        <span className={COLUMN.number}>ID</span>
-        <span className="min-w-0 flex-1">Title</span>
-        {showProject ? <span className={COLUMN.project}>Project</span> : null}
-        <span className={COLUMN.state}>State</span>
-        <span className={COLUMN.area}>Area</span>
-        <span className={COLUMN.priority}>Priority</span>
-        <span className={cn(COLUMN.size, "normal-case")}>Size</span>
-        <span className={COLUMN.updated}>Updated</span>
+        <ColumnName column="number" className={COLUMN.number} {...name}>
+          ID
+        </ColumnName>
+        <ColumnName column="title" className="min-w-0 flex-1" {...name}>
+          Title
+        </ColumnName>
+        {showProject ? (
+          <ColumnName column="project" className={COLUMN.project} {...name}>
+            Project
+          </ColumnName>
+        ) : null}
+        <ColumnName column="state" className={COLUMN.state} {...name}>
+          State
+        </ColumnName>
+        <ColumnName column="area" className={COLUMN.area} {...name}>
+          Area
+        </ColumnName>
+        <ColumnName column="priority" className={COLUMN.priority} {...name}>
+          Priority
+        </ColumnName>
+        <ColumnName column="size" className={cn(COLUMN.size, "normal-case")} {...name}>
+          Size
+        </ColumnName>
+        <ColumnName column="updated" className={COLUMN.updated} {...name}>
+          Updated
+        </ColumnName>
       </div>
     </div>
   );

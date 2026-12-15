@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { FlagIcon } from "lucide-react";
 
 import { PageEmptyState } from "~/components/PageEmptyState";
-import { MilestoneView } from "../panel/MilestoneView";
+import { MilestoneView, type MilestoneChoices } from "../panel/MilestoneView";
 import type { WorkScope } from "../products/data";
 import type { MilestoneView as MilestoneEntry } from "../products/model";
 import { PageSidebarChoices } from "../sidebar/PageSidebar";
@@ -42,12 +42,15 @@ export function MilestonesMain({
   milestone,
   panelRef,
   selected,
+  choices,
   onRun,
 }: {
   readonly milestone: MilestoneEntry | null;
   readonly panelRef: ScopedThreadRef;
   /** The open item beside it, as `project:number`. */
   readonly selected: string | null;
+  /** The items' order and kinds, which the page's address keeps. */
+  readonly choices: MilestoneChoices;
   readonly onRun: (milestone: MilestoneEntry) => void;
 }) {
   if (!milestone)
@@ -67,6 +70,7 @@ export function MilestonesMain({
       milestoneKey={milestone.key}
       threadRef={panelRef}
       selected={selected}
+      choices={choices}
       onRun={() => onRun(milestone)}
     />
   );
