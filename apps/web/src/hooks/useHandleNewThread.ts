@@ -176,6 +176,13 @@ export function createNewThreadHandler(router: AnyRouter) {
         candidate.id === projectRef.projectId &&
         candidate.environmentId === projectRef.environmentId,
     );
+    // The sidebar opens the tab that lists the new thread. A scratch project reads as a regular
+    // one until its machine's config arrives, so the tab waits for that config.
+    if (project && environmentServerConfigs.has(projectRef.environmentId)) {
+      useUiStateStore
+        .getState()
+        .setSidebarThreadTab(project.isScratch === true ? "no-project" : "projects");
+    }
     const projectSettings = resolveProjectSettings(
       targetServerSettings,
       project?.id ?? null,

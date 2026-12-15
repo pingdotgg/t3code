@@ -14,6 +14,8 @@ const TAB_LABELS = {
 export function SidebarThreadTabs(props: {
   readonly tab: ThreadListTab;
   readonly awaitingUserCount: (tab: ThreadListTab) => number;
+  /** The shortcut that starts a thread in each tab, from any tab. */
+  readonly newThreadShortcutLabels: Record<ThreadListTab, string | null>;
   readonly onTabChange: (tab: ThreadListTab) => void;
 }) {
   const gt = useGT();
@@ -32,9 +34,18 @@ export function SidebarThreadTabs(props: {
     >
       {(["projects", "no-project"] as const).map((tab) => {
         const awaiting = props.awaitingUserCount(tab);
+        const shortcutLabel = props.newThreadShortcutLabels[tab];
         return (
           <Toggle key={tab} value={tab} className="flex-1">
             {m(TAB_LABELS[tab])}
+            {shortcutLabel === null ? null : (
+              <span
+                aria-hidden
+                className="font-normal text-muted-foreground/55 tabular-nums pointer-coarse:hidden"
+              >
+                {shortcutLabel}
+              </span>
+            )}
             {awaiting > 0 ? (
               <span
                 className="min-w-4 rounded-full bg-warning/16 px-1 text-3xs leading-4 text-warning-foreground tabular-nums"

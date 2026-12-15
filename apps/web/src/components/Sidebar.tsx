@@ -108,6 +108,7 @@ import { isElectron } from "../env";
 import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
+  simplestShortcutLabelForCommand,
   threadJumpCommandForIndex,
   threadJumpIndexFromCommand,
   threadTraversalDirectionFromCommand,
@@ -3740,11 +3741,16 @@ export default function Sidebar({
     openCommandPalette({ open: "new-thread-in" });
   };
 
-  const newThreadShortcutLabel =
-    shortcutLabelForCommand(keybindings, "chat.new") ??
-    (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
-      ? shortcutLabelForCommand(keybindings, "chat.newLocal")
-      : undefined);
+  const newThreadShortcutLabels = {
+    projects: simplestShortcutLabelForCommand(keybindings, "chat.new"),
+    "no-project": simplestShortcutLabelForCommand(keybindings, "chat.newWithoutProject"),
+  };
+  const newThreadShortcutLabel = inNoProjectTab
+    ? newThreadShortcutLabels["no-project"]
+    : (newThreadShortcutLabels.projects ??
+      (shouldCreateNewThreadInCurrentProject(false, scopeGroups.length, projectGroups.length)
+        ? shortcutLabelForCommand(keybindings, "chat.newLocal")
+        : undefined));
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
   return (
     <SidebarFolderDrop>
@@ -3815,6 +3821,7 @@ export default function Sidebar({
               <SidebarThreadTabs
                 tab={threadTab}
                 awaitingUserCount={awaitingUserCount}
+                newThreadShortcutLabels={newThreadShortcutLabels}
                 onTabChange={setThreadTab}
               />
             </div>

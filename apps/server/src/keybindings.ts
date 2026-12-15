@@ -120,6 +120,11 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
     rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
+  {
+    id: "chat.newWithoutProject:alt+n",
+    alongside: defaultKeybinding("chat.newWithoutProject", "mod+alt+n"),
+    rule: defaultKeybinding("chat.newWithoutProject", "alt+n"),
+  },
   // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
   // would also outrank the new Mac rule as the shortcut the Usage page shows.
   {

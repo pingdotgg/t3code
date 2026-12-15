@@ -10,9 +10,9 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ### Start without a project
 
-Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Threads don't require a project. Pick **No project** (or press `alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
 
-- The switch at the top of the thread list keeps these threads apart: **No project** lists them from every machine, and **Projects** lists everything else. Each side shows how many of its threads wait on you, and the app remembers your choice.
+- The switch at the top of the thread list keeps these threads apart: **No project** lists them from every machine, and **Projects** lists everything else. Each side shows how many of its threads wait on you, and the app remembers your choice. On web and desktop, each side also shows the shortcut that starts a thread there (`mod+n` for **Projects**, `alt+n` for **No project**); it works from either side, and the list moves to the side that holds the new thread.
 - On web and desktop, each side keeps its place: switching back returns to the thread you had open there, as you left it (chat position, side panel, and the spot in the list). The first time you switch to **No project**, it opens a scratch draft, so you can type right away. While it is selected, **New thread** starts a scratch thread, and opening the app starts a draft there. On mobile, tap the bar at the bottom of the list to start one with the keyboard already open.
 - **No project** hides threads that an agent started, such as threads a bot opened over MCP. Use the agent button next to search (web/desktop) or the list filter (mobile) to show them.
 - Deleting a scratch thread leaves its folder on disk.
