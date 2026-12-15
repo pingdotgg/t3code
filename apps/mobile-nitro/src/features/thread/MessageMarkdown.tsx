@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  AssetResource,
+  EnvironmentId,
+  OrchestrationV2MessageMediaSizes,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
@@ -95,13 +101,17 @@ const IMAGE_BLOCK_LAYOUT = { gap: 6, alignItems: "flex-start" } as const;
 const CAPTION_LAYOUT = { flexShrink: 1 } as const;
 
 /**
- * apps/mobile's resolveFileChipTarget: `~/` expands against the workspace's home. A path inside
+ * apps/mobile's resolveFileChipTarget: `~/` expands against the environment's home. A path inside
  * the workspace opens workspace-relative, so the file viewer names its project.
  */
-function threadFilePaths(path: string, workspaceRoot: string | null) {
+function threadFilePaths(
+  path: string,
+  workspaceRoot: string | null,
+  homeDirectory: string | undefined,
+) {
   const resolved =
     HOME_PATH.test(path) && workspaceRoot !== null
-      ? resolvePathLinkTarget(path, workspaceRoot)
+      ? resolvePathLinkTarget(path, workspaceRoot, homeDirectory)
       : path;
   if (HOME_PATH.test(resolved)) return null;
   const inside = workspaceRelativeFilePath(resolved, workspaceRoot);
@@ -128,6 +138,10 @@ function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
     appAtomRegistry.get(projectAtomOrNone(threadRef.environmentId, projectId))?.workspaceRoot ??
     null
   );
+}
+
+function environmentHomeDirectory(environmentId: EnvironmentId): string | undefined {
+  return appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.homeDirectory;
 }
 
 function linkedThreadRef(link: ThreadLink, messageEnvironmentId: EnvironmentId): ScopedThreadRef {
@@ -320,7 +334,11 @@ function openMessageLink(
       // A markdown file's own links are relative to its folder, like apps/mobile's file preview.
       const path =
         directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory);
-      const paths = threadFilePaths(path, threadWorkspaceRoot(threadRef));
+      const paths = threadFilePaths(
+        path,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      );
       if (paths !== null) {
         navigation.push("ThreadFile", {
           ...threadRef,
@@ -388,11 +406,13 @@ function fileLinkPaths(
   target: MessageLinkTarget,
   directory: string | null,
   workspaceRoot: string | null,
+  homeDirectory: string | undefined,
 ) {
   if (target.kind !== "file") return null;
   return threadFilePaths(
     directory === null ? target.path : resolveMarkdownLinkPath(target.path, directory),
     workspaceRoot,
+    homeDirectory,
   );
 }
 
@@ -424,10 +444,14 @@ function threadLinkMenusJson(
   if (urls.size === 0) return "";
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
+  const homeDirectory = environmentHomeDirectory(threadRef.environmentId);
   const menus = [];
   for (const [url, kindUrl] of urls) {
     const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
-    const ids = messageLinkMenuItems(target, fileLinkPaths(target, directory, workspaceRoot));
+    const ids = messageLinkMenuItems(
+      target,
+      fileLinkPaths(target, directory, workspaceRoot, homeDirectory),
+    );
     if (ids.length === 0) continue;
     menus.push({
       url,
@@ -475,7 +499,12 @@ function runLinkMenuAction(
       return;
     case "copy-full-path":
     case "copy-relative-path": {
-      const paths = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef));
+      const paths = fileLinkPaths(
+        target,
+        directory,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      );
       const path = id === "copy-full-path" ? paths?.fullPath : paths?.relativePath;
       if (path != null)
         void copyText(formatFilePathForClipboard(path, paths?.fullPath ?? path)).catch(
@@ -484,7 +513,12 @@ function runLinkMenuAction(
       return;
     }
     case "save": {
-      const fullPath = fileLinkPaths(target, directory, threadWorkspaceRoot(threadRef))?.fullPath;
+      const fullPath = fileLinkPaths(
+        target,
+        directory,
+        threadWorkspaceRoot(threadRef),
+        environmentHomeDirectory(threadRef.environmentId),
+      )?.fullPath;
       if (fullPath == null) return;
       void refreshAssetUrl(threadRef.environmentId, {
         _tag: "media-file",
@@ -658,6 +692,8 @@ interface MessageMarkdownProps {
   readonly directory?: string | null;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
+  /** Sizes the server read for the message's local images; placeholders take them before loading. */
+  readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
 }
 
 /**
@@ -692,7 +728,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
   },
 ) {
-  const { threadRef, directory = null, mentionTarget } = props;
+  const { threadRef, directory = null, mentionTarget, mediaSizes } = props;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
   const workspaceRoot = useThreadWorkspaceRoot(threadRef);
@@ -710,7 +746,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       } else if (mention.kind === "model") {
         void showAlert(mention.title, mention.details);
       } else if (mention.instructionsPath !== undefined) {
-        const paths = threadFilePaths(mention.instructionsPath, threadWorkspaceRoot(threadRef));
+        const paths = threadFilePaths(
+          mention.instructionsPath,
+          threadWorkspaceRoot(threadRef),
+          environmentHomeDirectory(threadRef.environmentId),
+        );
         if (paths !== null) navigation.push("ThreadFile", { ...threadRef, path: paths.open });
       }
     },
@@ -858,11 +898,12 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         threadRef={threadRef}
         mediaContext={mediaContext}
         image={image}
+        storedSize={mediaSizes?.[markdownImageSizeKey(image.url)]}
         gallery={gallery}
         onLinkPress={onLinkPress}
       />
     ),
-    [threadRef, mediaContext, gallery, onLinkPress],
+    [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
   );
 
   if (inlineAssets.length > 0) {
@@ -947,6 +988,7 @@ function MessageImage(props: {
   readonly threadRef: ScopedThreadRef;
   readonly mediaContext: MessageImageContext;
   readonly image: MarkdownImage;
+  readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly gallery: MessageImageGallery;
   readonly onLinkPress: (url: string) => void;
 }) {
@@ -1026,6 +1068,7 @@ function MessageImage(props: {
       svg={resolved.svg}
       title={resolved.title}
       alt={resolved.alt}
+      storedSize={props.storedSize}
       width={width}
       gallery={gallery}
       navigation={navigation}
@@ -1063,6 +1106,7 @@ function EnvironmentMessageImage(props: {
   readonly svg: boolean;
   readonly title: string;
   readonly alt: string;
+  readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly width: number;
   readonly gallery: MessageImageGallery;
   readonly navigation: Navigation;
@@ -1084,6 +1128,7 @@ function EnvironmentMessageImage(props: {
   } | null>(null);
   const knownDimensions =
     serverDimensions ??
+    props.storedSize ??
     (measured?.key === cacheKey ? measured.dimensions : undefined) ??
     cachedImageDimensions(cacheKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);

@@ -450,6 +450,19 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
 }
 
+/** The endpoint drawn lower in stacked view, where Pierre pins the comment button. */
+export function diffSelectionBottom(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): { lineNumber: number; side: SelectionSide | undefined } {
+  const start = { lineNumber: range.start, side: range.side };
+  const end = { lineNumber: range.end, side: range.endSide ?? range.side };
+  return findDiffReviewLineIndex(fileDiff, start.lineNumber, start.side) >
+    findDiffReviewLineIndex(fileDiff, end.lineNumber, end.side)
+    ? start
+    : end;
+}
+
 export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }

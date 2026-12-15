@@ -14266,5 +14266,73 @@
   "280f5129804c69ed": [["label"], " (facultatif)"],
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
-  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin."
+  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rapport de retour T3 rédigé"],
+        "other": [["count"], " rapports de retour T3 rédigés"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
+        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retour T3 rédigé",
+        "declined": "Refus de rédiger un retour T3",
+        "failed": "Impossible de rédiger un retour T3",
+        "inProgress": "Rédaction d’un retour T3",
+        "other": "Rédaction d’un retour T3",
+        "stopped": "Arrêt de la rédaction d’un retour T3"
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Outils T3 recherchés ", ["count"], " fois"],
+        "other": ["Outils T3 recherchés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"],
+        "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Outils T3 recherchés",
+        "declined": "Refus de rechercher des outils T3",
+        "failed": "Impossible de rechercher des outils T3",
+        "inProgress": "Recherche d’outils T3",
+        "other": "Recherche d’outils T3",
+        "stopped": "Arrêt de la recherche d’outils T3"
+      }
+    ]
+  ]
 }
