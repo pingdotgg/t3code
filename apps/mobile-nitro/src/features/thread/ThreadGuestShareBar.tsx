@@ -1,3 +1,4 @@
+import { activeGuestShareLabel } from "@t3tools/client-runtime/state/guest-share";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -124,9 +125,7 @@ export function ThreadGuestShareBar(props: {
       >
         {expiredAt === share.expiresAt
           ? m(msg("Guest link expired"))
-          : share.guestName === null
-            ? m(msg("Guest link active"))
-            : m(msg`${{ guestName: share.guestName }} is a guest`)}
+          : activeGuestShareLabel(share, m)}
       </Text>
       <Button
         label={m(msg("Stop sharing"))}

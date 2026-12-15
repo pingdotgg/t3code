@@ -55,7 +55,7 @@ function withPendingFrom(
   return new Set([...awaiting, ...pending.map((message) => message.id)]);
 }
 
-/** A snapshot keeps each queued run's message, so a page opened while one waits learns of it. */
+/** Trusted messages can enter the queue without ever appearing as pending. */
 function withQueuedFrom(
   awaiting: ReadonlySet<GuestMessageId>,
   projection: OrchestrationV2ThreadProjection,
@@ -144,8 +144,13 @@ export function applyGuestStreamEvent(
           : event.item.kind === "event" && event.item.event.type === "turn-item.updated"
             ? [event.item.event.payload]
             : [];
+      const checkQueue =
+        event.item.kind === "snapshot" ||
+        (event.item.kind === "event" &&
+          event.item.event.type === "message.updated" &&
+          event.item.event.payload.context?.guest !== undefined);
       const awaiting =
-        event.item.kind === "snapshot" && next.projection !== null
+        checkQueue && next.projection !== null
           ? withQueuedFrom(state.awaitingRowIds, next.projection)
           : state.awaitingRowIds;
       return {

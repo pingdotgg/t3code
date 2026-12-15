@@ -2,6 +2,7 @@ import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
+  GUEST_SKILLS_ROUTE,
   GuestShareId,
   GuestStreamEvent,
   MessageId,
@@ -221,6 +222,65 @@ describe("GuestPage", () => {
     expect(socket).not.toHaveBeenCalled();
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
+    await expect.element(screen.getByText("The owner approves each message")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Skills" })).not.toBeInTheDocument();
+  });
+
+  it("shows the live thread without a composer for a view-only link", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using _session = vi
+      .spyOn(window, "fetch")
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource([
+          { type: "view", view: { ...view, permission: "view" } },
+          ...opening([run("run-1", 1, "completed")], items).slice(1),
+        ]) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("View only")).toBeVisible();
+    await expect.element(screen.getByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
+    await expect.element(screen.getByLabelText("Files to attach")).not.toBeInTheDocument();
+  });
+
+  it("completes host skills for a trusted guest and sends the same mentions as the owner", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    using fetchSpy = vi
+      .spyOn(window, "fetch")
+      .mockImplementation(async (url) =>
+        url === `${GUEST_SKILLS_ROUTE}?share=${SHARE_ID}`
+          ? Response.json([{ name: "arena" }, { name: "poteto-mode" }])
+          : new Response(null, { status: 204 }),
+      );
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource([
+          { type: "view", view: { ...view, permission: "trusted" } },
+          ...opening([run("run-1", 1, "completed")], items).slice(1),
+        ]) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    const composer = screen.getByRole("textbox", { name: "Message" });
+    await userEvent.click(screen.getByRole("button", { name: "Skills" }));
+    await expect.element(screen.getByText("poteto-mode")).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(composer).toHaveValue("$poteto-mode ");
+    await userEvent.keyboard("compare /ar{Escape}");
+    await expect.element(screen.getByRole("listbox")).not.toBeInTheDocument();
+    await userEvent.keyboard("e");
+    await expect.element(screen.getByRole("option", { name: /arena/ })).toBeVisible();
+    await userEvent.click(screen.getByRole("option", { name: /arena/ }));
+    await expect.element(composer).toHaveValue("$poteto-mode compare $arena ");
+    const sends = () =>
+      fetchSpy.mock.calls.filter(([url]) => url === `/api/guest/messages?share=${SHARE_ID}`);
+    expect(sends()).toHaveLength(0);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(composer).toHaveValue("");
+    const body = sends()[0]?.[1]?.body;
+    expect(body instanceof FormData && body.get("text")).toBe("$poteto-mode compare $arena");
   });
 
   it("sends attached files with the message, as form data", async () => {

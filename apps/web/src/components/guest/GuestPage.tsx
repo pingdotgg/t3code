@@ -66,6 +66,7 @@ import {
   parseGuestStreamEvent,
   unplacedGuestMessages,
 } from "./guestStream.logic";
+import { useGuestSkillMenu } from "./useGuestSkillMenu";
 import { guestTurnItemSource } from "./guestTurnItemSource";
 
 interface GuestEntry {
@@ -431,7 +432,7 @@ function NameForm({
         <T context="verb, join a shared thread">Join</T>
       </Button>
       <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
+        <T>The owner sees your name when you join.</T>
       </p>
     </form>
   );
@@ -439,7 +440,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, title, expiresAt, messages, model, permission = "approval" },
   projection,
   awaitingRowIds,
   historyControls,
@@ -466,6 +467,11 @@ function GuestThread({
     <>
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium">{title}</h1>
+        {permission === "view" ? (
+          <span className="text-xs text-muted-foreground">
+            <T>View only</T>
+          </span>
+        ) : null}
         <ExpiryLabel expiresAt={expiresAt} />
       </header>
       <HostImageUrlContext value={hostImageUrl}>
@@ -492,11 +498,18 @@ function GuestThread({
             );
           }}
         >
-          {({ scrollToEnd }) => (
-            <div className={cn(LANE, "shrink-0 pb-4")}>
-              <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
-            </div>
-          )}
+          {({ scrollToEnd }) =>
+            permission === "view" ? null : (
+              <div className={cn(LANE, "shrink-0 pb-4")}>
+                <GuestComposer
+                  trusted={permission === "trusted"}
+                  shareId={shareId}
+                  model={model}
+                  onSent={scrollToEnd}
+                />
+              </div>
+            )
+          }
         </ReadOnlyThreadTimeline>
       </HostImageUrlContext>
     </>
@@ -608,12 +621,14 @@ function StagedImage({ file }: { readonly file: File }) {
 }
 
 function GuestComposer({
+  trusted,
   shareId,
   model,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly trusted: boolean;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -627,6 +642,11 @@ function GuestComposer({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nextFileKey = useRef(0);
   const textEdits = useRef(0);
+  const edit = (next: string) => {
+    textEdits.current += 1;
+    setText(next);
+  };
+  const skills = useGuestSkillMenu(shareId, trusted ? model.driver : null, text, edit);
   const { resolvedTheme } = useTheme();
   const addFiles = (added: ReadonlyArray<File>) => {
     if (added.length === 0) return;
@@ -665,6 +685,7 @@ function GuestComposer({
     }
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (skills.handleKey(event)) return;
     // Same as the app composer: Enter sends, Shift/Alt+Enter and IME composition are left alone.
     if (
       event.key === "Enter" &&
@@ -688,7 +709,7 @@ function GuestComposer({
   };
   return (
     <form
-      className="flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-composer dark:shadow-composer-dark"
+      className="relative flex flex-col gap-2 rounded-3xl border border-border bg-card px-4 pt-3 pb-2.5 shadow-composer dark:shadow-composer-dark"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -737,22 +758,20 @@ function GuestComposer({
           ))}
         </ul>
       ) : null}
+      {skills.menu}
       <textarea
+        {...skills.inputProps}
         aria-label={gt({ context: "message input" })`Message`}
         placeholder={gt({ context: "message input" })`Message`}
         rows={2}
         dir={markdownProseDirection(text)}
         maxLength={GUEST_MESSAGE_MAX_LENGTH}
         value={text}
-        onChange={(event) => {
-          textEdits.current += 1;
-          setText(event.target.value);
-        }}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
         className="max-h-60 min-h-12 w-full resize-none bg-transparent text-sm outline-none field-sizing-content placeholder:text-placeholder"
       />
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-x-3 gap-y-1 max-sm:flex-wrap">
         <input
           ref={fileInputRef}
           type="file"
@@ -771,21 +790,29 @@ function GuestComposer({
         >
           <ComposerControlIcon icon={PaperclipIcon} />
         </ComposerControl>
+        {skills.button}
         <GuestModelLabel model={model} />
         {error !== null ? (
-          <p role="alert" className="min-w-0 flex-1 text-xs text-destructive">
+          <p
+            role="alert"
+            className="min-w-0 flex-1 text-xs text-destructive max-sm:order-last max-sm:flex-[0_0_100%]"
+          >
             {error}
           </p>
         ) : (
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground max-sm:order-last max-sm:flex-[0_0_100%]">
+            {trusted ? (
+              <T>Messages go directly to the agent.</T>
+            ) : (
+              <T>The owner approves each message</T>
+            )}
           </p>
         )}
         <button
           type="submit"
           aria-label={gt({ context: "verb, sends the message" })`Send`}
           disabled={sending || (text.trim() === "" && files.length === 0)}
-          className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs hover:bg-message-action-hover focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
+          className="ms-auto flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-message-action text-message-action-foreground shadow-xs hover:bg-message-action-hover focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
         >
           <ArrowUpIcon aria-hidden className="size-4" />
         </button>

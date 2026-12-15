@@ -1,10 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
+import {
+  guestSharePermissions,
+  guestPermissionLabels,
+  guestPermissionDescriptions,
+  guestShareNotice,
+} from "@t3tools/client-runtime/state/guest-share";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, type GuestSharePermission } from "@t3tools/contracts";
 import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
@@ -22,7 +29,8 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import { serverEnvironment, environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadGuestShare } from "./ThreadGuestShareBar";
@@ -71,6 +79,14 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const createGuestShare = useAtomCommand(serverEnvironment.createGuestShare, {
     reportFailure: false,
   });
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const permissions = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    guestSharePermissions(
+      configs.get(environmentId)?.environment.capabilities.guestSharePermissions,
+      canOperate,
+    ),
+  );
+  const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
@@ -88,7 +104,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({
+      environmentId,
+      input: { threadId, ...(permission === "approval" ? {} : { permission }) },
+    });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -145,6 +164,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       {createdLink !== null ? (
         <>
           <View className="gap-2">
+            <Text className="text-sm font-medium text-foreground">
+              {m(guestPermissionLabels[createdLink.share.permission ?? "approval"])}
+            </Text>
             <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
                 {createdLink.url}
@@ -185,10 +207,25 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               />
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
-              <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
-              </T>
+              {m(guestShareNotice)}
+            </Text>
+          </View>
+          <View className="gap-2">
+            {permissions.length > 1
+              ? permissions.map((option) => (
+                  <Button
+                    key={option}
+                    label={m(guestPermissionLabels[option])}
+                    tone={permission === option ? "primary" : "secondary"}
+                    {...(permission === option ? { icon: "checkmark" as const } : {})}
+                    fullWidth
+                    disabled={creating}
+                    onPress={() => setPermission(option)}
+                  />
+                ))
+              : null}
+            <Text className="text-sm text-foreground-secondary">
+              {m(guestPermissionDescriptions[permission])}
             </Text>
           </View>
           <View className="gap-1.5">
@@ -231,7 +268,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={
+              !canCreate || !permissions.includes(permission) || !threadLoaded || hasPendingMessages
+            }
             onPress={() => void create()}
           />
         </>

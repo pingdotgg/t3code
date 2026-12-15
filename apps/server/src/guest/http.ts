@@ -7,6 +7,7 @@ import {
   GUEST_RENDER_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
+  GUEST_SKILLS_ROUTE,
   GUEST_MESSAGE_MAX_ATTACHMENT_BYTES,
   GUEST_MESSAGE_MAX_ATTACHMENTS,
   GUEST_SHARE_TTL_MS,
@@ -59,7 +60,10 @@ const errorResponse = (error: GuestShareAccessError) =>
     { reason: error.reason, message: error.message },
     {
       status:
-        error.reason === "invalid" || error.reason === "inactive" || error.reason === "unavailable"
+        error.reason === "invalid" ||
+        error.reason === "inactive" ||
+        error.reason === "unavailable" ||
+        error.reason === "view_only"
           ? 403
           : error.reason === "empty" ||
               error.reason === "too_many_files" ||
@@ -188,7 +192,7 @@ const submitRoute = HttpRouter.add(
     // and store up to 10 MB.
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    yield* guestShares.check(session, "submit");
     const submission = yield* readSubmission;
     if (submission === null || submission.fields.shareId !== shareId) return yield* badRequest;
     yield* guestShares.submit(session, submission.fields, submission.uploads);
@@ -268,6 +272,18 @@ const itemRoute = HttpRouter.add(
         ),
       ),
       Effect.map((body) => HttpServerResponse.jsonUnsafe(body, { headers: NO_STORE })),
+      Effect.catchTags({ GuestShareAccessError: errorResponse }),
+    );
+  }),
+);
+
+const skillsRoute = HttpRouter.add(
+  "GET",
+  GUEST_SKILLS_ROUTE,
+  Effect.gen(function* () {
+    const guestShares = yield* GuestShareService;
+    return yield* guestShares.skills(yield* sessionToken).pipe(
+      Effect.map((skills) => HttpServerResponse.jsonUnsafe(skills, { headers: NO_STORE })),
       Effect.catchTags({ GuestShareAccessError: errorResponse }),
     );
   }),
@@ -368,6 +384,7 @@ export const layer = Layer.mergeAll(
   streamRoute,
   renderRoute,
   itemRoute,
+  skillsRoute,
   historyRoute,
   commandOutputRoute,
   attachmentRoute,

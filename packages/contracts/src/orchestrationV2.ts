@@ -52,7 +52,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { ThreadGuestShare } from "./guestShare.ts";
+import { GuestSharePermission, ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadBrief, ThreadBriefUpdate } from "./threadBrief.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -4159,6 +4159,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.open"),
+    permission: Schema.optional(GuestSharePermission),
     commandId: CommandId,
     threadId: ThreadId,
     shareId: GuestShareId,

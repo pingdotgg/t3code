@@ -1,10 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
+import {
+  canShareWithGuest,
+  guestSharePermissions,
+  guestPermissionLabels,
+  guestPermissionDescriptions,
+  guestShareNotice,
+} from "@t3tools/client-runtime/state/guest-share";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationOperateScope, type GuestSharePermission } from "@t3tools/contracts";
 import type { EnvironmentId, ScopedThreadRef, ThreadGuestShare } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
@@ -15,7 +22,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -79,6 +86,14 @@ export function ThreadGuestShareScreen() {
   const hasPendingMessages =
     guestShare?.messages.some((message) => message.status === "pending") ?? false;
   const canCreate = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const permissions = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    guestSharePermissions(
+      configs.get(environmentId)?.environment.capabilities.guestSharePermissions,
+      canOperate,
+    ),
+  );
+  const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const copyEnded = useDeadlinePassed(copiedAt === null ? null : copiedAt + COPY_FEEDBACK_MS);
@@ -95,7 +110,7 @@ export function ThreadGuestShareScreen() {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.createGuestShare,
-      { environmentId, input: { threadId } },
+      { environmentId, input: { threadId, ...(permission === "approval" ? {} : { permission }) } },
       { reportFailure: false },
     );
     if (result._tag === "Success") {
@@ -134,6 +149,9 @@ export function ThreadGuestShareScreen() {
         {createdLink !== null ? (
           <>
             <View key="link" layout={{ gap: 8 }}>
+              <Text fontSize={14} color={theme.foreground}>
+                {m(guestPermissionLabels[createdLink.share.permission ?? "approval"])}
+              </Text>
               <View
                 layout={{ padding: 14, borderWidth: 1 }}
                 style={{
@@ -189,11 +207,25 @@ export function ThreadGuestShareScreen() {
                 <Icon name="person.badge.plus" size={18} color={theme.foreground} />
               </View>
               <Text fontSize={14} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
-                {m(
-                  msg(
-                    "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
-                  ),
-                )}
+                {m(guestShareNotice)}
+              </Text>
+            </View>
+            <View key="permissions" layout={{ gap: 8 }}>
+              {permissions.length > 1
+                ? permissions.map((option) => (
+                    <Button
+                      key={option}
+                      label={m(guestPermissionLabels[option])}
+                      tone={permission === option ? "primary" : "secondary"}
+                      {...(permission === option ? { icon: "checkmark" as const } : {})}
+                      fullWidth
+                      disabled={creating}
+                      onPress={() => setPermission(option)}
+                    />
+                  ))
+                : null}
+              <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
+                {m(guestPermissionDescriptions[permission])}
               </Text>
             </View>
             <View key="status" layout={{ gap: 6 }}>
@@ -238,7 +270,13 @@ export function ThreadGuestShareScreen() {
               }
               tone="primary"
               fullWidth
-              disabled={creating || !canCreate || !threadLoaded || hasPendingMessages}
+              disabled={
+                creating ||
+                !canCreate ||
+                !permissions.includes(permission) ||
+                !threadLoaded ||
+                hasPendingMessages
+              }
               onPress={() => void create()}
             />
           </>

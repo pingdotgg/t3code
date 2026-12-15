@@ -29,6 +29,7 @@ export function guestShareView(
   if (!share || share.guestName === null) return null;
   return {
     shareId: share.id,
+    permission: share.permission ?? "approval",
     title: thread.title,
     guestName: share.guestName,
     expiresAt: share.expiresAt,

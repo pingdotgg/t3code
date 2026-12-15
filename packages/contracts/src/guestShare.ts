@@ -11,9 +11,8 @@ import {
 } from "./baseSchemas.ts";
 
 /**
- * A guest share lets one unauthenticated browser watch a thread over T3 Connect and propose
- * messages the owner must send or dismiss. The thread projection holds this public state; the
- * credentials are derived from the share id with a server key and never stored.
+ * One guest browser joins one live thread. The thread stores the permission for this link.
+ * Only the server derives credentials from the share id.
  */
 export const GUEST_SHARE_TTL_MS = 24 * 60 * 60 * 1000;
 export const GUEST_MESSAGE_MAX_LENGTH = 4_000;
@@ -40,7 +39,12 @@ export const ThreadGuestMessage = Schema.Struct({
 });
 export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 
+export const GuestSharePermission = Schema.Literals(["view", "approval", "trusted"]);
+export type GuestSharePermission = typeof GuestSharePermission.Type;
+
 export const ThreadGuestShare = Schema.Struct({
+  /** Older links always require approval. */
+  permission: Schema.optional(GuestSharePermission),
   id: GuestShareId,
   /** The T3 Connect tunnel hostname the link points at. Guest routes require it to still serve. */
   host: TrimmedNonEmptyString,
@@ -55,7 +59,10 @@ export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 export const pendingGuestMessageCount = (share: ThreadGuestShare | null | undefined): number =>
   share?.messages.filter((message) => message.status === "pending").length ?? 0;
 
-export const GuestShareCreateInput = Schema.Struct({ threadId: ThreadId });
+export const GuestShareCreateInput = Schema.Struct({
+  threadId: ThreadId,
+  permission: Schema.optional(GuestSharePermission),
+});
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -116,7 +123,17 @@ export const GuestSubmitRequest = Schema.Struct({
 });
 export type GuestSubmitRequest = typeof GuestSubmitRequest.Type;
 
+/** Only the names needed for completion. Skill files and provider metadata stay on the host. */
+export const GuestSkills = Schema.Array(
+  Schema.Struct({
+    name: TrimmedNonEmptyString,
+    displayName: Schema.optional(TrimmedNonEmptyString),
+  }),
+);
+export type GuestSkills = typeof GuestSkills.Type;
+
 export const GUEST_ROUTE_PREFIX = "/api/guest";
+export const GUEST_SKILLS_ROUTE = `${GUEST_ROUTE_PREFIX}/skills`;
 /** The guest page and guest routes name the share they mean with this query parameter. */
 export const GUEST_SHARE_PARAM = "share";
 

@@ -1,3 +1,10 @@
+import {
+  activeGuestShareLabel,
+  guestSharePermissions,
+  guestPermissionLabels,
+  guestPermissionDescriptions,
+  guestShareNotice,
+} from "@t3tools/client-runtime/state/guest-share";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -7,16 +14,18 @@ import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type GuestMessageId,
+  type GuestSharePermission,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
-import { msg, T, useGT, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CheckIcon, CopyIcon, UserIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { useQuietThreadProjection } from "~/state/entities";
+import { environmentPresentations } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -34,6 +43,7 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Input } from "../ui/input";
 import { useAssetUrls } from "~/assets/assetUrls";
 import { type ChatFileAttachment, isImageAttachment } from "../../types";
@@ -60,7 +70,7 @@ export function GuestShareDialogHost() {
 type CreateState =
   | { readonly status: "idle" }
   | { readonly status: "creating" }
-  | { readonly status: "created"; readonly url: string }
+  | { readonly status: "created"; readonly url: string; readonly permission: GuestSharePermission }
   | { readonly status: "failed"; readonly message: string };
 
 function GuestShareDialog({
@@ -71,6 +81,7 @@ function GuestShareDialog({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const activeShare = useThreadGuestShare(threadRef);
   const canCreate = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(threadRef.environmentId),
@@ -85,16 +96,28 @@ function GuestShareDialog({
       failureMessage: msg("Failed to copy guest link to the clipboard."),
     },
   });
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  const permissions = useAtomValue(environmentPresentations.serverConfigsAtom, (configs) =>
+    guestSharePermissions(
+      configs.get(threadRef.environmentId)?.environment.capabilities.guestSharePermissions,
+      canOperate,
+    ),
+  );
+  const [permission, setPermission] = useState<GuestSharePermission>("approval");
   const [state, setState] = useState<CreateState>({ status: "idle" });
 
   const create = async () => {
     setState({ status: "creating" });
     const result = await createGuestShare({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: { threadId: threadRef.threadId, ...(permission === "approval" ? {} : { permission }) },
     });
     if (result._tag === "Success") {
-      setState({ status: "created", url: result.value.url });
+      setState({
+        status: "created",
+        url: result.value.url,
+        permission: result.value.share.permission ?? "approval",
+      });
       return;
     }
     if (isAtomCommandInterrupted(result)) {
@@ -120,14 +143,36 @@ function GuestShareDialog({
           <DialogTitle>
             <T>Share with guest</T>
           </DialogTitle>
-          <DialogDescription>
-            <T>
-              The guest sees the thread as you do, including command output and the agent&apos;s
-              reasoning. Each message they send waits for you.
-            </T>
-          </DialogDescription>
+          <DialogDescription>{m(guestShareNotice)}</DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          {state.status === "created" ? (
+            <p className="text-sm font-medium">{m(guestPermissionLabels[state.permission])}</p>
+          ) : permissions.length > 1 ? (
+            <RadioGroup
+              value={permission}
+              disabled={state.status === "creating"}
+              aria-label={gt`Guest access`}
+              onValueChange={(value) => {
+                const selected = permissions.find((option) => option === value);
+                if (selected) setPermission(selected);
+              }}
+            >
+              {permissions.map((option) => (
+                <label key={option} className="flex cursor-pointer items-start gap-3">
+                  <Radio value={option} className="mt-0.5" />
+                  <span className="flex flex-col gap-0.5 text-sm">
+                    <span className="font-medium">{m(guestPermissionLabels[option])}</span>
+                    <span className="text-muted-foreground">
+                      {m(guestPermissionDescriptions[option])}
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </RadioGroup>
+          ) : (
+            <p className="text-sm">{m(guestPermissionDescriptions.approval)}</p>
+          )}
           {state.status === "created" ? (
             <div className="flex items-center gap-2">
               <Input
@@ -172,7 +217,9 @@ function GuestShareDialog({
               <Button
                 size="sm"
                 onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                disabled={
+                  !canCreate || !permissions.includes(permission) || state.status === "creating"
+                }
               >
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>
@@ -216,7 +263,7 @@ export function GuestShareIndicator({ threadRef }: { readonly threadRef: ScopedT
 }
 
 function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
-  const gt = useGT();
+  const m = useMessages();
   const expired = useDeadlinePassed(Date.parse(share.expiresAt));
   // The share stays on the thread after it expires, until the owner clears it.
   if (expired) {
@@ -226,17 +273,11 @@ function GuestShareStatus({ share }: { readonly share: ThreadGuestShare }) {
       </span>
     );
   }
-  return (
-    <span>
-      {share.guestName !== null
-        ? gt`${{ guestName: share.guestName }} is a guest`
-        : gt`Guest link active`}
-    </span>
-  );
+  return <span>{activeGuestShareLabel(share, m)}</span>;
 }
 
 /**
- * A guest's messages wait at the end of the timeline until the owner sends or dismisses each one.
+ * Messages requiring approval wait at the end of the timeline until the owner sends or dismisses each one.
  * Sent ones then show in the timeline as normal user messages with the guest's name.
  */
 export function GuestPendingMessages({

@@ -35,8 +35,11 @@ vi.mock("@effect/atom-react", () => ({
 }));
 vi.mock("../../state/server", () => ({
   serverEnvironment: { createGuestShare: { permissionAtom: () => ({ value: true }) } },
-  environmentServerConfigsAtom: {},
+  environmentServerConfigsAtom: {
+    value: new Map([["test", { environment: { capabilities: { guestSharePermissions: true } } }]]),
+  },
 }));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/threads", () => ({
   environmentThreadDetails: {
     threadAtom: () => ({ value: "thread" }),
@@ -89,6 +92,7 @@ it.each(["expired", "stopped", "redeemed"] as const)(
     sharing.messages = [];
     const share: ThreadGuestShare = {
       id: GuestShareId.make("created"),
+      permission: "trusted",
       host: "env.t3.test",
       createdAt: "1970-01-01T00:00:00.100Z",
       expiresAt: "1970-01-01T00:00:01.000Z",
@@ -115,7 +119,18 @@ it.each(["expired", "stopped", "redeemed"] as const)(
       );
     try {
       await act(renderSheet);
-      await act(async () => container.querySelector("button")!.click());
+      const click = (label: string) =>
+        act(async () =>
+          [...container.querySelectorAll("button")]
+            .find((button) => button.textContent === label)!
+            .click(),
+        );
+      await click("Trusted guest");
+      await click("Create new link");
+      expect(created.command).toHaveBeenCalledWith({
+        environmentId: "test",
+        input: { threadId: "thread", permission: "trusted" },
+      });
       expect(container.textContent).toContain(url);
       created.share = share;
       created.updatedAt = share.createdAt;

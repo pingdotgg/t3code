@@ -9,6 +9,7 @@ import {
   type GuestShareCreateResult,
   GuestShareId,
   type GuestRedeemRequest,
+  type GuestSkills,
   type GuestStreamEvent,
   type GuestSubmitRequest,
   type OrchestrationV2AppThread,
@@ -20,7 +21,14 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import {
+  dedupeProviderSkillsByName,
+  isProviderSkillUserInvocable,
+  resolveProviderSkillsForCwd,
+} from "@t3tools/shared/inlineSkills";
 import { chatMarkdownImageSources } from "@t3tools/shared/markdownPipeline";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -47,6 +55,7 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
+import { EnvironmentControl } from "../environmentControl/EnvironmentControl.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -58,6 +67,7 @@ import {
   projectTurnItemForDetail,
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -86,6 +96,7 @@ const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
 const GUEST_ACCESS_MESSAGES = {
   ...GUEST_FAILURE,
   invalid: "This guest link is not valid.",
+  view_only: "This guest link is view only.",
   stale_page: "This page is for an older guest link. Reload it to continue.",
   unavailable: "This item is not available.",
   rejected: "The owner's server rejected this request.",
@@ -102,6 +113,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
   {
     reason: Schema.Literals([
       "invalid",
+      "view_only",
       "inactive",
       "used",
       "busy",
@@ -157,7 +169,11 @@ export class GuestShareService extends Context.Service<
       GuestShareAccessError
     >;
     /** Succeeds while the session can still open its share. */
-    readonly check: (session: string) => Effect.Effect<void, GuestShareAccessError>;
+    readonly check: (
+      session: string,
+      action?: "submit",
+    ) => Effect.Effect<void, GuestShareAccessError>;
+    readonly skills: (session: string) => Effect.Effect<GuestSkills, GuestShareAccessError>;
     /** Stores the guest's files as the thread's attachments and records the message with them. */
     readonly submit: (
       session: string,
@@ -242,6 +258,8 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const projects = yield* ProjectService;
+  const environmentControl = yield* EnvironmentControl;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const managedEndpoint = yield* CloudManagedEndpointRuntime;
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -331,7 +349,7 @@ const make = Effect.gen(function* () {
   /** Checks a token against the live share: same id, not expired, and Connect still serving it. */
   const authorize = Effect.fn("GuestShareService.authorize")(function* (
     token: string,
-    kind: "invite" | "session",
+    kind: "invite" | "session" | "submit",
   ) {
     const claims = yield* kind === "invite" ? verifyInvite(token) : verifySession(token);
     if (Option.isNone(claims)) {
@@ -349,10 +367,13 @@ const make = Effect.gen(function* () {
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
-      (kind === "session" && share.guestName === null) ||
+      (kind !== "invite" && share.guestName === null) ||
       (yield* connectHostname) !== share.host
     ) {
       return yield* inactive;
+    }
+    if (kind === "submit" && share.permission === "view") {
+      return yield* new GuestShareAccessError({ reason: "view_only" });
     }
     return { thread, share };
   });
@@ -371,6 +392,7 @@ const make = Effect.gen(function* () {
     yield* orchestrator
       .dispatch({
         type: "thread.guest-share.open",
+        permission: input.permission ?? "approval",
         commandId: yield* commandId("open"),
         threadId: input.threadId,
         shareId,
@@ -407,8 +429,48 @@ const make = Effect.gen(function* () {
     return { token, shareId: share.id };
   });
 
-  const check = Effect.fn("GuestShareService.check")(function* (session: string) {
-    yield* authorize(session, "session");
+  const check = Effect.fn("GuestShareService.check")(function* (
+    session: string,
+    action?: "submit",
+  ) {
+    yield* authorize(session, action ?? "session");
+  });
+
+  const skills = Effect.fn("GuestShareService.skills")(function* (session: string) {
+    const { thread, share } = yield* authorize(session, "session");
+    if (share.permission !== "trusted") {
+      return yield* new GuestShareAccessError({ reason: "invalid" });
+    }
+    const { instanceId } = thread.modelSelection;
+    const cwd =
+      thread.worktreePath ??
+      (thread.projectId === null
+        ? undefined
+        : yield* projects.getById(thread.projectId).pipe(
+            Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+            Effect.orElseSucceed(() => undefined),
+          ));
+    const providers =
+      cwd === undefined
+        ? yield* providerRegistry.getProviders
+        : yield* providerRegistry.refreshWorkspaceSnapshot({
+            instanceId,
+            cwd,
+            scanCwd: yield* projects.workspaceScanDirectory(cwd),
+          });
+    const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+    if (!provider?.enabled) return [];
+    const settings = yield* serverSettings.getSettings.pipe(Effect.mapError(() => unavailable));
+    const project = resolveProjectSettings(settings, thread.projectId);
+    const { disabledSkills } = applyThreadToolOverrides(project.settings, thread.toolOverrides);
+    const available = resolveProviderSkillsForCwd(
+      provider,
+      cwd,
+      yield* environmentControl.provisionedSkills,
+    );
+    return dedupeProviderSkillsByName(available.filter(isProviderSkillUserInvocable))
+      .filter((skill) => !isSkillDisabled(disabledSkills, skill.name))
+      .map(({ name, displayName }) => ({ name, ...(displayName ? { displayName } : {}) }));
   });
 
   const uploadFailed = new GuestShareAccessError({ reason: "rejected" });
@@ -477,7 +539,7 @@ const make = Effect.gen(function* () {
     request: GuestSubmitRequest,
     uploads: ReadonlyArray<GuestUpload>,
   ) {
-    const { thread, share } = yield* authorize(session, "session");
+    const { thread, share } = yield* authorize(session, "submit");
     if (request.shareId !== share.id) {
       return yield* new GuestShareAccessError({ reason: "stale_page" });
     }
@@ -836,6 +898,7 @@ const make = Effect.gen(function* () {
     create,
     redeem,
     check,
+    skills,
     submit,
     stream,
     render,

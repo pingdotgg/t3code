@@ -147,10 +147,10 @@ describe("applyGuestStreamEvent", () => {
     expect(merged.historyCursor).toBeNull();
   });
 
-  it("keeps an approved message from a queued run waiting when the page opens after approval", () => {
+  it("shows queued guest messages sent directly or approved before the page opened", () => {
     const guestMessageId = GuestMessageId.make("approved");
     const runId = RunId.make("run-queued");
-    const queuedSnapshot: GuestStreamEvent = {
+    const queuedSnapshot = {
       type: "thread",
       item: {
         kind: "snapshot",
@@ -199,7 +199,7 @@ describe("applyGuestStreamEvent", () => {
           ],
         },
       },
-    };
+    } satisfies GuestStreamEvent;
     const sentView: GuestShareView = {
       ...view,
       messages: [
@@ -211,6 +211,29 @@ describe("applyGuestStreamEvent", () => {
         },
       ],
     };
+    const queued = queuedSnapshot.item.projection;
+    const live = apply([
+      { type: "view", view: { ...sentView, permission: "trusted" } },
+      { type: "thread", item: { ...queuedSnapshot.item, projection: { ...queued, messages: [] } } },
+      {
+        type: "thread",
+        item: {
+          kind: "event",
+          sequence: 2,
+          event: {
+            id: EventId.make("trusted-queued"),
+            type: "message.updated",
+            threadId: projection.thread.id,
+            runId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: projection.thread.providerInstanceId,
+            occurredAt: now,
+            payload: queued.messages[0]!,
+          },
+        },
+      },
+    ]);
+    expect([...live.awaitingRowIds]).toEqual([guestMessageId]);
     const opened = apply([{ type: "view", view: sentView }, queuedSnapshot]);
     expect([...opened.awaitingRowIds]).toEqual([guestMessageId]);
     const placed = apply([itemEvent(2, guestMessageRow("u1", guestMessageId))], opened);

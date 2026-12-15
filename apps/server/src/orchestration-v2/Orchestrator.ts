@@ -4129,7 +4129,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
-    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
+    command: Extract<
+      DispatchCommand,
+      { readonly type: "message.dispatch" | "thread.guest-message.submit" }
+    >,
   ) {
     yield* awaitLaunchWorktree(command.threadId);
     const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
@@ -5019,6 +5022,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ]);
   };
 
+  const prepareMessageQueue = (threadId: ThreadId) =>
+    requeueUnreadSteers(threadId).pipe(
+      Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true })),
+    );
+
   const dispatchGuestShare = Effect.fn("orchestrationV2.dispatch.guestShare")(function* (
     command: GuestShareCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5049,6 +5057,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (decided.success === thread) return;
+    if (
+      command.type === "thread.guest-message.submit" &&
+      thread.guestShare?.permission === "trusted"
+    ) {
+      yield* mapDispatchError(command)(prepareMessageQueue(command.threadId));
+      // Keep the pending state local. The sent status and the turn commit in one batch.
+      return yield* dispatchUserMessage(
+        {
+          type: "message.dispatch",
+          commandId: command.commandId,
+          threadId: thread.id,
+          messageId: MessageId.make(command.commandId),
+          guestMessageId: command.guestMessageId,
+          text: "",
+          attachments: command.attachments ?? [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        },
+        events,
+        effects,
+        decided.success.guestShare,
+      );
+    }
     yield* emit(
       events,
       command,
@@ -18468,6 +18500,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+  const dispatchUserMessage = Effect.fn("Orchestrator.dispatchUserMessage")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    submittedShare?: OrchestrationV2AppThread["guestShare"],
+  ) {
+    const thread = yield* refuseNativeSubagentMessage(command);
+    yield* refuseMovedThread(command, thread.handoff);
+    const guestSend =
+      command.guestMessageId === undefined
+        ? undefined
+        : yield* emitGuestMessageSent(
+            command,
+            command.guestMessageId,
+            submittedShare ? { ...thread, guestShare: submittedShare } : thread,
+            events,
+          );
+    const dispatched =
+      guestSend === undefined
+        ? withoutGuestAttribution(command)
+        : {
+            ...command,
+            text: guestSend.text,
+            context: { version: 1 as const, records: [], guest: guestSend.guest },
+          };
+    const cancel = yield* dispatchMessage(dispatched, events, effects);
+    yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
+    return cancel;
+  });
+
   type PendingRestartStop = Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">;
 
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
@@ -18794,7 +18856,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.guest-share.close":
       case "thread.guest-message.submit":
       case "thread.guest-message.dismiss":
-        yield* dispatchGuestShare(command, events, effects);
+        cancelUnsettledEffects = yield* dispatchGuestShare(command, events, effects);
         break;
       case "provider-session.detach":
         yield* dispatchProviderSessionDetach(command, events, effects);
@@ -18813,22 +18875,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `A later Stop superseded Resume ${command.stopResume.commandId}.`,
           });
         }
-        const thread = yield* refuseNativeSubagentMessage(command);
-        yield* refuseMovedThread(command, thread.handoff);
-        const guestSend =
-          command.guestMessageId === undefined
-            ? undefined
-            : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
-        const dispatched =
-          guestSend === undefined
-            ? withoutGuestAttribution(command)
-            : {
-                ...command,
-                text: guestSend.text,
-                context: { version: 1 as const, records: [], guest: guestSend.guest },
-              };
-        cancelUnsettledEffects = yield* dispatchMessage(dispatched, events, effects);
-        yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
+        cancelUnsettledEffects = yield* dispatchUserMessage(command, events, effects);
         break;
       }
       case "notification.delivery.accept":
@@ -19334,11 +19381,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type === "queue_after_active" ||
         command.dispatchMode.type === "defer_start")
     ) {
-      yield* mapDispatchError(command)(
-        requeueUnreadSteers(command.threadId).pipe(
-          Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
-        ),
-      );
+      yield* mapDispatchError(command)(prepareMessageQueue(command.threadId));
     }
 
     const plan = yield* dispatchOnce(command, cascadeIds, pendingRestartStop).pipe(
@@ -19590,6 +19633,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "notification.delivery.accept" ||
       // A steer restart that settled a wake can reserve the next one for its siblings.
       ((command.type === "message.dispatch" ||
+        command.type === "thread.guest-message.submit" ||
         command.type === "queued-message.promote-to-steer") &&
         committed.storedEvents.some(
           ({ event }) =>
@@ -19680,9 +19724,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     if (
-      command.type === "message.dispatch" &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
+      command.type === "thread.guest-message.submit" ||
+      (command.type === "message.dispatch" &&
+        (command.dispatchMode.type === "start_immediately" ||
+          command.dispatchMode.type === "queue_after_active"))
     ) {
       yield* ensureLaunchWorktree(command);
     }
@@ -19742,10 +19787,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
+    // Guest access is checked under the lock. A trusted submission can start a follow-up.
+    if (message?.type === "message.dispatch" || message?.type === "thread.guest-message.submit")
       return yield* messageIntake.withLock(
         message.threadId,
-        subagentFollowupIntake(message) !== "none"
+        message.type === "thread.guest-message.submit" || subagentFollowupIntake(message) !== "none"
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );

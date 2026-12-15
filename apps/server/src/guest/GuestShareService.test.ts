@@ -54,6 +54,8 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import { EnvironmentControl } from "../environmentControl/EnvironmentControl.ts";
+import { ProjectService } from "../project/ProjectService.ts";
 import * as GuestShareService from "./GuestShareService.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -96,7 +98,101 @@ const layerConnect = (getHostname: Effect.Effect<string | null>) =>
       withLinkStateLock: (effect) => effect,
     }),
   );
-const layerProviders = ProviderRegistry.layerEmpty;
+const unused = (name: string) => () => Effect.die(`Unused in GuestShareService.test: ${name}`);
+const layerProviders = Layer.effect(
+  ProviderRegistry.ProviderRegistry,
+  Effect.map(ProviderRegistry.ProviderRegistry, (base) =>
+    ProviderRegistry.ProviderRegistry.of({
+      ...base,
+      refreshWorkspaceSnapshot: ({ cwd, instanceId: selected }) => {
+        assert.equal(cwd, "/work/project");
+        assert.equal(selected, instanceId);
+        return Effect.succeed([
+          {
+            instanceId,
+            driver: adapter.driver,
+            status: "ready",
+            enabled: true,
+            installed: true,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-01T00:00:00.000Z",
+            version: "1.0",
+            models: [],
+            slashCommands: [],
+            skills: [{ name: "machine-only", enabled: true }],
+            workspaceSnapshots: [
+              {
+                cwd,
+                checkedAt: "2026-10-01T00:00:00.000Z",
+                slashCommands: [],
+                skills: [
+                  {
+                    name: "poteto-mode",
+                    enabled: true,
+                    displayName: "Poteto",
+                    path: "/private/SKILL.md",
+                    description: "Private details",
+                  },
+                  { name: "POTETO-mode", enabled: true },
+                  { name: "disabled", enabled: false },
+                  { name: "hidden", enabled: true, userInvocable: false },
+                  { name: "blocked", enabled: true },
+                ],
+              },
+            ],
+          },
+        ]);
+      },
+    }),
+  ),
+).pipe(Layer.provide(ProviderRegistry.layerEmpty));
+const layerProjects = Layer.succeed(
+  ProjectService,
+  ProjectService.of({
+    create: unused("ProjectService.create"),
+    bootstrap: unused("ProjectService.bootstrap"),
+    update: unused("ProjectService.update"),
+    finishClone: unused("ProjectService.finishClone"),
+    delete: unused("ProjectService.delete"),
+    getById: unused("ProjectService.getById"),
+    getByWorkspaceRoot: unused("ProjectService.getByWorkspaceRoot"),
+    workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+    snapshot: Effect.die("Unused in GuestShareService.test: ProjectService.snapshot"),
+    listPage: unused("ProjectService.listPage"),
+    getShell: unused("ProjectService.getShell"),
+    listShells: unused("ProjectService.listShells"),
+    topologyRevision: Effect.die(
+      "Unused in GuestShareService.test: ProjectService.topologyRevision",
+    ),
+  }),
+);
+const layerEnvironmentControl = Layer.succeed(
+  EnvironmentControl,
+  EnvironmentControl.of({
+    namespaceProxyOrigin: unused("EnvironmentControl.namespaceProxyOrigin"),
+    list: Effect.succeed([]),
+    provisionProviders: Effect.succeed([]),
+    controlConfig: Effect.succeed(null),
+    modalForkSource: () => Effect.succeed(null),
+    modalBoxes: Effect.succeed(null),
+    provisionedSkills: Effect.succeed({ codex: [{ name: "provisioned", enabled: true }] }),
+    listProvisioned: () => Effect.succeed([]),
+    start: unused("EnvironmentControl.start"),
+    stop: unused("EnvironmentControl.stop"),
+    pause: unused("EnvironmentControl.pause"),
+    resume: unused("EnvironmentControl.resume"),
+    upgrade: unused("EnvironmentControl.upgrade"),
+    switchAccount: unused("EnvironmentControl.switchAccount"),
+    keep: unused("EnvironmentControl.keep"),
+    restore: unused("EnvironmentControl.restore"),
+    presence: unused("EnvironmentControl.presence"),
+    provision: unused("EnvironmentControl.provision"),
+    attach: unused("EnvironmentControl.attach"),
+    claim: unused("EnvironmentControl.claim"),
+    touch: unused("EnvironmentControl.touch"),
+    dispose: unused("EnvironmentControl.dispose"),
+  }),
+);
 const layerConfig = ServerConfig.layerTest(process.cwd(), { prefix: "t3-guest-share-" });
 // The real cleanup also closes terminals, previews and devices; these tests only need the files gone.
 const layerCleanup = Layer.effect(
@@ -140,7 +236,11 @@ const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succee
       ),
     ),
     Layer.provide(layerProviders),
-    Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
+    Layer.provide(layerProjects),
+    Layer.provide(layerEnvironmentControl),
+    Layer.provideMerge(
+      ServerSettings.layerTest({ guestSharingEnabled: true, disabledSkills: ["BLOCKED"] }),
+    ),
     Layer.provide(layerConnect(getHostname)),
     Layer.provide(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),
@@ -152,7 +252,10 @@ const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
 
-const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
+const shareThreadFor = Effect.fn(function* (
+  threadId: ThreadId,
+  worktreePath: string | null = null,
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -164,7 +267,7 @@ const shareThreadFor = Effect.fn(function* (threadId: ThreadId) {
     runtimeMode: "full-access",
     interactionMode: "default",
     branch: null,
-    worktreePath: null,
+    worktreePath,
     createdBy: "user",
     creationSource: "web",
   });
@@ -834,6 +937,76 @@ it.effect("deletes a waiting message's files when the owner dismisses it or stop
     yield* worker.drain();
     assert.isFalse((yield* storedFiles).some((entry) => entry.startsWith(fileOf(second))));
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect(
+  "restricts viewing and sends trusted messages on the same thread without a pending request",
+  () =>
+    Effect.gen(function* () {
+      const { orchestrator, guestShares, credential } = yield* shareThreadFor(
+        threadId,
+        "/work/project",
+      );
+      const approval = yield* guestShares.redeem({ credential, name: "Sam" });
+      assert.equal((yield* Effect.flip(guestShares.skills(approval.token))).reason, "invalid");
+      const join = Effect.fn(function* (permission: "view" | "trusted") {
+        const { url } = yield* guestShares.create({ threadId, permission });
+        const guest = yield* guestShares.redeem({
+          credential: new URL(url).hash.slice(1),
+          name: "Sam",
+        });
+        const first = yield* (yield* guestShares.stream(guest.token)).pipe(Stream.runHead);
+        assert.isTrue(
+          first._tag === "Some" &&
+            first.value.type === "view" &&
+            first.value.view.permission === permission,
+        );
+        return guest;
+      });
+      const viewer = yield* join("view");
+      yield* guestShares.check(viewer.token);
+      assert.equal((yield* Effect.flip(guestShares.skills(viewer.token))).reason, "invalid");
+      assert.equal(
+        (yield* Effect.flip(guestShares.check(viewer.token, "submit"))).reason,
+        "view_only",
+      );
+      const send = (guest: typeof viewer) =>
+        guestShares.submit(guest.token, { shareId: guest.shareId, text: "Hi" }, []);
+      assert.equal((yield* Effect.flip(send(viewer))).reason, "view_only");
+      const guest = yield* join("trusted");
+      assert.deepEqual(yield* guestShares.skills(guest.token), [
+        { name: "provisioned" },
+        { name: "poteto-mode", displayName: "Poteto" },
+      ]);
+      assert.equal((yield* Effect.flip(send(viewer))).reason, "inactive");
+      yield* guestShares.submit(
+        guest.token,
+        { shareId: guest.shareId, text: "$poteto-mode review" },
+        yield* uploadsOf([png("example.png")]),
+      );
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.lengthOf(runs, 1);
+      const [message] = thread.guestShare!.messages;
+      assert.equal(message!.status, "sent");
+      const sent = (yield* orchestrator.getMessagesById(threadId, [runs[0]!.userMessageId])).get(
+        runs[0]!.userMessageId,
+      );
+      assert.equal(sent?.text, "Message from guest Sam:\n\n$poteto-mode review");
+      assert.equal(sent?.context?.guest?.shareId, guest.shareId);
+      assert.equal(sent?.context?.guest?.guestMessageId, message!.id);
+      assert.equal(sent?.attachments[0]?.name, "example.png");
+      yield* send(guest);
+      const second = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      assert.lengthOf(second.runs, 2);
+      assert.isTrue(second.runs.some((run) => run.status === "queued"));
+      yield* orchestrator.dispatch({
+        type: "thread.guest-share.close",
+        commandId: CommandId.make("stop-trusted"),
+        threadId,
+      });
+      assert.equal((yield* Effect.flip(send(guest))).reason, "inactive");
+      assert.equal((yield* Effect.flip(guestShares.skills(guest.token))).reason, "inactive");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 
 it.effect("sends a guest's files as the guest's message and keeps them the guest's to load", () =>
