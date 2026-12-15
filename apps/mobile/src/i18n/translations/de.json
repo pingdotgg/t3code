@@ -14436,5 +14436,7 @@
     "Halte eine freie Stelle auf deinem Startbildschirm gedrückt, tippe auf „Widgets“ und füge „Custom Widget“ von T3 Code hinzu. Wähle dann „",
     ["title"],
     "“."
-  ]
+  ],
+  "f413d30365e4c579": ["Bis zu ", ["percent"], "% deines Wochenlimits"],
+  "82434a29a0f08eaf": ["Bis zu ", ["percent"], "% deines ", ["limit"], "-Limits"]
 }

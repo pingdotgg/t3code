@@ -16,6 +16,7 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  sharedUsage,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
@@ -41,7 +42,11 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatResetsIn,
+  resetCreditChoices,
+  usageShareSummary,
+} from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -248,6 +253,10 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
+        const shared = sharedUsage(window, windows);
+        const shareNote = shared
+          ? gt`${{ labels: shared.labels.join(", ") }} used ${{ percent: shared.percent }}%`
+          : usageShareSummary(window.share, windows, m);
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
@@ -264,6 +273,11 @@ export function LimitWindows({
               {pace ? <PaceIcon pace={pace} /> : null}
               <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
             </span>
+            {shareNote ? (
+              <span className="col-span-full -mt-1 text-2xs text-muted-foreground">
+                {shareNote}
+              </span>
+            ) : null}
           </Fragment>
         );
       })}

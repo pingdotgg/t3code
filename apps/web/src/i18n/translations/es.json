@@ -23652,5 +23652,8 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "f413d30365e4c579": ["Hasta el ", ["percent"], "% de tu límite semanal"],
+  "82434a29a0f08eaf": ["Hasta el ", ["percent"], "% de tu límite ", ["limit"]],
+  "28431d9a227b5874": [["labels"], " usó el ", ["percent"], "%"]
 }

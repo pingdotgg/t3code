@@ -14444,5 +14444,7 @@
     "Maintenez le doigt sur un espace vide de l’écran d’accueil, touchez Widgets et ajoutez Custom Widget de T3 Code. Choisissez ensuite « ",
     ["title"],
     " »."
-  ]
+  ],
+  "f413d30365e4c579": ["Jusqu’à ", ["percent"], "% de votre limite hebdomadaire"],
+  "82434a29a0f08eaf": ["Jusqu’à ", ["percent"], "% de votre limite ", ["limit"]]
 }

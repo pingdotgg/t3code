@@ -14166,5 +14166,7 @@
     "Touch and hold an empty spot on your Home Screen, tap Widgets, and add Custom Widget from T3 Code. Then choose “",
     ["title"],
     "”."
-  ]
+  ],
+  "f413d30365e4c579": ["Up to ", ["percent"], "% of your weekly limit"],
+  "82434a29a0f08eaf": ["Up to ", ["percent"], "% of your ", ["limit"], " limit"]
 }

@@ -14252,5 +14252,7 @@
     "Håll fingret på en tom plats på hemskärmen, tryck på Widgetar och lägg till Custom Widget från T3 Code. Välj sedan ”",
     ["title"],
     "”."
-  ]
+  ],
+  "f413d30365e4c579": ["Upp till ", ["percent"], "% av din veckogräns"],
+  "82434a29a0f08eaf": ["Upp till ", ["percent"], "% av din ", ["limit"], "-gräns"]
 }

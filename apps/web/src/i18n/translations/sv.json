@@ -23489,5 +23489,8 @@
   "08af79b31299d04c": [
     { "i": 1, "v": "v" },
     { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
-  ]
+  ],
+  "f413d30365e4c579": ["Upp till ", ["percent"], "% av din veckogräns"],
+  "82434a29a0f08eaf": ["Upp till ", ["percent"], "% av din ", ["limit"], "-gräns"],
+  "28431d9a227b5874": [["labels"], " har använt ", ["percent"], "%"]
 }

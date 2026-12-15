@@ -15520,5 +15520,7 @@
     "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z T3 Code. Następnie wybierz „",
     ["title"],
     "”."
-  ]
+  ],
+  "f413d30365e4c579": ["Do ", ["percent"], "% Twojego limitu tygodniowego"],
+  "82434a29a0f08eaf": ["Do ", ["percent"], "% Twojego limitu ", ["limit"]]
 }
