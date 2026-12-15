@@ -28,7 +28,7 @@ export function pdfPageOffsets(ratios: readonly number[], width: number) {
 export function currentPdfPage(offsets: readonly number[], pageCount: number, scrollTop: number) {
   for (let index = 0; index < pageCount; index++)
     if (offsets[index + 1]! > scrollTop + PDF_PAGE_GAP + 1) return index;
-  return 0;
+  return Math.max(0, pageCount - 1);
 }
 
 /** Pages within one viewport above and two below the visible area stay mounted. */
@@ -86,9 +86,12 @@ export function pdfPageText(
 
 // A typed straight quote finds a typeset curly one, as pdf.js's own find does. Final sigma folds
 // to σ because lowercasing a whole page turns a word-final Σ into ς, but a lone run's into σ.
+// Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
+// thread does.
 function foldPdfFindCharacters(text: string) {
   return text
     .toLowerCase()
+    .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"');
@@ -121,6 +124,9 @@ function pdfFindText(runs: readonly string[]) {
       /\p{L}/u.test(chars[index + 2]?.char ?? "")
     ) {
       index++;
+    } else if (char === "\u0307" && last === "i") {
+      // A PDF can put İ's base letter and its dot in separate runs, so the fold misses the pair.
+      continue;
     } else {
       text += char;
       last = char;

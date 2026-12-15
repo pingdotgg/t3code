@@ -7,11 +7,14 @@ import {
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
+
+export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import { cn } from "../lib/cn";
 import {
+  elevenLabsIcon,
   getProviderClient,
   openRouterIcon,
   xaiIcon,
@@ -106,9 +109,11 @@ export function ProviderIcon(props: ProviderIconProps) {
   const packageIcon =
     props.provider === "openrouter"
       ? openRouterIcon
-      : props.provider === "xai"
+      : props.provider === "xai" || props.provider === "grok"
         ? xaiIcon
-        : getProviderClient(props.provider)?.icon;
+        : props.provider === "elevenlabs"
+          ? elevenLabsIcon
+          : getProviderClient(props.provider)?.icon;
   if (packageIcon) {
     const themeFill = (fill: { readonly light: string; readonly dark: string }) =>
       isDarkMode ? fill.dark : fill.light;
@@ -159,20 +164,6 @@ export function ProviderIcon(props: ProviderIconProps) {
       />
     </Svg>
   );
-}
-
-/** Local ACP agents share one fallback glyph, so a badge alone cannot tell instances apart. */
-export function providerInstanceNameLabel(props: {
-  readonly provider: string | null | undefined;
-  readonly iconUrl?: string | null | undefined;
-  readonly displayName: string;
-  readonly showBadge: boolean;
-}): string | null {
-  return props.showBadge &&
-    props.provider === "acpRegistry" &&
-    resolveOfficialAcpRegistryIconUrl(props.iconUrl) === null
-    ? props.displayName
-    : null;
 }
 
 export function ProviderInstanceIcon(props: {

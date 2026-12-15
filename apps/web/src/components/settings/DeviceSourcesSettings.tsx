@@ -1,8 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
+import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
+import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -34,12 +34,14 @@ import { toastManager } from "../ui/toast";
 import { incompleteListings } from "../device/DeviceSetup";
 import { DeviceHostEditor } from "./DeviceHostEditor";
 import {
+  deviceHostRemoved,
   updateDeviceHosts,
   groupDeviceHosts,
   type DeviceHostGroup,
 } from "./deviceHostsSettings.logic";
 import { EasDeviceHostEditor } from "./EasDeviceHostEditor";
 import {
+  easDeviceHostRemoved,
   easSessionLimits,
   newEasDeviceHost,
   updateEasDeviceHosts,
@@ -61,11 +63,9 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
   deviceEnvironment.state({ environmentId, input: {} }),
 );
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
+const failureMessage = (cause: Cause.Cause<unknown>, m: M) => {
   const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-    : String(error);
+  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
 };
 
 /** Something on one environment that is in progress or needs a fix; a working source has none. */
@@ -121,7 +121,7 @@ type Editing =
 function hostStatus(
   state: DeviceServiceState | undefined,
   hostId: string,
-  resolve: MessageResolver = resolveNow,
+  resolve: MessageResolver = mSource,
 ): SourceStatus | undefined {
   if (!state) return { tone: "pending", label: resolve(msg("Loading")) };
   const status = state.hostStatuses[hostId];
@@ -224,7 +224,7 @@ export function DeviceSourcesSettings(props: {
     const failed = patches.flatMap((patch, index) => {
       const outcome = outcomes[index];
       return outcome && outcome._tag === "Failure"
-        ? [`${name(patch.environmentId)}: ${failureMessage(outcome.cause)}`]
+        ? [`${name(patch.environmentId)}: ${failureMessage(outcome.cause, m)}`]
         : [];
     });
     if (failed.length === 0) return true;
@@ -235,7 +235,7 @@ export function DeviceSourcesSettings(props: {
   const saveSsh = async (
     host: SshDeviceHostConfig,
     remove: boolean,
-    original = host,
+    original?: SshDeviceHostConfig,
     only?: ReadonlySet<EnvironmentId>,
   ) => {
     try {
@@ -261,9 +261,7 @@ export function DeviceSourcesSettings(props: {
         type: "error",
         title: gt`Device host not saved`,
         description:
-          error instanceof Error
-            ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-            : String(error),
+          error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error),
       });
     }
   };
@@ -300,7 +298,7 @@ export function DeviceSourcesSettings(props: {
     host: SimlockDeviceHostConfig,
     tokens: ReadonlyMap<EnvironmentId, SimlockTokenEntry>,
   ) => {
-    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens);
+    const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens, m);
     if ("problem" in plan) return;
     const saved = await write(
       plan.patches.map((patch) => ({
@@ -480,7 +478,7 @@ export function DeviceSourcesSettings(props: {
       actions: rowActions(
         () =>
           setEditing({ kind: "ssh", host, original: host, ...(grouped ? {} : { only: holders }) }),
-        () => void saveSsh(host, true, host, holders),
+        () => void saveSsh(host, true, undefined, holders),
         <MenuItem onClick={() => void testSsh(group)}>
           <T>Test connection</T>
         </MenuItem>,
@@ -591,7 +589,7 @@ export function DeviceSourcesSettings(props: {
               primary &&
               setEditing({
                 kind: "eas",
-                host: newEasDeviceHost(randomUUID()),
+                host: newEasDeviceHost(randomUUID(), m),
                 isNew: true,
                 environmentId: primary.environmentId,
               })
@@ -623,9 +621,20 @@ export function DeviceSourcesSettings(props: {
           key={editing.host.id}
           host={editing.host}
           isNew={editing.original === null}
+          removed={
+            editing.original !== null &&
+            deviceHostRemoved(
+              members.flatMap((member) =>
+                member.settings && (!editing.only || editing.only.has(member.environmentId))
+                  ? [member.settings.deviceHosts ?? []]
+                  : [],
+              ),
+              editing.original,
+            )
+          }
           targets={targets}
           busy={busy}
-          onSave={(host) => void saveSsh(host, false, editing.original ?? host, editing.only)}
+          onSave={(host) => void saveSsh(host, false, editing.original ?? undefined, editing.only)}
           onClose={() => setEditing(null)}
         />
       ) : editing?.kind === "eas" ? (
@@ -634,6 +643,15 @@ export function DeviceSourcesSettings(props: {
           environmentId={editing.environmentId}
           host={editing.host}
           isNew={editing.isNew}
+          removed={
+            !editing.isNew &&
+            easDeviceHostRemoved(
+              members.flatMap((member) =>
+                member.settings ? [member.settings.easDeviceHosts ?? []] : [],
+              ),
+              editing.host.id,
+            )
+          }
           busy={busy}
           onSave={(host) => void saveEas(host, false, editing.isNew ? undefined : editing.host)}
           onClose={() => setEditing(null)}
@@ -715,7 +733,7 @@ function PlatformIcon(props: {
                 : gt`${{ source: props.row.title }}: ${{ platform: props.label }} not available`
             }
             className={cn(
-              "relative grid size-6 shrink-0 place-items-center rounded-md outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "relative grid size-6 shrink-0 place-items-center rounded-md focus-visible:outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               available ? "text-foreground" : "text-muted-foreground/45",
             )}
           />
@@ -840,7 +858,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
                 ? environment.status.detail
                 : environment.status.label}
             </span>
-            {environment.status.tone === "warning" && environment.status.detail ? (
+            {environment.status.detail && (several || environment.status.tone === "warning") ? (
               <Popover>
                 <PopoverTrigger render={<InlineButton />}>
                   <T>Details</T>

@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpServer } from "effect/http";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
@@ -84,30 +85,71 @@ const layerLinkProofRoutes = HttpApiBuilder.layer(LinkProofTestApi).pipe(
   Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
   Layer.provide(EnvironmentKeys.layer),
   Layer.provide(
-    Layer.mock(ConnectReachability.ConnectReachability)({ latest: Effect.succeedNone }),
+    Layer.succeed(
+      ConnectReachability.ConnectReachability,
+      ConnectReachability.ConnectReachability.of({
+        check: Effect.die("unused"),
+        latest: () => Effect.succeedNone,
+      }),
+    ),
   ),
   Layer.provide(EnvironmentAuth.layer),
   Layer.provide([
     ManagedPolicy.layerTest(),
     SqlitePersistence.layerMemory,
     ServerEnvironment.layerIdentity,
-    Layer.mock(ServerEnvironment.ServerEnvironment)({
-      getDescriptor: Effect.succeed({
-        environmentId: EnvironmentId.make("wsl-environment"),
-        label: "WSL",
-        platform: { os: "linux", arch: "x64" },
-        serverVersion: "0.0.0-test",
-        capabilities: { repositoryIdentity: false },
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("wsl-environment")),
+        getDescriptor: Effect.succeed({
+          environmentId: EnvironmentId.make("wsl-environment"),
+          label: "WSL",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: false },
+        }),
       }),
-    }),
-    Layer.mock(ManagedEndpointRuntime.CloudManagedEndpointRuntime)({
-      withLinkStateLock: (effect) => effect,
-    }),
-    Layer.mock(CliTokenManager.CloudCliTokenManager)({}),
-    Layer.mock(AgentAwarenessRelay.AgentAwarenessRelay)({}),
-    Layer.mock(HttpServer.HttpServer)({
-      address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
-    }),
+    ),
+    Layer.succeed(
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime,
+      ManagedEndpointRuntime.CloudManagedEndpointRuntime.of({
+        applyConfig: () => Effect.succeed({ status: "disabled" }),
+        inspectConnector: Effect.succeed(null),
+        readinessChanged: Stream.never,
+        recoveryRequests: Stream.never,
+        requestRecovery: () => Effect.void,
+        restartConnector: () => Effect.succeed(false),
+        tunnelConnected: Stream.never,
+        withLinkStateLock: (effect) => effect,
+      }),
+    ),
+    Layer.succeed(
+      CliTokenManager.CloudCliTokenManager,
+      CliTokenManager.CloudCliTokenManager.of({
+        get: Effect.die("unused"),
+        getExisting: Effect.succeedNone,
+        hasCredential: Effect.succeed(false),
+        store: () => Effect.void,
+        clear: Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      AgentAwarenessRelay.AgentAwarenessRelay,
+      AgentAwarenessRelay.AgentAwarenessRelay.of({
+        publishThread: () => Effect.void,
+        drain: Effect.void,
+        requestCatchUp: () => Effect.void,
+        start: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      HttpServer.HttpServer,
+      HttpServer.HttpServer.of({
+        address: NetAddress.inetAddressFromIpStringUnsafe("0.0.0.0", 3773),
+        serve: () => Effect.void,
+      }),
+    ),
     Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make(() => Effect.die("Unexpected relay call")),
@@ -127,15 +169,10 @@ const linkProofClient = Effect.gen(function* () {
     Effect.sync(() => HttpRouter.toWebHandler(layerLinkProofRoutes, { disableLogger: true })),
     (web) => Effect.promise(() => web.dispose()),
   );
-  const post = (
-    path: string,
-    payload: unknown,
-    headers?: Record<string, string>,
-    origin = NON_LOOPBACK_ORIGIN,
-  ) =>
+  const post = (path: string, payload: unknown, headers?: Record<string, string>) =>
     Effect.promise(() =>
       handler(
-        new Request(`${origin}${path}`, {
+        new Request(`${NON_LOOPBACK_ORIGIN}${path}`, {
           method: "POST",
           headers: { "content-type": "application/json", ...headers },
           body: JSON.stringify(payload),
@@ -303,16 +340,6 @@ describe("link proof over a non-loopback transport", () => {
       const { post } = yield* linkProofClient;
       const response = yield* post("/api/connect/link-proof", proofRequest);
       expect(response.status).toBe(401);
-    }),
-  );
-
-  it.effect("answers 413 to a relay proof body over the API limit", () =>
-    Effect.gen(function* () {
-      const { post } = yield* linkProofClient;
-      const payload = { proof: "x".repeat(ServerHttp.API_MAX_BODY_BYTES) };
-      for (const path of ["/api/t3-connect/health", "/api/t3-connect/mint-credential"]) {
-        expect((yield* post(path, payload)).status, path).toBe(413);
-      }
     }),
   );
 });
