@@ -383,9 +383,11 @@ export function takeDraftAttachments(
     environmentId,
     readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
   );
-  return () => {
-    for (const release of releases) release();
-  };
+  // A failed send releases before it restores, so let go only once the restored draft holds them.
+  return () =>
+    queueMicrotask(() => {
+      for (const release of releases) release();
+    });
 }
 
 /** apps/mobile's composerAttachmentUploadBlockReason: a failed upload blocks send until retried. */
@@ -482,7 +484,8 @@ let picker: T3UIKit | undefined;
 // 1,000,000 preserves original dimensions on both without changing the native bridge.
 const UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE = 1_000_000;
 
-function pickerOptions(selectionLimit: number, includeVideos: boolean) {
+function pickerOptions(selectionLimit: number, maxVideoBytes = 0) {
+  const includeVideos = maxVideoBytes > 0;
   return {
     selectionLimit,
     includeVideos,
@@ -491,7 +494,13 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
       ? IMAGE_ATTACHMENT_MAX_EDGE
       : UNBOUNDED_IMAGE_ATTACHMENT_MAX_EDGE,
     imageMimeTypes: [...PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES],
-    shutterLabel: mNow(msg("Take Photo")),
+    maxVideoBytes,
+    shutterLabel: includeVideos
+      ? mNow(msg("Tap for a photo or hold to record video with sound"))
+      : mNow(msg("Take Photo")),
+    recordingLabel: mNow(msg("Recording video")),
+    startVideoLabel: mNow(msg("Record video")),
+    stopVideoLabel: mNow(msg("Stop recording video")),
   };
 }
 
@@ -570,7 +579,7 @@ export async function addPastedImages(input: {
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, false),
+      pickerOptions(remaining),
     );
   } catch {
     void showAlert(title, mNow(msg("Try again.")));
@@ -703,7 +712,7 @@ export async function pickDraftAttachments(input: {
     return;
   }
   picker ??= new T3UIKit();
-  const options = pickerOptions(remaining, maxUploadBytes !== undefined);
+  const options = pickerOptions(remaining, clampFileAttachmentUploadBytes(maxUploadBytes ?? 0));
   let result: Awaited<ReturnType<T3UIKit["pickMedia"]>>;
   try {
     result =
@@ -712,8 +721,8 @@ export async function pickDraftAttachments(input: {
         : source === "camera"
           ? await picker.takePhoto(options)
           : await picker.pickDocuments(options);
-  } catch {
-    if (source === "camera") return showCameraError(title);
+  } catch (error) {
+    if (source === "camera") return showCameraError(title, error);
     void showAlert(
       title,
       source === "media"
@@ -733,7 +742,7 @@ export async function pickDraftAttachments(input: {
     const problem =
       accepted.length >= remaining
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind === "video" && source === "media" && maxUploadBytes === undefined
+        : kind === "video" && !options.includeVideos
           ? mNow(msg("Video attachments are unavailable here."))
           : kind === "image" && picked.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
             ? fileAttachmentTooLargeMessage(picked.name, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES, mNow)
@@ -782,7 +791,7 @@ export async function addSharedAttachmentFiles(input: {
   try {
     result = await picker.importAttachmentFiles(
       input.fileURLs.slice(0, remaining),
-      pickerOptions(remaining, true),
+      pickerOptions(remaining, fileLimit),
     );
   } catch {
     return {

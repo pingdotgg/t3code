@@ -85,6 +85,7 @@
   "35325225704f953e": "Başarısız olan eki yeniden deneyin veya kaldırın",
   "3b7e9f240a52a34f": "Bu sunucu görsel yüklemeyi desteklemiyor.",
   "e2255e49d1938b75": "Bu sunucu dosya eklerini desteklemiyor.",
+  "f18e7c514079a1a3": "Fotoğraf için dokunun veya sesli video kaydetmek için basılı tutun",
   "a8f24103897e078c": ["Mesaj başına en fazla ", ["max"], " ek ekleyebilirsiniz."],
   "646d46d0975c2a7b": "Görseller yapıştırılamadı",
   "988da29897defaed": "Tekrar deneyin.",
@@ -2206,6 +2207,7 @@
   "3ec5fb24a1d31358": "Temizle",
   "2175b734b4bd7172": "Rapor",
   "8250168b4848d840": "Kamera erişimi gerekiyor",
+  "48a6fa34da982072": "Sesli video kaydetmek için Ayarlar'dan mikrofon erişimine izin verin.",
   "9d66c6d090b00f0d": "Bu uygulama için kamera erişimi reddedildi. Etkinleştirmek için Ayarlar'ı açın.",
   "82d9625338708d43": "Ayarlar'ı Aç",
   "01b45ad6a6f25940": "Geçersiz QR kodu",
@@ -2815,6 +2817,8 @@
   "330452831840724c": "Tüm ortamlarda",
   "3a974b8cdd5bd597": "Otomatik sonuçlandırma varsayılanları farklı",
   "5c596848e31e0797": "Otomatik sonuçlandırma varsayılanlarını uygula",
+  "c3634a39f8c033a6": "İptal et",
+  "fffe0c4762768026": "Tümünü sıfırla",
   "e2c145d54ad3df58": "Merge sırasında ajan katkılarını kaldır",
   "a3fb8ed4e97fd182": "Bunu destekleyen sunucularda, insan ortak yazarları koruyarak merge ve squash mesajlarından tanınan ajan atıflarını kaldırır. Otomatik merge işlemlerini içerir. Merge kuyrukları, yığın merge işlemleri ve mevcut commit'ler hariçtir.",
   "35aeafc51ae40ad1": "Varsayılan dal",
@@ -3482,6 +3486,7 @@
   "9291d0f6e8eeb956": "Fotoğraf Arşivi",
   "bff221736dc3a885": "Dosya Seç",
   "cfa7bb72203c70a8": "Ek ekle",
+  "d6515e16e908a762": "Fotoğraf veya Video Çek",
   "a1aa5adb2216d8b8": ["Onay: ", ["title"]],
   "fe3bfcfb45f5b2b3": "Bu mesajın nasıl gönderileceğini seçin",
   "58340a699c9ec941": "Yan sohbet",
@@ -4044,56 +4049,6 @@
       }
     ]
   ],
-  "b3f11f03195b5d6b": "Haftalık",
-  "e55b6868eba798d4": "Oturum",
-  "9cdef6d684681d39": "Aylık",
-  "bc16681dd895f297": [["ready"], " / ", ["total"], " şimdi hazır"],
-  "1d3c43da6f19c73b": "Yenileme gerekli",
-  "e3850871b1b234e2": "Eksik okuma",
-  "fc18083961f52b71": "Bazı modeller kullanılabilir",
-  "2b6ecc8373491465": [["limit"], " limitine ulaşıldı"],
-  "9977241166f6d901": "Şimdi hazır",
-  "8d5e528dbc9f8bd6": ["%", ["percent"], " kilitli"],
-  "6fbe3421e2527dd8": "Sıfırlama zamanı bilinmiyor",
-  "c869bd16674a6906": [["ready"], " hazır · ", ["blocked"], " engelli"],
-  "c56ece1ac6850be6": [["accounts"], " hesaptan ", ["current"], " tanesi raporluyor"],
-  "ee67c737bd70c2ea": [["ready"], "/", ["accounts"], " hazır"],
-  "c89b3fb569acc63f": [["accounts"], " hesaptan ", ["current"], " tanesi güncel"],
-  "d6139ba34dc6f626": ["%", ["percent"], " kullanılabilir"],
-  "ccef55b7b4072319": [["amount"], " / ", ["capacity"], " ", ["plan"], " eşdeğeri"],
-  "de16fd676666f667": [["amount"], "× tam hesap"],
-  "306dd5e42c1a131d": "Plana göre ağırlıklandırılmış",
-  "3072c40642c7d8b0": [["current"], "/", ["accounts"], " güncel"],
-  "97c571f70aed6998": "Son bildirilen",
-  "0f0acb687c7477c6": ["Kilidi açılır: ", ["time"]],
-  "5fa0a44d11531c75": "Açılma zamanı bilinmiyor",
-  "4bf6211e5871f29b": ["Yenilenir: ", ["time"]],
-  "6bbf019322d4310a": "0 $ limit",
-  "bb6aa9672acc773d": "Normalden daha geç sıfırlanıyor",
-  "864a3c4e018e6a72": "Düşük",
-  "ee52e0a89639448b": "Temponun üzerinde",
-  "5cbeab7bc06cd98b": "Kilidi açılır",
-  "9119efe941b9fc8c": "Kilitli",
-  "276acd81f29d4716": "Geçen süre",
-  "167d2f02c9a0f1d7": "Kalan süre",
-  "bf936b6d699babfd": [["provider"], " · Zamanlama"],
-  "52e452daee895624": "Zamanlama",
-  "5eb8c8980296dbfb": "Sonraki",
-  "1457610d73b621a6": "Daha fazla kullanım olmayacağı varsayılır",
-  "b1f90e0f1b4b84fc": "Havuz ortalaması",
-  "380fb413605f5c81": "Hesap bul",
-  "8f9fffc1bb483d73": [["count"], " makine"],
-  "194095a54a185d97": ["En son: ", ["machine"]],
-  "ccb97879b506c43f": "Eşleşen hesap yok",
-  "e8a75e18a8125e39": ["Tüm ", ["count"], " hesabı göster"],
-  "87d200a35fe8a47f": "E-postaları gizle",
-  "1c398ff47bd0c86e": "E-postaları göster",
-  "77b53011404ee47b": "Kullanılan kota",
-  "4dfd4d0da31e7372": "Kalan kota",
-  "b56f8aa608e67c48": "Sıfırlanma zamanı",
-  "ea9e126a6642207e": "Geri sayım",
-  "82a7e6d3551f8e04": "Sayılan",
-  "56391cb324474b10": "Diğer okuma",
   "5994784ab1680709": "Kullanılıyor…",
   "490557ab1227b83b": "Sıfırlama kredisi kullanılsın mı?",
   "29178d667d6088bb": "Kredi kullan",
@@ -4556,9 +4511,12 @@
     ["organization"],
     " politikası proje worktree düzeni komutlarına izin vermiyor."
   ],
-  "7f077a6f7a5a8548": [
+  "b13dfb8a465528df": [
+    "Ajan çalışırken ",
     ["providers"],
-    " ile ajan çalışırken bağlamı hazırla. Codex testlerinde duraklamalar 7–8 saniyeden yaklaşık 20 ms'ye düştü. Codex, uzaktan sıkıştırma (remote compaction) v2 gerektirir ve değişiklikleri bir sonraki turda uygular."
+    " ile bağlamı hazırla. ",
+    ["openCode"],
+    " için değişiklikler T3 Code sunucuyu bir sonraki başlatışında uygulanır. Codex testlerinde duraklamalar 7–8 saniyeden yaklaşık 20 ms'ye düştü. Codex, uzaktan sıkıştırma v2 gerektirir ve değişiklikleri bir sonraki turda uygular."
   ],
   "5d32a2f2dc3fa825": "Varsayılanı kullan",
   "9166fb07e13f1ba7": "Geri döndüğünüzde",
@@ -5844,6 +5802,46 @@
       {
         "one": [["count"], " mesaj gönderilmeye çalışıldı"],
         "other": [["count"], " mesaj gönderilmeye çalışıldı"]
+      }
+    ]
+  ],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " T3 geri bildirim raporu yazıldı"],
+        "other": [["count"], " T3 geri bildirim raporu yazıldı"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " T3 geri bildirim raporu yazılmaya çalışıldı"],
+        "other": [["count"], " T3 geri bildirim raporu yazılmaya çalışıldı"]
+      }
+    ]
+  ],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["T3 araçları ", ["count"], " kez arandı"],
+        "other": ["T3 araçları ", ["count"], " kez arandı"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["T3 araçları ", ["count"], " kez aranmaya çalışıldı"],
+        "other": ["T3 araçları ", ["count"], " kez aranmaya çalışıldı"]
       }
     ]
   ],
@@ -7938,6 +7936,8 @@
     " kanalına geçişi yeniden denemek için Güncelleme kanalı yanındaki İncele seçeneğini kullanın."
   ],
   "bea831d808c58a30": "Sunucu güncellemesi başarısız oldu:",
+  "806f44c2bf6a1aa6": "T3 Code araçları",
+  "4794fd5ae2302a97": [["count"], " her zaman izinli"],
   "7d58eea9b7b3617b": "Ortam verileri senkronize edilemedi.",
   "1f18ce565b54190e": [
     [
@@ -8116,6 +8116,7 @@
     ]
   ],
   "a413c99814db28ad": "Push kancaları onayı",
+  "c28f422543af48ca": "Bu projede her zaman izin ver",
   "a27e1df3756e7612": "Bu deponun push kancaları çalıştırılsın mı?",
   "cd0fd292769f4198": "Kanca dosyası",
   "86fd5e56fce46f08": "Yapılandırılmış kanca",
@@ -10039,6 +10040,34 @@
         "inProgress": "Bir mesaj gönderiliyor",
         "other": "Bir mesaj gönderiliyor",
         "stopped": "Bir mesaj gönderme durduruldu"
+      }
+    ]
+  ],
+  "99d5c1ebf7b55fa5": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 geri bildirimi yazıldı",
+        "declined": "T3 geri bildirimi yazma reddedildi",
+        "failed": "T3 geri bildirimi yazılamadı",
+        "inProgress": "T3 geri bildirimi yazılıyor",
+        "other": "T3 geri bildirimi yazılıyor",
+        "stopped": "T3 geri bildirimi yazma durduruldu"
+      }
+    ]
+  ],
+  "0bbbf11cb77ddc50": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "T3 araçları arandı",
+        "declined": "T3 araçlarını arama reddedildi",
+        "failed": "T3 araçları aranamadı",
+        "inProgress": "T3 araçları aranıyor",
+        "other": "T3 araçları aranıyor",
+        "stopped": "T3 araçlarını arama durduruldu"
       }
     ]
   ],
@@ -12172,6 +12201,7 @@
   ],
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Bağlı bir ortam seçmek için yukarıdaki filtreyi kullanın.",
+  "87fb3f6be3f8e816": [["tool"], " için onayı iptal et"],
   "5debd2174f396089": "Seçilen proje kopyaları farklı değerler kullanıyor",
   "2e07ac73a545eb58": "Seçilen ortamlar farklı değerler kullanıyor",
   "3c65f5fcf5915911": "Karışık",
@@ -12649,6 +12679,7 @@
   ],
   "3c7d6219554ab7dc": "Çok fazla ek.",
   "7a107d22578ec4fd": [["source"], " içinde ", ["label"], " referansı"],
+  "9aea90dd2673afd1": "Komut çıktısını yeniden boyutlandır",
   "6de8e51516a62beb": [["label"], " iş akışı durduruluyor"],
   "008cfd4cecc13fd4": [["label"], " iş akışını durdur"],
   "c601a451642efad7": [["label"], " ajanı durduruluyor"],
@@ -12666,7 +12697,9 @@
   "7f26d39b2e4645a9": "Yükleniyor",
   "b655b62eded46c1a": "Eski iş parçacıkları yüklenemedi. Tekrar dene",
   "aa485acaeb072b16": "Yeniden sıralamak, sabitlemek veya sonuçlandırmak için sürükleyin. Değişiklikler bıraktığınızda kaydedilir.",
-  "f23bdd9e60895d3b": [["label"], " alt ajanını aç"],
+  "9a471246c0b75e69": "Alt ajanlar",
+  "a97a2bca7216d622": "Onayı aç",
+  "820ab9da43259b4a": "Soruyu aç",
   "c3ae82e703d6e80b": "Arka planda çalışan bir şey yok.",
   "67fcf7c0cfe9aba4": "Kullanım limitleri kullanılamıyor",
   "a4e5eb542d6e1711": "Yapıştırılan metin ekleniyor",
@@ -13115,7 +13148,124 @@
   "20b2af0ee024aed5": [["environment"], " ·", ["detail"]],
   "a4620bf76d66be52": "İzin ver",
   "25c7d7571a5d3ccf": "İzin verme",
+  "95937b8d260b6a03": ["Pencerenin %", ["timeLeft"], " kadarı kaldı"],
   "94cdb67e3a37baf6": "Hesap ayrıntılarını göster",
+  "38d68ba0b865e92e": ["Segment ", ["index"], ", ", ["account"], ", %", ["used"], " kullanıldı"],
+  "97ae0f5d60afd341": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["used"],
+    " kullanıldı, pencerenin %",
+    ["timeLeft"],
+    " kadarı kaldı"
+  ],
+  "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", %", ["remaining"], " kaldı"],
+  "10dd7f02db88e9bd": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["remaining"],
+    " kaldı, pencerenin %",
+    ["timeLeft"],
+    " kadarı kaldı"
+  ],
+  "9bf9b364249a5911": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["used"],
+    " kullanıldı, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " sıfırlama kredisi biriktirildi"],
+        "other": [["credits"], " sıfırlama kredisi biriktirildi"]
+      }
+    ]
+  ],
+  "de9f2cc636afcbcc": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["used"],
+    " kullanıldı, ",
+    ["resetsIn"]
+  ],
+  "e5335fa1b7001d1d": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["used"],
+    " kullanıldı, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " sıfırlama kredisi biriktirildi"],
+        "other": [["credits"], " sıfırlama kredisi biriktirildi"]
+      }
+    ]
+  ],
+  "4dc2eff55b627972": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["remaining"],
+    " kaldı, ",
+    ["resetsIn"],
+    ", ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " sıfırlama kredisi biriktirildi"],
+        "other": [["credits"], " sıfırlama kredisi biriktirildi"]
+      }
+    ]
+  ],
+  "b25a746a5575150c": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["remaining"],
+    " kaldı, ",
+    ["resetsIn"]
+  ],
+  "c305b8ae86a6c84e": [
+    "Segment ",
+    ["index"],
+    ", ",
+    ["account"],
+    ", %",
+    ["remaining"],
+    " kaldı, ",
+    [
+      "credits",
+      "plural",
+      {
+        "one": [["credits"], " sıfırlama kredisi biriktirildi"],
+        "other": [["credits"], " sıfırlama kredisi biriktirildi"]
+      }
+    ]
+  ],
   "d0fa717d49d42313": "Hesap e-postasını gizle",
   "9028c87074e02483": "Hesap e-postasını göster",
   "ef6f24ec951d5f6b": [
@@ -13133,6 +13283,38 @@
       "v": "v"
     },
     " kaldı"
+  ],
+  "1d5449700a1a967e": [
+    "Sıfırlanır",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e38451cf750023a4": [
+    "Eşit tempo: şimdiye kadar %",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kullanıldı"
+  ],
+  "d0c561575b60fb4c": [
+    "Eşit tempo: şimdiye kadar %",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kaldı"
+  ],
+  "f0dc6d49a7bbbd01": [
+    "Havuzun %",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kadarını yeniler"
   ],
   "427c46cf712e8cb6": "Kredileri sıfırla",
   "79846f578813afa9": "Hesap etiketini gizle",
@@ -13504,16 +13686,7 @@
       }
     ]
   ],
-  "079c938b15263152": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Pull request içeren ", ["shown"], " konuşma"],
-        "other": ["Pull request içeren ", ["shown"], " konuşma"]
-      }
-    ]
-  ],
+  "5ca008b1629ffacb": ["Çekme istekleri: ", ["count"]],
   "3e9a8eef15d24479": "Grubun konuşmalarını gösterir.",
   "5de57696f3ecc2e5": "Grubun konuşmalarını gizler.",
   "1055bdbfa8f7525f": "Bir gruptaki konuşmalar, farklı proje ve makineler arasında bile birlikte listelenir.",
@@ -13901,6 +14074,9 @@
   "aee6ee218f9a6d73": "Bu konuşmanın seçimini kaldırır.",
   "7e2ae05570ad9a39": "Bu konuşmayı seçer.",
   "56ef974c72b05473": "Fotoğraf Çek",
+  "140118abcfb24271": "Video kaydediliyor",
+  "551ac50634a4b00e": "Video kaydet",
+  "3191668c53a48a74": "Video kaydını durdur",
   "b3e9819921187846": "Kamera açılamadı.",
   "ee904ce2d9eb12e8": "Bu görsel yüklenemedi.",
   "3b4425712658dc07": "Ayarlar'da T3 Code uygulamasının fotoğraf eklemesine izin verin.",

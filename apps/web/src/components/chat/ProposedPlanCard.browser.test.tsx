@@ -34,3 +34,16 @@ it("collapses a long plan whose lines end in bare carriage returns", async () =>
   await screen.getByRole("button", { name: "Expand plan" }).click();
   await expect.element(screen.getByText("Step 21")).toBeVisible();
 });
+
+it("lays out a right-to-left plan title from the right so truncation keeps its opening words", async () => {
+  await using screen = await render(
+    <ProposedPlanCard
+      planMarkdown={"# خطة ترحيل قاعدة البيانات إلى الإصدار الجديد\n\n- الخطوة الأولى"}
+      environmentId={EnvironmentId.make("environment-local")}
+      cwd="/workspace"
+      workspaceRoot="/workspace"
+    />,
+  );
+
+  await expect.element(screen.getByRole("heading", { level: 3 })).toHaveAttribute("dir", "rtl");
+});
