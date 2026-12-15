@@ -392,6 +392,38 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["src/a.ts-12-  const x = 1;", "src/a.ts-12-", "src/a.ts:12"],
+    ["./src/a.ts-12-const x = 1;", "./src/a.ts-12-const", "./src/a.ts:12"],
+    ["/repo/src/a.ts-3-}", "/repo/src/a.ts-3-", "/repo/src/a.ts:3"],
+    ["./src/a.ts-12-// comment", "./src/a.ts-12-//", "./src/a.ts:12"],
+    ["./src/a.ts-12-//comment", "./src/a.ts-12-//comment", "./src/a.ts:12"],
+  ])("offers the location of the grep context line %s as the fallback", (line, text, fallback) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: fallback, end: text.length },
+      },
+    ]);
+  });
+
+  it("reads no context line from a dashed folder or a name before a colon", () => {
+    expect(
+      extractTerminalLinks("/repo/build.v1-2-debug/src/a.cs:12:3")[0]?.fallback,
+    ).toBeUndefined();
+    expect(extractTerminalLinks("/repo/a.ts-12-backup:hello")[0]?.fallback).toEqual({
+      text: "/repo/a.ts-12-backup",
+      end: 20,
+    });
+    expect(extractTerminalLinks("./src/a.css:.mt-2-5{")[0]?.fallback).toEqual({
+      text: "./src/a.css",
+      end: 11,
+    });
+  });
+
+  it.each([
     "PATH=/usr/local/bin:/usr/bin",
     "-v /tmp/app.sock:/run/app.sock:ro",
     "/opt/node-v20.1.0:/usr/bin",
@@ -470,10 +502,17 @@ describe("extractTerminalLinks", () => {
     ["./deploy.sh: 8: local: not in a function", "./deploy.sh:8"],
     ["./deploy.sh: 9: r: is read only", "./deploy.sh:9"],
     ["./deploy.sh: 10: read: arg count", "./deploy.sh:10"],
+    ["./deploy.sh: 11: TOKEN: parameter not set or null", "./deploy.sh:11"],
+    ["deploy.sh: 3: nosuchcmd: not found", "deploy.sh:3"],
   ])("reads a line from the number after a path only in a dash error: %j", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: line.indexOf(":") },
     ]);
+  });
+
+  it("leaves a bare name unlinked when the text after it is not a whole dash error", () => {
+    expect(extractTerminalLinks("app.log: 3: not found in cache")).toEqual([]);
+    expect(extractTerminalLinks("deploy.sh: 3: nosuchcmd: not found", undefined, true)).toEqual([]);
   });
 
   it.each([

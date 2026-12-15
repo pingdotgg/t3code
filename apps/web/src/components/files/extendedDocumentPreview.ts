@@ -178,7 +178,7 @@ async function odfHtml(
   imageAlt = "",
   inRepeatedRow = false,
   list: [string, number] = ["", 0],
-  inOrderedList = false,
+  orderedLevel?: XmlNode,
   listEnds = new Map<string, number>(),
   hidden = false,
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
@@ -363,7 +363,7 @@ async function odfHtml(
       childImageAlt,
       repeatedRow,
       nextList,
-      numberingLevel !== undefined,
+      numberingLevel,
       listEnds,
       childHidden,
       childScript,
@@ -439,7 +439,7 @@ async function odfHtml(
   const continuedFrom = numberingLevel && continueKey ? listEnds.get(continueKey) : undefined;
   let start =
     continuedFrom === undefined
-      ? odfListStart(tag === "li" && inOrderedList ? node : numberingLevel)
+      ? odfListStart(tag === "li" && orderedLevel ? node : numberingLevel)
       : continuedFrom + 1;
   if (numberingLevel) {
     let seen = continuedFrom !== undefined;
@@ -464,6 +464,12 @@ async function odfHtml(
   if (numberStyle?.attrs["style:num-format"] === "") attributes += " data-odf-unmarked";
   const format = numberingLevel?.attrs["style:num-format"] ?? "";
   if (/^[aAiI]$/.test(format)) attributes += ` type="${format}"`;
+  // Writer draws a level's own prefix and suffix around each number, as in "(i)" or "1)".
+  const [prefix = "", suffix] = ["style:num-prefix", "style:num-suffix"].map(
+    (name) => orderedLevel?.attrs[name],
+  );
+  if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
+    attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
