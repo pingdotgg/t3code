@@ -5,8 +5,10 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as ProjectEnrichment from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -374,5 +376,88 @@ it.effect(
           "a repository identity should still be returned while its refresh is pending",
         );
       }).pipe(Effect.provide(layer(layerMetadata)));
+    }),
+);
+
+it.effect(
+  "skips favicon resolution when includeFavicon is false and resolves it on default request",
+  () =>
+    Effect.gen(function* () {
+      const faviconCalls = yield* Ref.make<ReadonlyArray<string>>([]);
+      const faviconCompletions = yield* Queue.unbounded<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "ProjectEnrichmentService.resolveFavicon") {
+              Queue.offerUnsafe(faviconCompletions, undefined);
+            }
+          };
+          return span;
+        },
+      });
+      const layerMetadata = Layer.merge(
+        Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+          resolve: (workspaceRoot) => Effect.succeed(identity(workspaceRoot)),
+        }),
+        Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+          invalidate: () => Effect.void,
+          resolvePath: (workspaceRoot) =>
+            Ref.update(faviconCalls, (calls) => [...calls, workspaceRoot]).pipe(
+              Effect.as(`${workspaceRoot}/favicon.svg`),
+            ),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+        const changes = yield* service.subscribeChanges;
+        const awaitFavicon = (workspaceRoot: string) =>
+          Effect.gen(function* () {
+            for (;;) {
+              const peeked = yield* service.peek(workspaceRoot);
+              if (peeked.faviconPath !== null) return peeked.faviconPath;
+              yield* Queue.take(faviconCompletions);
+            }
+          });
+
+        const cold = yield* service.getAvailable("/shell-only-a", { includeFavicon: false });
+        assert.isNull(cold.repositoryIdentity);
+        assert.isNull(cold.faviconPath);
+        const changeA = yield* PubSub.take(changes);
+        assert.equal(changeA.workspaceRoot, "/shell-only-a");
+        assert.isTrue(changeA.repositoryIdentityResolved);
+        assert.equal(
+          changeA.enrichment.repositoryIdentity?.canonicalKey,
+          "example.test/v1/shell-only-a",
+        );
+        assert.isNull(changeA.enrichment.faviconPath);
+
+        yield* service.request("/shell-only-b", { includeFavicon: false });
+        const changeB = yield* PubSub.take(changes);
+        assert.equal(changeB.workspaceRoot, "/shell-only-b");
+        assert.isTrue(changeB.repositoryIdentityResolved);
+        assert.equal(
+          changeB.enrichment.repositoryIdentity?.canonicalKey,
+          "example.test/v1/shell-only-b",
+        );
+        assert.isNull(changeB.enrichment.faviconPath);
+
+        yield* service.request("/shell-sentinel");
+        assert.equal(yield* awaitFavicon("/shell-sentinel"), "/shell-sentinel/favicon.svg");
+        assert.deepEqual(yield* Ref.get(faviconCalls), ["/shell-sentinel"]);
+
+        yield* service.request("/shell-only-a");
+        assert.equal(yield* awaitFavicon("/shell-only-a"), "/shell-only-a/favicon.svg");
+        assert.deepEqual(yield* Ref.get(faviconCalls), ["/shell-sentinel", "/shell-only-a"]);
+      }).pipe(
+        Effect.provide(
+          layer(layerMetadata, { concurrency: 1 }).pipe(
+            Layer.provide(Layer.succeed(Tracer.Tracer, tracer)),
+          ),
+        ),
+      );
     }),
 );
