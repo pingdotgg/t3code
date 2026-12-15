@@ -6611,6 +6611,7 @@
   "1d6c2422201ab3f4": "Renvoyez quand sa puce est résolue.",
   "b345a9b725d6628f": "Mettez de côté à nouveau quand sa puce est résolue.",
   "6a9c2e98a1163321": "Relancez ou retirez les envois en échec avant d’envoyer.",
+  "a412efdadf33bfca": "Ce modèle accepte les fichiers audio. Vous pouvez activer l’audio brut dans les paramètres vocaux.",
   "a715ce72da3d53da": "Attendez la fin de la préparation des pièces jointes avant de revenir en arrière.",
   "980cff31e6185c9d": "Faites de la place dans la zone de saisie pour les pièces jointes de ce message avant de revenir en arrière.",
   "27642c7640321f3b": "Impossible d’ouvrir le prompt lié",
@@ -8594,6 +8595,7 @@
   "3d7a303d3e2151e2": "Démarrage…",
   "0c9a4cf1a81a384e": ["Téléchargement du modèle ", ["percent"], " %"],
   "802c2f17566cc3ae": "Relancer la transcription",
+  "fb3692e31c480e22": "Enregistrer un son",
   "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
   "af3f008d527296eb": "Arrêter la saisie vocale",
   "6756ae8537340415": "Esc annule l'enregistrement",
@@ -9125,6 +9127,16 @@
   "1b663256ff527feb": "Impossible d’afficher ce document Office.",
   "aabd9c9f4b98dfe1": "Ajuster à la largeur",
   "be5ae55a5f9b5e2a": "Aperçu limité. Enregistrez-le ou ouvrez-le dans une autre app pour lire le document complet.",
+  "b8fcd89e68478e13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["count"], " page"],
+        "other": [["current"], " / ", ["count"], " pages"]
+      }
+    ]
+  ],
   "3751256d2cd6d469": "Copier le chemin complet",
   "a8d56811af708de0": "Copier le chemin relatif",
   "e5d6452f7cc33d19": "Enregistrer l’image",
@@ -9136,7 +9148,16 @@
   "cc9dd50b81f36873": "Impossible de charger l’image.",
   "b2c0f3e7631946a4": "Chargement de l’image…",
   "d14a69aabac45068": "Zoom arrière",
+  "8b66f7a0e87bdd36": "Ajuster à la largeur",
   "ed87d2a3b152b0c5": "Zoom avant",
+  "7a7a8dede71dc0db": "Rechercher dans le PDF",
+  "c1c52ebba3cc943a": "Page correspondante suivante",
+  "3c2efcf4cb50041b": "Impossible d’afficher cette page du PDF.",
+  "3a6b49a55f30b585": "Le chargement de ce PDF a pris trop de temps. Réessayez.",
+  "fd18f75aef440ee9": "Aperçu limité à 2 000 pages. Enregistrez ce PDF pour le lire en entier.",
+  "d949cf8ebcd646f0": "Impossible d’ouvrir le PDF.",
+  "b5c379bbfd0add79": "Ce PDF contient trop de texte pour la recherche. Enregistrez-le pour y faire une recherche dans une autre app.",
+  "afb2d6c9004a4265": "Impossible de rechercher dans ce PDF.",
   "d97b3b273277772c": "Ajuster l’image",
   "ad44ecf88755e999": "Taille réelle de l’image",
   "e45372c7581bd054": ["Zoomer sur ", ["name"]],
@@ -13408,6 +13429,8 @@
   "745975a3581da25c": "Nettoyer les transcriptions",
   "9672487a555c8e95": "Nettoyage",
   "f9c66e42006b8ced": "parole transcription peaufiner nettoyer fournisseur prompt post-traitement",
+  "50b334d6f70f8d11": "Audio brut",
+  "e5b62c3f63ffccc9": "Joignez un enregistrement sans le transcrire si le modèle accepte les fichiers audio.",
   "fe315230bfb476ef": "Modèles de transcription",
   "38657e412d1087e0": "parole voix stt télécharger whisper parakeet canary moonshine précision vitesse benchmark langues",
   "9bd6e73a2b1ac6a1": "Matériel de transcription et déchargement du modèle",

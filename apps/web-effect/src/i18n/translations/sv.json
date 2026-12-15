@@ -6509,6 +6509,7 @@
   "1d6c2422201ab3f4": "Skicka igen när dess etikett har lästs in.",
   "b345a9b725d6628f": "Lägg undan igen när dess etikett har lästs in.",
   "6a9c2e98a1163321": "Försök igen eller ta bort misslyckade uppladdningar innan du skickar.",
+  "a412efdadf33bfca": "Den här modellen stöder ljud. Du kan aktivera originalljud i röstinställningarna.",
   "a715ce72da3d53da": "Vänta tills bilagorna är förberedda innan du spolar tillbaka.",
   "980cff31e6185c9d": "Gör plats för meddelandets bilagor i inmatningsfältet innan du spolar tillbaka.",
   "27642c7640321f3b": "Kunde inte öppna den länkade prompten",
@@ -8472,6 +8473,7 @@
   "3d7a303d3e2151e2": "Startar…",
   "0c9a4cf1a81a384e": ["Laddar ned modell ", ["percent"], " %"],
   "802c2f17566cc3ae": "Försök transkribera igen",
+  "fb3692e31c480e22": "Spela in ljud",
   "21755d6e9eaa5f1c": "Starta röstinmatning",
   "af3f008d527296eb": "Stoppa röstinmatning",
   "6756ae8537340415": "Esc kasserar inspelningen",
@@ -9005,6 +9007,16 @@
   "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
   "aabd9c9f4b98dfe1": "Anpassa till bredd",
   "be5ae55a5f9b5e2a": "Förhandsvisningen är begränsad. Spara den eller öppna den i en annan app för att läsa hela dokumentet.",
+  "b8fcd89e68478e13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["count"], " sida"],
+        "other": [["current"], " / ", ["count"], " sidor"]
+      }
+    ]
+  ],
   "3751256d2cd6d469": "Kopiera fullständig sökväg",
   "a8d56811af708de0": "Kopiera relativ sökväg",
   "e5d6452f7cc33d19": "Spara bild",
@@ -9016,7 +9028,16 @@
   "cc9dd50b81f36873": "Det gick inte att läsa in bilden.",
   "b2c0f3e7631946a4": "Läser in bild…",
   "d14a69aabac45068": "Zooma ut",
+  "8b66f7a0e87bdd36": "Anpassa bredd",
   "ed87d2a3b152b0c5": "Zooma in",
+  "7a7a8dede71dc0db": "Sök i PDF",
+  "c1c52ebba3cc943a": "Nästa matchande sida",
+  "3c2efcf4cb50041b": "Den här PDF-sidan kunde inte renderas.",
+  "3a6b49a55f30b585": "Det tog för lång tid att läsa in PDF:en. Försök igen.",
+  "fd18f75aef440ee9": "Förhandsvisningen är begränsad till 2 000 sidor. Spara PDF:en för att läsa hela.",
+  "d949cf8ebcd646f0": "Det gick inte att öppna PDF:en.",
+  "b5c379bbfd0add79": "Den här PDF:en har för mycket text för att sökas igenom. Spara den för att söka i en annan app.",
+  "afb2d6c9004a4265": "Kunde inte söka i den här PDF:en.",
   "d97b3b273277772c": "Anpassa bild",
   "ad44ecf88755e999": "Faktisk bildstorlek",
   "e45372c7581bd054": ["Zooma ", ["name"]],
@@ -13248,6 +13269,8 @@
   "745975a3581da25c": "Rensa transkriptioner",
   "9672487a555c8e95": "Rensning",
   "f9c66e42006b8ced": "tal transkribering putsa rensa leverantör prompt efterbearbetning",
+  "50b334d6f70f8d11": "Originalljud",
+  "e5b62c3f63ffccc9": "Bifoga inspelningen utan att transkribera den när modellen stöder ljud.",
   "fe315230bfb476ef": "Transkriberingsmodeller",
   "38657e412d1087e0": "tal röst stt ladda ner whisper parakeet canary moonshine noggrannhet hastighet benchmark språk",
   "9bd6e73a2b1ac6a1": "Maskinvara för transkribering och urladdning av modeller",

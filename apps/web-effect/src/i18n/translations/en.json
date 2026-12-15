@@ -6404,6 +6404,7 @@
   "1d6c2422201ab3f4": "Send again once its chip resolves.",
   "b345a9b725d6628f": "Stash again once its chip resolves.",
   "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
+  "a412efdadf33bfca": "This model accepts audio. You can turn on raw audio in Voice settings.",
   "a715ce72da3d53da": "Wait for attachments to finish preparing before rewinding.",
   "980cff31e6185c9d": "Make room for this message's attachments in the composer before rewinding.",
   "27642c7640321f3b": "Could not open the linked prompt",
@@ -8253,6 +8254,7 @@
   "3d7a303d3e2151e2": "Starting…",
   "0c9a4cf1a81a384e": ["Downloading model ", ["percent"], "%"],
   "802c2f17566cc3ae": "Retry transcription",
+  "fb3692e31c480e22": "Record audio",
   "21755d6e9eaa5f1c": "Start voice input",
   "af3f008d527296eb": "Stop voice input",
   "6756ae8537340415": "Esc discards the recording",
@@ -8773,6 +8775,16 @@
   "1b663256ff527feb": "Could not render this Office document.",
   "aabd9c9f4b98dfe1": "Fit to width",
   "be5ae55a5f9b5e2a": "Preview limited. Save it or open it in another app to read the full document.",
+  "b8fcd89e68478e13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["count"], " page"],
+        "other": [["current"], " / ", ["count"], " pages"]
+      }
+    ]
+  ],
   "3751256d2cd6d469": "Copy full path",
   "a8d56811af708de0": "Copy relative path",
   "e5d6452f7cc33d19": "Save image",
@@ -8784,7 +8796,16 @@
   "cc9dd50b81f36873": "Unable to load image.",
   "b2c0f3e7631946a4": "Loading image…",
   "d14a69aabac45068": "Zoom out",
+  "8b66f7a0e87bdd36": "Fit width",
   "ed87d2a3b152b0c5": "Zoom in",
+  "7a7a8dede71dc0db": "Find in PDF",
+  "c1c52ebba3cc943a": "Next matching page",
+  "3c2efcf4cb50041b": "This PDF page could not render.",
+  "3a6b49a55f30b585": "This PDF took too long to load. Try again.",
+  "fd18f75aef440ee9": "Preview limited to 2,000 pages. Save this PDF to read it in full.",
+  "d949cf8ebcd646f0": "Unable to open PDF.",
+  "b5c379bbfd0add79": "This PDF has too much text to search. Save it to search in another app.",
+  "afb2d6c9004a4265": "Could not search this PDF.",
   "d97b3b273277772c": "Fit image",
   "ad44ecf88755e999": "Actual image size",
   "e45372c7581bd054": ["Zoom ", ["name"]],
@@ -12980,6 +13001,8 @@
   "745975a3581da25c": "Clean up transcripts",
   "9672487a555c8e95": "Cleanup",
   "f9c66e42006b8ced": "speech transcription polish clean provider prompt post-processing",
+  "50b334d6f70f8d11": "Raw audio",
+  "e5b62c3f63ffccc9": "Attach a recording instead of transcribing it when the model supports audio.",
   "fe315230bfb476ef": "Transcription models",
   "38657e412d1087e0": "speech voice stt download whisper parakeet canary moonshine accuracy speed benchmark languages",
   "9bd6e73a2b1ac6a1": "Transcription hardware and model unloading",

@@ -6628,6 +6628,7 @@
   "1d6c2422201ab3f4": "Sende erneut, sobald der Chip aufgelöst ist.",
   "b345a9b725d6628f": "Lege erneut ab, sobald der Chip aufgelöst ist.",
   "6a9c2e98a1163321": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Senden.",
+  "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",
   "a715ce72da3d53da": "Warte, bis die Anhänge vorbereitet sind, bevor du zurückspulst.",
   "980cff31e6185c9d": "Schaffe im Eingabefeld Platz für die Anhänge dieser Nachricht, bevor du zurückspulst.",
   "27642c7640321f3b": "Der verlinkte Prompt konnte nicht geöffnet werden",
@@ -8602,6 +8603,7 @@
   "3d7a303d3e2151e2": "Wird gestartet…",
   "0c9a4cf1a81a384e": ["Modell wird heruntergeladen ", ["percent"], " %"],
   "802c2f17566cc3ae": "Transkription wiederholen",
+  "fb3692e31c480e22": "Audio aufnehmen",
   "21755d6e9eaa5f1c": "Spracheingabe starten",
   "af3f008d527296eb": "Spracheingabe stoppen",
   "6756ae8537340415": "Esc verwirft die Aufnahme",
@@ -9141,6 +9143,16 @@
   "1b663256ff527feb": "Dieses Office-Dokument konnte nicht gerendert werden.",
   "aabd9c9f4b98dfe1": "An Breite anpassen",
   "be5ae55a5f9b5e2a": "Vorschau begrenzt. Speichere das Dokument oder öffne es in einer anderen App, um es vollständig zu lesen.",
+  "b8fcd89e68478e13": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["current"], " / ", ["count"], " Seite"],
+        "other": [["current"], " / ", ["count"], " Seiten"]
+      }
+    ]
+  ],
   "3751256d2cd6d469": "Vollständigen Pfad kopieren",
   "a8d56811af708de0": "Relativen Pfad kopieren",
   "e5d6452f7cc33d19": "Bild speichern",
@@ -9152,7 +9164,16 @@
   "cc9dd50b81f36873": "Bild kann nicht geladen werden.",
   "b2c0f3e7631946a4": "Bild wird geladen…",
   "d14a69aabac45068": "Verkleinern",
+  "8b66f7a0e87bdd36": "Breite anpassen",
   "ed87d2a3b152b0c5": "Vergrößern",
+  "7a7a8dede71dc0db": "Im PDF suchen",
+  "c1c52ebba3cc943a": "Nächste Seite mit Treffer",
+  "3c2efcf4cb50041b": "Diese PDF-Seite konnte nicht gerendert werden.",
+  "3a6b49a55f30b585": "Das Laden dieses PDFs hat zu lange gedauert. Versuche es erneut.",
+  "fd18f75aef440ee9": "Vorschau auf 2.000 Seiten begrenzt. Speichere dieses PDF, um es vollständig zu lesen.",
+  "d949cf8ebcd646f0": "PDF kann nicht geöffnet werden.",
+  "b5c379bbfd0add79": "Dieses PDF enthält zu viel Text zum Durchsuchen. Speichere es, um es in einer anderen App zu durchsuchen.",
+  "afb2d6c9004a4265": "Dieses PDF konnte nicht durchsucht werden.",
   "d97b3b273277772c": "Bild einpassen",
   "ad44ecf88755e999": "Tatsächliche Bildgröße",
   "e45372c7581bd054": [["name"], " zoomen"],
@@ -13407,6 +13428,8 @@
   "745975a3581da25c": "Transkripte bereinigen",
   "9672487a555c8e95": "Bereinigung",
   "f9c66e42006b8ced": "sprache transkription aufpolieren bereinigen anbieter prompt nachbearbeitung",
+  "50b334d6f70f8d11": "Originalaudio",
+  "e5b62c3f63ffccc9": "Wenn das Modell Audio unterstützt, wird die Aufnahme angehängt statt transkribiert.",
   "fe315230bfb476ef": "Transkriptionsmodelle",
   "38657e412d1087e0": "sprache spracheingabe stt herunterladen whisper parakeet canary moonshine genauigkeit geschwindigkeit benchmark sprachen",
   "9bd6e73a2b1ac6a1": "Transkriptions-Hardware und Entladen des Modells",
