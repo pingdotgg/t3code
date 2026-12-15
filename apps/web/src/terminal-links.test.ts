@@ -418,6 +418,9 @@ describe("extractTerminalLinks", () => {
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
       "/home/dev/my play/site.yml",
     ],
+    ['    (file "/home/dev/app/build.tcl" line 12)', "/home/dev/app/build.tcl"],
+    ['    (file "scripts/build.tcl" line 12)', "scripts/build.tcl"],
+    ['    (file "build.tcl" line 12)', "build.tcl"],
   ])("opens the quoted path at the line that follows it in %s", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
