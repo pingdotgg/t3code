@@ -130,16 +130,10 @@ const ROOT_BOOLEAN_FLAGS = new Set([
   "--no-lan",
 ]);
 
-const BOOLEAN_TRUE_LITERALS = new Set(["true", "1", "yes", "y", "on"]);
-const BOOLEAN_FALSE_LITERALS = new Set(["false", "0", "no", "n", "off"]);
-
-function isBooleanFalseLiteral(value: string): boolean {
-  return BOOLEAN_FALSE_LITERALS.has(value.toLowerCase());
-}
+const BOOLEAN_LITERALS = new Set(["true", "1", "yes", "y", "on", "false", "0", "no", "n", "off"]);
 
 function isBooleanLiteral(value: string): boolean {
-  const normalized = value.toLowerCase();
-  return BOOLEAN_TRUE_LITERALS.has(normalized) || BOOLEAN_FALSE_LITERALS.has(normalized);
+  return BOOLEAN_LITERALS.has(value.toLowerCase());
 }
 
 function isRootBooleanFlag(arg: string): boolean {
@@ -403,23 +397,13 @@ export function inspectCliArgs(args: ReadonlyArray<string>): {
     if (arg === "--completions" || arg.startsWith("--completions=")) {
       return { loadAll: true, targetSubcommand: undefined };
     }
-    if (arg === "--wizard") {
-      const next = args[i + 1];
-      if (next !== undefined && isBooleanLiteral(next)) {
-        i++;
-        if (!isBooleanFalseLiteral(next)) {
-          return { loadAll: true, targetSubcommand: undefined };
-        }
-        continue;
-      }
+    if (
+      arg === "--wizard" ||
+      arg.startsWith("--wizard=") ||
+      arg === "--no-wizard" ||
+      arg.startsWith("--no-wizard=")
+    ) {
       return { loadAll: true, targetSubcommand: undefined };
-    }
-    if (arg.startsWith("--wizard=")) {
-      const value = arg.slice("--wizard=".length);
-      if (!isBooleanFalseLiteral(value)) {
-        return { loadAll: true, targetSubcommand: undefined };
-      }
-      continue;
     }
     if (arg.startsWith("-")) {
       if (!arg.includes("=")) {

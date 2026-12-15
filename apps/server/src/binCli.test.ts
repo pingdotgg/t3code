@@ -21,6 +21,9 @@ it("inspectCliArgs handles wizard flags and separate boolean flag literals", () 
     ["--wizard"],
     ["--wizard=true"],
     ["--wizard", "true"],
+    ["--wizard=false", "service"],
+    ["--wizard", "false", "service"],
+    ["--no-wizard", "service"],
     ["service", "--wizard=true"],
     ["--wizard", "service"],
   ]) {
@@ -32,8 +35,6 @@ it("inspectCliArgs handles wizard flags and separate boolean flag literals", () 
   }
 
   for (const [args, expectedTarget] of [
-    [["--wizard=false", "service"], "service"],
-    [["--wizard", "false", "service"], "service"],
     [["--help", "true", "service"], "service"],
     [["-h", "false", "service"], "service"],
     [["--lan", "false", "project", "add", "/tmp/example"], "project"],
