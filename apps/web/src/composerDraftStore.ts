@@ -237,6 +237,8 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
   return text;
 }
 
+let hasDeferredImages = false;
+
 const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPersistState>>(
   {
     getItem: (name) => {
@@ -253,6 +255,11 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
           composerDraftLastWrite = composerDraftPendingWrite;
       } catch {
         // Leave composerDraftLastWrite unchanged so attachment verification detects failed writes.
+        return;
+      }
+      if (hasDeferredImages && composerDraftLastWrite?.text === text) {
+        hasDeferredImages = false;
+        clearSavedImageWarnings(composerDraftLastWrite.merged);
       }
     },
     removeItem: (name) => {
@@ -261,6 +268,7 @@ const composerDebouncedStorage = createDeferredStorage<StorageValue<ComposerPers
       } catch {
         // Ignore storage removal errors.
       }
+      hasDeferredImages = false;
       composerDraftLoadedState = null;
       composerDraftLastWrite = null;
     },
@@ -2735,6 +2743,26 @@ function readPersistedAttachmentsFromStorage(
   }
 }
 
+function clearSavedImageWarnings(saved: PersistedComposerDraftStoreState): void {
+  const drafts = composerDraftStore.getState().draftsByThreadKey;
+  let updated: Record<string, ComposerThreadDraftState> | undefined;
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (draft.nonPersistedImageIds.length === 0) continue;
+    const attachments = saved.draftsByThreadKey[key]?.attachments;
+    if (!attachments?.length) continue;
+    const remaining = draft.nonPersistedImageIds.filter((id) => {
+      const staged = draft.persistedAttachments.find((item) => item.id === id);
+      return (
+        !staged || !attachments.some((item) => item.id === id && item.dataUrl === staged.dataUrl)
+      );
+    });
+    if (remaining.length === draft.nonPersistedImageIds.length) continue;
+    updated ??= { ...drafts };
+    updated[key] = { ...draft, nonPersistedImageIds: remaining };
+  }
+  if (updated) composerDraftStore.setState({ draftsByThreadKey: updated });
+}
+
 function verifyPersistedAttachments(
   threadKey: string,
   set: (
@@ -2748,10 +2776,17 @@ function verifyPersistedAttachments(
   ) => void,
 ): void {
   let saved: ReadonlyArray<PersistedComposerImageAttachment>;
+  let deferred = false;
   try {
-    // A deferred write leaves storage stale. Keep the encoded bytes for the next flush.
-    if (!composerDebouncedStorage.flush()) return;
-    saved = readPersistedAttachmentsFromStorage(threadKey);
+    deferred = !composerDebouncedStorage.flush() || hasDeferredImages;
+    if (deferred) {
+      // Keep the encoded bytes for retry, but only mark previously saved images as durable.
+      hasDeferredImages = true;
+      const previous = composerDraftLastWrite?.merged ?? composerDraftLoadedState;
+      saved = previous?.draftsByThreadKey[threadKey]?.attachments ?? [];
+    } else {
+      saved = readPersistedAttachmentsFromStorage(threadKey);
+    }
   } catch {
     saved = [];
   }
@@ -2774,7 +2809,7 @@ function verifyPersistedAttachments(
     }
     const nextDraft: ComposerThreadDraftState = {
       ...current,
-      persistedAttachments,
+      persistedAttachments: deferred ? current.persistedAttachments : persistedAttachments,
       nonPersistedImageIds,
     };
     const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
@@ -4611,7 +4646,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (!threadKey) {
             return;
           }
-          const attachmentIdSet = new Set(attachments.map((attachment) => attachment.id));
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -4620,9 +4654,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextDraft: ComposerThreadDraftState = {
               ...current,
               persistedAttachments: attachments,
-              nonPersistedImageIds: current.nonPersistedImageIds.filter(
-                (id) => !attachmentIdSet.has(id),
-              ),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {

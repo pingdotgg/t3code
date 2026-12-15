@@ -596,8 +596,16 @@ describe("composerDraftStore context persistence", () => {
       });
       await store.syncPersistedAttachments(ref, [image]);
       expect(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY)).toBeNull();
+      expect(store.getComposerDraft(ref)?.nonPersistedImageIds).toEqual([image.id]);
 
+      vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+        throw new Error("Write failed");
+      });
       tab.dispatchEvent(new Event("beforeunload"));
+      expect(store.getComposerDraft(ref)?.nonPersistedImageIds).toEqual([image.id]);
+      store.setPrompt(ref, "Retry");
+      tab.dispatchEvent(new Event("beforeunload"));
+      expect(store.getComposerDraft(ref)?.nonPersistedImageIds).toEqual([]);
       const saved = JSON.parse(storage.getItem(COMPOSER_DRAFT_STORAGE_KEY) as string);
       expect(saved.state.draftsByThreadKey[scopedThreadKey(ref)]?.attachments).toEqual([image]);
     } finally {

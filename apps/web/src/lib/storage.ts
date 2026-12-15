@@ -86,11 +86,14 @@ export function createDeferredStorage<TValue>(
   const resolvedStorage = resolveStorage(baseStorage);
   let pending: { name: string; value: TValue } | undefined;
   const writePending = () => {
-    if (!pending) return;
+    if (!pending) return true;
     const text = serialize(pending.value);
-    if (text === null) return;
-    resolvedStorage.setItem(pending.name, text);
+    if (text === null) return false;
+    // A successful write can notify subscribers that queue a new edit.
+    const { name } = pending;
     pending = undefined;
+    resolvedStorage.setItem(name, text);
+    return true;
   };
   const debouncedSetItem = new Debouncer(writePending, { wait: debounceMs });
 
@@ -107,8 +110,7 @@ export function createDeferredStorage<TValue>(
     },
     flush: () => {
       debouncedSetItem.cancel();
-      writePending();
-      return pending === undefined;
+      return writePending();
     },
   };
 }
