@@ -1,7 +1,14 @@
 import { Command, Component, Query, Router, Subscription } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
-import { SidebarProjectGroupingMode, ScopedProjectRef } from "@t3tools/contracts";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import {
+  EnvironmentId,
+  ProjectId,
+  SidebarProjectGroupingMode,
+  ScopedProjectRef,
+} from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -12,6 +19,8 @@ import { ChevronRight, FolderOpen, FolderPlus } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { AppRoute } from "../../routes.ts";
+import { environmentRouter } from "../../queries/environment.ts";
+import { T3Server } from "../../services/T3Server.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import {
@@ -50,6 +59,7 @@ import {
   ProjectsSettingsModel,
   ProjectUpdate,
   regroupedScopeKey,
+  type RemovalShell,
   selectedGroup,
 } from "./DataProjectsState.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
@@ -160,9 +170,65 @@ class ChangeProjects extends Command.Service<ChangeProjects>()("settingsData/Cha
   );
 }
 
+/**
+ * apps/web reads the shell's threads and sequence as its removal confirm opens: the confirm counts
+ * them, and the delete names them so the server refuses threads the confirm never counted.
+ */
+class ReadRemovalShells extends Command.Service<ReadRemovalShells>()(
+  "settingsData/ReadRemovalShells",
+  {
+    args: {
+      memberIds: Schema.Array(ProjectId),
+      environmentIds: Schema.Array(EnvironmentId),
+    },
+    success: ProjectsSettingsMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<T3Server>();
+      const readShell = (environmentId: EnvironmentId) =>
+        Stream.runHead(
+          route.stream(
+            environmentId,
+            Stream.unwrap(Effect.map(T3Server, (server) => server.shellStream)),
+          ),
+        ).pipe(
+          // An environment whose shell never arrives sends no thread list, as apps/web before its snapshot.
+          Effect.timeoutOption(Duration.seconds(5)),
+          Effect.map((shell): RemovalShell => {
+            const state = Option.getOrUndefined(Option.flatten(shell));
+            return {
+              environmentId,
+              ...(state?.snapshotSequence === undefined
+                ? {}
+                : { snapshotSequence: state.snapshotSequence }),
+              threads: [
+                ...(state?.threads ?? []).map((thread) => ({ ...thread, listed: true })),
+                ...(state?.unlistedThreads ?? []).map((thread) => ({ ...thread, listed: false })),
+              ].map(({ id, projectId, listed }) => ({ id, projectId, listed })),
+              unloaded: state?.olderSettled?.byProject ?? {},
+            };
+          }),
+        );
+      return ({ memberIds, environmentIds }) =>
+        Effect.forEach(environmentIds, readShell, { concurrency: "unbounded" }).pipe(
+          Effect.map((shells) => ProjectsSettingsMessage.ReadRemovalShells({ memberIds, shells })),
+        );
+    }),
+  );
+}
+
+const lineageOf = (thread: RemovalShell["threads"][number]) => ({
+  parentThreadId: null,
+  relationshipToParent: null,
+  rootThreadId: thread.id,
+  ...(thread.listed ? {} : { sideChat: true }),
+});
+
 class RemoveProjects extends Command.Service<RemoveProjects>()("settingsData/RemoveProjects", {
   args: {
-    projects: Schema.Array(ScopedProjectRef),
+    projects: Schema.Array(SettingsDataApi.DataProjectRemoval),
     /** A checkout the project keeps, which the removed ones' drafts move to. */
     kept: Schema.NullOr(ScopedProjectRef),
     leftGroup: Schema.Boolean,
@@ -461,16 +527,47 @@ export const ProjectsSettings = Html.component({
       PressedRemoveMembers: ($, { memberIds }) => {
         const group = selectedGroup($.model, $.props);
         if (group === null || $.model.busy) return $.model;
+        const environmentIds = [
+          ...new Set(
+            group.members
+              .filter((member) => memberIds.includes(member.id))
+              .map((member) => member.environmentId),
+          ),
+        ];
+        return $.evolve({ busy: true, error: null }).run(
+          ReadRemovalShells.make({ memberIds, environmentIds }),
+        );
+      },
+      ReadRemovalShells: ($, { memberIds, shells }) => {
+        const group = selectedGroup($.model, $.props);
+        if (group === null) return $.evolve({ busy: false });
         const members = group.members.filter((member) => memberIds.includes(member.id));
         const keptMember = group.members.find((member) => !memberIds.includes(member.id));
         const m = messagesFor($.reads.i18n.locale);
-        const { confirmationMessage, isWholeGroup } = planProjectRemoval(
+        const { confirmationMessage, isWholeGroup, confirmedThreads } = planProjectRemoval(
           {
             members,
             groupMemberCount: group.members.length,
             hasOtherMembers: false,
             displayName: group.displayName,
-            threads: [],
+            threads: shells.flatMap((shell) =>
+              shell.threads.map((thread) => ({
+                id: thread.id,
+                environmentId: shell.environmentId,
+                projectId: thread.projectId,
+                lineage: lineageOf(thread),
+              })),
+            ),
+            unloadedThreadCount: members.reduce(
+              (sum, member) =>
+                sum +
+                (shells.find((shell) => shell.environmentId === member.environmentId)?.unloaded[
+                  projectKey({ environmentId: member.environmentId, projectId: member.id })
+                ] ?? 0),
+              0,
+            ),
+            snapshotSequence: (environmentId) =>
+              shells.find((shell) => shell.environmentId === environmentId)?.snapshotSequence,
           },
           m,
         );
@@ -485,6 +582,7 @@ export const ProjectsSettings = Html.component({
           projects: members.map((member) => ({
             environmentId: member.environmentId,
             projectId: member.id,
+            ...confirmedThreads(member),
           })),
           kept:
             keptMember === undefined
@@ -492,11 +590,7 @@ export const ProjectsSettings = Html.component({
               : { environmentId: keptMember.environmentId, projectId: keptMember.id },
           leftGroup: isWholeGroup,
         };
-        return $.evolve({
-          busy: true,
-          error: null,
-          confirming: ConfirmDialog.opened(question, removal),
-        });
+        return $.evolve({ confirming: ConfirmDialog.opened(question, removal) });
       },
       PressedConfirmRemoveMembers: ($) => {
         const confirming = $.model.confirming;
@@ -686,6 +780,7 @@ export const ProjectsSettings = Html.component({
     Component.provide(FetchProjectModels.layer),
     Component.provide(FetchFavicons.layer),
     Component.provide(ChangeProjects.layer),
+    Component.provide(ReadRemovalShells.layer),
     Component.provide(RemoveProjects.layer),
     Component.provide(SaveGroupingOverrides.layer),
     Component.provide(UpdateDataSettings.layer),

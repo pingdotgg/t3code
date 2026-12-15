@@ -19,7 +19,7 @@ import {
   ThreadEnvMode,
   ThreadId,
   EnvironmentId,
-  type ScopedProjectRef,
+  ScopedProjectRef,
   type ScopedThreadRef,
   WS_METHODS,
   WorktreeLayoutCommand,
@@ -366,6 +366,14 @@ export type DataStorageReport = typeof DataStorageReport.Type;
 export const DataDatabaseStatus = Schema.NullOr(DatabaseStorageStatus);
 export type DataDatabaseStatus = typeof DataDatabaseStatus.Type;
 
+/** A checkout to delete, with the threads its confirm counted and the shell sequence they were read at. */
+export const DataProjectRemoval = Schema.Struct({
+  ...ScopedProjectRef.fields,
+  expectedThreadIds: Schema.optional(Schema.Array(ThreadId)),
+  snapshotSequence: Schema.optional(Schema.Number),
+});
+export type DataProjectRemoval = typeof DataProjectRemoval.Type;
+
 export interface DataProjectUpdate extends ScopedProjectRef {
   readonly title?: string;
   readonly projectIcon?: ProjectIconOverride | null;
@@ -610,7 +618,7 @@ export class SettingsDataApi extends Context.Service<
         readonly destinationPath: string;
       }) => Effect.Effect<ProjectId, DataError>;
       readonly updateProject: (input: DataProjectUpdate) => Effect.Effect<void, DataError>;
-      readonly deleteProject: (project: ScopedProjectRef) => Effect.Effect<void, DataError>;
+      readonly deleteProject: (project: DataProjectRemoval) => Effect.Effect<void, DataError>;
       readonly scheduledTasks: Stream.Stream<DataScheduledTasks, DataError>;
       /** The signing secret travels apart from `input` so it can stay redacted until the RPC. */
       readonly upsertScheduledTask: (
@@ -1016,7 +1024,9 @@ const make = Effect.gen(function* () {
 
   const deleteProject = Effect.fn("SettingsDataApi.deleteProject")(function* ({
     projectId,
-  }: ScopedProjectRef) {
+    expectedThreadIds,
+    snapshotSequence,
+  }: DataProjectRemoval) {
     const client = yield* getClient;
     const commandId = yield* nextCommandId;
     yield* client[WS_METHODS.projectsMutate]({
@@ -1024,6 +1034,8 @@ const make = Effect.gen(function* () {
       commandId,
       projectId,
       force: true,
+      ...(expectedThreadIds === undefined ? {} : { expectedThreadIds }),
+      ...(snapshotSequence === undefined ? {} : { snapshotSequence }),
     }).pipe(
       Effect.mapError(
         (cause) =>

@@ -443,6 +443,8 @@ export const ShellState = Schema.Struct({
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
   /** What the environment's tag filter hides, which the lists above leave out; absent while it is off. */
   hiddenThreadIds: Schema.optional(Schema.ReadonlySet(ThreadId)),
+  /** The event sequence the shell has applied through, which a project removal sends back. */
+  snapshotSequence: Schema.optional(Schema.Number),
 });
 export type ShellState = typeof ShellState.Type;
 
@@ -871,6 +873,7 @@ export function makeShellProjector(
       archivedThreads: mapThreads(shown(snapshot.archivedThreads)),
       unlistedThreads: mapThreads(live, false, requests),
       ...(hidden === null ? {} : { hiddenThreadIds: hidden }),
+      snapshotSequence: snapshot.snapshotSequence,
       olderSettled:
         snapshot.olderSettled === undefined
           ? null

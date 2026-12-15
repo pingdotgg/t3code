@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
-import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { memoryEnvironmentId, memoryShell } from "./services/T3Server.test-fixtures.ts";
 import { toDateTimeLocalValue } from "./components/settings/DataScheduledTasks.ts";
 
 import { ArchivedSettings } from "./components/settings/ArchivedSettings.ts";
@@ -371,6 +371,57 @@ it.effect("projects rename, pin and add an action", () =>
     );
   }).pipe(Effect.provide(makeTestLayer())),
 );
+
+it.effect("removing a project counts its threads and names them to the server, as apps/web", () => {
+  const deletes: Array<SettingsDataApi.DataProjectRemoval> = [];
+  const recording = Layer.effect(
+    SettingsDataApi.SettingsDataApi,
+    Effect.map(SettingsDataApi.SettingsDataApi, (api) => ({
+      ...api,
+      deleteProject: (project: SettingsDataApi.DataProjectRemoval) =>
+        Effect.andThen(
+          Effect.sync(() => deletes.push(project)),
+          api.deleteProject(project),
+        ),
+    })),
+  ).pipe(Layer.provide(SettingsDataApiFixtures.makeMemory()));
+  const listed = memoryShell.threads[0]!;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Remove project" }));
+    yield* play
+      .expect(Locator.text('Remove project "codething-mvp" and delete its 1 thread?'))
+      .toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Remove" }));
+    yield* play
+      .expect(Locator.text("Add a project from the sidebar to configure it here."))
+      .toExist();
+    assert.deepStrictEqual(deletes, [
+      {
+        environmentId: memoryEnvironmentId,
+        projectId: ProjectId.make("proj-1"),
+        expectedThreadIds: [listed.id, ThreadId.make("side-chat")],
+        snapshotSequence: 7,
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          url: "/settings/threads",
+          server: {
+            shell: {
+              ...memoryShell,
+              unlistedThreads: [{ ...listed, id: ThreadId.make("side-chat") }],
+              snapshotSequence: 7,
+            },
+          },
+        },
+        recording,
+      ),
+    ),
+  );
+});
 
 it.effect(
   "projects: the page centers a header over the import row, your projects and the actions, as apps/web",

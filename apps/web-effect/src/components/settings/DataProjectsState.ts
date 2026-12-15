@@ -7,12 +7,14 @@ import {
   EnvironmentId,
   ProjectId,
   ScopedProjectRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import {
   DataArchiveSnapshot,
   DataModelOption,
+  DataProjectRemoval,
   DataServerSettings,
   resolveAutomaticModel,
 } from "../../services/SettingsDataApi.ts";
@@ -54,6 +56,19 @@ type Grouping = typeof Grouping.Type;
 
 const GroupingSelection = Schema.Literals(["inherit", "repository", "repository_path", "separate"]);
 
+/** What a removal confirm counts from one environment's shell, read as it opens. */
+export const RemovalShell = Schema.Struct({
+  environmentId: EnvironmentId,
+  snapshotSequence: Schema.optional(Schema.Number),
+  /** `listed`: shown in thread lists; side chats and subagents go with their parent uncounted. */
+  threads: Schema.Array(
+    Schema.Struct({ id: ThreadId, projectId: ProjectId, listed: Schema.Boolean }),
+  ),
+  /** Older settled threads the shell left out, by `projectKey`. */
+  unloaded: Schema.Record(Schema.String, Schema.Number),
+});
+export type RemovalShell = typeof RemovalShell.Type;
+
 const ProjectDialog = Schema.Literals(["none", "icon", "file"]);
 
 export const ProjectsSettingsModel = Schema.Struct({
@@ -77,7 +92,7 @@ export const ProjectsSettingsModel = Schema.Struct({
   /** Checkouts whose removal is waiting on the confirm dialog. */
   confirming: ConfirmDialog.State(
     Schema.Struct({
-      projects: Schema.Array(ScopedProjectRef),
+      projects: Schema.Array(DataProjectRemoval),
       kept: Schema.NullOr(ScopedProjectRef),
       leftGroup: Schema.Boolean,
     }),
@@ -117,6 +132,7 @@ export const ProjectsSettingsMessage = UiSchema.TaggedEnum({
   PressedResetIcon: {},
   SelectedGroupingRule: { overrideKey: Schema.String, selection: GroupingSelection },
   PressedRemoveMembers: { memberIds: Schema.Array(ProjectId) },
+  ReadRemovalShells: { memberIds: Schema.Array(ProjectId), shells: Schema.Array(RemovalShell) },
   PressedConfirmRemoveMembers: {},
   CancelledRemoveMembers: {},
   SucceededRemoveMembers: { leftGroup: Schema.Boolean },
