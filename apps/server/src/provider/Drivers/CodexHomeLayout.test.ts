@@ -201,6 +201,41 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
         }),
     );
 
+    it.effect.skipIf(!symlinksSupported)(
+      "drops shadow links into the previous shared home when the new one lacks the entry",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const oldHome = yield* makeTempDir("t3code-codex-old-home-");
+          const newHome = yield* makeTempDir("t3code-codex-new-home-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+
+          yield* writeTextFile(path.join(oldHome, "config.toml"), 'model = "old"\n');
+          yield* writeTextFile(path.join(newHome, "rules.md"), "new\n");
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* writeTextFile(path.join(shadowHome, "local-note.txt"), "keep\n");
+          yield* fileSystem.symlink(
+            path.join(oldHome, "config.toml"),
+            path.join(shadowHome, "config.toml"),
+          );
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: newHome, shadowHomePath: shadowHome }),
+          );
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.exists(path.join(shadowHome, "config.toml"))).toBe(false);
+          expect(yield* fileSystem.readLink(path.join(shadowHome, "rules.md"))).toBe(
+            path.join(newHome, "rules.md"),
+          );
+          expect(yield* fileSystem.readFileString(path.join(shadowHome, "local-note.txt"))).toBe(
+            "keep\n",
+          );
+        }),
+    );
+
     it.effect("managed homes share the inherited CODEX_HOME instead of ~/.codex", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

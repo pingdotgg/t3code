@@ -242,6 +242,41 @@ const removePrivateSymlink = Effect.fn("CodexHomeLayout.removePrivateSymlink")(f
   }
 });
 
+// A shadow link that ensureSymlink created has the form <shadow>/X -> <some home>/X. When the
+// shared home changes and the new one lacks X, that link still exposes the previous home.
+const removeStaleSharedSymlink = Effect.fn("CodexHomeLayout.removeStaleSharedSymlink")(
+  function* (input: {
+    readonly fileSystem: FileSystem.FileSystem;
+    readonly sharedHomePath: string;
+    readonly effectiveHomePath: string;
+    readonly entryName: string;
+  }): Effect.fn.Return<void, CodexShadowHomeError, Path.Path> {
+    const path = yield* Path.Path;
+    const link = path.join(input.effectiveHomePath, input.entryName);
+    const state = yield* readLinkState({ ...input, linkPath: link });
+    if (state._tag !== "Symlink") {
+      return;
+    }
+    const resolved = path.resolve(path.dirname(link), state.target);
+    if (path.basename(resolved) !== input.entryName) {
+      return;
+    }
+    yield* input.fileSystem.remove(link).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new CodexShadowHomeFileSystemError({
+            sharedHomePath: input.sharedHomePath,
+            effectiveHomePath: input.effectiveHomePath,
+            operation: "remove",
+            path: link,
+            entryName: input.entryName,
+            cause,
+          }),
+      }),
+    );
+  },
+);
+
 const ensureSymlink = Effect.fn("CodexHomeLayout.ensureSymlink")(function* (input: {
   readonly fileSystem: FileSystem.FileSystem;
   readonly sharedHomePath: string;
@@ -447,6 +482,23 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
             entryName,
           })
         : Effect.void,
+    { discard: true },
+  );
+
+  // Entries absent from the new shared home must not keep linking into the previous one.
+  yield* Effect.forEach(
+    shadowEntryNames,
+    (entryName) =>
+      isPrivateEntryName(entryName) ||
+      SHADOW_LOCAL_ENTRY_NAMES.has(entryName) ||
+      entries.has(entryName)
+        ? Effect.void
+        : removeStaleSharedSymlink({
+            fileSystem,
+            sharedHomePath: layout.sharedHomePath,
+            effectiveHomePath,
+            entryName,
+          }),
     { discard: true },
   );
 
