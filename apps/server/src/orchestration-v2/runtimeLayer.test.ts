@@ -3904,6 +3904,45 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.isNotNull(projection.thread.archivedAt);
         assert.deepEqual(projection.runs[0]?.completedAt, now);
         assert.equal(projection.runs[0]?.delegatedCompletion?.disposition, "disposed");
+
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("restore-before-unread-steer"),
+          threadId,
+        });
+        const initial = projection.turnItems.find((item) => item.type === "user_message");
+        if (initial?.type !== "user_message") return yield* Effect.die(new Error("Input missing."));
+        yield* eventSink.write({
+          commandId: CommandId.make("buffer-steer"),
+          events: [
+            {
+              id: EventId.make("steer-unread"),
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: {
+                ...initial,
+                id: TurnItemId.make("pending-steer"),
+                ordinal: initial.ordinal + 1,
+                messageId: MessageId.make("archive-steer"),
+                inputIntent: "promoted_queued_to_steer",
+                status: "pending",
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        const rejected = yield* orchestrator
+          .dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("archive-with-unread-steer"),
+            threadId,
+            expectedLatestRunId: projection.runs[1]!.id,
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+        assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
       } else assert.equal(projection.thread.settledOverride, "settled");
     }),
   );
