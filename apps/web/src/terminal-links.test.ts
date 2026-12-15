@@ -622,6 +622,30 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     [
+      '[!] RollupError: src/main.js (1:9): "nope" is not exported by "src/b.js", imported by "src/main.js".',
+      "src/main.js",
+      "1",
+    ],
+    ["src/main.js (1:9)", "src/main.js", "1"],
+    ["src/main.js (1:9) later", "src/main.js", null],
+  ])("opens the module in the Rollup error %j at its line", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)[0]).toEqual({
+      kind: "path",
+      text: row ? `${path}:${row}` : path,
+      start,
+      end: start + path.length,
+    });
+  });
+
+  it("reads no Rollup position from a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("src/main.js (1:9)", undefined, true)).toEqual([
+      { kind: "path", text: "src/main.js", start: 0, end: 11 },
+    ]);
+  });
+
+  it.each([
+    [
       "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
       "App/ContentView.swift",
       "42",
