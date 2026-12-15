@@ -9,8 +9,9 @@ import {
   type ThreadListTab,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { AsyncResult } from "effect/reactivity";
-import { useMemo } from "react";
+import { type RefObject, useMemo, useState } from "react";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -86,3 +87,49 @@ export function useThreadListTab(input: {
 }
 
 export type ThreadListTabState = ReturnType<typeof useThreadListTab>;
+
+interface ThreadListTabAnchor {
+  readonly key: string;
+  /** How far the row's top sat above the viewport's start. */
+  readonly offset: number;
+}
+
+type ThreadListTabAnchors = Map<ThreadListTab, ThreadListTabAnchor | null>;
+
+function rememberTabAnchor(
+  anchors: ThreadListTabAnchors,
+  tab: ThreadListTab,
+  anchor: ThreadListTabAnchor | null,
+) {
+  anchors.set(tab, anchor);
+}
+
+/**
+ * Where each tab of one thread list was left. Key the list by its tab: each tab gets a list of its
+ * own, so no row animates across a switch, and it starts on the row it was left on.
+ */
+export function useThreadListTabPositions(listRef: RefObject<LegendListRef | null>) {
+  const [anchors] = useState<ThreadListTabAnchors>(() => new Map());
+  return {
+    /** Records the row at the top as the list switches away from `tab`. */
+    leave: (tab: ThreadListTab) =>
+      rememberTabAnchor(
+        anchors,
+        tab,
+        listRef.current?.anchorVisibleContent({ hold: false }) ?? null,
+      ),
+    /**
+     * Where the tab's list starts: on its row, or at the top for a tab a switch shows first.
+     * Undefined until the first switch, so a list keeps its own startup position.
+     */
+    start: (
+      tab: ThreadListTab,
+      rows: ReadonlyArray<{ readonly key: string }>,
+    ): { readonly index: number; readonly viewOffset: number } | "top" | undefined => {
+      if (anchors.size === 0) return undefined;
+      const anchor = anchors.get(tab);
+      const index = anchor ? rows.findIndex((row) => row.key === anchor.key) : -1;
+      return anchor && index >= 0 ? { index, viewOffset: -anchor.offset } : "top";
+    },
+  };
+}
