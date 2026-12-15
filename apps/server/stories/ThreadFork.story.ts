@@ -303,4 +303,30 @@ describe("Regressions: Fork Recovery", () => {
       );
     },
   );
+  it.effect(
+    "leaves runs before the parent's fresh-context message out of a side chat's parent summary",
+    () => {
+      const parent = Thread.ref("side-chat-fresh-context-parent");
+      const side = Thread.ref("side-chat-fresh-context-side");
+      return story(
+        Story.runningTurn(parent, "OLD_PROMPT"),
+        Story.emit(Provider.assistantMessage(parent, "OLD_REPLY")),
+        Story.emit(Provider.turnInterrupted(parent)),
+
+        Story.when(Thread.send(parent, "NEW_PROMPT", { freshContext: true })),
+        Story.turnStarts(parent, "NEW_PROMPT"),
+        Story.emit(Provider.assistantMessage(parent, "NEW_REPLY")),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "side question")),
+        Story.turnStarts(side, /NEW_PROMPT[\s\S]*side question/),
+        Story.projection(side, ({ contextHandoffs }) => {
+          const summary = contextHandoffs.at(-1)?.summaryText ?? "";
+          assert.include(summary, "NEW_PROMPT");
+          assert.notInclude(summary, "OLD_PROMPT");
+          assert.notInclude(summary, "OLD_REPLY");
+        }),
+      );
+    },
+  );
 });
