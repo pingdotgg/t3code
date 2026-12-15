@@ -1,6 +1,6 @@
 import { msg } from "gt-react-native";
 
-import { m } from "../../i18n/messages";
+import { translatableError } from "@t3tools/client-runtime/errors";
 import {
   throwIfVoiceTranscriptionAborted,
   type VoiceRecorder,
@@ -123,7 +123,7 @@ export function createLazyVoiceRecorder<TStatus, TRecorderState>(input: {
       );
     },
     record() {
-      if (!recorder) throw new Error(m(msg("The voice recorder isn’t ready. Try again.")));
+      if (!recorder) throw translatableError(msg("The voice recorder isn’t ready. Try again."));
       recorder.record();
     },
     stop() {
