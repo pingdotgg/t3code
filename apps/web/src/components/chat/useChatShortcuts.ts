@@ -21,6 +21,7 @@ import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
   ESCAPE_LAYER_SELECTOR,
   shouldTypeToFocusComposer,
+  threadFindTakesEscape,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
@@ -250,8 +251,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     )
       return;
     if (input.threadFindActive) {
-      const context = input.getShortcutContext(event.target);
-      if (context.terminalFocus || context.previewFocus || context.modelPickerOpen) return;
+      if (!threadFindTakesEscape(input.getShortcutContext(event.target))) return;
       // The narrow right panel sheet closes on Escape and ignores defaultPrevented.
       event.preventDefault();
       event.stopPropagation();

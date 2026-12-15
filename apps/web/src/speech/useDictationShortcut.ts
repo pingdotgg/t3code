@@ -3,11 +3,15 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
-import { ESCAPE_LAYER_SELECTOR } from "../components/chat/composerFocusRedirect";
+import {
+  ESCAPE_LAYER_SELECTOR,
+  threadFindTakesEscape,
+} from "../components/chat/composerFocusRedirect";
 import { stashDrawerTakesEscape } from "../components/chat/ComposerStashMenu";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
+import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { backgroundVoiceInput } from "./voiceInputSession";
 
@@ -81,12 +85,13 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
   if (source) return source !== id;
   const target = event.target;
   if (!isElementOfAnyWindow(target)) return false;
-  const own = targets.get(id)?.().targetRef?.current;
+  const input = targets.get(id)?.();
+  const own = input?.targetRef?.current;
   const others = [...targets]
     .filter(([other]) => other !== id)
     .map(([, read]) => read().targetRef?.current)
     .filter((field): field is HTMLElement => !!field?.getClientRects().length);
-  if (openLayerOutside(target, own)) return true;
+  if (openLayerOutside(target, own, input?.modelPickerOpen ?? false)) return true;
   for (const scope of [(field?: HTMLElement | null) => field, targetScope]) {
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
@@ -96,18 +101,26 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
 }
 
 // An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
-// Find bars only take Escape from their own chat pane, as useChatShortcuts does, and the stash
-// drawer only from the targets it handles.
-function openLayerOutside(target: Element, own: HTMLElement | null | undefined) {
+// Find bars only take Escape from their own chat pane and focus context, as useChatShortcuts
+// does, and the stash drawer only from the targets it handles.
+function openLayerOutside(
+  target: Element,
+  own: HTMLElement | null | undefined,
+  modelPickerOpen: boolean,
+) {
+  const doc = target.ownerDocument;
   const pane = target.closest("[data-side-chat-pane]");
-  return [
-    ...target.ownerDocument.querySelectorAll(`${ESCAPE_LAYER_SELECTOR},[data-thread-find-bar]`),
-  ].some(
+  const findTakesEscape = threadFindTakesEscape({
+    terminalFocus: getTerminalFocusOwner(doc) !== null,
+    previewFocus: isPreviewFocused(doc),
+    modelPickerOpen,
+  });
+  return [...doc.querySelectorAll(`${ESCAPE_LAYER_SELECTOR},[data-thread-find-bar]`)].some(
     (layer) =>
       !layer.contains(own ?? null) &&
       !layer.closest("[inert]") &&
       (!layer.matches("[data-thread-find-bar]") ||
-        layer.closest("[data-side-chat-pane]") === pane) &&
+        (findTakesEscape && layer.closest("[data-side-chat-pane]") === pane)) &&
       (!layer.matches('[data-composer-stash-drawer="true"]') ||
         stashDrawerTakesEscape(layer, target)),
   );
