@@ -522,6 +522,8 @@ const occurrences = (text: string, find: string) => {
   return count;
 };
 
+const blockEdges = new WeakMap<ReadAloudBlock, ReadAloudPosition["block"]>();
+
 /** The block and word at a spoken range, or null when the range has no markdown source. */
 export function readAloudPosition(
   speech: ReadAloudSpeech,
@@ -551,23 +553,32 @@ export function readAloudPosition(
   };
   // The block's outermost words with shown text, past any formula at either end. A mark the reply
   // sets apart at the end, as in "prêt ?", is in many blocks; the word before it finds this one.
-  const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
-  const cues = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)]
-    .map((word) =>
-      cue(block.spokenStart + word.index, block.spokenStart + word.index + word[0].length),
-    )
-    .filter((entry) => entry !== undefined);
+  let edges = blockEdges.get(block);
+  if (!edges) {
+    const spoken = speech.text.slice(block.spokenStart, block.spokenEnd);
+    const words = [...spoken.replace(/(?:\s[,.;:!?…]+)+$/, "").matchAll(/\S+/g)];
+    const edge = (ordered: typeof words) => {
+      for (const word of ordered) {
+        const start = block.spokenStart + word.index;
+        const found = cue(start, start + word[0].length);
+        if (found) return found;
+      }
+      return null;
+    };
+    edges = {
+      start: block.sourceStart,
+      end: block.sourceEnd,
+      first: edge(words),
+      last: edge([...words].reverse()),
+    };
+    blockEdges.set(block, edges);
+  }
   const wordSources = speech.sources
     .slice(spokenStart, spokenEnd)
     .filter((source) => source !== ADDED);
   if (wordSources.length === 0) return null;
   return {
-    block: {
-      start: block.sourceStart,
-      end: block.sourceEnd,
-      first: cues[0] ?? null,
-      last: cues.at(-1) ?? null,
-    },
+    block: edges,
     word: {
       start: Math.min(...wordSources),
       end: Math.max(...wordSources) + 1,
