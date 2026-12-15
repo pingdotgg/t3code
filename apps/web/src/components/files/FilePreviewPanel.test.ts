@@ -163,6 +163,19 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows Word's Symbol and Wingdings bullets in LibreOffice RTF as bullets", () => {
+    // LibreOffice saves a Word list's bullets as private-use characters, which no system font draws.
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi{\fonttbl{\f10\fnil\fcharset0 Symbol;}{\f12\fnil\fcharset0 Wingdings;}}{\listtext\pard\plain \f10 \u-3913\'3f\tab}One\par{\listtext\pard\plain \f12 \u-3929\'3f\tab}Three\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>\u2022\tOne<br>\u25aa\tThree<br></p>",
+    );
+  });
+
   it("decodes Mac Cyrillic RTF text with the Microsoft CP10007 mapping", () => {
     const macCyrillic = String.raw`\'8f\'f0\'e8 \'a2\'b6\'ff`;
     for (const source of [
