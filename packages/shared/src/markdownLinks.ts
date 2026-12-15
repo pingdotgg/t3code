@@ -26,12 +26,19 @@ const ESCAPED_CURRENCY_PATTERN = /^~?\\\$\d/;
 // A bare root has no folder or file name to show or open.
 const ROOT_ONLY_PATH_PATTERN = /^(?:~\/|\.{1,2}\/|\/|[A-Za-z]:[\\/]|\\\\)$/;
 
+// A SvelteKit matcher (`[id=integer]`) is the only place `=` may appear. It takes one bracket
+// pair; `[[lang=locale]]` gets its outer pair from the name class, which keeps the match linear.
+const PARAM_MATCHER_ATOM = String.raw`\[[\p{L}\p{M}\p{N}._-]+=[\p{L}\p{N}_]+\]`;
+
 // Names may use any script (`線性代數/考試.pdf`), routing punctuation (`posts.$id.tsx`,
 // `(group)/[id]/+page.svelte`, `@scope/pkg`) and `&',!` (`docs/R&D/notes.md`). A `#`, `%` or `?`
 // here was percent-encoded in the link. The final segment is optional so an explicit
 // folder link may end in `/` (`patches/`, `docs/My Folder/`). A bare name with no slash still fails.
-const RELATIVE_FILE_PATH_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*\/)+(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+(?: +[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]+)*(?::\d+(?::\d+|-\d+)?)?)?$/u;
+const RELATIVE_PATH_NAME = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+(?: +(?:[\p{L}\p{M}\p{N}._$+@()[\]&',!#%?-]|${PARAM_MATCHER_ATOM})+)*`;
+const RELATIVE_FILE_PATH_PATTERN = new RegExp(
+  String.raw`^(?:${RELATIVE_PATH_NAME}\/)+(?:${RELATIVE_PATH_NAME}(?::\d+(?::\d+|-\d+)?)?)?$`,
+  "u",
+);
 
 // No `@` here: `me@example.com` is an address, not a file.
 const RELATIVE_FILE_NAME_PATTERN =
@@ -150,9 +157,11 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  * the source also compiles as an ICU pattern, so iOS's parser can match it itself.
  * Folder and file names take the shared parser's routing punctuation (`(group)/[id]/+page.svelte`).
  */
+const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
+
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
-    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+[\\/])+(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
+    String.raw`^(?!\S*:\/\/)(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|(?:${EXTENSIONLESS_FILE_NAME_PATTERN}))${INLINE_FILE_POSITION_PATTERN}?|[\p{L}\p{M}\p{N}._$+()\[\]-]+\.[A-Za-z0-9_-]+${INLINE_FILE_POSITION_PATTERN})$`,
     "u",
   );
 
@@ -1041,7 +1050,8 @@ function linkScanSource(text: string) {
     if (boundary === "around") boundaries.push(start, start + line.length);
     else if (boundary === "start") boundaries.push(start);
     if (!code) return;
-    blanked += text.slice(copied, start) + line.replace(/[^\r]/g, " ");
+    const mask = line.includes("\r") ? line.replace(/[^\r]/g, " ") : " ".repeat(line.length);
+    blanked += text.slice(copied, start) + mask;
     copied = start + line.length;
   });
   return { markdown: blanked + text.slice(copied), boundaries };
@@ -1123,7 +1133,7 @@ export function maskMultilineCodeSpans(text: string): string {
 }
 
 // Words and remark can pair a dollar in a filename with one in the destination or later text.
-// Escape only links with matching file labels and map parser offsets back to the authored Markdown.
+// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
 export function escapeFileLinkDollars(
   text: string,
   mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
@@ -1135,27 +1145,30 @@ export function escapeFileLinkDollars(
   const dollar = "&#36;";
   const linkStarts = new Set<number>();
   let needsEscape = false;
+  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
   let delimiters: Set<number> | undefined;
   const offsets: number[] = [];
   visitLinkTails(text, (href, from, to, start, image) => {
     if (image) return;
+    const link = text.slice(start + 1, to);
     const label = text.slice(start + 1, from - 1);
-    if (!label.includes("$") || label.includes("`")) return;
+    if (!link.includes("$") || label.includes("`")) return;
     // Composer labels escape `_`, `*`, `&` and brackets in file names.
     const shown = decodeString(label);
     const matches = (path: string) =>
       isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    if (!matches(href)) {
-      const decoded = decodeString(href);
-      if (decoded === href || !matches(decoded)) return;
-    }
+    const fileLink = matches(href) || matches(decodeString(href));
     // A literal link inside math or raw HTML has no math delimiter of its own.
-    delimiters ??= new Set(mathRanges(linkStarts).flatMap(({ start, end }) => [start, end - 1]));
-    const markers = delimiters;
-    const link = text.slice(start + 1, to);
+    const formulas = (ranges ??= mathRanges(linkStarts));
+    const markers = (delimiters ??= new Set(
+      formulas.flatMap(({ start, end }) => [start, end - 1]),
+    ));
+    // Other links keep their formulas whole and give up only plain dollars.
     const dollars = Array.from(
       link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
       (match) => start + match.index + match[0].length,
+    ).filter(
+      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
     );
     // Reparse can move an earlier closing dollar into a previously intact link.
     if (dollars.some((index) => markers.has(index))) needsEscape = true;
@@ -1325,6 +1338,9 @@ export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
 ): Array<{ index: number; path: string }> {
+  if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
+    return [];
+  }
   const paths: Array<{ index: number; path: string }> = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {

@@ -40,6 +40,11 @@ import {
   threadListEnvironmentsAtom,
   useThreadListNow,
 } from "../../state/threadList.ts";
+import {
+  showMoreOlderSettled,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../../state/olderSettledShelf.ts";
 import { pendingThreadOrderAtom, threadDropBusyAtom } from "../../state/threadOrder.ts";
 import {
   steadyNavigationThreadShellsAtom,
@@ -215,6 +220,16 @@ export function ThreadArrangementSheet() {
   const now = useThreadListNow(threads);
   const [expanded, setExpanded] = useState({ snoozed: false, settled: false });
   const [settledVisibleCount, setSettledVisibleCount] = useState(THREAD_LIST_SETTLED_INITIAL_COUNT);
+  // Older settled threads load in pages, as in the thread list.
+  const olderSettledScopes = useMemo(
+    () => [...configs.keys()].map((environmentId) => ({ environmentId, projectIds: null })),
+    [configs],
+  );
+  const olderSettledShelf = useOlderSettledShelf({
+    scopes: olderSettledScopes,
+    expanded: expanded.settled,
+    visibleCount: settledVisibleCount,
+  });
 
   const sections = useMemo(() => {
     const shared = {
@@ -242,8 +257,14 @@ export function ThreadArrangementSheet() {
     };
   }, [threads, configs, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
-  const visibleSettled = sections.settled.slice(0, settledVisibleCount);
-  const settledCount = sections.settled.length;
+  const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  const listedSettled = useMemo(
+    () => sections.settled.filter(isListedSettled),
+    [sections.settled, isListedSettled],
+  );
+  const olderSettledFailed = useOlderSettledShelfGrowth(olderSettledShelf, listedSettled);
+  const visibleSettled = listedSettled.slice(0, settledVisibleCount);
+  const settledCount = sections.settled.length + countUnloadedSettled(threads);
   const activeAutoSorted = workingShelfEnabled || boringSidebarEnabled;
 
   const planners = useMemo(() => {
@@ -572,21 +593,28 @@ export function ThreadArrangementSheet() {
                     </>
                   ) : item.more ? (
                     <Pressable
-                      onPress={() =>
-                        setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT)
-                      }
+                      onPress={() => {
+                        if (olderSettledShelf.loading) return;
+                        showMoreOlderSettled(olderSettledShelf, olderSettledFailed, () =>
+                          setSettledVisibleCount((count) => count + THREAD_LIST_SETTLED_PAGE_COUNT),
+                        );
+                      }}
                       layout={{ flex: 1, height: item.height, justifyContent: "center" }}
                     >
                       <Text fontSize={14} color={theme.muted}>
-                        {m(
-                          msg`${plural(
-                            { count: settledCount - visibleSettled.length },
-                            {
-                              one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                              other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
-                            },
-                          )}`,
-                        )}
+                        {olderSettledShelf.loading
+                          ? m(msg({ context: "older threads are loading" })`Loading`)
+                          : olderSettledFailed
+                            ? m(msg`Could not load older threads. Retry`)
+                            : m(
+                                msg`${plural(
+                                  { count: settledCount - visibleSettled.length },
+                                  {
+                                    one: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                    other: part`Show more (${{ count: settledCount - visibleSettled.length }} settled hidden)`,
+                                  },
+                                )}`,
+                              )}
                       </Text>
                     </Pressable>
                   ) : (
