@@ -729,8 +729,10 @@ function csvCellText(cell: Element): string {
 }
 
 function csvCell(value: string): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  return /[",\n]/.test(normalized) ? `"${normalized.replaceAll('"', '""')}"` : normalized;
+  // Edge spaces from inline code are quoted so a CSV reader keeps them.
+  return /[",\n\u2028\u2029]/.test(value) || value !== value.trim()
+    ? `"${value.replaceAll('"', '""')}"`
+    : value;
 }
 
 export function serializeTableElementToCsv(table: Element): string {
@@ -798,7 +800,11 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
         gridRow.hasCells = true;
         while (gridRow.slots[column]) column++;
-        const text = csvCellText(cell).replace(/\s+/g, " ").trim();
+        // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
+        const text = csvCellText(cell)
+          .replace(COLLAPSIBLE_WHITESPACE, " ")
+          .replace(/^ +| +$/g, "")
+          .replaceAll("\u00a0", " ");
         const colSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
         const remaining = groupRows.length - offset;
         // rowspan="0" runs to the end of its row group.
@@ -940,6 +946,11 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
       collectHtmlCellText(element, code, true);
       // A code block's closing newline ends the block, not a blank line.
       parts.push(CELL_BLOCK_EDGE, code.join("").replace(/\u0002$/, ""), CELL_BLOCK_EDGE);
+      continue;
+    }
+    if (element.tagName === "CODE") {
+      // Inline code is verbatim too: repeated spaces can be the value being copied.
+      collectHtmlCellText(element, parts, true);
       continue;
     }
     // Cells of a nested table stay apart on their row's line.

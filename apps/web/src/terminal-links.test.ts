@@ -486,6 +486,20 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "Fatal error: Unexpectedly found nil: file App/ContentView.swift, line 42",
+      "App/ContentView.swift",
+      "42",
+    ],
+    ["Assertion failed: (x > 0), function main, file src/main.c, line 10.", "src/main.c", "10"],
+  ])("opens the path in the runtime error %j at the line after its comma", (line, path, row) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
+  it.each([
     ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
     ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
     ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
@@ -500,6 +514,28 @@ describe("extractTerminalLinks", () => {
   it("reads no webpack position from a row the viewport cuts off", () => {
     expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
       { kind: "path", text: "./src/index.js", start: 9, end: 23 },
+    ]);
+  });
+
+  it.each(["src/Main.hs", "Main.hs"])(
+    "opens the bare path %s at the start of the GHC span after it",
+    (path) => {
+      expect(extractTerminalLinks(`${path}:(10,5)-(12,3): error:`)).toEqual([
+        { kind: "path", text: `${path}:10`, start: 0, end: path.length },
+      ]);
+    },
+  );
+
+  it("offers the start of the GHC span on an absolute path as the fallback", () => {
+    const text = "/repo/src/Main.hs:(10,5)-(12,3)";
+    expect(extractTerminalLinks(`${text}: warning: [-Wincomplete-patterns]`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/repo/src/Main.hs:10:5", end: text.length },
+      },
     ]);
   });
 
