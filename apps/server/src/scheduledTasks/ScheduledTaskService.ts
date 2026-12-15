@@ -902,12 +902,13 @@ export const layer = Layer.effect(
         startedAtIso: string,
         message: string,
         pendingDeliveryId?: string,
+        receipt?: TaskClock.DeliveryReceipt,
       ) {
         const now = yield* localNow;
         const reread = yield* Effect.result(findTask(task.id));
         if (Result.isSuccess(reread) && reread.success === null) return;
         const source = Result.isSuccess(reread) && reread.success !== null ? reread.success : task;
-        yield* sql`
+        const release = sql`
           UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ${message},
@@ -917,11 +918,27 @@ export const layer = Layer.effect(
                 SELECT 1 FROM scheduled_task_webhook_pending
                 WHERE delivery_id = ${pendingDeliveryId ?? null} AND state = 'running'
               ) THEN 0 ELSE 1 END
-          WHERE task_id = ${task.id} AND last_run_status = 'running'
+          WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso} RETURNING task_id
         `;
+        if (!receipt) yield* release;
+        else
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const accepted = yield* sql`SELECT 1 FROM orchestration_command_receipts
+            WHERE status = 'accepted' AND command_id = ${`scheduled-task:${receipt.fireKey}`}`;
+              if (accepted.length > 0) {
+                if ((yield* release).length > 0) yield* receipt.settle;
+              } else {
+                // A lost connection can interrupt a delivery before launch. Leave the slot for redelivery.
+                yield* sql`UPDATE scheduled_tasks SET last_run_status = 'failed', last_run_error = ${message},
+              updated_at = ${iso(now)}
+              WHERE task_id = ${task.id} AND last_run_status = 'running' AND last_run_at = ${startedAtIso}`;
+              }
+            }),
+          );
         yield* notifyChanged;
       },
-      (effect, task, _startedAtIso, _message, _pendingDeliveryId) =>
+      (effect, task, _startedAtIso, _message, _pendingDeliveryId, _receipt) =>
         effect.pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Could not release stuck schedule task run", {
@@ -1290,6 +1307,7 @@ export const layer = Layer.effect(
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
+      receipt?: TaskClock.DeliveryReceipt,
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -1325,8 +1343,10 @@ export const layer = Layer.effect(
         if (
           trigger === "scheduled" &&
           (!active.enabled ||
-            Option.isNone(parsedNextRunAt) ||
-            DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt) ||
+            (receipt === undefined
+              ? Option.isNone(parsedNextRunAt) ||
+                DateTime.toEpochMillis(parsedNextRunAt.value) > DateTime.toEpochMillis(startedAt)
+              : active.updatedAt !== task.updatedAt || active.lastRunStatus === "running") ||
             // The clock can step back after the poll picked a later slot for a missed one.
             (slot !== undefined &&
               DateTime.toEpochMillis(slot) > DateTime.toEpochMillis(startedAt)))
@@ -1353,7 +1373,13 @@ export const layer = Layer.effect(
               ),
             ))
           ) {
-            yield* rescheduleMissedRun(active, startedAt, "previous steer still unread");
+            yield* rescheduleMissedRun(
+              active,
+              startedAt,
+              "previous steer still unread",
+              undefined,
+              receipt,
+            );
             return { task: active, threadId: null, dispatchFailed: false };
           }
           const occurrence = yield* unfinishedOccurrence(
@@ -1400,6 +1426,7 @@ export const layer = Layer.effect(
                   ? "previous occurrence still awaiting background work"
                   : "previous occurrence still queued",
               occurrence.state === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+              receipt,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
@@ -1414,6 +1441,7 @@ export const layer = Layer.effect(
               DateTime.max(startedAt, yield* localNow),
               "gate script did not pass",
               gate === "skipped" ? undefined : gate,
+              receipt,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
@@ -1440,7 +1468,17 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
+        if (receipt !== undefined) {
+          yield* sql
+            .withTransaction(
+              receipt.begin.pipe(Effect.andThen(markRunning(active.id, startedAtIso))),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not start scheduled delivery.", { taskId: task.id, cause }),
+              ),
+            );
+        } else if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
           yield* sql
             .withTransaction(
@@ -1460,7 +1498,7 @@ export const layer = Layer.effect(
 
         const fireKey =
           webhook === undefined
-            ? directRunFireKey(active.id, startedAt, trigger)
+            ? (receipt?.fireKey ?? directRunFireKey(active.id, startedAt, trigger))
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
@@ -1613,6 +1651,7 @@ export const layer = Layer.effect(
               if (counted.length > 0) written = yield* completion;
             }
           }
+          if (written && receipt) yield* receipt.settle;
           // A row recreated mid-run is not this run's, so report what is stored.
           return { recorded: written ? completed : current, written };
         });
@@ -1638,7 +1677,7 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId, receipt),
         ),
       );
 
@@ -1672,6 +1711,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      receipt?: TaskClock.DeliveryReceipt,
     ) {
       const next = taskClock.nextRunAt(task, now);
       yield* Effect.logInfo("Skipping schedule task run", {
@@ -1681,7 +1721,7 @@ export const layer = Layer.effect(
         rescheduledTo: next,
       });
       // `task` can be a stale batch snapshot; a run or edit since then already moved the row on.
-      const updated = yield* sql`
+      const update = sql`
         UPDATE scheduled_tasks
         SET next_run_at = ${next},
             updated_at = ${iso(now)}
@@ -1705,6 +1745,17 @@ export const layer = Layer.effect(
           taskError("Could not reschedule missed schedule task run.", { taskId: task.id, cause }),
         ),
       );
+      const updated = yield* receipt === undefined
+        ? update
+        : sql
+            .withTransaction(
+              update.pipe(Effect.tap((rows) => (rows.length > 0 ? receipt.settle : Effect.void))),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                taskError("Could not settle missed delivery.", { taskId: task.id, cause }),
+              ),
+            );
       if (updated.length > 0) yield* notifyChanged;
     });
 
@@ -1721,24 +1772,29 @@ export const layer = Layer.effect(
             const decoded = yield* Effect.result(decodeRow(row));
             if (Result.isSuccess(decoded)) {
               const task = decoded.success;
-              const { startedAt, next, retryAt } = taskClock.interruptedRunTiming(task, now);
+              const receipt = yield* taskClock.interruptedDelivery?.(task) ?? Effect.undefined;
+              const timing = taskClock.interruptedRunTiming(task, now);
+              const { startedAt, next } = timing;
+              const retryAt = receipt ? Option.some(receipt.slot) : timing.retryAt;
               const retry =
                 Option.isSome(retryAt) &&
                 Option.isSome(startedAt) &&
                 (yield* sql`
                   SELECT 1 FROM orchestration_command_receipts
                   WHERE status = 'accepted' AND command_id IN ${sql.in(
-                    ["scheduled", "manual"].map(
-                      (trigger) =>
-                        `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
-                    ),
+                    receipt
+                      ? [`scheduled-task:${receipt.fireKey}`]
+                      : ["scheduled", "manual"].map(
+                          (trigger) =>
+                            `scheduled-task:${directRunFireKey(task.id, startedAt.value, trigger)}`,
+                        ),
                   )}
                 `.pipe(
                   NodeSqliteClient.readOnly,
                   Effect.map((rows) => rows.length === 0),
-                  Effect.orElseSucceed(() => false),
+                  Effect.orElseSucceed(() => receipt !== undefined),
                 ));
-              yield* sql`
+              const recover = sql`
                 UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
@@ -1751,6 +1807,9 @@ export const layer = Layer.effect(
                     ) THEN 0 ELSE 1 END
                 WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
               `;
+              if (receipt && !retry)
+                yield* sql.withTransaction(recover.pipe(Effect.andThen(receipt.settle)));
+              else yield* recover;
               return;
             }
             yield* Effect.logWarning(
@@ -1808,15 +1867,30 @@ export const layer = Layer.effect(
       ),
     );
 
-    yield* taskClock.register((occurrence) =>
-      occurrence._tag === "Missed"
-        ? rescheduleMissedRun(
-            occurrence.task,
-            occurrence.now,
-            "missed",
-            "Missed a scheduled run because the server was not running at that time.",
-          )
-        : runTask(occurrence.task, "scheduled", undefined, occurrence.slot).pipe(Effect.asVoid),
+    yield* taskClock.register(
+      (occurrence) =>
+        occurrence._tag === "Missed"
+          ? rescheduleMissedRun(
+              occurrence.task,
+              occurrence.now,
+              "missed",
+              "Missed a scheduled run because the server was not running at that time.",
+              occurrence.receipt,
+            )
+          : runTask(
+              occurrence.task,
+              "scheduled",
+              undefined,
+              occurrence.slot,
+              occurrence.receipt,
+            ).pipe(Effect.asVoid),
+      {
+        list: listRows().pipe(
+          Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
+        ),
+        find: findTask,
+        changed: PubSub.publish(changesPubSub, undefined).pipe(Effect.asVoid),
+      },
     );
 
     const list: ScheduledTaskService["Service"]["list"] = () =>

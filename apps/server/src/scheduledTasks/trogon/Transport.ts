@@ -1,0 +1,212 @@
+import { AckPolicy, jetstream, type ConsumerConfig, type JsMsg } from "@nats-io/jetstream";
+import {
+  connect as connectNats,
+  credsAuthenticator,
+  Match,
+  type NatsConnection,
+} from "@nats-io/transport-node";
+import { ScheduledTaskError } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Env from "effect/Config";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+
+import { ServerSecretStore } from "../../auth/ServerSecretStore.ts";
+
+export type Config = { readonly owner: string };
+
+export type Delivery = {
+  readonly subject: string;
+  readonly scheduleId: string;
+  readonly sequence: string;
+  readonly at: string;
+  readonly expired: boolean;
+};
+
+const error = (message: string) => new ScheduledTaskError({ message });
+const validOwner = (id: string) => /^(?:[A-Za-z0-9_-]{1,64}|~[A-Za-z0-9_-]{43})$/.test(id);
+
+export const readConfig = Effect.gen(function* () {
+  const backend = yield* Env.String("T3CODE_TASK_CLOCK").pipe(Env.withDefault("local"));
+  if (backend === "local") return undefined;
+  const owner = yield* Env.String("T3CODE_TROGON_OWNER").pipe(Env.withDefault(""));
+  if (backend !== "trogon" || !validOwner(owner)) {
+    return yield* error("Check T3CODE_TASK_CLOCK and T3CODE_TROGON_OWNER.");
+  }
+  return { owner };
+}).pipe(
+  Effect.catchTags({ ConfigError: () => error("Could not load the scheduler configuration.") }),
+);
+
+export const connect = Effect.fn("Trogon.connect")(function* ({ owner }: Config) {
+  if (!validOwner(owner)) return yield* error("Invalid scheduler owner.");
+  const secrets = yield* ServerSecretStore;
+  const [endpoint, credentials] = yield* Effect.all([
+    secrets.get("trogon-nats-url"),
+    secrets.get("trogon-nats-creds"),
+  ]).pipe(Effect.mapError(() => error("Could not read scheduler secrets.")));
+  const url = Option.isSome(endpoint)
+    ? URL.parse(new TextDecoder().decode(endpoint.value).trim())
+    : null;
+  if (
+    !url ||
+    !["nats:", "tls:"].includes(url.protocol) ||
+    !url.hostname ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.pathname && url.pathname !== "/")
+  ) {
+    return yield* error("Set trogon-nats-url to a NATS endpoint without credentials.");
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!local && Option.isNone(credentials)) {
+    return yield* error("Remote schedulers require trogon-nats-creds.");
+  }
+  return yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () =>
+        connectNats({
+          servers: url.host,
+          name: `t3code_due_${owner}`,
+          ...(local && url.protocol === "nats:" ? { ignoreClusterUpdates: true } : { tls: {} }),
+          ...(Option.isSome(credentials)
+            ? { authenticator: credsAuthenticator(credentials.value) }
+            : {}),
+          timeout: 5_000,
+        }),
+      catch: () => error("Could not connect to the scheduler."),
+    }),
+    (nc) => Effect.promise(() => nc.close()),
+  );
+});
+
+const prefix = (owner: string) => `t3code.due.v1.service.${owner}.`;
+
+export function acceptsConsumer({ owner }: Config, config: Partial<ConsumerConfig>): boolean {
+  const filters = config.filter_subjects ?? [];
+  const expected = `${prefix(owner)}*`;
+  return (
+    config.durable_name === `t3code_due_${owner}` &&
+    !config.deliver_subject &&
+    config.ack_policy === AckPolicy.Explicit &&
+    (config.max_deliver ?? -1) === -1 &&
+    (config.filter_subject === expected
+      ? filters.length === 0
+      : !config.filter_subject && filters.length === 1 && filters[0] === expected)
+  );
+}
+
+type Message = Pick<JsMsg, "subject" | "headers" | "ack" | "nak" | "term" | "working">;
+type OnDelivery<E, R> = (delivery: Delivery) => Effect.Effect<boolean, E, R>;
+
+function parse({ owner }: Config, { subject, headers }: Message): Delivery | undefined {
+  if (
+    !headers ||
+    !subject.startsWith(prefix(owner)) ||
+    !/^[^\s.*>]+$/.test(subject.slice(prefix(owner).length))
+  )
+    return undefined;
+  const header = (name: string) => headers.values(`Trogon-Schedule-${name}`, Match.IgnoreCase);
+  const ids = header("Id");
+  const sequences = header("Occurrence-Sequence");
+  const instants = header("Occurrence-At");
+  const expired = header("Occurrence-Expired");
+  const scheduleId = ids[0];
+  const sequence = sequences[0];
+  const at = instants[0];
+  if (
+    ids.length !== 1 ||
+    !scheduleId ||
+    !/^[0-9a-f]{32}$/.test(scheduleId) ||
+    sequences.length !== 1 ||
+    !sequence ||
+    !/^[1-9]\d{0,19}$/.test(sequence) ||
+    BigInt(sequence) > 0xffff_ffff_ffff_ffffn ||
+    instants.length !== 1 ||
+    !at ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(at) ||
+    (expired.length !== 0 && (expired.length !== 1 || expired[0] !== "true"))
+  )
+    return undefined;
+  const instant = DateTime.make(at);
+  if (Option.isNone(instant)) return undefined;
+  const iso = DateTime.formatIso(instant.value);
+  if (iso.slice(0, 19) !== at.slice(0, 19)) return undefined;
+  return {
+    subject,
+    scheduleId,
+    sequence,
+    at: iso,
+    expired: expired.length === 1,
+  };
+}
+
+export const handleDelivery = Effect.fnUntraced(function* <E, R>(
+  config: Config,
+  message: Message,
+  onDelivery: OnDelivery<E, R>,
+  heartbeatMs: number,
+) {
+  const delivery = parse(config, message);
+  if (!delivery) {
+    yield* Effect.logWarning("Terminating an invalid scheduler delivery.");
+    message.term();
+    return;
+  }
+  const heartbeat = Effect.sleep(heartbeatMs).pipe(
+    Effect.map(() => message.working()),
+    Effect.forever,
+  );
+  const committed = yield* onDelivery(delivery).pipe(
+    Effect.raceFirst(heartbeat),
+    Effect.catch(() => Effect.logWarning("Retrying a scheduler delivery.").pipe(Effect.as(false))),
+  );
+  if (committed) message.ack();
+  else message.nak(5_000);
+});
+
+export const consume = Effect.fn("Trogon.consume")(function* <E, R>(
+  nc: NatsConnection,
+  config: Config,
+  onDelivery: OnDelivery<E, R>,
+) {
+  const { consumer, settings } = yield* Effect.tryPromise({
+    try: async () => {
+      const consumer = await jetstream(nc).consumers.get(
+        "T3CODE_DUE",
+        `t3code_due_${config.owner}`,
+      );
+      return { consumer, settings: (await consumer.info(true)).config };
+    },
+    catch: () => error("Could not open the scheduler consumer."),
+  });
+  if (!acceptsConsumer(config, settings)) {
+    return yield* error(
+      "Expected an owner-filtered durable pull consumer with explicit acknowledgements and unlimited redelivery.",
+    );
+  }
+  const heartbeatMs = Math.max(1, Math.floor((settings.ack_wait ?? 30_000_000_000) / 3_000_000));
+  const permits = yield* RcMap.make({ lookup: (_subject: string) => Semaphore.make(1) });
+  const dispatch = (delivery: Delivery) =>
+    RcMap.get(permits, delivery.subject).pipe(
+      Effect.flatMap((permit) => permit.withPermit(onDelivery(delivery))),
+      Effect.scoped,
+    );
+  const next = Effect.tryPromise({
+    try: () => consumer.next(),
+    catch: () => error("Scheduler delivery interrupted."),
+  });
+  return yield* Stream.fromEffectRepeat(next).pipe(
+    Stream.mapEffect(
+      (message) => (message ? handleDelivery(config, message, dispatch, heartbeatMs) : Effect.void),
+      { concurrency: 8, unordered: true },
+    ),
+    Stream.runDrain,
+    Effect.andThen(Effect.fail(error("Scheduler consumer closed."))),
+  );
+}, Effect.scoped);
