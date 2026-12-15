@@ -1,6 +1,9 @@
 // A typed straight apostrophe or double quote finds a curly one: iOS keyboards type "’" and "“”".
+const FOLDABLE_CHARACTER = /[ς‘’“”]/;
 const foldCharacters = (text: string) =>
-  text.replace(/ς/g, "σ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+  FOLDABLE_CHARACTER.test(text)
+    ? text.replace(/ς/g, "σ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+    : text;
 
 function foldThreadSearchCase(text: string): string {
   const lowered = foldCharacters(text.toLowerCase());
@@ -15,18 +18,64 @@ function foldThreadSearchCase(text: string): string {
   return folded;
 }
 
-function scanThreadSearchOccurrences(text: string, query: string, offsets?: number[]): number {
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+interface CompiledThreadSearchQuery {
+  readonly query: string;
+  readonly folded: string;
+  readonly pattern: RegExp | null;
+}
+
+// Callers scan every row or message segment with the same active query.
+let cachedQuery: CompiledThreadSearchQuery | null = null;
+
+function compileThreadSearchQuery(query: string): CompiledThreadSearchQuery {
+  if (cachedQuery !== null && cachedQuery.query === query) return cachedQuery;
+  const folded = foldThreadSearchCase(query);
+  const words = folded.split(/\s+/);
+  let pattern: RegExp | null = null;
+  if (words.length > 1) {
+    // A leading run starts only where whitespace starts, so a miss scans each run once, not from every offset in it.
+    const anchor = words[0] === "" ? "(?<!\\s)" : "";
+    pattern = new RegExp(anchor + words.map(escapeRegExp).join("\\s+"), "g");
+  }
+  cachedQuery = { query, folded, pattern };
+  return cachedQuery;
+}
+
+// Whitespace in the query matches any run of whitespace, as search snippets collapse it.
+function scanThreadSearchOccurrences(
+  text: string,
+  query: string,
+  offsets?: number[],
+  lengths?: number[],
+): number {
   if (text.length === 0 || query.length === 0) return 0;
 
   const foldedText = foldThreadSearchCase(text);
-  const foldedQuery = foldThreadSearchCase(query);
+  const { folded: foldedQuery, pattern } = compileThreadSearchQuery(query);
+  if (pattern !== null) {
+    let count = 0;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(foldedText); match !== null; match = pattern.exec(foldedText)) {
+      if (match[0].length === 0) {
+        pattern.lastIndex += 1;
+        continue;
+      }
+      offsets?.push(match.index);
+      lengths?.push(match[0].length);
+      count += 1;
+    }
+    return count;
+  }
+
   let count = 0;
   let cursor = 0;
-
   while (cursor <= foldedText.length - foldedQuery.length) {
     const offset = foldedText.indexOf(foldedQuery, cursor);
     if (offset === -1) break;
     offsets?.push(offset);
+    lengths?.push(foldedQuery.length);
     count += 1;
     cursor = offset + foldedQuery.length;
   }
@@ -37,8 +86,13 @@ export function countThreadSearchOccurrences(text: string, query: string): numbe
   return scanThreadSearchOccurrences(text, query);
 }
 
-export function findThreadSearchOccurrences(text: string, query: string): number[] {
+/** Each match's offset in `text`; `lengths` receives each match's length alongside. */
+export function findThreadSearchOccurrences(
+  text: string,
+  query: string,
+  lengths?: number[],
+): number[] {
   const offsets: number[] = [];
-  scanThreadSearchOccurrences(text, query, offsets);
+  scanThreadSearchOccurrences(text, query, offsets, lengths);
   return offsets;
 }

@@ -6,7 +6,7 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  getThreadListV2OrderedSection,
+  getThreadListOrderedSection,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
   threadListInboxReturns,
@@ -224,8 +224,8 @@ export function ThreadArrangementSheet() {
       settlementEnvironmentIds: new Set(configs.keys()),
       snoozeEnvironmentIds: new Set(configs.keys()),
     };
-    const pinned = getThreadListV2OrderedSection({ ...shared, section: "pinned" });
-    const active = getThreadListV2OrderedSection({ ...shared, section: "active" });
+    const pinned = getThreadListOrderedSection({ ...shared, section: "pinned" });
+    const active = getThreadListOrderedSection({ ...shared, section: "active" });
     const visible = new Set([...pinned, ...active].map(keyOf));
     const parked = threads.filter(
       (thread) => thread.archivedAt === null && !visible.has(keyOf(thread)),
@@ -235,7 +235,7 @@ export function ThreadArrangementSheet() {
       active: boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
-          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt)
+          ? sortInboxThreadsByReturn(active, threadListInboxReturns.returnedAt, threads)
           : active,
       snoozed: parked.filter((thread) => effectiveSnoozed(thread, { now })),
       settled: sortSettledThreads(parked.filter((thread) => !effectiveSnoozed(thread, { now }))),

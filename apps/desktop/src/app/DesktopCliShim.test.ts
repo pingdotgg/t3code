@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Runs the rendered launcher in a real shell.
+// oxlint-disable effecttsgo/node-builtin-import -- Runs the rendered launcher in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

@@ -33,4 +33,11 @@ describe("zipTree", () => {
 
     expect(zipFolderLabel("a/b/c/d")).toEqual({ prefix: "a/…/c/", name: "d" });
   });
+
+  it("matches accented paths from unaccented queries", () => {
+    const tree = buildZipTree([file("Résumé.pdf"), file("notes.txt")]);
+    expect(flattenZipTree(tree, new Set(), "resume").map((row) => row.node.label)).toEqual([
+      "Résumé.pdf",
+    ]);
+  });
 });

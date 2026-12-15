@@ -23,6 +23,7 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -108,6 +109,7 @@ function FailureCard(props: {
 
 export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
   readonly onMaximize: () => void;
+  readonly onBackToAgents?: () => void;
 };
 
 /**
@@ -168,13 +170,25 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           }}
           actions={{
             items: [
+              ...(inspector.onBackToAgents === undefined
+                ? []
+                : [
+                    {
+                      id: "back-to-agents",
+                      title: m(msg("Agents")),
+                      systemImage: "chevron.left",
+                    },
+                  ]),
               {
                 id: "maximize",
                 title: m(msg("Expand")),
                 systemImage: "arrow.up.left.and.arrow.down.right",
               },
             ],
-            onSelect: () => inspector.onMaximize(),
+            onSelect: (id) => {
+              if (id === "back-to-agents") inspector.onBackToAgents?.();
+              else inspector.onMaximize();
+            },
           }}
         />
       )}
@@ -227,7 +241,8 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           </>
         )}
       </ScrollPage>
-      <View
+      <GlassSurface
+        cornerRadius={22}
         layout={{
           marginLeft: insets.left + 12,
           marginRight: insets.right + 12,
@@ -237,9 +252,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           paddingTop: 12,
           paddingBottom: 12,
           gap: 2,
-          borderWidth: 1,
         }}
-        style={{ background: theme.glassFallback, borderColor: theme.border, cornerRadius: 22 }}
       >
         <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
           {m(msg("Read-only"))}
@@ -249,7 +262,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
         </Text>
-      </View>
+      </GlassSurface>
     </View>
   );
 }
