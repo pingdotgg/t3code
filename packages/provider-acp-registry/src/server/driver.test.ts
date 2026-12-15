@@ -32,6 +32,7 @@ import {
   isAcpRegistryCacheValid,
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
+import { withAcpRegistryLearnedModelOptions } from "./learnedModelOptions.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
@@ -333,6 +334,66 @@ describe("acpRegistrySnapshotReadiness", () => {
         },
       ],
     ]);
+  });
+
+  it("distinguishes unprobed null capabilities from authoritative empty ones", () => {
+    const unprobed = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "npx",
+      },
+    });
+    expect(unprobed.models[0]?.capabilities).toBeNull();
+
+    const probed = providerWithModels(
+      [
+        { id: "current", name: "Current", description: null },
+        { id: "other", name: "Other", description: null },
+      ],
+      "current",
+    );
+    expect(probed.models.find((model) => model.slug === "current")?.capabilities).toEqual({
+      optionDescriptors: [],
+    });
+    expect(probed.models.find((model) => model.slug === "other")?.capabilities).toBeNull();
+
+    const withEmptyLearned = withAcpRegistryLearnedModelOptions(probed, new Map([["other", []]]));
+    expect(withEmptyLearned.models.find((model) => model.slug === "other")?.capabilities).toEqual({
+      optionDescriptors: [],
+    });
+
+    const advertised = applyAcpRegistryLiveConfiguration(
+      probed,
+      normalizeAcpRegistryLiveConfiguration(
+        [
+          {
+            id: "effort",
+            name: "Effort",
+            category: "thought_level",
+            type: "select" as const,
+            currentValue: "high",
+            options: [{ value: "high", name: "High" }],
+          },
+        ],
+        undefined,
+        {
+          currentModelId: "current",
+          availableModels: [
+            { modelId: "current", name: "Current" },
+            { modelId: "glm", name: "GLM", _meta: { supportsReasoningEffort: false } },
+          ],
+        },
+      ),
+      [],
+    );
+    expect(advertised.models.find((model) => model.slug === "glm")?.capabilities).toEqual({
+      optionDescriptors: [],
+    });
   });
 
   it("projects discovery without claiming authentication when no login methods are advertised", () => {

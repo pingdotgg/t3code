@@ -1972,7 +1972,7 @@ it.layer(
       });
     });
 
-    it("fills missing capabilities from the previous provider snapshot", () => {
+    it("retains cached capabilities for null and clears them for empty refreshes", () => {
       const previousProvider = {
         instanceId: ProviderInstanceId.make("cursor"),
         driver: ProviderDriverKind.make("cursor"),
@@ -2001,9 +2001,21 @@ it.layer(
         slashCommands: [],
         skills: [],
       } as const satisfies ServerProvider;
-      const refreshedProvider = {
+      const unprobedProvider = {
         ...previousProvider,
         checkedAt: "2026-04-14T00:01:00.000Z",
+        models: [
+          {
+            slug: "claude-opus-4-6",
+            name: "Opus 4.6",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+      } satisfies ServerProvider;
+      const clearedProvider = {
+        ...previousProvider,
+        checkedAt: "2026-04-14T00:02:00.000Z",
         models: [
           {
             slug: "claude-opus-4-6",
@@ -2017,8 +2029,12 @@ it.layer(
       } satisfies ServerProvider;
 
       assert.deepStrictEqual(
-        ProviderRegistry.mergeProviderSnapshot(previousProvider, refreshedProvider).models,
+        ProviderRegistry.mergeProviderSnapshot(previousProvider, unprobedProvider).models,
         [...previousProvider.models],
+      );
+      assert.deepStrictEqual(
+        ProviderRegistry.mergeProviderSnapshot(previousProvider, clearedProvider).models,
+        [...clearedProvider.models],
       );
     });
 

@@ -177,7 +177,14 @@ export function withAcpRegistryLearnedModelOptions(
     const current = model.capabilities?.optionDescriptors ?? [];
     // Levels the model advertises itself (`_meta`) keep their place.
     const missing = options.filter((option) => !current.some(({ id }) => id === option.id));
-    if (missing.length === 0) return model;
+    if (missing.length === 0) {
+      if (model.capabilities !== null) return model;
+      changed = true;
+      return {
+        ...model,
+        capabilities: createModelCapabilities({ optionDescriptors: [] }),
+      };
+    }
     changed = true;
     return {
       ...model,

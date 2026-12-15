@@ -177,9 +177,11 @@ function modelsFromDiscovery(
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
   const capabilities =
-    discovery === undefined || discovery.configOptions.length === 0
-      ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors: discovery.configOptions });
+    discovery === undefined
+      ? null
+      : discovery.configOptions.length === 0
+        ? EMPTY_CAPABILITIES
+        : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
@@ -201,7 +203,9 @@ function modelsFromDiscovery(
     );
     const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
     return optionDescriptors.length === 0
-      ? EMPTY_CAPABILITIES
+      ? reasoningEffort === null
+        ? EMPTY_CAPABILITIES
+        : null
       : createModelCapabilities({ optionDescriptors });
   };
   const builtInModels: ReadonlyArray<ServerProviderModel> =

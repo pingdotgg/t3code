@@ -79,7 +79,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
 function getCursorFallbackModels(
   cursorSettings: Pick<CursorSettings, "customModels">,
 ): ReadonlyArray<ServerProviderModel> {
-  return providerModelsFromSettings([], cursorSettings.customModels, EMPTY_CAPABILITIES);
+  return providerModelsFromSettings([], cursorSettings.customModels, null);
 }
 
 function toTitleCaseWords(value: string): string {
@@ -238,7 +238,7 @@ function buildCursorProviderSnapshot(input: {
     models: providerModelsFromSettings(
       input.discoveredModels ?? [],
       input.cursorSettings.customModels,
-      EMPTY_CAPABILITIES,
+      input.discoveredModels === undefined ? null : EMPTY_CAPABILITIES,
     ),
     slashCommands: [COMPACT_SLASH_COMMAND],
     probe: {

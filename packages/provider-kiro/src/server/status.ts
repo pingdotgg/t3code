@@ -51,11 +51,13 @@ const KIRO_BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
     slug: KIRO_DEFAULT_MODEL_SLUG,
     name: "Kiro default",
     isCustom: false,
-    capabilities: EMPTY_CAPABILITIES,
+    capabilities: null,
   },
 ];
 const KIRO_API_KEY_ENV = "KIRO_API_KEY";
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
+
+type KiroAgentProbe = ProviderOptionDescriptor | "none" | "unprobed";
 
 /**
  * The agent picker is not a model trait, but the composer reads options per
@@ -64,11 +66,23 @@ const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const kiroModels = (
   settings: KiroSettings,
   listed: ReadonlyArray<ServerProviderModel> = KIRO_BUILT_IN_MODELS,
-  agents?: ProviderOptionDescriptor,
+  agents: KiroAgentProbe = "unprobed",
 ) =>
-  providerModelsFromSettings(listed, settings.customModels, EMPTY_CAPABILITIES).map((model) => {
+  providerModelsFromSettings(
+    listed,
+    settings.customModels,
+    agents === "unprobed" ? null : EMPTY_CAPABILITIES,
+  ).map((model) => {
+    if (agents === "unprobed") {
+      return !model.isCustom && (model.capabilities?.optionDescriptors?.length ?? 0) === 0
+        ? { ...model, capabilities: null }
+        : model;
+    }
+    if (agents === "none") {
+      return model.capabilities === null ? { ...model, capabilities: EMPTY_CAPABILITIES } : model;
+    }
     const descriptors = model.capabilities?.optionDescriptors ?? [];
-    return agents === undefined || descriptors.some((descriptor) => descriptor.id === agents.id)
+    return descriptors.some((descriptor) => descriptor.id === agents.id)
       ? model
       : {
           ...model,
@@ -81,7 +95,7 @@ const snapshot = (
   checkedAt: string,
   probe: ProviderProbeResult,
   listed?: ReadonlyArray<ServerProviderModel>,
-  agents?: ProviderOptionDescriptor,
+  agents: KiroAgentProbe = "unprobed",
 ) =>
   buildServerProvider({
     // Gives the snapshot its version advisory; Kiro runs no enrichment pass.
@@ -449,13 +463,18 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
               Effect.timeoutOption(
                 resolveProviderProbeTimeoutMs("kiro", AUTH_PROBE_TIMEOUT_MS, environment),
               ),
-              Effect.map(Option.getOrUndefined),
-              Effect.orElseSucceed(() => undefined),
+              Effect.map(
+                Option.match({
+                  onNone: (): KiroAgentProbe => "unprobed",
+                  onSome: (descriptor): KiroAgentProbe => descriptor ?? "none",
+                }),
+              ),
+              Effect.orElseSucceed((): KiroAgentProbe => "unprobed"),
             ),
           ],
           { concurrency: "unbounded" },
         )
-      : [undefined, undefined];
+      : [undefined, "unprobed" as const];
   return snapshot(
     settings,
     checkedAt,
