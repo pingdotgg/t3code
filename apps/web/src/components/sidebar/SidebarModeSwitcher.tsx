@@ -13,6 +13,7 @@ import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
 import { unreadOf } from "../teamRelay/teamRelayChat.logic";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { APP_SECTIONS, type AppSection } from "./mainAppLocation";
 
 export interface SidebarModeSwitcherProps {
@@ -236,7 +237,7 @@ export function SidebarModeSwitcher({
   onModeChange,
 }: SidebarModeSwitcherProps) {
   const gt = useGT();
-  const openInWorkspaceLabel = gt`Open in workspace`;
+  const openInWorkspaceLabel = gt`Open in a pane`;
 
   const handleValueChange = (next: ReadonlyArray<string>) => {
     const nextMode = APP_SECTIONS.find((section) => section === next[0]);
@@ -267,49 +268,76 @@ export function SidebarModeSwitcher({
         value={[mode]}
         onValueChange={handleValueChange}
       >
-        <Toggle
-          value="code"
-          className="min-w-0 flex-1"
-          onMouseDown={preserveMainFocus}
-          aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
-          data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
-        >
-          <span className="truncate">
-            <T>Code</T>
-          </span>
-          <CodeSwitcherBadge
-            threads={codeThreads}
-            activeThreadKey={activeThreadKey}
-            hidden={mode === "code"}
+        <Tooltip disabled={!showCodeBar}>
+          <TooltipTrigger
+            // Keep the toggle slot the group styles and tests rely on.
+            data-slot="toggle"
+            render={
+              <Toggle
+                value="code"
+                className="min-w-0 flex-1"
+                onMouseDown={preserveMainFocus}
+                aria-description={showCodeBar ? openInWorkspaceLabel : undefined}
+                data-open-in-workspace={openWorkspaceSections.has("code") ? "true" : undefined}
+              >
+                <span className="truncate">
+                  <T>Code</T>
+                </span>
+                <CodeSwitcherBadge
+                  threads={codeThreads}
+                  activeThreadKey={activeThreadKey}
+                  hidden={mode === "code"}
+                />
+                {showCodeBar ? <ActiveWorkspaceBar /> : null}
+              </Toggle>
+            }
           />
-          {showCodeBar ? <ActiveWorkspaceBar /> : null}
-        </Toggle>
-        <Toggle
-          value="messaging"
-          className="min-w-0 flex-1"
-          onMouseDown={preserveMainFocus}
-          aria-description={showMessagingBar ? openInWorkspaceLabel : undefined}
-          data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
-        >
-          <span className="truncate">
-            <T>Messaging</T>
-          </span>
-          <MessagingSwitcherBadge hidden={mode === "messaging"} />
-          {showMessagingBar ? <ActiveWorkspaceBar /> : null}
-        </Toggle>
-        <Toggle
-          value="bots"
-          className="min-w-0 flex-1"
-          onMouseDown={preserveMainFocus}
-          aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
-          data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}
-        >
-          <span className="truncate">
-            <T>Bots</T>
-          </span>
-          <BotsSwitcherBadge botThreads={botThreads} activeThreadKey={activeThreadKey} />
-          {showBotsBar ? <ActiveWorkspaceBar /> : null}
-        </Toggle>
+          <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
+        </Tooltip>
+        <Tooltip disabled={!showMessagingBar}>
+          <TooltipTrigger
+            // Keep the toggle slot the group styles and tests rely on.
+            data-slot="toggle"
+            render={
+              <Toggle
+                value="messaging"
+                className="min-w-0 flex-1"
+                onMouseDown={preserveMainFocus}
+                aria-description={showMessagingBar ? openInWorkspaceLabel : undefined}
+                data-open-in-workspace={openWorkspaceSections.has("messaging") ? "true" : undefined}
+              >
+                <span className="truncate">
+                  <T>Messaging</T>
+                </span>
+                <MessagingSwitcherBadge hidden={mode === "messaging"} />
+                {showMessagingBar ? <ActiveWorkspaceBar /> : null}
+              </Toggle>
+            }
+          />
+          <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
+        </Tooltip>
+        <Tooltip disabled={!showBotsBar}>
+          <TooltipTrigger
+            // Keep the toggle slot the group styles and tests rely on.
+            data-slot="toggle"
+            render={
+              <Toggle
+                value="bots"
+                className="min-w-0 flex-1"
+                onMouseDown={preserveMainFocus}
+                aria-description={showBotsBar ? openInWorkspaceLabel : undefined}
+                data-open-in-workspace={openWorkspaceSections.has("bots") ? "true" : undefined}
+              >
+                <span className="truncate">
+                  <T>Bots</T>
+                </span>
+                <BotsSwitcherBadge botThreads={botThreads} activeThreadKey={activeThreadKey} />
+                {showBotsBar ? <ActiveWorkspaceBar /> : null}
+              </Toggle>
+            }
+          />
+          <TooltipPopup side="bottom">{openInWorkspaceLabel}</TooltipPopup>
+        </Tooltip>
       </ToggleGroup>
     </div>
   );
