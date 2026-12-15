@@ -4,6 +4,7 @@ import { useEffect, useRef, type RefObject } from "react";
 
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { ESCAPE_LAYER_SELECTOR } from "../components/chat/composerFocusRedirect";
+import { stashDrawerTakesEscape } from "../components/chat/ComposerStashMenu";
 import { useClientSettings } from "../hooks/useSettings";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
@@ -95,7 +96,8 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
 }
 
 // An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
-// Find bars only take Escape from their own chat pane, as useChatShortcuts does.
+// Find bars only take Escape from their own chat pane, as useChatShortcuts does, and the stash
+// drawer only from the targets it handles.
 function openLayerOutside(target: Element, own: HTMLElement | null | undefined) {
   const pane = target.closest("[data-side-chat-pane]");
   return [
@@ -104,7 +106,10 @@ function openLayerOutside(target: Element, own: HTMLElement | null | undefined) 
     (layer) =>
       !layer.contains(own ?? null) &&
       !layer.closest("[inert]") &&
-      (!layer.matches("[data-thread-find-bar]") || layer.closest("[data-side-chat-pane]") === pane),
+      (!layer.matches("[data-thread-find-bar]") ||
+        layer.closest("[data-side-chat-pane]") === pane) &&
+      (!layer.matches('[data-composer-stash-drawer="true"]') ||
+        stashDrawerTakesEscape(layer, target)),
   );
 }
 

@@ -184,6 +184,31 @@ it("cancels the recording on Escape outside other shown dictation editors", asyn
   expect(speech.cancel).toHaveBeenCalledTimes(2);
 });
 
+function StashComposer({ speech }: { speech: ShortcutInput["speech"] }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      <Probe speech={speech} />
+      <button type="button">Thread row</button>
+      <form ref={formRef}>
+        <textarea aria-label="Composer" />
+        <button type="button">Stop voice input</button>
+      </form>
+      {open && (
+        <ComposerStashMenu
+          composerFormRef={formRef}
+          entries={[]}
+          stashShortcutLabel={null}
+          onClose={() => setOpen(false)}
+          onRestore={() => {}}
+          onDelete={() => {}}
+        />
+      )}
+    </>
+  );
+}
+
 it.each([
   ["textbox", "Composer"],
   ["button", "Stop voice input"],
@@ -191,30 +216,7 @@ it.each([
   "closes the open stash drawer on Escape from the %s %s before cancelling dictation",
   async (role, name) => {
     const speech = recording();
-    function Composer() {
-      const formRef = useRef<HTMLFormElement>(null);
-      const [open, setOpen] = useState(true);
-      return (
-        <>
-          <Probe speech={speech} />
-          <form ref={formRef}>
-            <textarea aria-label="Composer" />
-            <button type="button">Stop voice input</button>
-          </form>
-          {open && (
-            <ComposerStashMenu
-              composerFormRef={formRef}
-              entries={[]}
-              stashShortcutLabel={null}
-              onClose={() => setOpen(false)}
-              onRestore={() => {}}
-              onDelete={() => {}}
-            />
-          )}
-        </>
-      );
-    }
-    await using screen = await render(<Composer />);
+    await using screen = await render(<StashComposer speech={speech} />);
     const control = screen.getByRole(role, { name }).element() as HTMLElement;
     await act(async () => control.focus());
     await userEvent.keyboard("{Escape}");
@@ -227,6 +229,16 @@ it.each([
     expect(speech.cancel).toHaveBeenCalledOnce();
   },
 );
+
+it("cancels dictation on Escape from a control the open stash drawer does not serve", async () => {
+  const speech = recording();
+  await using screen = await render(<StashComposer speech={speech} />);
+  const row = screen.getByRole("button", { name: "Thread row" }).element() as HTMLElement;
+  await act(async () => row.focus());
+  await userEvent.keyboard("{Escape}");
+  expect(speech.cancel).toHaveBeenCalledOnce();
+  await expect.element(screen.getByRole("list", { name: "Stashed prompts" })).toBeInTheDocument();
+});
 
 it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
   const view = window.open("about:blank", "", "popup,width=480,height=320");
