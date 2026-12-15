@@ -13,7 +13,8 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, ListChecksIcon, ReplyIcon } from "lucide-react";
+import { useQuestionRoundStore } from "./questionRoundStore";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -239,12 +240,17 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const questionsDismissed = useQuestionRoundStore(
+    (state) =>
+      ctx.questionRoundMessageId === message.id &&
+      state.byMessageId[message.id]?.dismissed === true,
+  );
 
   return (
     <div
       className={cn(
         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
-        alwaysVisible
+        alwaysVisible || questionsDismissed
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
         className,
@@ -261,6 +267,7 @@ function AssistantMessageMeta({
       {projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
+      {questionsDismissed ? <ReopenQuestionsButton messageId={message.id} /> : null}
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
@@ -276,6 +283,21 @@ function AssistantMessageMeta({
         </SharedTooltipTrigger>
       )}
     </div>
+  );
+}
+
+function ReopenQuestionsButton({ messageId }: { messageId: MessageId }) {
+  const update = useQuestionRoundStore((state) => state.update);
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant="ghost-muted"
+      onClick={() => update(messageId, { dismissed: false })}
+    >
+      <ListChecksIcon className="size-3" />
+      <T>Answer questions</T>
+    </Button>
   );
 }
 

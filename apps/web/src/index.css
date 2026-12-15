@@ -535,6 +535,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* A green for success marks next to a primary button: the button's lightness, raised because
+   green looks darker than blue at the same value. The hue is fixed, so it stays green in
+   every theme, and the lightness is clamped for near-black and near-white primaries. */
+@utility text-success-beside-primary {
+  color: var(--success-foreground);
+  @supports (color: oklch(from white l c h / 1)) {
+    color: oklch(from var(--primary) clamp(0.5, l + 0.08, 0.7) 0.17 150);
+  }
+}
+
 @utility dropdown-glass {
   --dropdown-glass-surface: var(--popover);
   @supports (color: oklch(from white l c h / 1)) {

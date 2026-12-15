@@ -10,6 +10,9 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
+import { QuestionRoundPanel } from "./chat/QuestionRoundPanel";
+import { parseQuestionRound } from "./chat/questionRound";
+import { useQuestionRoundStore } from "./chat/questionRoundStore";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
 import {
@@ -330,6 +333,7 @@ import {
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
+  useAssistantMessageText,
   useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
@@ -1946,6 +1950,31 @@ export default function ChatView(props: ChatViewProps) {
   const timelineMessages = timelineEntries.flatMap((entry) =>
     entry.kind === "message" ? [entry.message] : [],
   );
+  const lastMessageItem = serverVisibleTurnItems.findLast(
+    ({ item }) => item.type === "user_message" || item.type === "assistant_message",
+  )?.item;
+  // Background work may outlive the turn that asked, so only a live turn or send holds the round.
+  const questionRoundItem =
+    isServerThread &&
+    phase !== "running" &&
+    phase !== "connecting" &&
+    !isSendBusy &&
+    optimisticUserMessages.length === 0 &&
+    lastMessageItem?.type === "assistant_message" &&
+    !lastMessageItem.streaming
+      ? lastMessageItem
+      : null;
+  const questionRoundText = useAssistantMessageText(
+    questionRoundItem ? routeThreadDetailRef : null,
+    questionRoundItem?.id,
+  );
+  const questionRound = questionRoundText === null ? null : parseQuestionRound(questionRoundText);
+  const questionRoundMessageId = questionRound ? (questionRoundItem?.messageId ?? null) : null;
+  const questionRoundDismissed = useQuestionRoundStore(
+    (state) =>
+      questionRoundMessageId !== null &&
+      state.byMessageId[questionRoundMessageId]?.dismissed === true,
+  );
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
   const {
@@ -2276,7 +2305,7 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string) => {
+  const sendAppMessage = async (text: string, modelSelection?: ModelSelection) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
@@ -2285,6 +2314,7 @@ export default function ChatView(props: ChatViewProps) {
       input: {
         threadId: activeThreadId,
         message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        ...(modelSelection ? { modelSelection } : {}),
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
         dispatchMode: "queue",
@@ -2296,6 +2326,20 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendQuestionAnswers = async (text: string) => {
+    try {
+      await sendAppMessage(text, composerRef.current?.getSendContext().selectedModelSelection);
+      return true;
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not send your answers`,
+        description: thrownErrorMessage(error, messages) ?? undefined,
+      });
+      return false;
+    }
+  };
+  const sendQuestionAnswersStable = useStableCallback(sendQuestionAnswers);
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -4237,6 +4281,7 @@ export default function ChatView(props: ChatViewProps) {
                   onRevertToTurnCount={onRevertTimelineTurnStable}
                   onUseArtifactTemplate={insertArtifactTemplateStable}
                   onSendAppMessage={sendAppMessageStable}
+                  questionRoundMessageId={questionRoundMessageId}
                   isRevertingCheckpoint={isRevertingCheckpoint}
                   onImageExpand={onExpandTimelineImageStable}
                   onFileOpen={openFileAttachmentStable}
@@ -4464,6 +4509,21 @@ export default function ChatView(props: ChatViewProps) {
                                 getShortcutContext={getShortcutContextStable}
                                 terminalOpen={Boolean(terminalUiState.terminalOpen)}
                                 gitCwd={gitCwd}
+                                questionRoundPanel={
+                                  questionRound &&
+                                  questionRoundMessageId &&
+                                  !questionRoundDismissed ? (
+                                    <QuestionRoundPanel
+                                      key={questionRoundMessageId}
+                                      messageId={questionRoundMessageId}
+                                      questions={questionRound}
+                                      cwd={gitCwd ?? undefined}
+                                      threadRef={routeThreadRef}
+                                      disabled={!canOperateThread || activeEnvironmentUnavailable}
+                                      onSend={sendQuestionAnswersStable}
+                                    />
+                                  ) : null
+                                }
                                 pullRequestProjectId={
                                   supportsPullRequests ? (activeProject?.id ?? null) : null
                                 }

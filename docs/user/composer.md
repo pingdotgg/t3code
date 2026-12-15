@@ -91,6 +91,20 @@ After a turn completes, the empty composer shows a predicted next message (tab c
 - Each suggestion uses one cached request against your plan's usage. Predictions never run tools.
 - Open threads may need a restart to pick up a change to the setting. Codex needs CLI version 0.165+ (update in **Settings → Providers**).
 
+## Answer a round of questions
+
+When a reply lists questions with recommended answers, as the "grilling" skill does, web and desktop show them one at a time above the composer. **Accept** takes the recommended answer, **Edit** changes it first, and **Skip** leaves the question for later. When the agent lists options, you can pick others or write your own under **Other**. Answer in any order; the menu at the bottom lists every question. Once every question is answered or skipped, your answers go to the agent as one message.
+
+To answer in your own words instead, close the card and type. **Answer questions** under the reply brings it back. The card appears only when every question follows this format:
+
+```md
+❓ **Q1** - **Title**: the question
+
+➡️ the recommended answer
+
+---
+```
+
 ## Edit an earlier prompt
 
 On web and desktop, select **Edit from here** under a sent message to rewind the conversation to before that message and return it to the composer:
