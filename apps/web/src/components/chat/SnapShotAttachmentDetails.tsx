@@ -1,9 +1,9 @@
 import type { SnapShotSource } from "@t3tools/contracts";
-import { textDirection } from "~/textDirection";
 import { useMessages, T, useGT } from "gt-react";
 import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
