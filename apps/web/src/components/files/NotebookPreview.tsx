@@ -3,6 +3,7 @@ import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { T, useGT, useMessages } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
@@ -55,6 +56,7 @@ export default function NotebookPreview(props: {
   readonly sizeBytes?: number | undefined;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
@@ -144,7 +146,7 @@ export default function NotebookPreview(props: {
       >
         {gt("{count, plural, one {{formatted} cell} other {{formatted} cells}}", {
           count: props.notebook.cells.length,
-          formatted: props.notebook.cells.length.toLocaleString(),
+          formatted: props.notebook.cells.length.toLocaleString(locale),
         })}{" "}
         · {props.notebook.language}
         {props.sizeBytes !== undefined

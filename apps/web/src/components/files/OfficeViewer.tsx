@@ -7,6 +7,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import VirtualTablePreview from "./VirtualTablePreview";
@@ -79,6 +80,7 @@ function ExtendedOfficeViewer(props: {
   readonly sizeBytes?: number;
 }) {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const messages = useMessages();
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
@@ -318,12 +320,12 @@ function ExtendedOfficeViewer(props: {
           {gt("Sheet {page} of {count}", { page: String(page + 1), count: String(count) })} ·{" "}
           {gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
             count: sheet.rowCount,
-            formatted: sheet.rowCount.toLocaleString(),
+            formatted: sheet.rowCount.toLocaleString(locale),
           })}{" "}
           ·{" "}
           {gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
             count: sheet.columns,
-            formatted: sheet.columns.toLocaleString(),
+            formatted: sheet.columns.toLocaleString(locale),
           })}
           {sizeDetails}
         </div>
