@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { openRouterIcon, providerClients } from "@t3tools/client-runtime/provider-clients";
+import { openRouterIcon, providerClients, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 
 type Icon = {
   readonly viewBox: string;
@@ -49,6 +49,7 @@ const OPENAI: Icon = {
 const icons = new Map<string, Icon>([
   ["codex", OPENAI],
   ["claudeAgent", CLAUDE],
+  ["grok", xaiIcon],
   ["openrouter", openRouterIcon],
 ]);
 for (const client of providerClients.definitions) {

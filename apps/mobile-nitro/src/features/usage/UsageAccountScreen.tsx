@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { providerClientLabel } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
@@ -208,7 +208,7 @@ export function UsageAccountScreen() {
         <>
           <View layout={{ gap: 8 }}>
             <Text fontSize={20} fontWeight="bold" color={theme.foreground}>
-              {account.displayName ?? providerClients.get(account.driver)?.label ?? account.driver}
+              {account.displayName ?? providerClientLabel(account.driver)}
             </Text>
             {account.email ? (
               <Pressable

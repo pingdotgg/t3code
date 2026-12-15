@@ -33,7 +33,7 @@ export const elevenLabsIcon: ProviderIcon = {
   paths: [{ d: "M7 3h3.5v18H7zM13.5 3H17v18h-3.5z" }],
 };
 
-// xAI's mark, used by its speech APIs.
+// xAI's mark, used by its speech APIs and Grok usage/limits.
 export const xaiIcon: ProviderIcon = {
   viewBox: "0 0 24 24",
   fill: { light: "#0F0F0F", dark: "#F5F5F5" },
@@ -79,8 +79,16 @@ export const providerClients = makeProviderClientRegistry([
   acpRegistryClient,
 ]);
 
+const FALLBACK_PROVIDER_LABELS: Partial<Record<ProviderDriverKind, string>> = {
+  [ProviderDriverKind.make("grok")]: "Grok",
+};
+
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
+}
+
+export function providerClientLabel(driver: ProviderDriverKind): string {
+  return providerClients.get(driver)?.label ?? FALLBACK_PROVIDER_LABELS[driver] ?? String(driver);
 }
 
 export function resolveModelShortName(
