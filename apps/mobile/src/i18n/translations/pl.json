@@ -15529,144 +15529,146 @@
   ],
   "5afc832c2b411877": "Wrapped 2026",
   "140af66789b1f777": "WRAPPED 2026",
-  "c06631383e62c445": "See your year across connected machines",
-  "7b0aa21dde485b57": "Open",
-  "c10135774247a3fc": "Early Bird",
-  "ad1c20d8a752b41c": "Morning Person",
-  "f441b552836f6ec6": "Afternoon Ace",
-  "ceb4242ee7f60206": "Sunset Coder",
-  "3d64c0d0d873ab15": "Night Owl",
-  "d1865d9bb397fb7e": "Free Spirit",
-  "f4df21fc7afcaea7": [["count"], " runs from 4–9 AM"],
-  "61311f771a8e3fb7": [["count"], " runs from 9 AM–12 PM"],
-  "5c9fda22f96c4be3": [["count"], " runs from 12–5 PM"],
-  "c911aa82fdd85e96": [["count"], " runs from 5–8 PM"],
-  "2e7976ad287d5007": [["count"], " runs from 8 PM–4 AM"],
-  "221e7a63dd97e5f0": "Active all 24 hours",
-  "1a8ee9bb8444c0a5": "Solo act.",
-  "b22f98a859c1e3cd": "On repeat.",
+  "c06631383e62c445": "Zobacz swój rok na połączonych maszynach",
+  "7b0aa21dde485b57": "Otwórz",
+  "c10135774247a3fc": "Ranny ptaszek",
+  "ad1c20d8a752b41c": "Poranny typ",
+  "f441b552836f6ec6": "Popołudniowy as",
+  "ceb4242ee7f60206": "Wieczorny koder",
+  "3d64c0d0d873ab15": "Nocny marek",
+  "d1865d9bb397fb7e": "Wolny duch",
+  "f4df21fc7afcaea7": [["count"], " uruchomień w godz. 4–9"],
+  "61311f771a8e3fb7": [["count"], " uruchomień w godz. 9–12"],
+  "5c9fda22f96c4be3": [["count"], " uruchomień w godz. 12–17"],
+  "c911aa82fdd85e96": [["count"], " uruchomień w godz. 17–20"],
+  "2e7976ad287d5007": [["count"], " uruchomień w godz. 20–4"],
+  "221e7a63dd97e5f0": "Aktywny całą dobę",
+  "1a8ee9bb8444c0a5": "Solista.",
+  "b22f98a859c1e3cd": "Na zapętleniu.",
   "972c959356d9a04e": "Duet.",
-  "23cdbd9b668303c9": "Shuffle.",
+  "23cdbd9b668303c9": "Losowo.",
   "02ae34c0ca4240e6": "Wrapped",
-  "76849f77dcd74b79": "Before",
-  "e5c030bda7493a5c": "Class of",
-  "4c96320e43c1ba0a": "alpha.",
-  "8dcd5584e397cd16": "Alpha.",
+  "76849f77dcd74b79": "Przed",
+  "e5c030bda7493a5c": "Rocznik",
+  "4c96320e43c1ba0a": "alfa.",
+  "8dcd5584e397cd16": "Alfa.",
   "0fe76928984ddf63": "Beta.",
-  "cdbf85b47d547b11": "Before the first alpha milestone",
-  "c385de921168cb88": "Alpha era in T3 Code",
-  "4c53a61e8085969e": "T3 Code beta era",
-  "059133726c844881": "YOUR T3 ERA",
-  "98927253bb5ec442": ["First saved thread · ", ["day"]],
-  "350507d11a5d59f6": "You sent",
-  "5ba68b97d107bd1a": "prompts",
-  "874969fd1a336a84": [["threads"], " threads · 1 machine"],
-  "b9cf01ba95562baf": [["threads"], " threads · ", ["count"], " machines"],
-  "7060f3230adc422d": "ACTIVE DAYS",
-  "087d6ff5fa148d12": [["days"], " active days"],
-  "fa943ea4a39887d4": [["days"], "-day streak · ", ["span"]],
-  "3865347da09cc119": "Busiest days",
-  "792aea77c5ad1101": "Busiest day",
-  "6947716a22614b8f": "runs each",
-  "586553dd0e3ad587": "agent runs",
-  "839765ad03647c33": ["You hit the same high twice. ", ["first"], " and ", ["second"], "."],
-  "9a7ebb4e36716794": ["Your biggest day of the year was ", ["day"], "."],
-  "2b40652a58d7ef60": "YOUR CODING PERSONALITY",
-  "2804280b68193240": "No single peak",
-  "1b1d2ee157478e7c": ["Peak hour · ", ["hour"]],
-  "d11bb32e1cf2278a": "Your lineup · tokens",
-  "b200caf821f6f0b3": "Your lineup · model turns",
-  "9ed5508f0bc1e2fa": "Other models",
-  "c2aba98788afb139": ["My ", ["year"]],
-  "d100f3894fe2d2c7": "THREADS",
+  "cdbf85b47d547b11": "Przed pierwszym kamieniem milowym alfa",
+  "c385de921168cb88": "Era alfa w T3 Code",
+  "4c53a61e8085969e": "Era beta T3 Code",
+  "059133726c844881": "TWOJA ERA T3",
+  "98927253bb5ec442": ["Pierwszy zapisany wątek · ", ["day"]],
+  "350507d11a5d59f6": "Wysłano",
+  "5ba68b97d107bd1a": "promptów",
+  "874969fd1a336a84": [["threads"], " wątków · 1 maszyna"],
+  "b9cf01ba95562baf": [["threads"], " wątków · ", ["count"], " maszyny"],
+  "7060f3230adc422d": "AKTYWNE DNI",
+  "087d6ff5fa148d12": [["days"], " aktywnych dni"],
+  "fa943ea4a39887d4": ["Seria ", ["days"], " dni · ", ["span"]],
+  "3865347da09cc119": "Najbardziej aktywne dni",
+  "792aea77c5ad1101": "Najbardziej aktywny dzień",
+  "6947716a22614b8f": "uruchomień każdego dnia",
+  "586553dd0e3ad587": "uruchomień agentów",
+  "839765ad03647c33": ["Osiągnięto ten sam szczyt dwukrotnie. ", ["first"], " i ", ["second"], "."],
+  "9a7ebb4e36716794": ["Twój największy dzień roku to ", ["day"], "."],
+  "2b40652a58d7ef60": "TWOJA OSOBOWOŚĆ KODOWANIA",
+  "2804280b68193240": "Brak jednego szczytu",
+  "1b1d2ee157478e7c": ["Godzina szczytu · ", ["hour"]],
+  "d11bb32e1cf2278a": "Twój skład · tokeny",
+  "b200caf821f6f0b3": "Twój skład · tury modeli",
+  "9ed5508f0bc1e2fa": "Inne modele",
+  "c2aba98788afb139": ["Mój ", ["year"]],
+  "d100f3894fe2d2c7": "WĄTKI",
   "af5d5f051cbd7966": "TOP MODEL",
-  "933e38e85e8ab39d": "PEAK HOUR",
-  "185b563daa01a0a8": "All 24h",
-  "3a715cdd915d06c5": "Replay",
-  "4f7e1f3e9296823d": "One machine",
-  "8f9fffc1bb483d73": [["count"], " machines"],
+  "933e38e85e8ab39d": "GODZINA SZCZYTU",
+  "185b563daa01a0a8": "Całe 24h",
+  "3a715cdd915d06c5": "Odtwórz ponownie",
+  "4f7e1f3e9296823d": "Jedna maszyna",
+  "8f9fffc1bb483d73": [["count"], " maszyny"],
   "c4ce94e6f0c5fabf": "offline.",
-  "00a5977cd881f07f": [["ready"], " of ", ["total"], " machines ready."],
-  "b1fad96627d9947b": "View available stats",
-  "9e63727cbd68a962": "Reading your year...",
-  "84766be232769a8c": "No prompts",
-  "9ebac7dbd2f502bb": "yet.",
-  "c8a3e99799378b96": "Start a thread to get going.",
+  "00a5977cd881f07f": [["ready"], " z ", ["total"], " maszyn gotowych."],
+  "b1fad96627d9947b": "Zobacz dostępne statystyki",
+  "7640db182aa49f25": "Nie udało się załadować",
+  "9990bdd63978e090": "Wrapped.",
+  "d81ca95bb782da24": "Dostęp do diagnostyki jest wymagany, aby wyświetlić Wrapped.",
+  "7dfaa1a91996ae2b": "Sprawdź połączenie ze środowiskiem i spróbuj ponownie.",
+  "9e63727cbd68a962": "Odczytywanie Twojego roku...",
+  "84766be232769a8c": "Brak promptów",
+  "9ebac7dbd2f502bb": "jeszcze.",
+  "c8a3e99799378b96": "Rozpocznij wątek, aby zacząć.",
   "56157f66f60c21e6": ["WRAPPED ", ["year"]],
-  "5eb8c8980296dbfb": "Next",
-  "edb62033d5bb5ea0": "Get my year",
-  "af55bf1114a96f85": "CONNECT A T3 CODE SERVER TO START",
-  "817d426bbe227e4a": "1 MACHINE READY",
-  "0b0f397ec48fc4a2": [["count"], " MACHINES READY"],
-  "f870e34a14ad3a3c": "Open Wrapped 2026",
+  "5eb8c8980296dbfb": "Dalej",
+  "edb62033d5bb5ea0": "Zobacz mój rok",
+  "af55bf1114a96f85": "POŁĄCZ SERWER T3 CODE, ABY ZACZĄĆ",
+  "817d426bbe227e4a": "1 MASZYNA GOTOWA",
+  "0b0f397ec48fc4a2": [["count"], " MASZYNY GOTOWE"],
+  "f870e34a14ad3a3c": "Otwórz Wrapped 2026",
   "8eb93ed98bb2769e": "WRAPPED 2026",
-  "4d820e4ff9ef13b2": "See your year across connected machines",
-  "115c69de3202f664": "Open",
-  "ab54e301106724ea": "Close Wrapped",
-  "80214467bdbfa88b": ["Slide ", ["current"], " of ", ["total"]],
+  "4d820e4ff9ef13b2": "Zobacz swój rok na połączonych maszynach",
+  "115c69de3202f664": "Otwórz",
+  "ab54e301106724ea": "Zamknij Wrapped",
+  "80214467bdbfa88b": ["Slajd ", ["current"], " z ", ["total"]],
   "5fc4ddb22bcb7f86": "Wrapped",
-  "eb8992acf5d4544f": "YOUR T3 ERA",
+  "eb8992acf5d4544f": "TWOJA ERA T3",
   "d46104237a557973": [
-    "First saved thread · ",
+    "Pierwszy zapisany wątek · ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "9601fa9a2af1ffbf": "You sent",
-  "62e9c1042298d66f": "prompts",
+  "9601fa9a2af1ffbf": "Wysłano",
+  "62e9c1042298d66f": "promptów",
   "2d98b4013f057ef3": [
     {
       "i": 1,
       "v": "v"
     },
-    " threads · 1 machine"
+    " wątków · 1 maszyna"
   ],
   "1b60e25ce4c82be7": [
     {
       "i": 1,
       "v": "v"
     },
-    " threads · ",
+    " wątków · ",
     {
       "i": 2,
       "v": "v"
     },
-    " machines"
+    " maszyny"
   ],
-  "ff31b8b586635648": "Active days",
+  "ff31b8b586635648": "Aktywne dni",
   "325eecfcb9dcedbb": [
     {
       "i": 1,
       "v": "v"
     },
-    " active days"
+    " aktywnych dni"
   ],
   "f83d432c2f599372": [
+    "Seria ",
     {
       "i": 1,
       "v": "v"
     },
-    "-day streak ·",
-    " ",
+    " dni · ",
     {
       "i": 2,
       "v": "v"
     }
   ],
-  "fa013e90fb16cac9": "Busiest days",
-  "402f5fd9afd66334": "Busiest day",
-  "1a0947c75e37cd7f": "runs each",
-  "8ca809ab19854b67": "agent runs",
+  "fa013e90fb16cac9": "Najbardziej aktywne dni",
+  "402f5fd9afd66334": "Najbardziej aktywny dzień",
+  "1a0947c75e37cd7f": "uruchomień każdego dnia",
+  "8ca809ab19854b67": "uruchomień agentów",
   "1eef50f727ce45bf": [
-    "You hit the same high twice.",
-    " ",
+    "Osiągnięto ten sam szczyt dwukrotnie. ",
     {
       "i": 1,
       "v": "v"
     },
-    " and",
-    " ",
+    " i ",
     {
       "i": 2,
       "v": "v"
@@ -15674,31 +15676,30 @@
     "."
   ],
   "98f668a6d38df179": [
-    "Your biggest day of the year was",
-    " ",
+    "Twój największy dzień roku to ",
     {
       "i": 1,
       "v": "v"
     },
     "."
   ],
-  "37fffd5020f9803a": "YOUR CODING PERSONALITY",
-  "5d4dc8cc9544efed": "No single peak",
+  "37fffd5020f9803a": "TWOJA OSOBOWOŚĆ KODOWANIA",
+  "5d4dc8cc9544efed": "Brak jednego szczytu",
   "847a9c7d0b8047e9": [
-    "Peak hour · ",
+    "Godzina szczytu · ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "2a6a1c2a17099239": "Your lineup · tokens",
-  "7cf10e92ea0e160b": "Your lineup · model turns",
-  "1c58e91eaea342d6": "Other models",
-  "5cd51e30c57588d6": "THREADS",
-  "683e4a2c932b85f5": "ACTIVE DAYS",
+  "2a6a1c2a17099239": "Twój skład · tokeny",
+  "7cf10e92ea0e160b": "Twój skład · tury modeli",
+  "1c58e91eaea342d6": "Inne modele",
+  "5cd51e30c57588d6": "WĄTKI",
+  "683e4a2c932b85f5": "AKTYWNE DNI",
   "790531e866cded9a": "TOP MODEL",
-  "4c23296a9177cec5": "PEAK HOUR",
-  "c6fada2b84635768": "All 24h",
+  "4c23296a9177cec5": "GODZINA SZCZYTU",
+  "c6fada2b84635768": "Całe 24h",
   "0e00b6707f2eeab0": [
     "WRAPPED ",
     {
@@ -15706,13 +15707,13 @@
       "v": "v"
     }
   ],
-  "16728a3fd4420802": "One machine",
+  "16728a3fd4420802": "Jedna maszyna",
   "224ba0d341d5ae9e": [
     {
       "i": 1,
       "v": "v"
     },
-    " machines"
+    " maszyny"
   ],
   "f823aa586d2e8151": "offline.",
   "99e904b521058bea": [
@@ -15720,24 +15721,24 @@
       "i": 1,
       "v": "v"
     },
-    " of ",
+    " z ",
     {
       "i": 2,
       "v": "v"
     },
-    " machines ready."
+    " maszyn gotowych."
   ],
-  "fd8a401c71da312e": "Reading your year...",
-  "28de21c5967a60ff": "No prompts",
-  "fe8402d57690f680": "yet.",
-  "f603a12cbb2dadaa": "Start a thread to get going.",
-  "62cdb35bf70914a6": "CONNECT A T3 CODE SERVER TO START",
-  "425eb9c8c953b417": "1 MACHINE READY",
+  "fd8a401c71da312e": "Odczytywanie Twojego roku...",
+  "28de21c5967a60ff": "Brak promptów",
+  "fe8402d57690f680": "jeszcze.",
+  "f603a12cbb2dadaa": "Rozpocznij wątek, aby zacząć.",
+  "62cdb35bf70914a6": "POŁĄCZ SERWER T3 CODE, ABY ZACZĄĆ",
+  "425eb9c8c953b417": "1 MASZYNA GOTOWA",
   "52e393dd3e196f09": [
     {
       "i": 1,
       "v": "v"
     },
-    " MACHINES READY"
+    " MASZYNY GOTOWE"
   ]
 }

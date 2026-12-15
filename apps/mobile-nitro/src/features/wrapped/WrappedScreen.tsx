@@ -507,7 +507,7 @@ function WrappedLoadedRunner() {
 
   const totalCount = live.environments.length;
   const connectedCount = live.environments.filter((env) => env.isConnected).length;
-  const hasOffline = totalCount > 1 && connectedCount < totalCount;
+  const hasOffline = totalCount > 0 && connectedCount < totalCount;
 
   if (hasOffline && !ignoredOffline) {
     const offlineCount = Math.max(1, totalCount - connectedCount);
@@ -540,6 +540,28 @@ function WrappedLoadedRunner() {
   }
 
   if (live.merged === null) {
+    if (!live.isPending && totalCount > 0) {
+      const deniedDiagnostics = live.environments.every(
+        (env) => !env.isConnected || !env.canReadDiagnostics,
+      );
+      return (
+        <ScrollPage>
+          <View layout={{ padding: 20, gap: 10 }}>
+            <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+              {m(msg("Could not load"))}
+            </Text>
+            <Text fontSize={36} fontWeight="bold" color={theme.primary}>
+              {m(msg("Wrapped."))}
+            </Text>
+            <Text fontSize={16} color={theme.secondary}>
+              {deniedDiagnostics
+                ? m(msg("Diagnostics access is required to view Wrapped."))
+                : m(msg("Check your environment connection and try again."))}
+            </Text>
+          </View>
+        </ScrollPage>
+      );
+    }
     return (
       <View
         layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12 }}

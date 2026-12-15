@@ -4,7 +4,6 @@ import {
   type UsageDay,
   type UsageProviderKind,
   type UsageSource,
-  type UsageSourceFingerprint,
   type WrappedDailyActivity,
   type WrappedDailyUsage,
   type WrappedModelUsage,
@@ -13,6 +12,7 @@ import {
   type WrappedSummary,
   type WrappedUsageStatus,
 } from "@t3tools/contracts";
+import { sourceIdentity } from "./usageMerge.ts";
 
 export interface EnvironmentWrapped {
   readonly environmentId: EnvironmentId;
@@ -74,13 +74,6 @@ export interface WrappedMergedSummary {
   readonly orchestration: WrappedSummary["orchestration"];
   readonly usage: WrappedSummary["usage"];
   readonly timingsMs: WrappedSummary["timingsMs"];
-}
-
-function sourceFingerprintKey(fp: UsageSourceFingerprint): string {
-  if (fp.physicalSourceId) {
-    return `${fp.provider}\0phys:${fp.physicalSourceId}`;
-  }
-  return `${fp.hostId}\0${fp.provider}\0${fp.resolvedHomePath}\0${fp.volumeId}`;
 }
 
 function dayToUtcEpochDay(day: string): number | null {
@@ -304,6 +297,9 @@ export function mergeWrappedSummaries(
   const modelMap = new Map<string, WrappedModelUsage>();
   const dailyUsageMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
   const seenSourceKeys = new Set<string>();
+  const getSourceId = sourceIdentity(
+    entries.flatMap((entry) => entry.summary.usage.sources.map((s) => s.fingerprint)),
+  );
   const mergedSources: UsageSource[] = [];
   const mergedAccessRequests: UsageAccessRequest[] = [];
   let pricingStatus: WrappedSummary["usage"]["pricingStatus"] = "unavailable";
@@ -418,35 +414,54 @@ export function mergeWrappedSummaries(
       mergedAccessRequests.push(req);
     }
 
-    // Skip usage merge from an environment whose every source was already counted via a shared volume.
+    // Deduplicate shared-volume sources (e.g. Windows + WSL) at both environment and provider level.
     let hasDuplicateOnly = u.sources.length > 0;
+    const providerSourceCounts = new Map<UsageProviderKind, { total: number; dup: number }>();
     for (const source of u.sources) {
-      const key = sourceFingerprintKey(source.fingerprint);
-      if (!seenSourceKeys.has(key)) {
+      const key = getSourceId(source.fingerprint);
+      const counts = providerSourceCounts.get(source.fingerprint.provider) ?? { total: 0, dup: 0 };
+      counts.total += 1;
+      if (seenSourceKeys.has(key)) {
+        counts.dup += 1;
+      } else {
         seenSourceKeys.add(key);
         mergedSources.push(source);
         hasDuplicateOnly = false;
       }
+      providerSourceCounts.set(source.fingerprint.provider, counts);
     }
     if (hasDuplicateOnly) continue;
+
+    const duplicateProviders = new Set<UsageProviderKind>();
+    for (const [provider, counts] of providerSourceCounts) {
+      if (counts.total > 0 && counts.dup === counts.total) {
+        duplicateProviders.add(provider);
+      }
+    }
 
     if (u.pricingStatus === "fresh") pricingStatus = "fresh";
     else if (u.pricingStatus === "cached" && pricingStatus === "unavailable")
       pricingStatus = "cached";
 
-    usageTotals.uncachedInputTokens += u.totals.uncachedInputTokens;
-    usageTotals.cachedInputTokens += u.totals.cachedInputTokens;
-    usageTotals.cacheCreationTokens += u.totals.cacheCreationTokens;
-    usageTotals.outputTokens += u.totals.outputTokens;
-    usageTotals.reasoningTokens += u.totals.reasoningTokens;
-    costUsd += u.costUsd;
-    cacheSavingsUsd += u.cacheSavingsUsd;
-    speedPremiumUsd += u.speedPremiumUsd;
-    distinctSessions += u.distinctSessions;
-    records += u.records;
-    unpricedRecords += u.unpricedRecords;
+    let totalEnvProviderTokens = 0;
+    let keptEnvProviderTokens = 0;
+    let dupCostUsd = 0;
+    let dupCacheSavingsUsd = 0;
+    let dupSessions = 0;
+    let dupRecords = 0;
+    let dupReasoningTokens = 0;
 
     for (const p of u.providers) {
+      totalEnvProviderTokens += p.tokens;
+      if (duplicateProviders.has(p.provider)) {
+        dupCostUsd += p.costUsd;
+        dupCacheSavingsUsd += p.cacheSavingsUsd;
+        dupSessions += p.sessions;
+        dupRecords += p.records;
+        dupReasoningTokens += p.reasoningTokens;
+        continue;
+      }
+      keptEnvProviderTokens += p.tokens;
       const existing = providerMap.get(p.provider);
       providerMap.set(
         p.provider,
@@ -464,7 +479,33 @@ export function mergeWrappedSummaries(
       );
     }
 
+    const tokenScale =
+      duplicateProviders.size > 0 && totalEnvProviderTokens > 0
+        ? keptEnvProviderTokens / totalEnvProviderTokens
+        : 1;
+    const costScale =
+      duplicateProviders.size > 0 && u.costUsd > 0
+        ? Math.max(0, u.costUsd - dupCostUsd) / u.costUsd
+        : tokenScale;
+    const recordScale =
+      duplicateProviders.size > 0 && u.records > 0
+        ? Math.max(0, u.records - dupRecords) / u.records
+        : tokenScale;
+
+    usageTotals.uncachedInputTokens += Math.round(u.totals.uncachedInputTokens * tokenScale);
+    usageTotals.cachedInputTokens += Math.round(u.totals.cachedInputTokens * tokenScale);
+    usageTotals.cacheCreationTokens += Math.round(u.totals.cacheCreationTokens * tokenScale);
+    usageTotals.outputTokens += Math.round(u.totals.outputTokens * tokenScale);
+    usageTotals.reasoningTokens += Math.max(0, u.totals.reasoningTokens - dupReasoningTokens);
+    costUsd += Math.max(0, u.costUsd - dupCostUsd);
+    cacheSavingsUsd += Math.max(0, u.cacheSavingsUsd - dupCacheSavingsUsd);
+    speedPremiumUsd += u.speedPremiumUsd * costScale;
+    distinctSessions += Math.max(0, u.distinctSessions - dupSessions);
+    records += Math.max(0, u.records - dupRecords);
+    unpricedRecords += Math.round(u.unpricedRecords * recordScale);
+
     for (const m of u.models) {
+      if (duplicateProviders.has(m.provider)) continue;
       const key = `${m.provider}\0${m.model}`;
       const existing = modelMap.get(key);
       modelMap.set(
@@ -483,9 +524,9 @@ export function mergeWrappedSummaries(
 
     for (const d of u.dailyUsage) {
       const existing = dailyUsageMap.get(d.day) ?? { tokens: 0, costUsd: 0, records: 0 };
-      existing.tokens += d.tokens;
-      existing.costUsd += d.costUsd;
-      existing.records += d.records;
+      existing.tokens += Math.round(d.tokens * tokenScale);
+      existing.costUsd += d.costUsd * costScale;
+      existing.records += Math.round(d.records * recordScale);
       dailyUsageMap.set(d.day, existing);
     }
   }
