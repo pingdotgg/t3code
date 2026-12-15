@@ -6183,8 +6183,13 @@ interface ActiveClaudeTurnContext {
       {
         readonly startedAt: DateTime.Utc;
         status: "completed" | "interrupted";
-        // Set when the block stops; the snapshot only corrects it.
+        // Set when the block completes; the snapshot only corrects it.
         text: string | null;
+        // A finished block stays open until the next block or the stop reason says whether it
+        // was the answer: clients show Thinking below a finished reply not marked as the answer.
+        held: boolean;
+        heldText?: string;
+        finalAnswer: boolean;
       }
     >;
     // The root reply the latest assistant frame carried; a steer's aborted_streaming cuts it off.
@@ -11186,16 +11191,36 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const item = context.assistant.streamItems.get(update.itemId);
               if (item === undefined || update.text.length === 0) return;
               context.assistant.emittedNativeItemIds.add(update.itemId);
+              if (update.completed) item.held = false;
               yield* publishAssistantArtifacts({
                 context,
                 nativeItemId: update.itemId,
-                text: update.text,
+                text: update.completed && item.heldText !== undefined ? item.heldText : update.text,
                 status: update.completed ? item.status : "running",
                 startedAt: item.startedAt,
                 createdAt: item.startedAt,
                 completedAt: yield* DateTime.now,
+                ...(update.completed && item.finalAnswer ? { finalAnswer: true } : {}),
               });
             }),
+        });
+
+        const completeHeldText = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          endedTurn: boolean,
+        ) {
+          const held = Array.from(context.assistant.streamItems).filter(([, item]) => item.held);
+          for (const [itemId, item] of held) {
+            item.held = false;
+            item.finalAnswer = endedTurn && item === held.at(-1)?.[1];
+            const text = yield* assistantDeltas.complete({
+              turnId: context.nativeTurnId,
+              itemId,
+              ...(item.heldText === undefined ? {} : { finalText: item.heldText }),
+              emitEmpty: false,
+            });
+            if (text.length > 0) item.text = text;
+          }
         });
 
         // Streamed text no snapshot will complete ends where the stream stopped.
@@ -13112,6 +13137,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            if (event.type === "message_start" || event.type === "content_block_start") {
+              yield* completeHeldText(context, false);
+            }
             if (event.type === "message_start") {
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
@@ -13120,6 +13148,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
             } else if (event.type === "message_delta") {
+              if (event.delta.stop_reason != null) {
+                yield* completeHeldText(context, event.delta.stop_reason === "end_turn");
+              }
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
               if (stream?.usage && usage != null) {
@@ -13168,6 +13199,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 startedAt: yield* DateTime.now,
                 status: "completed",
                 text: null,
+                held: false,
+                finalAnswer: false,
               });
               yield* resolveItemOrdinal(context, itemId);
               yield* assistantDeltas.append({
@@ -13200,11 +13233,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   ? undefined
                   : context.assistant.streamItems.get(textItemId);
               if (textItemId !== undefined && textItem !== undefined) {
-                textItem.text = yield* assistantDeltas.complete({
-                  turnId: context.nativeTurnId,
-                  itemId: textItemId,
-                  emitEmpty: false,
-                });
+                if (textItem.text === null) textItem.held = true;
                 context.assistant.streamBlocks.delete(event.index);
               }
             }
@@ -13231,6 +13260,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const streamed = assistant.streamItems.get(itemId);
                 if (streamed === undefined) {
                   unstreamedSnapshotText.push(block.text);
+                } else if (streamed.text === null && block.text) {
+                  streamed.held = true;
+                  streamed.heldText = block.text;
+                  streamedSnapshotReply = {
+                    nativeItemId: itemId,
+                    text: block.text,
+                    startedAt: streamed.startedAt,
+                  };
                 } else {
                   const text =
                     streamed.text !== null && (!block.text || block.text === streamed.text)

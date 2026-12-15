@@ -5086,6 +5086,63 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("completes a streamed reply once, as the final answer only when the turn ended", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Look, then answer");
+      const text = (id: string, reply: string, stopReason: string, toolUse = false) => [
+        F.streamDelta({ type: "message_start", message: { id } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: reply },
+        }),
+        F.assistantText(reply, { messageId: id }),
+        F.streamDelta({ type: "content_block_stop", index: 0 }),
+        ...(toolUse
+          ? [
+              F.streamDelta({
+                type: "content_block_start",
+                index: 1,
+                content_block: { type: "tool_use", id: "tool-1", name: "Read", input: {} },
+              }),
+            ]
+          : []),
+        F.streamDelta({ type: "message_delta", delta: { stop_reason: stopReason }, usage: {} }),
+      ];
+      yield* h.claude.emitAll([
+        ...text("narration", "Let me look", "tool_use", true),
+        ...text("answer", "Answer", "end_turn"),
+      ]);
+      // The phase has to arrive before the result: until then the turn is still running.
+      yield* h.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message" && e.turnItem.phase === "final_answer",
+      );
+      yield* h.claude.emitAll([F.result({ result: "" })]);
+      yield* h.awaitTerminal(1);
+      // A finished reply without its phase would show Thinking below it until the next update.
+      assert.deepEqual(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) =>
+            e.turnItem.type === "assistant_message" && !e.turnItem.streaming
+              ? [[e.turnItem.text, e.turnItem.phase]]
+              : [],
+          ),
+        [
+          ["Let me look", undefined],
+          ["Answer", "final_answer"],
+        ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
