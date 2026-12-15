@@ -2895,9 +2895,12 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
     { mode: "recover", maxRetries: 1, outcome: "completed" },
     { mode: "exhaust", maxRetries: 5, outcome: "failed" },
     { mode: "late-interrupt", maxRetries: 1, outcome: "completed" },
+    { mode: "unrecorded-prompt", maxRetries: 0, outcome: "failed" },
     { mode: "no-progress", maxRetries: 1, outcome: "failed" },
     { mode: "new-progress", maxRetries: 2, outcome: "completed" },
     { mode: "goal-progress", maxRetries: 2, outcome: "completed" },
+    { mode: "first-in-goal", maxRetries: 2, outcome: "completed" },
+    { mode: "progress-before-goal", maxRetries: 2, outcome: "completed" },
     { mode: "progress-at-limit", maxRetries: 2, outcome: "failed" },
   ] as const)(
     "retries capacity and late-interrupt failures ($mode)",
@@ -2905,15 +2908,16 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       Effect.gen(function* () {
         let attempts = 0;
         const err = mode === "recover" || mode === "exhaust" ? capacityError : lateInterruptError;
-        const progress =
-          mode === "new-progress" || mode === "goal-progress" || mode === "progress-at-limit";
+        const progress = err === lateInterruptError && maxRetries === 2;
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `retry-${mode}`,
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
                 const index = attempts++;
-                if (err === lateInterruptError && index === 0) {
+                if (mode === "unrecorded-prompt") {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                } else if (err === lateInterruptError && index === 0) {
                   yield* controller.emitItem({
                     phase: "completed",
                     threadId,
@@ -2925,14 +2929,25 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
                     },
                   });
                 }
-                if (mode === "goal-progress" && index === 1) {
+                const beforeGoal = mode === "progress-before-goal" && index === 1;
+                if (beforeGoal || (mode === "no-progress" && index === 0)) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                }
+                if (
+                  beforeGoal ||
+                  (mode === "goal-progress" && index === 1) ||
+                  (mode === "first-in-goal" && index === 0)
+                ) {
                   yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
                   yield* controller.completeTurn({ threadId, turnId, status: "completed" });
                   turnId = "goal-follow-up";
                   yield* controller.emitTurnStarted({ threadId, turnId });
                   yield* controller.emitGoalUpdated({ threadId, turnId, status: "complete" });
                 }
-                if (index > 0 && progress) {
+                if (mode === "first-in-goal" && index === 0) {
+                  yield* controller.emitAgentText({ threadId, turnId, text: "Progress" });
+                }
+                if (progress && index > 0 && !beforeGoal) {
                   for (const status of ["inProgress", "completed"] as const) {
                     yield* controller.emitCommand({
                       threadId,
@@ -2998,10 +3013,10 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
             harness
               .turnItems()
               .filter((item) => item.type === "command_execution" && item.status === "completed"),
-            2,
+            mode === "progress-before-goal" ? 1 : 2,
           );
         } else {
-          assert.lengthOf(retryItems, 1);
+          assert.lengthOf(retryItems, maxRetries === 0 ? 0 : 1);
         }
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );

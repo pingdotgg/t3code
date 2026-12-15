@@ -1567,7 +1567,7 @@ function failureResetAt(
 
 interface ActiveCodexTurnContext extends CodexSteerState {
   promptPending?: boolean;
-  hasModelOutput?: true;
+  modelOutputSinceLateInterrupt?: true;
   hookStopReason?: string;
   appliedServiceTier?: string;
   turnRetryAttempts?: Partial<Record<"capacity" | "lateInterrupt", number>>;
@@ -3177,7 +3177,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           updatedAt: DateTime.Utc,
         ) {
           // A native goal follow-up can make progress after its retry row has closed.
-          context.hasModelOutput ??= true;
+          context.modelOutputSinceLateInterrupt ??= true;
           const providerRetry = yield* Ref.modify(providerRetries, (current) => {
             const retry = current.get(context.providerTurnId);
             if (retry === undefined) {
@@ -3246,6 +3246,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             nativeThreadId == null ? undefined : turnContinuations.get(nativeThreadId);
           if (continuation !== undefined) {
             context.turnRetryAttempts = continuation.context.turnRetryAttempts ?? {};
+            if (
+              continuation.retry.nativeCode === "serverOverloaded" &&
+              continuation.context.modelOutputSinceLateInterrupt
+            ) {
+              context.modelOutputSinceLateInterrupt = true;
+            }
             yield* Ref.update(providerRetries, (current) =>
               new Map(current).set(providerTurnId, continuation.retry),
             );
@@ -6166,6 +6172,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
               const lateInterrupt = goalHold.context.turnRetryAttempts?.lateInterrupt;
               if (lateInterrupt !== undefined) next.turnRetryAttempts = { lateInterrupt };
+              if (goalHold.context.modelOutputSinceLateInterrupt) {
+                next.modelOutputSinceLateInterrupt = true;
+              }
               const goalRun = continuedRuns.get(goalHold.context.providerTurnId) ?? [
                 goalHold.context,
               ];
@@ -8421,11 +8430,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const message = terminal.failureMessage ?? context.latestProviderFailure?.nativeMessage;
           const lateInterrupt =
             code === "other" &&
-            // The first retry proves Codex recorded the prompt. Empty continuations
-            // have no prompt to acknowledge, so require fresh model output instead.
-            (context.turnRetryAttempts?.lateInterrupt === undefined
-              ? context.promptPending === false
-              : context.hasModelOutput === true) &&
+            // Empty continuations have no prompt to acknowledge. Only the first
+            // retry can rely on a recorded prompt alone.
+            context.promptPending !== true &&
+            (context.modelOutputSinceLateInterrupt === true ||
+              (context.turnRetryAttempts?.lateInterrupt === undefined &&
+                context.promptPending === false)) &&
             Option.isSome(decodeLateInterrupt(message));
           if (code !== "serverOverloaded" && !lateInterrupt) return false;
           const reason = lateInterrupt ? "lateInterrupt" : "capacity";
