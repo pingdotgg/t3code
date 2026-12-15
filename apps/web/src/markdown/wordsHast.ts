@@ -304,6 +304,8 @@ function tokenize(
       for (let index = stack.length - 1; index > 0; index--) {
         const openTag = (stack[index] as Element).tagName;
         if (TABLE_SECTIONS.has(openTag)) stack.length = index;
+        // Rows written straight in the table sat in an implicit section, which this closes too.
+        else if (openTag === "table") stack.length = index + 1;
         if (TABLE_SECTIONS.has(openTag) || openTag === "table") break;
       }
     }

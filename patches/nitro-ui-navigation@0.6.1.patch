@@ -2350,7 +2350,7 @@ index 966099e5009c7ce54400ac0f9667ba36beb393a3..e284e6fe7473bf0f6086284b7df79c1c
        return HybridNavigationSplit(root, sidebar, detail, inspector, state)
      }
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
-index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca7897847f3e3 100644
+index 2416276c830cd3ce814298512e18e1af3bb6133f..3ac869eb8d40cbfea26c2a74d92fa571d6bb152a 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt
 @@ -1,6 +1,8 @@
@@ -2594,12 +2594,12 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
 +                poppedSnapshot = null
 +                poppedBitmap = bitmap
 +                val cover = BitmapDrawable(content.resources, bitmap).apply {
-+                  bounds = Rect(0, 0, bitmap.width, bitmap.height)
++                  bounds = Rect(0, 0, content.width, content.height)
 +                }
 +                content.overlay.add(cover)
 +                poppedCover = cover
 +              } else {
-+                bitmap?.recycle()
++                SnapshotBitmapPool.release(bitmap)
 +              }
 +            }
 +            return true
@@ -2630,7 +2630,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
 +    poppedCoverListener = null
 +    poppedCover?.let { content.overlay.remove(it) }
 +    poppedCover = null
-+    poppedBitmap?.recycle()
++    SnapshotBitmapPool.release(poppedBitmap)
 +    poppedBitmap = null
 +    poppedSnapshot?.discard()
 +    poppedSnapshot = null
@@ -2659,7 +2659,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
 +    val pending = poppedSnapshot
 +    poppedSnapshot = null
 +    if (stale) {
-+      ready?.recycle()
++      SnapshotBitmapPool.release(ready)
 +      pending?.discard()
 +      return null
 +    }
@@ -2780,7 +2780,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
 +      } else if (incomingView != null && pushedOver != null && outgoingBounds != null) {
 +        transition = ScreenAxisTransition(content, incomingView, pushedOver::await, outgoingBounds, forward = true).also { it.start() }
 +      } else {
-+        poppedOver?.invoke()?.recycle()
++        SnapshotBitmapPool.release(poppedOver?.invoke())
 +        pushedOver?.discard()
 +      }
        updateScreenHeaders(cards)
@@ -2814,7 +2814,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..043956338b5d9f2c2751395d7d0ca789
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d90534725 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..e6a9efc1d9ad5e238d508b0c1cd0c9e2447a0a23 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,72 @@
@@ -2895,7 +2895,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,10 +76,36 @@ private constructor(
+@@ -31,10 +76,39 @@ private constructor(
    private val screens = mutableListOf<HybridNavigationScreen>()
    private val listeners = mutableSetOf<Callback<(Double) -> Unit>>()
    private var selected = 0
@@ -2916,6 +2916,9 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
 +  private var previewShift = 0f
 +  private var slideAnimator: ValueAnimator? = null
 +  private var slidingView: View? = null
++  private var composeFabIconResId: Int? = null
++  private var composeFabActionBg: Int? = null
++  private var composeFabActionFg: Int? = null
 +
 +  private val chromeListener: () -> Unit = { updateChrome() }
 +
@@ -2935,7 +2938,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    }
  
    override var selectedIndex: Double
-@@ -45,35 +116,186 @@ private constructor(
+@@ -45,35 +119,186 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3133,7 +3136,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,23 +315,22 @@ private constructor(
+@@ -93,23 +318,22 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3161,7 +3164,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    }
  
    override fun removeFromParent() {
-@@ -127,6 +348,7 @@ private constructor(
+@@ -127,6 +351,7 @@ private constructor(
      boundLifecycle?.removeObserver(lifecycle)
      boundLifecycle = null
      parentController = null
@@ -3169,7 +3172,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    }
  
    override fun appendChild(child: HybridViewSpec) {
-@@ -138,6 +360,7 @@ private constructor(
+@@ -138,6 +363,7 @@ private constructor(
      child.nativeState.parentReference = this
      child.onOptionsChanged = ::updateMenu
      child.onTabBarItemChanged = ::updateMenu
@@ -3177,7 +3180,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
      updateMenu()
      updateScreens()
    }
-@@ -154,6 +377,7 @@ private constructor(
+@@ -154,6 +380,7 @@ private constructor(
      child.nativeState.parentReference = this
      child.onOptionsChanged = ::updateMenu
      child.onTabBarItemChanged = ::updateMenu
@@ -3185,7 +3188,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
      updateMenu()
      updateScreens()
    }
-@@ -166,6 +390,7 @@ private constructor(
+@@ -166,6 +393,7 @@ private constructor(
      child.nativeState.parentReference = null
      child.onOptionsChanged = null
      child.onTabBarItemChanged = null
@@ -3193,7 +3196,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
      updateMenu()
      updateScreens()
    }
-@@ -181,29 +406,465 @@ private constructor(
+@@ -181,29 +409,490 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3358,36 +3361,61 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
 +    showComposeFab(showComposeFab)
 +    if (showComposeFab) {
 +      val sizePx = if (showFloatingPill) fabSizePx else dp(FAB_SIZE_DP)
-+      val fabBg = GradientDrawable().apply {
-+        shape = GradientDrawable.RECTANGLE
-+        cornerRadius = dp(16).toFloat()
-+        setColor(palette.actionBg)
++      if (composeFabActionBg != palette.actionBg || composeFabActionFg != palette.actionFg) {
++        composeFabActionBg = palette.actionBg
++        composeFabActionFg = palette.actionFg
++        val fabBg = GradientDrawable().apply {
++          shape = GradientDrawable.RECTANGLE
++          cornerRadius = dp(16).toFloat()
++          setColor(palette.actionBg)
++        }
++        composeFab.background = RippleDrawable(ColorStateList.valueOf((palette.actionFg and 0x00FFFFFF) or 0x33000000), fabBg, null)
++        composeFab.elevation = dp(6).toFloat()
++        val resId = composeFabIconResId ?: context.resources.getIdentifier("ic_t3_compose", "drawable", context.packageName).also {
++          composeFabIconResId = it
++          if (it != 0) composeFabIcon.setImageResource(it)
++        }
++        if (resId != 0) {
++          composeFabIcon.setColorFilter(palette.actionFg)
++        }
 +      }
-+      composeFab.background = RippleDrawable(ColorStateList.valueOf((palette.actionFg and 0x00FFFFFF) or 0x33000000), fabBg, null)
-+      composeFab.elevation = dp(6).toFloat()
 +      if (composeFab.animation == null && composeFab.scaleX == 1f) composeFab.alpha = composeFabAlpha()
 +      composeFab.isEnabled = AndroidNavigationChrome.hasConnections
 +      composeFab.contentDescription = AndroidNavigationChrome.composeTitle
-+      val resId = context.resources.getIdentifier("ic_t3_compose", "drawable", context.packageName)
-+      if (resId != 0) {
-+        composeFabIcon.setImageResource(resId)
-+        composeFabIcon.setColorFilter(palette.actionFg)
-+      }
 +      val fabLp = composeFab.layoutParams as FrameLayout.LayoutParams
-+      fabLp.width = sizePx
-+      fabLp.height = sizePx
++      val nextGravity: Int
++      val nextLeft: Int
++      val nextRight: Int
++      val nextBottom: Int
 +      if (showFloatingPill && wide) {
-+        fabLp.gravity = Gravity.START or Gravity.BOTTOM
++        nextGravity = Gravity.START or Gravity.BOTTOM
 +        val alignedRightOfSidebar = paneWidthPx - dp(FLOATING_EDGE_DP) - sizePx
 +        val afterPill = pillLeftPx + pillWidthPx + dp(FLOATING_GAP_DP)
-+        fabLp.setMargins(max(afterPill, alignedRightOfSidebar), 0, 0, insetBottom + dp(FLOATING_BOTTOM_DP))
++        nextLeft = max(afterPill, alignedRightOfSidebar)
++        nextRight = 0
++        nextBottom = insetBottom + dp(FLOATING_BOTTOM_DP)
 +      } else {
-+        fabLp.gravity = Gravity.END or Gravity.BOTTOM
++        nextGravity = Gravity.END or Gravity.BOTTOM
 +        val above = if (showDockedBar) bar.height.takeIf { it > 0 } ?: (insetBottom + dp(DockedTabBar.BAR_HEIGHT_DP)) else insetBottom
 +        val gap = if (showDockedBar) dp(FLOATING_EDGE_DP) else dp(FLOATING_BOTTOM_DP)
-+        fabLp.setMargins(0, 0, max(insetRight, dp(FLOATING_EDGE_DP)), above + gap)
++        nextLeft = 0
++        nextRight = max(insetRight, dp(FLOATING_EDGE_DP))
++        nextBottom = above + gap
 +      }
-+      composeFab.layoutParams = fabLp
++      if (
++        fabLp.width != sizePx ||
++        fabLp.height != sizePx ||
++        fabLp.gravity != nextGravity ||
++        fabLp.leftMargin != nextLeft ||
++        fabLp.rightMargin != nextRight ||
++        fabLp.bottomMargin != nextBottom
++      ) {
++        fabLp.width = sizePx
++        fabLp.height = sizePx
++        fabLp.gravity = nextGravity
++        fabLp.setMargins(nextLeft, 0, nextRight, nextBottom)
++        composeFab.layoutParams = fabLp
++      }
 +    }
 +  }
 +
@@ -3677,7 +3705,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
    }
  
    private fun updateScreens() {
-@@ -216,6 +877,12 @@ private constructor(
+@@ -216,6 +905,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3690,7 +3718,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..fd2bfc5787ed3795d9e77182b404ad8d
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +898,394 @@ private constructor(
+@@ -231,45 +926,394 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
@@ -4948,10 +4976,10 @@ index 65de1bb71e32d6a07c4f1f3aaf7f7428b1a58573..6f30b5fdd8e527f665c0e5d4efcacac1
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..886b24953086d674c4fad3013363d366b4f80bcf
+index 0000000000000000000000000000000000000000..a40561d988cfe96fbb8e1bc660bfd1ee292b2642
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ScreenAxisTransition.kt
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,158 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.Animator
@@ -5038,8 +5066,10 @@ index 0000000000000000000000000000000000000000..886b24953086d674c4fad3013363d366
 +    incoming.alpha = 1f
 +    incoming.translationX = 0f
 +    drawable?.let { host.overlay.remove(it) }
-+    outgoing?.recycle()
-+    if (outgoing == null) takeOutgoing()?.recycle()
++    drawable = null
++    val taken = outgoing ?: takeOutgoing()
++    outgoing = null
++    SnapshotBitmapPool.release(taken)
 +  }
 +
 +  // Polled from the animation callback, ahead of this frame's draw. Content that is laid out
@@ -5110,10 +5140,10 @@ index 0000000000000000000000000000000000000000..886b24953086d674c4fad3013363d366
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd0551462992bb0
+index 0000000000000000000000000000000000000000..45a51758149c171b4b19e5934662f14d3bc4b013
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/ViewSnapshots.kt
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,151 @@
 +package com.margelo.nitro.navigation
 +
 +import android.graphics.Bitmap
@@ -5129,7 +5159,47 @@ index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd05514
 +import java.util.concurrent.TimeUnit
 +
 +private const val SNAPSHOT_TIMEOUT_MS = 100L
++private const val SNAPSHOT_SCALE_NUM = 2
++private const val SNAPSHOT_SCALE_DEN = 3
 +private val snapshotHandler by lazy { Handler(HandlerThread("NavigationSnapshot").apply { start() }.looper) }
++
++/**
++ * Keeps up to two screen snapshot bitmaps across push/pop transitions so PixelCopy reuses existing
++ * pixel buffers instead of allocating ~10 MB ARGB_8888 bitmaps and triggering NativeAlloc GC.
++ */
++internal object SnapshotBitmapPool {
++  private val lock = Any()
++  private val pool = ArrayDeque<Bitmap>(2)
++
++  fun obtain(width: Int, height: Int): Bitmap {
++    synchronized(lock) {
++      val iter = pool.iterator()
++      while (iter.hasNext()) {
++        val candidate = iter.next()
++        if (!candidate.isRecycled && candidate.width == width && candidate.height == height) {
++          iter.remove()
++          return candidate
++        }
++      }
++      // Different dimensions (e.g. rotation/split resize): drop stale pooled sizes.
++      while (pool.isNotEmpty()) {
++        pool.removeFirst().recycle()
++      }
++    }
++    return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
++  }
++
++  fun release(bitmap: Bitmap?) {
++    if (bitmap == null || bitmap.isRecycled) return
++    val evicted = synchronized(lock) {
++      if (pool.any { it === bitmap }) return
++      val dropped = if (pool.size >= 2) pool.removeFirst() else null
++      pool.addLast(bitmap)
++      dropped
++    }
++    evicted?.recycle()
++  }
++}
 +
 +/**
 + * A copy of the view's pixels that finishes in the background. The copy reads the frame already on
@@ -5145,24 +5215,28 @@ index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd05514
 +    val window = runCatching { AndroidHost.activity.window }.getOrNull()
 +      ?.takeIf { view.isAttachedToWindow && view.rootView === it.decorView }
 +    if (view.width > 0 && view.height > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && window != null) {
-+      val target = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
++      val targetW = ((view.width * SNAPSHOT_SCALE_NUM) / SNAPSHOT_SCALE_DEN).coerceAtLeast(1)
++      val targetH = ((view.height * SNAPSHOT_SCALE_NUM) / SNAPSHOT_SCALE_DEN).coerceAtLeast(1)
++      val target = SnapshotBitmapPool.obtain(targetW, targetH)
 +      val location = IntArray(2)
 +      view.getLocationInWindow(location)
 +      val source = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
 +      try {
 +        PixelCopy.request(window, source, target, { result ->
++          var releaseTarget = false
 +          synchronized(this) {
 +            if (result == PixelCopy.SUCCESS && !discarded) {
 +              bitmap = target
 +            } else {
-+              target.recycle()
++              releaseTarget = true
 +            }
 +          }
++          if (releaseTarget) SnapshotBitmapPool.release(target)
 +          done.countDown()
 +        }, snapshotHandler)
 +      } catch (_: IllegalArgumentException) {
 +        // The window has no surface yet (or anymore); the transition runs without a snapshot.
-+        target.recycle()
++        SnapshotBitmapPool.release(target)
 +        done.countDown()
 +      }
 +    } else {
@@ -5178,16 +5252,19 @@ index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd05514
 +      discard()
 +      return null
 +    }
-+    return synchronized(this) {
++    var releaseResult: Bitmap? = null
++    val out = synchronized(this) {
 +      val result = bitmap
 +      bitmap = null
 +      if (discarded) {
-+        result?.recycle()
++        releaseResult = result
 +        null
 +      } else {
 +        result
 +      }
 +    }
++    if (releaseResult != null) SnapshotBitmapPool.release(releaseResult)
++    return out
 +  }
 +
 +  /** Drops the copy without blocking the main thread if the copy is still in flight. */
@@ -5196,7 +5273,7 @@ index 0000000000000000000000000000000000000000..066e5e9a472c7c9ace077f7f3cd05514
 +      discarded = true
 +      bitmap.also { bitmap = null }
 +    }
-+    ready?.recycle()
++    SnapshotBitmapPool.release(ready)
 +  }
 +}
 +
