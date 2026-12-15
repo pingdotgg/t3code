@@ -319,8 +319,17 @@ internal object AttachmentImporter {
     }
     val thumbName = "thumb-${UUID.randomUUID()}.jpg"
     val dest = File(outDir, thumbName)
-    FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
-    if (thumb !== bitmap) thumb.recycle()
+    val written = try {
+      FileOutputStream(dest).use { out -> thumb.compress(Bitmap.CompressFormat.JPEG, 78, out) }
+    } catch (_: Exception) {
+      false
+    } finally {
+      if (thumb !== bitmap) thumb.recycle()
+    }
+    if (!written) {
+      dest.delete()
+      return ""
+    }
     return "$ATTACHMENTS_REL_DIR/$thumbName"
   }
 

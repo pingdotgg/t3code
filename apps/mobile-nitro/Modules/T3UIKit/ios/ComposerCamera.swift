@@ -21,7 +21,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
 
   private enum Phase: Equatable {
     case starting, ready, capturing(CGSize)
-    case asking, preparing, restoringPhoto, startingMovie, releasePending, recording, stopping, validating
+    case asking, preparing, restoringPhoto, startingMovie, discardingMovie, recording, stopping, validating
     case captured(Capture), cancelled, denied, failed
 
     func transition(_ event: Event) -> Phase? {
@@ -42,8 +42,9 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       case (.preparing, .release): return .restoringPhoto
       case (.preparing, .prepared): return .startingMovie
       case (.startingMovie, .recording): return .recording
-      case (.startingMovie, .release): return .releasePending
-      case (.releasePending, .recording), (.recording, .release): return .stopping
+      case (.startingMovie, .release): return .discardingMovie
+      case (.discardingMovie, .stopped): return .restoringPhoto
+      case (.recording, .release): return .stopping
       case (.recording, .sizeLimit), (.stopping, .sizeLimit), (.stopping, .stopped): return .validating
       case (.recording, .stopped): return .cancelled
       case (.validating, .movie(let url)): return .captured(.movie(url))
@@ -55,7 +56,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private let session = AVCaptureSession()
   private let output = AVCapturePhotoOutput()
   private let movie = AVCaptureMovieFileOutput()
-  private let movieURL = FileManager.default.temporaryDirectory
+  private var movieURL = FileManager.default.temporaryDirectory
     .appendingPathComponent("\(UUID().uuidString).mov")
   private let options: AttachmentPickerOptions
   private let queue = DispatchQueue(label: "t3.composer-camera")
@@ -224,7 +225,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   private func timeout(_ expected: Phase) {
     let work = DispatchWorkItem { [weak self] in
       guard let self, self.phase == expected else { return }
-      self.send(.failure)
+      self.send(expected == .discardingMovie ? .stopped : .failure)
     }
     deadline = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
@@ -265,8 +266,11 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       timeout(next)
     case .restoringPhoto:
       shutter.isEnabled = false
+      let discardedURL = movieURL
+      movieURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mov")
       queue.async { [session, output, movie] in
         // Movie setup runs on this same queue. Restore photo capture before accepting another press.
+        if movie.isRecording { movie.stopRecording() }
         session.beginConfiguration()
         if session.outputs.contains(movie) { session.removeOutput(movie) }
         for input in session.inputs where input.ports.contains(where: { $0.mediaType == .audio }) {
@@ -275,6 +279,7 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
         if session.canSetSessionPreset(.photo) { session.sessionPreset = .photo }
         if session.canAddOutput(output) { session.addOutput(output) }
         session.commitConfiguration()
+        try? FileManager.default.removeItem(at: discardedURL)
         let ready = session.isRunning && session.outputs.contains(output)
         DispatchQueue.main.async { self.send(ready ? .ready : .failure) }
       }
@@ -286,7 +291,10 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       align(movie)
       movie.startRecording(to: movieURL, recordingDelegate: self)
       timeout(next)
-    case .releasePending: timeout(next)
+    case .discardingMovie:
+      shutter.isEnabled = false
+      if movie.isRecording { movie.stopRecording() }
+      timeout(next)
     case .recording: break
     case .stopping:
       movie.stopRecording()
@@ -338,6 +346,10 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
   ) {
     DispatchQueue.main.async {
       guard fileURL.lastPathComponent == self.movieURL.lastPathComponent else { return }
+      if self.phase == .discardingMovie {
+        if self.movie.isRecording { self.movie.stopRecording() }
+        return
+      }
       self.send(.recording)
     }
   }
@@ -350,12 +362,13 @@ final class ComposerCamera: UIViewController, AVCapturePhotoCaptureDelegate,
       && ((error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool) == true
     let event: Event = error == nil ? .stopped : (reachedLimit ? .sizeLimit : .failure)
     DispatchQueue.main.async {
-      guard fileURL.lastPathComponent == self.movieURL.lastPathComponent else { return }
-      if self.phase == .cancelled || self.phase == .failed {
+      if fileURL.lastPathComponent != self.movieURL.lastPathComponent
+        || self.phase == .cancelled || self.phase == .failed
+      {
         self.queue.async { try? FileManager.default.removeItem(at: fileURL) }
         return
       }
-      self.send(event)
+      self.send(self.phase == .discardingMovie ? .stopped : event)
     }
   }
 
