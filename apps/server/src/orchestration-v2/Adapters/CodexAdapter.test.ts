@@ -2918,17 +2918,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       resumeError: "session saved is archived",
       failAt: "retry" as const,
     },
-  ])("$name", ({ resumeError, failAt }) =>
+    {
+      // regression: #56610 the unarchive succeeded, so the thread must be archived again
+      name: "archives again after an unarchived thread fails to resume",
+      resumeError: "session saved is archived",
+      retryError: "failed to load rollout",
+      failAt: "retry" as const,
+    },
+  ])("$name", ({ resumeError, retryError, failAt }) =>
     Effect.gen(function* () {
       let resumeAttempts = 0;
-      const { thread, controller, nativeThreadId } = yield* openCodexHarness({
+      const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
         scenario: `archived-resume-${failAt}`,
         client: {
           onRequest: (method, params, _ctrl, fallback) => {
             if (method === "thread/resume") {
               resumeAttempts += 1;
               if (resumeAttempts === 1 || failAt === "retry") {
-                return Effect.fail(codexRpcError(method, -32600, resumeError));
+                return Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    resumeAttempts === 1 ? resumeError : (retryError ?? resumeError),
+                  ),
+                );
               }
               return Effect.succeed({
                 thread: {
@@ -2945,6 +2958,11 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
+      const archive = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      if (failAt === "retry") yield* archive;
       if (failAt !== "none") {
         const error = yield* Effect.flip(thread.resume());
         assert.equal(error._tag, "ProviderAdapterResumeThreadError");
@@ -2957,11 +2975,139 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           controller.requests().filter((r) => r.method === "thread/unarchive").length,
           failAt === "resume" ? 0 : 1,
         );
+        if (failAt === "retry") {
+          yield* archive;
+          assert.equal(
+            controller.requests().filter((r) => r.method === "thread/archive").length,
+            2,
+          );
+        }
         return;
       }
       const resumed = yield* thread.resume();
       assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId());
       assert.equal(DateTime.toEpochMillis(resumed.updatedAt), 1_782_622_450_000);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 every parent idle pass re-archived finished delegated children
+  it.effect("archives a finished thread once across repeated archive unloads", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-once",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            if (method === "thread/archive") {
+              const threadId = (params as { readonly threadId: string }).threadId;
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const unload = harness.session.unloadThread!({
+        providerThread: thread.currentProviderThread(),
+        archive: true,
+      });
+      yield* unload;
+      yield* unload;
+      yield* unload;
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a rollout archived before this session opened is refused once, not per pass
+  it.effect("stops archiving a thread whose rollout Codex no longer finds", () =>
+    Effect.gen(function* () {
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-archive-rollout-gone",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) =>
+            method === "thread/archive"
+              ? Effect.fail(
+                  codexRpcError(
+                    method,
+                    -32600,
+                    `no rollout found for thread id ${(params as { readonly threadId: string }).threadId}`,
+                  ),
+                )
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Finish.");
+      const providerThread = thread.currentProviderThread();
+      const archive = harness.session.unloadThread!({ providerThread, archive: true });
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(archive)));
+      assert.isTrue(harness.session.isThreadArchived!(providerThread));
+      yield* archive;
+      assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #56610 a fork that unarchives its source must not leave it recorded as archived
+  it.effect("archives a thread again after a fork unarchived it", () =>
+    Effect.gen(function* () {
+      const archived = new Set<string>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "codex-rearchive-after-fork",
+        client: {
+          onRequest: (method, params, _ctrl, fallback) => {
+            const threadId = (params as { readonly threadId?: string })?.threadId ?? "";
+            if (method === "thread/archive") {
+              if (archived.has(threadId)) {
+                return Effect.fail(
+                  codexRpcError(method, -32600, `no rollout found for thread id ${threadId}`),
+                );
+              }
+              archived.add(threadId);
+              return Effect.succeed({});
+            }
+            if (method === "thread/unarchive") archived.delete(threadId);
+            if (method === "thread/fork" && archived.has(threadId)) {
+              return Effect.fail(codexRpcError(method, -32600, `session ${threadId} is archived`));
+            }
+            if (method === "thread/turns/list") {
+              return Effect.succeed({
+                data: [{ id: "native-turn-first", items: [], status: "completed", error: null }],
+                nextCursor: null,
+              });
+            }
+            return fallback();
+          },
+        },
+      });
+      yield* thread.turn("Finish.");
+      const providerThread = thread.currentProviderThread();
+      const archive = harness.session.unloadThread!({ providerThread, archive: true });
+      const archiveRequests = () =>
+        controller.requests().filter((r) => r.method === "thread/archive").length;
+      yield* archive;
+      assert.isTrue(harness.session.isThreadArchived!(providerThread));
+
+      const firstTurn = makeSourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: providerThread.id,
+        now: yield* DateTime.now,
+      });
+      yield* thread.fork({
+        sourceProviderTurns: [firstTurn],
+        providerTurnId: firstTurn.id,
+        targetThreadId: ThreadId.make("thread-rearchive-fork-target"),
+      });
+      assert.isFalse(harness.session.isThreadArchived!(providerThread));
+      yield* archive;
+      yield* archive;
+      assert.equal(archiveRequests(), 2);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
