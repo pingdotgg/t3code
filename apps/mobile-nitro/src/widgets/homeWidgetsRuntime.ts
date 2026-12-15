@@ -180,9 +180,10 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
     if (caughtUp) confirmFrom.delete(key);
     const fresh = caughtUp && entry.environmentId !== undefined && live.has(entry.environmentId);
     const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit, fresh);
-    // Taps stay until the snapshot shows them, so the widget never steps from an older value.
+    // Taps stay until a live snapshot shows them or shows their elements gone, so the widget
+    // never steps from an older value.
     if (unsynced.items.length === 0 && unsynced.counters.length === 0) {
-      done.set(key, edit.rev);
+      if (fresh) done.set(key, edit.rev);
       continue;
     }
     if (entry.widgetId === undefined || entry.environmentId === undefined) continue;
