@@ -35,9 +35,11 @@ import { toastManager } from "./ui/toast";
 
 // Separate keys so a count written by another tab can never undo a dismissal.
 const SENT_KEY = "t3code:github-star-prompt:sent";
+const FIRST_SENT_AT_KEY = "t3code:github-star-prompt:first-sent-at";
 const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
 const REPOSITORY = "pingdotgg/t3code";
 const PROMPTS_BEFORE_ASKING = 5;
+const FIRST_PROMPT_DELAY_MS = 24 * 60 * 60_000;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "focus"] as const;
@@ -285,16 +287,19 @@ async function starRepository(environmentId: EnvironmentId) {
 }
 
 /**
- * Counts a sent prompt. After more than five, asks once per session for a star when the user is
- * idle. Never asks once the prompt was dismissed in local storage, client settings, or any server,
- * or once the environment's GitHub account starred the repo.
+ * Ask when idle on the sixth or later send, at least a day after the first send.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
   if (shownThisSession || promptCheckInFlight || isDismissedAnywhere()) return;
   try {
     const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
     setLocalStorageItem(SENT_KEY, sent, Schema.Number);
-    if (sent <= PROMPTS_BEFORE_ASKING) return;
+    const firstSentAt = getLocalStorageItem(FIRST_SENT_AT_KEY, Schema.Number);
+    if (firstSentAt === null) {
+      setLocalStorageItem(FIRST_SENT_AT_KEY, Date.now(), Schema.Number);
+      return;
+    }
+    if (sent <= PROMPTS_BEFORE_ASKING || Date.now() - firstSentAt < FIRST_PROMPT_DELAY_MS) return;
   } catch {
     // Storage that cannot be read or written cannot track prompt counts reliably, so never ask.
     return;

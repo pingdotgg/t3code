@@ -365,10 +365,29 @@ async function startSession() {
 describe("recordPromptSent", () => {
   vi.useFakeTimers();
 
-  it("asks after five prompts, once per session, and never again once closed", async () => {
+  it("waits for a new send at least a day after the first, even across reloads", async () => {
+    setup();
+    const session = await startSession();
+    vi.setSystemTime(0);
+    for (let sent = 0; sent < 5; sent++) await session.send();
+
+    const reloaded = await startSession();
+    vi.setSystemTime(24 * 60 * 60_000 - 1);
+    await reloaded.send();
+    expect(add).not.toHaveBeenCalled();
+
+    await reloaded.send();
+    expect(add).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it("asks on the sixth prompt after a day, once per session, and never again once closed", async () => {
     const store = setup();
     let session = await startSession();
-    for (let sent = 0; sent < 5; sent++) await session.send();
+    vi.setSystemTime(0);
+    await session.send();
+    vi.setSystemTime(24 * 60 * 60_000);
+    for (let sent = 1; sent < 5; sent++) await session.send();
     expect(add).not.toHaveBeenCalled();
 
     await session.send();
