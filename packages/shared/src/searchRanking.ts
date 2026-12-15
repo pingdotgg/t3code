@@ -77,18 +77,30 @@ function findBoundaryMatchIndex(
   boundaryMarkers: readonly string[],
   firstIncludesIndex: number,
 ): number | null {
-  let pos = firstIncludesIndex;
-  while (pos !== -1) {
-    for (let i = 0; i < boundaryMarkers.length; i += 1) {
-      const marker = boundaryMarkers[i]!;
-      const mLen = marker.length;
-      if (pos >= mLen && value.startsWith(marker, pos - mLen)) {
-        return pos;
-      }
+  for (const marker of boundaryMarkers) {
+    if (
+      firstIncludesIndex >= marker.length &&
+      value.startsWith(marker, firstIncludesIndex - marker.length)
+    ) {
+      return firstIncludesIndex;
     }
-    pos = value.indexOf(query, pos + 1);
   }
-  return null;
+
+  // Walking every later occurrence is far slower than native search when the query repeats mid-word.
+  let bestIndex: number | null = null;
+  for (const marker of boundaryMarkers) {
+    const index = value.indexOf(`${marker}${query}`, firstIncludesIndex + 1 - marker.length);
+    if (index === -1) {
+      continue;
+    }
+
+    const matchIndex = index + marker.length;
+    if (bestIndex === null || matchIndex < bestIndex) {
+      bestIndex = matchIndex;
+    }
+  }
+
+  return bestIndex;
 }
 
 /** value and query must already be trimmed and lowercased. */
