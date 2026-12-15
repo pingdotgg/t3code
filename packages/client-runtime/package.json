@@ -19,13 +19,13 @@
       "types": "./src/issueBrowse.ts",
       "default": "./src/issueBrowse.ts"
     },
-    "./linear/launch": {
-      "types": "./src/linear/launch.ts",
-      "default": "./src/linear/launch.ts"
+    "./issue-launch": {
+      "types": "./src/issue-launch/launch.ts",
+      "default": "./src/issue-launch/launch.ts"
     },
-    "./linear/pipeline-machines": {
-      "types": "./src/linear/pipelineMachines.ts",
-      "default": "./src/linear/pipelineMachines.ts"
+    "./issue-launch/pipeline-machines": {
+      "types": "./src/issue-launch/pipelineMachines.ts",
+      "default": "./src/issue-launch/pipelineMachines.ts"
     },
     "./state/host-resources-balancing": {
       "types": "./src/state/hostResourcesBalancing.ts",

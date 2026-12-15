@@ -20,6 +20,7 @@ import {
   ComposerContextKind,
   OrchestrationMessageContext,
 } from "./composerContext.ts";
+import { IssueRef } from "./issue.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -328,6 +329,19 @@ export const PipelineRun = Schema.Struct({
 });
 export type PipelineRun = typeof PipelineRun.Type;
 
+/**
+ * The issue a run was started from. The server links the run's parent thread to it once the run
+ * exists. `projectId` is the run's project on the machine that runs it.
+ */
+export const PipelineRunIssue = Schema.Struct({
+  ...IssueRef.fields,
+  host: TrimmedNonEmptyString,
+  url: TrimmedNonEmptyString,
+  displayKey: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type PipelineRunIssue = typeof PipelineRunIssue.Type;
+
 export const PipelineRunStartInput = Schema.Struct({
   commandId: Schema.optional(CommandId),
   pipelineId: PipelineId,
@@ -338,6 +352,8 @@ export const PipelineRunStartInput = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Only to servers that advertise `issueLaunch`. */
+  issue: Schema.optional(PipelineRunIssue),
 }).check(
   Schema.makeFilter((start) =>
     start.input.length > 0 ||

@@ -309,6 +309,8 @@ const IssueDetailExtras = {
   /** The git branch the tracker suggests for work on the issue; it links a PR by this name. */
   branchName: Schema.optional(TrimmedNonEmptyString),
   priorityLabel: Schema.optional(TrimmedNonEmptyString),
+  /** The issue's type where the tracker has types (Jira's Bug, Story, Task). */
+  issueType: Schema.optional(TrimmedNonEmptyString),
   /** Outermost first: the project, then its milestone. */
   containers: Schema.optional(Schema.Array(IssueContainerRef)),
   parent: Schema.optional(IssueRelatedRef),

@@ -1,11 +1,21 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS, type IssueDetail } from "@t3tools/contracts";
+import {
+  ComposerContextRecord,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type IssueDetail,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildLinearIssueContextRecord,
-  buildLinearIssueMarkdown,
+  buildIssueContextRecord,
+  buildIssueMarkdown,
+  buildIssuePrompt,
+  buildLegacyLinearIssueContextRecord,
   issueStateType,
-} from "./linearLaunch.ts";
+} from "./issueLaunch.ts";
+
+const isRecord = Schema.is(ComposerContextRecord);
+const linear = { trackerName: "Linear", branchName: "eng/eng-7-handshake" };
 
 const open = { category: "open", name: "Todo" } as const;
 const done = { category: "closed", name: "Done", closeReason: "completed" } as const;
@@ -54,7 +64,7 @@ const detail = (overrides: Partial<IssueDetail> = {}): IssueDetail =>
     ...overrides,
   }) as IssueDetail;
 
-describe("linear issue launch context", () => {
+describe("issue launch context", () => {
   it("snapshots the issue with open blockers first and the newest ten comments", () => {
     const comments = Array.from({ length: 12 }, (_, index) => ({
       id: `c${index}`,
@@ -63,45 +73,94 @@ describe("linear issue launch context", () => {
       createdAt: `2026-07-0${(index % 9) + 1}T00:00:00.000Z`,
       url: null,
     }));
-    const record = buildLinearIssueContextRecord(
-      detail({
-        comments,
-        subIssues: [related("ENG-8", done), related("ENG-9", open)],
-        blockedBy: [related("ENG-2", canceled), related("ENG-3", open)],
-      }),
-    );
+    const issue = detail({
+      comments,
+      subIssues: [related("ENG-8", done), related("ENG-9", open)],
+      blockedBy: [related("ENG-2", canceled), related("ENG-3", open)],
+    });
+    const record = buildIssueContextRecord(issue, linear);
+    expect(isRecord(record)).toBe(true);
     expect(record).toMatchObject({
+      kind: "issue",
+      tracker: "linear",
+      trackerName: "Linear",
+      key: "ENG-7",
+      displayKey: "ENG-7",
+      scope: "ENG",
+      containers: [
+        { kind: "project", name: "Launch" },
+        { kind: "milestone", name: "Beta" },
+      ],
+      stateType: "open",
+      assigneeName: "Theo",
+      branchName: "eng/eng-7-handshake",
+    });
+    expect(record.blockedBy?.map((blocker) => [blocker.displayKey, blocker.stateType])).toEqual([
+      ["ENG-3", "open"],
+      ["ENG-2", "canceled"],
+    ]);
+    expect(record.subIssues?.map((sub) => sub.stateType)).toEqual(["completed", "open"]);
+    expect(record.comments.map((comment) => comment.body)).toEqual(
+      comments.slice(-10).map((comment) => comment.body),
+    );
+
+    // A server without `issue` still gets Linear's own record, as before.
+    const legacy = buildLegacyLinearIssueContextRecord(issue);
+    expect(isRecord(legacy)).toBe(true);
+    expect(legacy).toMatchObject({
       kind: "linear-issue",
       issueId: "ENG-7",
       identifier: "ENG-7",
       teamName: "ENG",
       projectName: "Launch",
       milestoneName: "Beta",
-      stateType: "open",
-      assigneeName: "Theo",
       branchName: "eng/eng-7-handshake",
     });
-    expect(record.blockedBy?.map((blocker) => [blocker.identifier, blocker.stateType])).toEqual([
-      ["ENG-3", "open"],
-      ["ENG-2", "canceled"],
-    ]);
-    expect(record.subIssues.map((sub) => sub.stateType)).toEqual(["completed", "open"]);
-    expect(record.comments.map((comment) => comment.body)).toEqual(
-      comments.slice(-10).map((comment) => comment.body),
+    expect(legacy.blockedBy?.map((blocker) => blocker.identifier)).toEqual(["ENG-3", "ENG-2"]);
+  });
+
+  it("leaves out what a tracker does not report, and names it in the prompt", () => {
+    const github = detail({
+      tracker: "github" as IssueDetail["tracker"],
+      host: "github.com",
+      scope: "acme/api",
+      key: "42",
+      displayKey: "#42",
+      branchName: undefined,
+      priorityLabel: undefined,
+      containers: undefined,
+    });
+    const record = buildIssueContextRecord(github, { trackerName: "GitHub", branchName: "" });
+    expect(isRecord(record)).toBe(true);
+    expect("subIssues" in record).toBe(false);
+    expect("blockedBy" in record).toBe(false);
+    const markdown = buildIssueMarkdown(github, { trackerName: "GitHub", branchName: "" });
+    expect(markdown).toContain("- GitHub: https://linear.app/acme/issue/ENG-7");
+    expect(markdown).not.toContain("## Sub-issues");
+    expect(buildIssuePrompt(github, "GitHub")).toBe(
+      "Implement #42: Handshake.\n\nRead the attached issue and its comments first.\n\nWhen done, open a PR.",
+    );
+
+    const jira = detail({ tracker: "jira" as IssueDetail["tracker"], issueType: "Bug" });
+    expect(buildIssuePrompt(jira, "Jira")).toContain("Keep the branch name so Jira links it.");
+    expect(buildIssueMarkdown(jira, { trackerName: "Jira", branchName: "" })).toContain(
+      "- Type: Bug",
     );
   });
 
   it("renders markdown for a pipeline within the provider's input limit", () => {
-    const markdown = buildLinearIssueMarkdown(
+    const markdown = buildIssueMarkdown(
       detail({ subIssues: [related("ENG-8", done)], blockedBy: [related("ENG-3", open)] }),
+      linear,
     );
     expect(markdown).toContain("# ENG-7 · Handshake");
     expect(markdown).toContain("ENG · Launch · Beta · High · In Progress");
+    expect(markdown).toContain("- Linear: https://linear.app/acme/issue/ENG-7");
     expect(markdown).toContain("- Branch: eng/eng-7-handshake");
     expect(markdown).toContain("## Blocked by\n\n- [ ] ENG-3 Issue ENG-3");
     expect(markdown).toContain("## Sub-issues\n\n- [x] ENG-8 Issue ENG-8");
 
-    const huge = buildLinearIssueMarkdown(
+    const huge = buildIssueMarkdown(
       detail({
         comments: Array.from({ length: 10 }, (_, index) => ({
           id: `c${index}`,
@@ -112,6 +171,7 @@ describe("linear issue launch context", () => {
         })),
         body: "y".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS),
       }),
+      linear,
     );
     expect(huge.length).toBeLessThanOrEqual(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
   });
