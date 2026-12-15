@@ -249,7 +249,33 @@ describe("promptStashStore", () => {
       const [abandoned] = otherTab.usePromptStashStore.getState().entries;
       expect(abandoned).toMatchObject({ prompt: "Check this screenshot", pendingImageCount: 0 });
       expect(abandoned?.unreadableImageNames).toHaveLength(1);
+
+      savingTab.usePromptStashStore.getState().stashEntry({
+        ...makeEntry({ id: "quota-image", prompt }),
+        pendingImageCount: 1,
+      });
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      const image = makeEntry({ id: "quota-image", attachmentChars: 12 }).attachments;
+      const setItem = sharedStorage.setItem.bind(sharedStorage);
+      vi.spyOn(sharedStorage, "setItem").mockImplementation((key, value) => {
+        if (value.includes(image[0]!.dataUrl)) throw new DOMException("full", "QuotaExceededError");
+        setItem(key, value);
+      });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      savingTab.usePromptStashStore.getState().finalizeEntryImages("quota-image", {
+        sourceImageIds: image.map((attachment) => attachment.id),
+        attachments: image,
+        droppedImageNames: [],
+        unreadableImageNames: [],
+      });
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }));
+      const failed = otherTab.usePromptStashStore
+        .getState()
+        .entries.find((entry) => entry.id === "quota-image");
+      expect(failed).toMatchObject({ prompt: "Check this screenshot", pendingImageCount: 0 });
     } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
       vi.resetModules();
     }

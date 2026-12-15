@@ -265,12 +265,16 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
       usePromptStashStore.setState((state) => ({ entries: latestEntries(state.entries) }));
     });
-    // Closing or reloading ends this tab's encoders; release their entries so other tabs can restore them.
+    // Closing or reloading ends this tab's encoders and failed finalize retries; release their
+    // entries from the stored copy (the rejected image payload would fail again).
     window.addEventListener("pagehide", () => {
-      if (locallyEncodingEntryIds.size === 0) return;
-      const entries = latestEntries(usePromptStashStore.getState().entries).map((entry) =>
-        locallyEncodingEntryIds.has(entry.id) ? clearOrphanedPendingImages(entry) : entry,
-      );
+      const ownedIds = new Set([...locallyEncodingEntryIds, ...unpersistedFinalizedEntryIds]);
+      if (ownedIds.size === 0) return;
+      const storedById = new Map((readStoredEntries() ?? []).map((entry) => [entry.id, entry]));
+      const entries = latestEntries(usePromptStashStore.getState().entries).map((entry) => {
+        if (!ownedIds.has(entry.id)) return entry;
+        return clearOrphanedPendingImages(storedById.get(entry.id) ?? entry);
+      });
       locallyEncodingEntryIds.clear();
       persistEntries(entries);
       usePromptStashStore.setState({ entries });
