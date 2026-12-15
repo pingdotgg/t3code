@@ -1,7 +1,8 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind, UsageTokenTotals } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import {
   isModelCostUnknown,
+  splitOutputTokens,
   type CategoryCost,
   type ModelTotals,
   type SpeedCost,
@@ -67,17 +68,18 @@ export function costTypeSegments(cost: CategoryCost): ReadonlyArray<ShareSegment
   ];
 }
 
-export function tokenTypeSegments(tokens: {
-  readonly uncachedInputTokens: number;
-  readonly cachedInputTokens: number;
-  readonly cacheCreationTokens: number;
-  readonly outputTokens: number;
-}): ReadonlyArray<ShareSegment> {
+export function tokenTypeSegments(tokens: UsageTokenTotals): ReadonlyArray<ShareSegment> {
+  const { thinking, otherOutput } = splitOutputTokens(tokens);
   return [
     { label: msg("Input"), value: tokens.uncachedInputTokens, color: ink(60) },
     { label: msg("Cache read"), value: tokens.cachedInputTokens, color: ink(30) },
     { label: msg("Cache write"), value: tokens.cacheCreationTokens, color: ink(72) },
-    { label: msg("Output"), value: tokens.outputTokens, color: ink(100) },
+    { label: msg("Thinking"), value: thinking, color: ink(44) },
+    {
+      label: thinking > 0 ? msg("Other output") : msg("Output"),
+      value: otherOutput,
+      color: ink(100),
+    },
   ];
 }
 
