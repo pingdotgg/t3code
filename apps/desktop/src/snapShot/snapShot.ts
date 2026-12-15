@@ -117,7 +117,8 @@ export function accessibleWindowText(root: AccessibilityTreeNode, maxChars: numb
       if (candidateEnd < candidate.length) return text;
       seen.add(candidate);
     }
-    stack.push(...node.children.toReversed());
+    const count = Math.min(node.children.length, MAX_ACCESSIBILITY_TREE_NODES - visited);
+    for (let i = count - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
   return text;
 }
