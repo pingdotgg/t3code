@@ -592,12 +592,18 @@ function UpdateGroupRow({
 export function BotInboxPanel({
   environmentId,
   inbox,
+  isLoading = false,
+  error = null,
+  onRetry,
   highlightedItemId,
   onOpenLane,
   onOpenLedger,
 }: {
   readonly environmentId: EnvironmentId;
   readonly inbox: BotInboxActions;
+  readonly isLoading?: boolean | undefined;
+  readonly error?: string | null | undefined;
+  readonly onRetry?: (() => void) | undefined;
   readonly highlightedItemId?: string | null | undefined;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
   readonly onOpenLedger: () => void;
@@ -631,6 +637,7 @@ export function BotInboxPanel({
   const openCount = needsYou.length + updates.length;
   const activeWorkCount = ledger.activeDeliveries.length + ledger.todos.length;
   const handledCount = inbox.settledReceipts.length;
+  const failure = error ?? null;
 
   const openWorkItemInLedger = (item: WorkItemSummary) => {
     void navigate({
@@ -680,170 +687,195 @@ export function BotInboxPanel({
       }
     >
       <div className="flex flex-col gap-1.5 px-1.5">
-        {needsYou.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            <BucketHeader
-              dot={<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
-              label={gt`Needs you`}
-              count={needsYou.length}
-              expanded={needsYouExpanded}
-              onToggle={() => setNeedsYouExpanded((value) => !value)}
-            />
-            {needsYouExpanded ? (
-              <div className="flex flex-col gap-1.5">
-                {needsYou.map((item) => (
-                  <CompactDecisionCard
-                    key={item.id}
-                    item={item}
-                    inbox={inbox}
-                    highlighted={highlightedItemId === item.id}
-                    onOpenLane={onOpenLane}
-                  />
-                ))}
-              </div>
+        {isLoading ? (
+          <p className="flex items-center gap-1.5 px-1.5 py-1 text-xs text-muted-foreground">
+            <Spinner size="xs" />
+            {gt`Loading inbox…`}
+          </p>
+        ) : failure !== null ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 px-1.5 py-1 text-xs"
+          >
+            <span className="min-w-0 break-words text-destructive-foreground">
+              {failure.trim() === "" ? gt`Could not load the inbox.` : failure}
+            </span>
+            {onRetry !== undefined ? (
+              <Button size="xs" variant="outline" onClick={onRetry}>
+                {gt`Retry`}
+              </Button>
             ) : null}
           </div>
-        ) : null}
-
-        {updates.length > 0 ? (
-          <div className="flex flex-col gap-1.5">
-            <BucketHeader
-              dot={
-                <span
-                  aria-hidden
-                  className="size-1.5 shrink-0 rounded-full bg-muted-foreground/55"
+        ) : (
+          <>
+            {needsYou.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <BucketHeader
+                  dot={<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />}
+                  label={gt`Needs you`}
+                  count={needsYou.length}
+                  expanded={needsYouExpanded}
+                  onToggle={() => setNeedsYouExpanded((value) => !value)}
                 />
-              }
-              label={gt({ context: "bot inbox low-priority notifications bucket" })`Updates`}
-              count={updates.length}
-              expanded={updatesExpanded}
-              onToggle={() => setUpdatesExpanded((value) => !value)}
-              trailing={
-                inbox.permissions.canDismiss ? (
-                  <Button
-                    size="micro"
-                    variant="ghost-muted"
-                    disabled={inbox.clearingAllUpdates}
-                    onClick={() => void inbox.dismissAllUpdates()}
-                  >
-                    {inbox.clearingAllUpdates ? <Spinner size="xs" /> : null}
-                    {gt`Clear all`}
-                  </Button>
-                ) : null
-              }
-            />
-            {updatesExpanded ? (
-              <div className="flex flex-col gap-1.5">
-                {updates.map((group) => (
-                  <UpdateGroupRow
-                    key={group.key}
-                    group={group}
-                    inbox={inbox}
-                    highlighted={
-                      highlightedItemId != null && group.itemIds.includes(highlightedItemId)
-                    }
-                    onOpenLane={onOpenLane}
-                  />
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {activeWorkCount > 0 ? (
-          <div className="flex flex-col gap-1">
-            <BucketHeader
-              dot={<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />}
-              label={gt`Active work`}
-              count={activeWorkCount}
-              expanded={activeWorkExpanded}
-              onToggle={() => setActiveWorkExpanded((value) => !value)}
-            />
-            {activeWorkExpanded ? (
-              <div className="flex flex-col gap-1">
-                {ledger.activeDeliveries.slice(0, MAX_ACTIVE_WORK_ROWS).map(({ item }) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => openWorkItemInLedger(item)}
-                    className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-border/70 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50"
-                  >
-                    <span
-                      data-privacy="title"
-                      className="min-w-0 truncate text-xs font-medium text-foreground"
-                    >
-                      {item.title}
-                    </span>
-                    {item.deliverySummary ? (
-                      <span className="truncate text-2xs tabular-nums text-muted-foreground">
-                        {gt`PR`} {item.deliverySummary.mergedPullRequests}/
-                        {item.deliverySummary.requiredPullRequests}
-                        {item.issue?.provider === "meituan"
-                          ? ` · ${gt`Services`} ${item.deliverySummary.releasedServices}/${item.deliverySummary.changedServices}`
-                          : ""}
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-                {ledger.todos
-                  .slice(0, Math.max(0, MAX_ACTIVE_WORK_ROWS - ledger.activeDeliveries.length))
-                  .map((todo) => (
-                    <button
-                      key={todo.id}
-                      type="button"
-                      onClick={() => openWorkItemInLedger(todo)}
-                      className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-border/70 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50"
-                    >
-                      <span
-                        data-privacy="title"
-                        className="min-w-0 truncate text-xs font-medium text-foreground"
-                      >
-                        {todo.title}
-                      </span>
-                      <span className="truncate text-2xs text-muted-foreground">{gt`Todo`}</span>
-                    </button>
-                  ))}
-                {activeWorkCount > MAX_ACTIVE_WORK_ROWS ? (
-                  <Button size="micro" variant="ghost-muted" onClick={onOpenLedger}>
-                    {gt`View all in Ledger`}
-                  </Button>
+                {needsYouExpanded ? (
+                  <div className="flex flex-col gap-1.5">
+                    {needsYou.map((item) => (
+                      <CompactDecisionCard
+                        key={item.id}
+                        item={item}
+                        inbox={inbox}
+                        highlighted={highlightedItemId === item.id}
+                        onOpenLane={onOpenLane}
+                      />
+                    ))}
+                  </div>
                 ) : null}
               </div>
             ) : null}
-          </div>
-        ) : null}
 
-        {handledCount > 0 ? (
-          <div className="flex flex-col gap-1">
-            <BucketHeader
-              dot={<CheckIcon className="size-3 shrink-0 text-success" aria-hidden />}
-              label={gt`Handled`}
-              count={handledCount}
-              expanded={handledExpanded}
-              onToggle={() => setHandledExpanded((value) => !value)}
-            />
-            {handledExpanded ? (
-              <div className="flex flex-col gap-1 px-1">
-                {inbox.settledReceipts.map((receipt) => (
-                  <div
-                    key={receipt.id}
-                    className="flex items-center gap-1.5 py-0.5 text-2xs text-muted-foreground"
-                  >
-                    <CheckIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                    <span data-privacy="title" className="min-w-0 truncate">
-                      <strong className="font-medium text-foreground">{receipt.actionLabel}</strong>{" "}
-                      · {receipt.subject}
-                    </span>
+            {updates.length > 0 ? (
+              <div className="flex flex-col gap-1.5">
+                <BucketHeader
+                  dot={
+                    <span
+                      aria-hidden
+                      className="size-1.5 shrink-0 rounded-full bg-muted-foreground/55"
+                    />
+                  }
+                  label={gt({ context: "bot inbox low-priority notifications bucket" })`Updates`}
+                  count={updates.length}
+                  expanded={updatesExpanded}
+                  onToggle={() => setUpdatesExpanded((value) => !value)}
+                  trailing={
+                    inbox.permissions.canDismiss ? (
+                      <Button
+                        size="micro"
+                        variant="ghost-muted"
+                        disabled={inbox.clearingAllUpdates}
+                        onClick={() => void inbox.dismissAllUpdates()}
+                      >
+                        {inbox.clearingAllUpdates ? <Spinner size="xs" /> : null}
+                        {gt`Clear all`}
+                      </Button>
+                    ) : null
+                  }
+                />
+                {updatesExpanded ? (
+                  <div className="flex flex-col gap-1.5">
+                    {updates.map((group) => (
+                      <UpdateGroupRow
+                        key={group.key}
+                        group={group}
+                        inbox={inbox}
+                        highlighted={
+                          highlightedItemId != null && group.itemIds.includes(highlightedItemId)
+                        }
+                        onOpenLane={onOpenLane}
+                      />
+                    ))}
                   </div>
-                ))}
+                ) : null}
               </div>
             ) : null}
-          </div>
-        ) : null}
 
-        {openCount === 0 && activeWorkCount === 0 && handledCount === 0 ? (
-          <p className="px-1.5 py-1 text-xs text-muted-foreground">{gt`All caught up.`}</p>
-        ) : null}
+            {activeWorkCount > 0 ? (
+              <div className="flex flex-col gap-1">
+                <BucketHeader
+                  dot={<span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />}
+                  label={gt`Active work`}
+                  count={activeWorkCount}
+                  expanded={activeWorkExpanded}
+                  onToggle={() => setActiveWorkExpanded((value) => !value)}
+                />
+                {activeWorkExpanded ? (
+                  <div className="flex flex-col gap-1">
+                    {ledger.activeDeliveries.slice(0, MAX_ACTIVE_WORK_ROWS).map(({ item }) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => openWorkItemInLedger(item)}
+                        className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-border/70 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50"
+                      >
+                        <span
+                          data-privacy="title"
+                          className="min-w-0 truncate text-xs font-medium text-foreground"
+                        >
+                          {item.title}
+                        </span>
+                        {item.deliverySummary ? (
+                          <span className="truncate text-2xs tabular-nums text-muted-foreground">
+                            {gt`PR`} {item.deliverySummary.mergedPullRequests}/
+                            {item.deliverySummary.requiredPullRequests}
+                            {item.issue?.provider === "meituan"
+                              ? ` · ${gt`Services`} ${item.deliverySummary.releasedServices}/${item.deliverySummary.changedServices}`
+                              : ""}
+                          </span>
+                        ) : null}
+                      </button>
+                    ))}
+                    {ledger.todos
+                      .slice(0, Math.max(0, MAX_ACTIVE_WORK_ROWS - ledger.activeDeliveries.length))
+                      .map((todo) => (
+                        <button
+                          key={todo.id}
+                          type="button"
+                          onClick={() => openWorkItemInLedger(todo)}
+                          className="flex min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg border border-border/70 bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:bg-accent/50"
+                        >
+                          <span
+                            data-privacy="title"
+                            className="min-w-0 truncate text-xs font-medium text-foreground"
+                          >
+                            {todo.title}
+                          </span>
+                          <span className="truncate text-2xs text-muted-foreground">{gt`Todo`}</span>
+                        </button>
+                      ))}
+                    {activeWorkCount > MAX_ACTIVE_WORK_ROWS ? (
+                      <Button size="micro" variant="ghost-muted" onClick={onOpenLedger}>
+                        {gt`View all in Ledger`}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {handledCount > 0 ? (
+              <div className="flex flex-col gap-1">
+                <BucketHeader
+                  dot={<CheckIcon className="size-3 shrink-0 text-success" aria-hidden />}
+                  label={gt`Handled`}
+                  count={handledCount}
+                  expanded={handledExpanded}
+                  onToggle={() => setHandledExpanded((value) => !value)}
+                />
+                {handledExpanded ? (
+                  <div className="flex flex-col gap-1 px-1">
+                    {inbox.settledReceipts.map((receipt) => (
+                      <div
+                        key={receipt.id}
+                        className="flex items-center gap-1.5 py-0.5 text-2xs text-muted-foreground"
+                      >
+                        <CheckIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                        <span data-privacy="title" className="min-w-0 truncate">
+                          <strong className="font-medium text-foreground">
+                            {receipt.actionLabel}
+                          </strong>{" "}
+                          · {receipt.subject}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {openCount === 0 && activeWorkCount === 0 && handledCount === 0 ? (
+              <p className="px-1.5 py-1 text-xs text-muted-foreground">{gt`All caught up.`}</p>
+            ) : null}
+          </>
+        )}
       </div>
     </ThreadDetailsSection>
   );

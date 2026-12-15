@@ -59,7 +59,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../../rightPanelStore";
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { useProjects, useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironments } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
@@ -138,7 +138,7 @@ export function BotLedgerView({
   const navigate = useNavigate();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const projects = useProjects();
-  const threadShells = useThreadShells();
+  const threadShells = useQuietThreadShells();
   const serverConfigs = useServerConfigs();
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const { environments: allEnvironments } = useEnvironments();
@@ -151,6 +151,8 @@ export function BotLedgerView({
   const workItemsQuery = useEnvironmentQuery(
     serverEnvironment.workItemsLive({ environmentId, input: { limit: 100 } }),
   );
+  const ledgerLoading = workItemsQuery.data === null && workItemsQuery.isPending;
+  const ledgerError = workItemsQuery.data === null ? workItemsQuery.error : null;
   const items = workItemsQuery.data?.items ?? EMPTY_ITEMS;
   const [nowMs] = useState(() => Date.now());
   const partition = partitionBotLedgerItems(items, { nowMs, includeHistory });
@@ -699,6 +701,23 @@ export function BotLedgerView({
                 fallbackEnvironmentId={environmentId}
               />
             </Suspense>
+          ) : ledgerLoading ? (
+            <p className="flex items-center gap-1.5 py-1 text-xs text-muted-foreground">
+              <Spinner size="xs" />
+              {gt`Loading ledger…`}
+            </p>
+          ) : ledgerError !== null ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 py-1 text-xs"
+            >
+              <span className="min-w-0 break-words text-destructive-foreground">
+                {ledgerError.trim() === "" ? gt`Could not load the ledger.` : ledgerError}
+              </span>
+              <Button size="xs" variant="outline" onClick={() => workItemsQuery.refresh()}>
+                {gt`Retry`}
+              </Button>
+            </div>
           ) : (
             <LedgerBody
               environmentId={environmentId}

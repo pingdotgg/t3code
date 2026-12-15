@@ -114,7 +114,7 @@ describe("getChangedUnifiedSettingLabels", () => {
     const changedVisibility = getChangedUnifiedSettingLabels({
       settings: {
         ...DEFAULT_UNIFIED_SETTINGS,
-        botDetailsItems: { lineage: false },
+        botDetailsItems: { lineage: true },
       },
       theme: "system",
       followSystem: true,

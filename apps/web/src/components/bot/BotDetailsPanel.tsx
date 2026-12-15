@@ -47,10 +47,13 @@ import { useBotInboxActions, type BotInboxActions } from "./useBotInboxActions";
 
 export interface BotDetailsPanelRuntime {
   readonly overview: BotRouterOverviewSnapshot | null;
+  readonly overviewLoading: boolean;
+  readonly overviewError: string | null;
   readonly inbox: BotInboxActions;
   readonly highlightedItemId?: string | null | undefined;
   readonly onOpenLane: (laneThreadId: ThreadId) => void;
   readonly onOpenLedger: () => void;
+  readonly onRetryOverview: () => void;
 }
 
 interface BotDetailsPanelProps extends Pick<
@@ -85,6 +88,9 @@ function StandaloneBotInboxSection({ environmentId }: { readonly environmentId: 
     <BotInboxPanel
       environmentId={environmentId}
       inbox={inbox}
+      isLoading={reconciledOverview === null && overviewQuery.isPending}
+      error={reconciledOverview === null ? overviewQuery.error : null}
+      onRetry={() => overviewQuery.refresh()}
       onOpenLane={(laneThreadId) =>
         void navigate({
           to: "/bot",
@@ -142,6 +148,9 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
               <BotInboxPanel
                 environmentId={props.environmentId}
                 inbox={props.botRuntime.inbox}
+                isLoading={props.botRuntime.overview === null && props.botRuntime.overviewLoading}
+                error={props.botRuntime.overview === null ? props.botRuntime.overviewError : null}
+                onRetry={props.botRuntime.onRetryOverview}
                 highlightedItemId={props.botRuntime.highlightedItemId}
                 onOpenLane={props.botRuntime.onOpenLane}
                 onOpenLedger={props.botRuntime.onOpenLedger}
@@ -193,8 +202,7 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
                 }
               />
 
-              {/* Shown only when no section above has content, so an emptied card can be refilled. */}
-              <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
+              <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:border-t group-has-[[data-thread-details-block]:not(:empty)]/details-items:border-border/60">
                 <ThreadDetailsControl
                   size="xs"
                   variant="ghost"
@@ -207,7 +215,7 @@ export function BotDetailsPanel(props: BotDetailsPanelProps) {
                 >
                   <SlidersHorizontalIcon className={THREAD_DETAILS_PANEL_ICON_CLASS} aria-hidden />
                   <span className={cn("ml-0.5", THREAD_DETAILS_PANEL_LABEL_CLASS)}>
-                    {gt`Choose what to show`}
+                    {gt`Customize`}
                   </span>
                 </ThreadDetailsControl>
               </div>

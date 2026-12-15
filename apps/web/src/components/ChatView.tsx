@@ -298,6 +298,7 @@ import { useNowMinute } from "../hooks/useNowMinute";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { filterNonBotProjects } from "../lib/bot";
 import { BotPetIcon } from "./bot/BotPetIcon";
+import { BotEmptyWelcome } from "./bot/BotEmptyWelcome";
 import { DraftBotSupervisionToggle } from "./bot/DraftBotSupervisionToggle";
 import { useNavigateToMainApp } from "./sidebar/mainAppLocation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
@@ -2405,6 +2406,11 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const selectBotEmptyPrompt = (prompt: string) => {
+    setComposerDraftPrompt(routeThreadRef, prompt);
+    focusComposerStable();
+  };
+  const selectBotEmptyPromptStable = useStableCallback(selectBotEmptyPrompt);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
@@ -4662,6 +4668,16 @@ export default function ChatView(props: ChatViewProps) {
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
+                  emptyState={
+                    botPage ? (
+                      <BotEmptyWelcome
+                        botName={botDisplayName}
+                        botIcon={settings.botIcon}
+                        globalSupervision={settings.botGlobalSupervision}
+                        onSelectPrompt={selectBotEmptyPromptStable}
+                      />
+                    ) : null
+                  }
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
                   {...(threadHistoryControls === undefined

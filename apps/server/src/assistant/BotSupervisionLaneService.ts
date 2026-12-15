@@ -1531,6 +1531,42 @@ const make = Effect.gen(function* () {
       } satisfies BotLaneEscalateResult;
     }
 
+    if (input.kind === "milestone_ready") {
+      return yield* Effect.gen(function* () {
+        rememberLaneEscalation(dedupeBase, token);
+        // A verified milestone supersedes stale lane-attention cards for this target.
+        yield* resolveInboxItems({
+          targetThreadId,
+          kinds: ["lane_attention"],
+        });
+        yield* recordEscalation({
+          kind: "milestone_ready",
+          targetThreadId,
+          targetTitle: targetShell.title,
+          summary: summaryText,
+          detail:
+            effectiveRunId !== null
+              ? String(effectiveRunId)
+              : input.detail
+                ? truncate(input.detail, 600)
+                : null,
+          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
+        });
+        return {
+          escalated: true,
+          reason: "escalated",
+          targetThreadId,
+          message: "Recorded the verified milestone in the Bot router inbox.",
+        } satisfies BotLaneEscalateResult;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            laneEscalationsInFlight.delete(inFlightKey);
+          }),
+        ),
+      );
+    }
+
     return yield* Effect.gen(function* () {
       const environmentId = Option.isSome(serverEnvironment)
         ? yield* serverEnvironment.value.getEnvironmentId
@@ -1539,27 +1575,15 @@ const make = Effect.gen(function* () {
         { environmentId, threadId: targetThreadId },
         targetShell.title,
       );
-      const lines =
-        input.kind === "milestone_ready"
-          ? [
-              "Supervision lane milestone ready:",
-              "",
-              `- Thread: ${threadLink} (${String(targetThreadId)})`,
-              `- Summary: ${summaryText}`,
-              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
-              ...(effectiveRunId !== null ? [`- Run: ${String(effectiveRunId)}`] : []),
-              "",
-              "Report this verified milestone concisely to the user with the thread link, then end your turn immediately. Do not wake or message the supervision lane again.",
-            ]
-          : [
-              "Supervision lane blocker:",
-              "",
-              `- Thread: ${threadLink} (${String(targetThreadId)})`,
-              `- Summary: ${summaryText}`,
-              ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
-              "",
-              "Present this blocker to the user immediately with the thread link and ask for direction. Do not wake or message the supervision lane again.",
-            ];
+      const lines = [
+        "Supervision lane blocker:",
+        "",
+        `- Thread: ${threadLink} (${String(targetThreadId)})`,
+        `- Summary: ${summaryText}`,
+        ...(input.detail ? [`- Detail: ${truncate(input.detail, 600)}`] : []),
+        "",
+        "Present this blocker to the user immediately with the thread link and ask for direction. Do not wake or message the supervision lane again.",
+      ];
       const suffix = yield* randomId();
       const dispatched = yield* threadManagement
         .dispatch({
@@ -1569,14 +1593,8 @@ const make = Effect.gen(function* () {
           messageId: MessageId.make(`message:bot-lane-escalate:${targetThreadId}:${suffix}`),
           text: lines.join("\n"),
           notification: {
-            source:
-              input.kind === "milestone_ready" && effectiveRunId !== null
-                ? {
-                    kind: "monitor",
-                    completedRuns: [{ threadId: targetThreadId, runId: effectiveRunId }],
-                  }
-                : { kind: "monitor" },
-            outcome: input.kind === "milestone_ready" ? "completed" : "failed",
+            source: { kind: "monitor" },
+            outcome: "failed",
             summary: TrimmedNonEmptyString.make(summaryText),
           },
           attachments: [],
@@ -1605,52 +1623,28 @@ const make = Effect.gen(function* () {
         } satisfies BotLaneEscalateResult;
       }
       rememberLaneEscalation(dedupeBase, token);
-      if (input.kind === "milestone_ready") {
-        // A verified milestone supersedes stale lane-attention cards for this target.
-        yield* resolveInboxItems({
-          targetThreadId,
-          kinds: ["lane_attention"],
-        });
-        yield* recordEscalation({
-          kind: "milestone_ready",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail:
-            effectiveRunId !== null
-              ? String(effectiveRunId)
-              : input.detail
-                ? truncate(input.detail, 600)
-                : null,
-          dedupeKey: `${String(targetThreadId)}\0milestone_ready`,
-        });
-      } else {
-        yield* resolveInboxItems({
-          targetThreadId,
-          kinds: ["lane_attention"],
-          dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
-        });
-        yield* recordEscalation({
-          kind: "lane_attention",
-          targetThreadId,
-          targetTitle: targetShell.title,
-          summary: summaryText,
-          detail: input.detail
-            ? truncate(input.detail, 600)
-            : effectiveRunId !== null
-              ? String(effectiveRunId)
-              : null,
-          dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
-        });
-      }
+      yield* resolveInboxItems({
+        targetThreadId,
+        kinds: ["lane_attention"],
+        dedupeKeyPrefixes: [botLaneDispatchFailedDedupeKey(targetThreadId)],
+      });
+      yield* recordEscalation({
+        kind: "lane_attention",
+        targetThreadId,
+        targetTitle: targetShell.title,
+        summary: summaryText,
+        detail: input.detail
+          ? truncate(input.detail, 600)
+          : effectiveRunId !== null
+            ? String(effectiveRunId)
+            : null,
+        dedupeKey: `${String(targetThreadId)}\0lane_blocker\0${token}`,
+      });
       return {
         escalated: true,
         reason: "escalated",
         targetThreadId,
-        message:
-          input.kind === "milestone_ready"
-            ? "Reported the verified milestone to the Bot router."
-            : "Reported the blocker to the Bot router.",
+        message: "Reported the blocker to the Bot router.",
       } satisfies BotLaneEscalateResult;
     }).pipe(
       Effect.ensuring(

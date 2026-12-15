@@ -124,6 +124,8 @@ export function BotWatchdogPanel({
   const [logsExpanded, setLogsExpanded] = useState(false);
 
   const snapshot = snapshotQuery.data;
+  const loading = snapshot === null && snapshotQuery.isPending;
+  const errorWithoutData = snapshot === null && snapshotQuery.error !== null;
   const targets = snapshot === null ? [] : rankWatchdogTargets(snapshot.targets);
   const botTarget = snapshot?.botTarget ?? null;
   const allTargets = withBotTarget(botTarget, targets);
@@ -354,8 +356,18 @@ export function BotWatchdogPanel({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
-        {snapshotQuery.error !== null ? (
-          <p className="mb-3 text-sm text-destructive-foreground">{snapshotQuery.error}</p>
+        {snapshotQuery.error !== null && !loading ? (
+          <div
+            role="alert"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+          >
+            <p className="min-w-0 text-destructive-foreground">{snapshotQuery.error}</p>
+            {snapshot === null ? (
+              <Button size="xs" variant="outline" onClick={() => snapshotQuery.refresh()}>
+                {gt`Retry`}
+              </Button>
+            ) : null}
+          </div>
         ) : null}
 
         <div>
@@ -371,8 +383,15 @@ export function BotWatchdogPanel({
             <li className="pt-3 pb-0.5 text-2xs font-medium text-muted-foreground">
               {gt`Supervised targets`}
             </li>
-            {targets.length === 0 ? (
-              <li className="py-2 text-sm text-muted-foreground">{gt`No supervised threads yet.`}</li>
+            {loading ? (
+              <li className="flex items-center gap-1.5 py-2 text-sm text-muted-foreground">
+                <Spinner size="xs" />
+                {gt`Loading watchdog…`}
+              </li>
+            ) : targets.length === 0 ? (
+              errorWithoutData ? null : (
+                <li className="py-2 text-sm text-muted-foreground">{gt`No supervised threads yet.`}</li>
+              )
             ) : (
               targets.map(renderRow)
             )}

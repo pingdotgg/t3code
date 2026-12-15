@@ -3,36 +3,28 @@ import { useLocation, useNavigate } from "@tanstack/react-router";
 import { part, plural, useGT } from "gt-react";
 import { memo } from "react";
 
-import { resolveBotIndicatorState, resolveBotTarget, summarizeBotStatus } from "../../lib/bot";
-import { useServerConfigs, useVisibleThreadShells } from "../../state/entities";
+import {
+  resolveBotIndicatorState,
+  resolveBotTarget,
+  summarizeBotStatus,
+  type BotEnvironmentTarget,
+} from "../../lib/bot";
+import { useQuietThreadShells, useServerConfigs } from "../../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../../state/environments";
 import { cn } from "../../lib/utils";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { BotPetIcon } from "./BotPetIcon";
 
-export const BotComposerBadge = memo(function BotComposerBadge(props: {
-  /** Whether the stash badge already claims the left side of the shoulder row. */
+function BotComposerBadgeContent({
+  target,
+  hasLeadingShoulder,
+}: {
+  readonly target: BotEnvironmentTarget;
   readonly hasLeadingShoulder: boolean;
-  /** The active thread's environment; scopes the badge to that environment's Bot. */
-  readonly environmentId?: EnvironmentId | null;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const serverConfigs = useServerConfigs();
-  const visibleThreads = useVisibleThreadShells();
-
-  if (pathname === "/bot") return null;
-
-  const target = resolveBotTarget({
-    connectedEnvironmentIds,
-    serverConfigs,
-    preferredEnvironmentId: props.environmentId ?? primaryEnvironmentId,
-    strictPreferred: props.environmentId != null,
-  });
-  if (target === null || target.settings.botEntryPlacement !== "composer_top") return null;
+  const visibleThreads = useQuietThreadShells();
 
   const status = summarizeBotStatus({
     environmentId: target.environmentId,
@@ -62,7 +54,7 @@ export const BotComposerBadge = memo(function BotComposerBadge(props: {
       density="comfortable"
       width="content"
       data-composer-shoulder-tab
-      className={cn(!props.hasLeadingShoulder && "ml-auto")}
+      className={cn(!hasLeadingShoulder && "ml-auto")}
     >
       <ComposerBanner.Row
         render={<button type="button" />}
@@ -86,4 +78,28 @@ export const BotComposerBadge = memo(function BotComposerBadge(props: {
       </ComposerBanner.Row>
     </ComposerBanner.Root>
   );
+}
+
+export const BotComposerBadge = memo(function BotComposerBadge(props: {
+  /** Whether the stash badge already claims the left side of the shoulder row. */
+  readonly hasLeadingShoulder: boolean;
+  /** The active thread's environment; scopes the badge to that environment's Bot. */
+  readonly environmentId?: EnvironmentId | null;
+}) {
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const serverConfigs = useServerConfigs();
+
+  if (pathname === "/bot") return null;
+
+  const target = resolveBotTarget({
+    connectedEnvironmentIds,
+    serverConfigs,
+    preferredEnvironmentId: props.environmentId ?? primaryEnvironmentId,
+    strictPreferred: props.environmentId != null,
+  });
+  if (target === null || target.settings.botEntryPlacement !== "composer_top") return null;
+
+  return <BotComposerBadgeContent target={target} hasLeadingShoulder={props.hasLeadingShoulder} />;
 });

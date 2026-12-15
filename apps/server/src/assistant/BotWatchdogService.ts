@@ -38,6 +38,8 @@ import {
 import { routineSpan } from "@t3tools/shared/observability";
 import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- bounded alert ids need deterministic hashing before dispatch.
+import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -440,6 +442,19 @@ const make = Effect.gen(function* () {
   const reportedFaults = new Set<string>();
   const selfHealKeys = new Set<string>();
   let logSequence = 0;
+  interface WatchdogAlert {
+    readonly settings: ServerSettings;
+    readonly threadId: ThreadId;
+    readonly fingerprint: string;
+    readonly summary: string;
+    readonly text: string;
+    readonly dedupeKey?: string | undefined;
+  }
+  // Fiber-scoped so a concurrent milestone fiber never pushes alerts into a probeOnce batch.
+  const WatchdogAlertSink = Context.Reference<Array<WatchdogAlert> | null>(
+    "t3/bot/WatchdogAlertSink",
+    { defaultValue: () => null },
+  );
 
   const runKeyOf = (shell: OrchestrationV2ThreadShell): string =>
     String(shell.latestRunId ?? shell.activeRunId ?? shell.status);
@@ -735,15 +750,83 @@ const make = Effect.gen(function* () {
     return formatThreadLink({ environmentId, threadId: thread.id }, thread.title);
   });
 
-  const dispatchAlert = Effect.fnUntraced(function* (input: {
-    readonly settings: ServerSettings;
-    readonly threadId: ThreadId;
-    readonly fingerprint: string;
-    readonly summary: string;
-    readonly text: string;
-    /** Overrides the fingerprint part of the dedupe key, e.g. to key on a particular run. */
-    readonly dedupeKey?: string | undefined;
-  }) {
+  const dispatchAlertBatch = Effect.fnUntraced(function* (
+    alerts: ReadonlyArray<WatchdogAlert>,
+    settings: ServerSettings,
+  ) {
+    const botThreadId = settings.botThreadId;
+    if (botThreadId === null || alerts.length === 0) return;
+    const send = (input: {
+      readonly commandId: CommandId;
+      readonly messageId: MessageId;
+      readonly text: string;
+      readonly summary: string;
+    }) =>
+      engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: input.commandId,
+          threadId: botThreadId,
+          messageId: input.messageId,
+          text: input.text,
+          notification: {
+            source: { kind: "monitor" },
+            outcome: "failed",
+            summary: TrimmedNonEmptyString.make(input.summary),
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("dispatching Bot watchdog alert failed", {
+                  threadId: alerts[0]?.threadId ?? botThreadId,
+                  cause,
+                }),
+          ),
+        );
+    if (alerts.length === 1) {
+      const alert = alerts[0]!;
+      const alertKey = (alert.dedupeKey ?? alert.fingerprint).replaceAll("\0", ":");
+      const rawIdBase = `${String(alert.threadId)}:${alertKey}`;
+      const boundedIdBase =
+        rawIdBase.length <= 140
+          ? rawIdBase
+          : `${String(alert.threadId).slice(0, 60)}:${alertKey.slice(0, 60)}:${NodeCrypto.createHash("sha256").update(rawIdBase).digest("hex").slice(0, 16)}`;
+      yield* send({
+        commandId: CommandId.make(`server:bot-watchdog-alert:${boundedIdBase}`),
+        messageId: MessageId.make(`bot-watchdog-alert:${boundedIdBase}`),
+        text: alert.text,
+        summary: alert.summary,
+      });
+      return;
+    }
+    const batchSource = alerts
+      .map((alert) => `${String(alert.threadId)}\0${alert.dedupeKey ?? alert.fingerprint}`)
+      .toSorted()
+      .join("\0");
+    const batchDigest = NodeCrypto.createHash("sha256")
+      .update(batchSource)
+      .digest("hex")
+      .slice(0, 24);
+    const text = [
+      `${effectiveBotName(settings.botName)} watchdog raised ${alerts.length} alerts across supervised threads.`,
+      "",
+      ...alerts.map((alert, index) => `## ${index + 1}. ${alert.summary}\n${alert.text}`),
+    ].join("\n\n");
+    yield* send({
+      commandId: CommandId.make(`server:bot-watchdog-alert-batch:${batchDigest}`),
+      messageId: MessageId.make(`bot-watchdog-alert-batch:${batchDigest}`),
+      text,
+      summary: `${alerts.length} Bot watchdog alerts`,
+    });
+  });
+
+  const dispatchAlert = Effect.fnUntraced(function* (input: WatchdogAlert) {
     const botThreadId = input.settings.botThreadId;
     if (botThreadId === null) return;
     // The Bot cannot alert itself: record the alert and stop.
@@ -755,37 +838,12 @@ const make = Effect.gen(function* () {
       const oldest = reportedAlerts.values().next().value;
       if (oldest !== undefined) reportedAlerts.delete(oldest);
     }
-    const commandId = CommandId.make(
-      `server:bot-watchdog-alert:${input.threadId}:${input.fingerprint}`,
-    );
-    const messageId = MessageId.make(`bot-watchdog-alert:${input.threadId}:${input.fingerprint}`);
-    yield* engine
-      .dispatch({
-        type: "message.dispatch",
-        commandId,
-        threadId: botThreadId,
-        messageId,
-        text: input.text,
-        notification: {
-          source: { kind: "monitor" },
-          outcome: "failed",
-          summary: TrimmedNonEmptyString.make(input.summary),
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      })
-      .pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.interrupt
-            : Effect.logWarning("dispatching Bot watchdog alert failed", {
-                threadId: input.threadId,
-                cause,
-              }),
-        ),
-      );
+    const alertSink = yield* WatchdogAlertSink;
+    if (alertSink !== null) {
+      alertSink.push(input);
+      return;
+    }
+    yield* dispatchAlertBatch([input], input.settings);
   });
 
   const dispatchResume = Effect.fn("BotWatchdogService.dispatchResume")(function* (input: {
@@ -1201,6 +1259,7 @@ const make = Effect.gen(function* () {
         settings,
         threadId: shell.id,
         fingerprint,
+        dedupeKey: `${runKey}\0watchdog_confirmation`,
         summary: `Bot watchdog withheld auto-resume on "${shell.title}"`,
         text: [
           `${effectiveBotName(settings.botName)} watchdog withheld automatic recovery.`,
@@ -1765,74 +1824,80 @@ const make = Effect.gen(function* () {
       return;
     }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    let threads: ReadonlyArray<OrchestrationV2ThreadShell>;
-    let byId: Map<ThreadId, OrchestrationV2ThreadShell>;
-    let botShell: OrchestrationV2ThreadShell | null;
+    const scanAlerts: Array<WatchdogAlert> = [];
+    yield* Effect.gen(function* () {
+      let threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+      let byId: Map<ThreadId, OrchestrationV2ThreadShell>;
+      let botShell: OrchestrationV2ThreadShell | null;
 
-    if (settings.botGlobalSupervision) {
-      const snapshot = yield* projections
-        .getShellSnapshot({ location: "active" })
-        .pipe(Effect.orElseSucceed(() => null));
-      // A transient read failure must not wipe circuits, mutes, or recovery counters.
-      if (snapshot === null) return;
-      threads = snapshot.threads;
-      byId = new Map(threads.map((thread) => [thread.id, thread]));
-      botShell =
-        byId.get(botThreadId) ??
-        (yield* projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => null)));
-    } else {
-      const excludedIds = new Set(settings.botExcludedThreadIds);
-      const candidateIds = new Set<ThreadId>();
-      for (const id of settings.botWatchedThreadIds) {
-        if (id === botThreadId || isBotLaneThreadId(id) || excludedIds.has(id)) continue;
-        candidateIds.add(id);
-        candidateIds.add(botLaneThreadIdFor(id));
+      if (settings.botGlobalSupervision) {
+        const snapshot = yield* projections
+          .getShellSnapshot({ location: "active" })
+          .pipe(Effect.orElseSucceed(() => null));
+        // A transient read failure must not wipe circuits, mutes, or recovery counters.
+        if (snapshot === null) return;
+        threads = snapshot.threads;
+        byId = new Map(threads.map((thread) => [thread.id, thread]));
+        botShell =
+          byId.get(botThreadId) ??
+          (yield* projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => null)));
+      } else {
+        const excludedIds = new Set(settings.botExcludedThreadIds);
+        const candidateIds = new Set<ThreadId>();
+        for (const id of settings.botWatchedThreadIds) {
+          if (id === botThreadId || isBotLaneThreadId(id) || excludedIds.has(id)) continue;
+          candidateIds.add(id);
+          candidateIds.add(botLaneThreadIdFor(id));
+        }
+        const [loadedBotShell, candidateShells] = yield* Effect.all([
+          projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => undefined)),
+          Effect.forEach(candidateIds, (id) => projections.getThreadShell(id), {
+            concurrency: 4,
+          }).pipe(Effect.orElseSucceed(() => null)),
+        ]);
+        // A transient read failure must not wipe circuits, mutes, or recovery counters.
+        if (loadedBotShell === undefined || candidateShells === null) return;
+        botShell = loadedBotShell;
+        threads = candidateShells.filter(
+          (shell): shell is OrchestrationV2ThreadShell =>
+            shell !== null && shell.deletedAt === null && shell.archivedAt === null,
+        );
+        byId = new Map(threads.map((thread) => [thread.id, thread]));
+        if (botShell !== null) {
+          byId.set(botShell.id, botShell);
+        }
       }
-      const [loadedBotShell, candidateShells] = yield* Effect.all([
-        projections.getThreadShell(botThreadId).pipe(Effect.orElseSucceed(() => undefined)),
-        Effect.forEach(candidateIds, (id) => projections.getThreadShell(id), {
-          concurrency: 4,
-        }).pipe(Effect.orElseSucceed(() => null)),
-      ]);
-      // A transient read failure must not wipe circuits, mutes, or recovery counters.
-      if (loadedBotShell === undefined || candidateShells === null) return;
-      botShell = loadedBotShell;
-      threads = candidateShells.filter(
-        (shell): shell is OrchestrationV2ThreadShell =>
-          shell !== null && shell.deletedAt === null && shell.archivedAt === null,
-      );
-      byId = new Map(threads.map((thread) => [thread.id, thread]));
-      if (botShell !== null) {
-        byId.set(botShell.id, botShell);
-      }
-    }
 
-    yield* evaluateBot({ settings, shell: botShell, nowMs, byId });
-    if (botShell !== null && botTarget !== null) {
-      yield* inspectTier2({ settings, shell: botShell, state: botTarget, nowMs });
-    }
+      yield* evaluateBot({ settings, shell: botShell, nowMs, byId });
+      if (botShell !== null && botTarget !== null) {
+        yield* inspectTier2({ settings, shell: botShell, state: botTarget, nowMs });
+      }
 
-    const supervisedIds = new Set<ThreadId>();
-    for (const shell of threads) {
-      const lane = isBotLaneThreadId(shell.id);
-      if (lane) {
-        // Only a lane whose target is still actively supervised is a first-class watchdog target;
-        // leftover lanes of deleted, archived, unwatched, or excluded threads are never watched.
-        if (shell.deletedAt !== null || shell.archivedAt !== null) continue;
-        if ((yield* laneTargetShellFor(shell.id, settings, byId)) === null) continue;
-      } else if (!isSupervisedThread(shell, settings)) {
-        continue;
+      const supervisedIds = new Set<ThreadId>();
+      for (const shell of threads) {
+        const lane = isBotLaneThreadId(shell.id);
+        if (lane) {
+          // Only a lane whose target is still actively supervised is a first-class watchdog target;
+          // leftover lanes of deleted, archived, unwatched, or excluded threads are never watched.
+          if (shell.deletedAt !== null || shell.archivedAt !== null) continue;
+          if ((yield* laneTargetShellFor(shell.id, settings, byId)) === null) continue;
+        } else if (!isSupervisedThread(shell, settings)) {
+          continue;
+        }
+        supervisedIds.add(shell.id);
+        yield* evaluateSupervised({ settings, shell, nowMs, byId });
+        const state = targets.get(shell.id);
+        if (state !== undefined) {
+          yield* inspectTier2({ settings, shell, state, nowMs });
+        }
       }
-      supervisedIds.add(shell.id);
-      yield* evaluateSupervised({ settings, shell, nowMs, byId });
-      const state = targets.get(shell.id);
-      if (state !== undefined) {
-        yield* inspectTier2({ settings, shell, state, nowMs });
+      for (const threadId of targets.keys()) {
+        if (!supervisedIds.has(threadId)) targets.delete(threadId);
       }
-    }
-    for (const threadId of targets.keys()) {
-      if (!supervisedIds.has(threadId)) targets.delete(threadId);
-    }
+    }).pipe(Effect.provideService(WatchdogAlertSink, scanAlerts));
+    // One periodic probe can discover many restart orphans at once; deliver a single coalesced
+    // Router message instead of waking it once per interrupted thread.
+    yield* dispatchAlertBatch(scanAlerts, settings);
   });
 
   const handleThreadMilestone: BotWatchdogService["Service"]["handleThreadMilestone"] = Effect.fn(

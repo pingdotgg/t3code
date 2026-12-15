@@ -16,6 +16,8 @@ import { BotQueueDock } from "./BotQueueDock";
 import { BotRouterHeaderAddon, BotRouterHeaderTrailing } from "./BotRouterHeader";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useBotInboxActions } from "./useBotInboxActions";
+import { BotEmptyWelcome } from "./BotEmptyWelcome";
+import "../../index.css";
 
 const ENV = "env:test" as never;
 
@@ -287,9 +289,15 @@ const overview = (
 function Harness({
   overview,
   directOpenDock = false,
+  isLoading = false,
+  error = null,
+  onRetry,
 }: {
   readonly overview: BotRouterOverviewSnapshot | null;
   readonly directOpenDock?: boolean;
+  readonly isLoading?: boolean;
+  readonly error?: string | null;
+  readonly onRetry?: () => void;
 }) {
   const inbox = useBotInboxActions({
     environmentId: ENV,
@@ -301,6 +309,9 @@ function Harness({
       <BotInboxPanel
         environmentId={ENV}
         inbox={inbox}
+        isLoading={isLoading}
+        error={error}
+        onRetry={onRetry}
         highlightedItemId={null}
         onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
         onOpenLedger={() => state.onOpenLedger()}
@@ -760,7 +771,7 @@ it("disables the draft supervision switch without settings permission", async ()
     { router: false },
   );
   const toggle = page.getByRole("switch");
-  expect(toggle.element().hasAttribute("disabled")).toBe(true);
+  expect(toggle.element().getAttribute("aria-disabled")).toBe("true");
   (toggle.element() as HTMLElement).click();
   expect(useComposerDraftStore.getState().getDraftSession(draftId)?.botSupervision).toBeUndefined();
 });
@@ -781,6 +792,59 @@ it("shows active lane pill and Ledger action without redundant topbar counters",
   await expect.element(page.getByRole("button", { name: "Ledger" }).first()).toBeVisible();
   expect(page.getByRole("button", { name: "Watchdog" }).query()).toBeNull();
   expect(page.getByRole("button", { name: "More Bot actions" }).query()).toBeNull();
+  await userEvent.click(page.getByRole("button", { name: "Bot settings" }));
+  expect(state.navigate).toHaveBeenCalledWith({ to: "/settings/bot" });
+});
+
+it("shows loading and error states in the inbox instead of a false empty state", async () => {
+  reset();
+  state.overview = overview([]);
+  const onRetry = vi.fn();
+  await using screen = await render(
+    <Harness
+      overview={state.overview as BotRouterOverviewSnapshot | null}
+      isLoading
+      onRetry={onRetry}
+    />,
+  );
+
+  expect(screen.container.textContent).toContain("Loading inbox");
+  expect(screen.container.textContent).not.toContain("All caught up.");
+
+  await screen.rerender(
+    <Harness
+      overview={state.overview as BotRouterOverviewSnapshot | null}
+      error="Temporary network error"
+      onRetry={onRetry}
+    />,
+  );
+  expect(screen.container.textContent).toContain("Temporary network error");
+  expect(screen.container.textContent).not.toContain("All caught up.");
+  await userEvent.click(page.getByRole("button", { name: "Retry" }));
+  expect(onRetry).toHaveBeenCalledTimes(1);
+});
+
+it("offers starter prompts and supervision scope in the empty Bot welcome", async () => {
+  reset();
+  const onSelectPrompt = vi.fn();
+  await using _screen = await render(
+    <BotEmptyWelcome
+      botName="Bot"
+      botIcon="paw"
+      globalSupervision={false}
+      onSelectPrompt={onSelectPrompt}
+    />,
+  );
+
+  await expect.element(page.getByText("Bot", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Mention supervision")).toBeVisible();
+  await expect.element(page.getByRole("link", { name: "Bot settings" })).toBeVisible();
+
+  const prompt = page.getByRole("button", {
+    name: "Check open pull requests and failing checks",
+  });
+  await userEvent.click(prompt);
+  expect(onSelectPrompt).toHaveBeenCalledWith("Check open pull requests and failing checks");
 });
 
 it("reports completed and idle lanes as supervised tasks rather than running", async () => {
