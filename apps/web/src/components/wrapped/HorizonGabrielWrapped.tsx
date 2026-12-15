@@ -331,6 +331,20 @@ function CoverBeat({ model, vp }: BeatProps) {
       <div
         className="hz-abs hz-in"
         style={{
+          left: 0,
+          right: 0,
+          top: hy,
+          bottom: 0,
+          background:
+            "radial-gradient(90% 75% at 36% 0%, rgba(129,140,248,0.28) 0%, rgba(109,40,217,0.16) 38%, rgba(15,23,42,0.08) 72%, rgba(11,13,18,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.34) 0%, rgba(67,56,202,0.2) 22%, rgba(30,27,75,0.26) 56%, rgba(11,13,18,0.96) 100%)",
+          pointerEvents: "none",
+          ...d(160),
+        }}
+      />
+
+      <div
+        className="hz-abs hz-in"
+        style={{
           left: m,
           top: hy,
           width: markW + 12,
