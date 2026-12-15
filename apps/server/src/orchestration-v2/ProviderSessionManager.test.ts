@@ -1543,6 +1543,7 @@ it.effect("ProviderSessionManagerV2 opens provider sessions inside the installat
                   Effect.ensuring(Effect.sync(() => log.push("exit"))),
                 ),
               update: () => Effect.die("unused"),
+              setInstallationResolver: () => Effect.void,
             }),
           ),
         }),

@@ -632,6 +632,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   Effect.andThen(setRunningMessage(`Running ${describeCommand(command)}`)),
                   Effect.andThen(runMaintenanceCommand(command, setRunningMessage)),
                 ),
+              ProviderInstallationGate.installingIdentity(fresh),
             );
             const finishedAt = yield* nowIso;
             if (result.exitCode !== 0) {
