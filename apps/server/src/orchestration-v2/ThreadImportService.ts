@@ -184,6 +184,7 @@ const make = Effect.gen(function* () {
             autoSettleDisabledAt: state?.autoSettleDisabled === true ? now : null,
             pinOrderKey: state?.pin?.orderKey ?? null,
             activeOrderKey: state?.activeOrderKey ?? null,
+            activeOrderAt: state?.activeOrderKey == null ? null : now,
             ...(tags.length > 0 ? { tags } : {}),
             ...(state?.toolOverrides === undefined ? {} : { toolOverrides: state.toolOverrides }),
             lastVisitedAt: null,

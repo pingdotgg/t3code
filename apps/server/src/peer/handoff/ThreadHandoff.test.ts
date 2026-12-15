@@ -698,6 +698,7 @@ it.live.each([
         expect(there.thread.pinnedAt).not.toBeNull();
         expect(there.thread.pinOrderKey).toBe("m");
         expect(there.thread.activeOrderKey).toBe("k");
+        expect(there.thread.activeOrderAt).toEqual(there.thread.createdAt);
         expect(there.thread.autoSettleDisabledAt).not.toBeNull();
         expect(there.thread.titleRenamed).toBe(true);
         expect(there.thread.tags).toEqual(["urgent"]);

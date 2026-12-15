@@ -1092,25 +1092,28 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
-    const follow = Effect.gen(function* () {
-      const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
-      const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(
-        (pullRequest) => !wanted.has(pullRequest),
-      );
-      yield* Effect.forEach(stale, (pullRequest) => FiberMap.remove(feeds, pullRequest), {
-        discard: true,
-      });
-      for (const [pullRequest, group] of wanted) {
-        // An ended feed restarts here, so a host that refused it is asked again each sweep.
-        yield* FiberMap.run(feeds, pullRequest, { onlyIfMissing: true })(
-          pullRequests.changes(referenceOf(group)).pipe(
-            // A review sends an event per comment; those landing during a read make one more.
-            Stream.buffer({ capacity: 1, strategy: "sliding" }),
-            Stream.runForEach(() => readOnChange(pullRequest)),
-          ),
+    const followLock = yield* Semaphore.make(1);
+    const follow = followLock.withPermits(1)(
+      Effect.gen(function* () {
+        const wanted = new Map(currentGroups.map((group) => [pullRequestOf(group), group]));
+        const stale = Array.from(feeds, ([pullRequest]) => pullRequest).filter(
+          (pullRequest) => !wanted.has(pullRequest),
         );
-      }
-    });
+        yield* Effect.forEach(stale, (pullRequest) => FiberMap.remove(feeds, pullRequest), {
+          discard: true,
+        });
+        for (const [pullRequest, group] of wanted) {
+          // An ended feed restarts here, so a host that refused it is asked again each sweep.
+          yield* FiberMap.run(feeds, pullRequest, { onlyIfMissing: true })(
+            pullRequests.changes(referenceOf(group)).pipe(
+              // A review sends an event per comment; those landing during a read make one more.
+              Stream.buffer({ capacity: 1, strategy: "sliding" }),
+              Stream.runForEach(() => readOnChange(pullRequest)),
+            ),
+          );
+        }
+      }),
+    );
     // A watch's first read is its baseline, so it reads now: CI that finishes before the next
     // sweep would otherwise be taken as old news and never wake the thread. A push or rerun
     // clears a watch's checks answer, and its queued wakes wait for the read that sets it again.
