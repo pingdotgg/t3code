@@ -82,6 +82,7 @@ type Piece = {
   readonly title: string | undefined;
   readonly rotation: number;
   readonly line: string;
+  readonly paragraph: string | undefined;
   /** A list item's number or bullet, which Word follows with a tab. */
   readonly marker: boolean;
   readonly start: number | undefined;
@@ -202,6 +203,7 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
       (link?.kind === "external" ? link.url : undefined),
     rotation: primitive.rotationDeg ?? 0,
     line: `${primitive.blockKey ?? ""}|${primitive.lineIndex ?? ""}|${primitive.cell?.cellId ?? `${primitive.cell?.row ?? ""},${primitive.cell?.col ?? ""}`}`,
+    paragraph: primitive.blockKey,
     marker: primitive.listMarker ?? false,
     start: primitive.docStart,
     end: primitive.docEnd,
@@ -277,9 +279,14 @@ function joins(previous: Piece, piece: Piece) {
 /** Next in reading order: by document position, or, for runs with none such as a text box's, by logical order. */
 function follows(previous: Piece, next: Piece) {
   if (previous.end !== undefined) return next.start === previous.end;
+  if (previous.orderEnd === undefined || next.order === undefined || next.start !== undefined)
+    return false;
 
   return (
-    previous.orderEnd !== undefined && next.start === undefined && next.order === previous.orderEnd
+    next.paragraph === previous.paragraph &&
+    // Later in this run (a flag spans two code points) or the next; breaks and tabs skip a run.
+    next.order >= previous.orderEnd &&
+    next.order <= Math.floor(previous.orderEnd / 1e6 + 1) * 1e6
   );
 }
 
