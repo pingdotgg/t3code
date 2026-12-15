@@ -180,6 +180,23 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
+    ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
+    ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
+  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
+    "leaves the makefile in %j unlinked",
+    (line) => {
+      expect(extractTerminalLinks(line)).toEqual([]);
+    },
+  );
+
+  it.each([
     "│   on my main.tf line 5, in resource",
     "  on main.tf for details",
     "  depends on main.tf line 5, in resource",
