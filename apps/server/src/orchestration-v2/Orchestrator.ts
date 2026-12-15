@@ -13089,6 +13089,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.decision === "decline" || command.decision === "cancel"
           ? ("cancelled" as const)
           : ("completed" as const);
+      let answerModel: ModelSelection | undefined;
       const replies: string[] = [];
       if (
         runtimeRequest.responseCapability.type === "message" &&
@@ -13101,16 +13102,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "The question for this request was not found.",
           });
         }
-        const thread = yield* projectionStore
-          .getThread(command.threadId)
+        const { thread, runs } = yield* projectionStore
+          .getThreadRecords(command.threadId, ["runs"], {
+            runStatuses: command.modelSelection
+              ? ["preparing", "starting", "running", "waiting", "queued"]
+              : [],
+          })
           .pipe(mapDispatchError(command));
         yield* refuseMovedThread(command, thread.handoff);
+        if (runs.length === 0) answerModel = command.modelSelection;
         const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
         if (
           !resolveProjectProviderInstanceEnabled(
             settings,
             thread.projectId,
-            thread.providerInstanceId,
+            answerModel?.instanceId ?? thread.providerInstanceId,
           )
         ) {
           return yield* new OrchestratorDispatchError({
@@ -13388,6 +13394,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
+          ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
         yield* dispatchMessage(answer, events, effects);

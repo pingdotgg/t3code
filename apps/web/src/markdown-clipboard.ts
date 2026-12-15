@@ -802,6 +802,7 @@ function tableGrid(table: Element): Array<Array<{ text: string; cell: Element }>
         while (gridRow.slots[column]) column++;
         // Collapse prose, then restore code's verbatim spacing, which collection kept as nonbreaking spaces.
         const text = csvCellText(cell)
+          .replaceAll(CELL_NBSP, " ")
           .replace(COLLAPSIBLE_WHITESPACE, " ")
           .replace(/^ +| +$/g, "")
           .replaceAll("\u00a0", " ");
@@ -907,6 +908,8 @@ function escapeHtml(value: string): string {
 // Markers in collected cell text: a block edge is a soft line boundary, a break is a <br>.
 const CELL_BLOCK_EDGE = "\u0001";
 const CELL_LINE_BREAK = "\u0002";
+// A nonbreaking space in prose: HTML keeps it, plain text folds it like other spacing.
+const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
 
@@ -923,7 +926,7 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
   for (const child of node.childNodes) {
     if (child.nodeType === Node.TEXT_NODE) {
       const text = child.textContent ?? "";
-      parts.push(preformatted ? preformattedCellText(text) : text);
+      parts.push(preformatted ? preformattedCellText(text) : text.replaceAll("\u00a0", CELL_NBSP));
       continue;
     }
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
@@ -987,7 +990,7 @@ function htmlCellContent(cell: Element): string {
       const text = atLineStart || pendingBlockEdge ? token.replace(/^ +/, "") : token;
       if (!text) continue;
       if (pendingBlockEdge && !atLineStart) html = `${html.replace(/ +$/, "")}<br>`;
-      html += escapeHtml(text).replaceAll("\u00a0", "&nbsp;");
+      html += escapeHtml(text.replaceAll(CELL_NBSP, "\u00a0")).replaceAll("\u00a0", "&nbsp;");
       atLineStart = false;
       pendingBlockEdge = false;
     }
@@ -1152,7 +1155,7 @@ function enclosingQuotes(from: Element | null): Element[] {
   return quotes;
 }
 
-function enclosingWrappers(node: Node): Element[] {
+function enclosingWrappers(node: Node, range: Range): Element[] {
   const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
@@ -1160,6 +1163,10 @@ function enclosingWrappers(node: Node): Element[] {
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
+  if (node instanceof HTMLLIElement && [...range.cloneContents().children].some(startsLine)) {
+    const quotes = enclosingQuotes(node.parentElement);
+    if (quotes.length > 0) return [node, ...quotes];
+  }
   if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
@@ -1235,13 +1242,15 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (end) range.setEndBefore(end);
   }
   const ancestor = range.commonAncestorContainer;
-  const wrappers = enclosingWrappers(ancestor);
+  const wrappers = enclosingWrappers(ancestor, range);
   container.appendChild(range.cloneContents());
+  let item: Element | null = null;
   // Items or table rows copied within one container clone without their enclosing wrapper tags.
   for (const wrapper of wrappers) {
     const copy = wrapper.cloneNode(false) as Element;
     copy.append(...container.childNodes);
     container.replaceChildren(copy);
+    if (wrapper.tagName === "LI") item = copy;
   }
   // The start's ancestors below the cloned top clone as the fragment's first-child chain.
   const top = wrappers[0]?.parentNode ?? ancestor;
@@ -1278,6 +1287,11 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (shown && cloned && shown.number !== cloned.number) {
       clone.setAttribute("start", String(shown.number));
     }
+  }
+  // The item copied into its own sub-list loses its marker; left in, it pastes as an orphan item.
+  if (item) {
+    item.querySelector(LIST_ITEM_CHECKBOX)?.remove();
+    item.replaceWith(...item.childNodes);
   }
   for (const [row, firstCell] of rowPadding) {
     const table = row.closest("table");
