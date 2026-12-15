@@ -22811,6 +22811,66 @@
   "c81504cbc8e3dace": "Send this spec to Foreman?",
   "c97a2b96eda04f28": "The first line is fixed. Nothing is sent until you confirm.",
   "e3fad759edcee965": "Confirm send",
+  "cd7d3cb16742f8af": [
+    "Items needing your attention: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7c5a3071fb7d9f14": "Nothing needs you",
+  "c3d87682f1e8892c": "Some items are missing because a source could not be read.",
+  "397f77a70cacb4d0": "More jobs may need you because the reading is capped.",
+  "6d911eea80a88d0a": [
+    "Waiting since ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "dda9cde6fc17bd20": [
+    "Checked ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "66a2c5194e53910c": [
+    "Started ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "960c52b8d97eea57": [
+    "Updated ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e5b68fefaf995450": [
+    "Project: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "3f087393311bea0e": [
+    "Crew: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bcc398c912a52a2a": "View jobs",
+  "4b96998465054217": "Open top-up page",
+  "196fdbad371c6631": "Open item",
+  "f6e1d9358699f3dc": "Blind pick",
+  "c5d1771a84191f08": "Decision",
+  "471f035fedb9dd23": "Sign-in",
+  "c6fa74bfd76f62be": "Top-up",
+  "985e9d5c0d48185d": "Blocked job",
   "97fe12ee749c43d6": "Macs",
   "85074eeb9fda6055": "This Mac, then the others as each last published. Read only. This page refreshes every five minutes.",
   "00f4557e8f274527": "Failed:",
