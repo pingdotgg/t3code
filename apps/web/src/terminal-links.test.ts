@@ -225,6 +225,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["src/lib.rs:/// Returns the sum", { text: "src/lib.rs", end: 10 }],
     ["src/a.js://TODO: fix", { text: "src/a.js", end: 8 }],
+    ["src/my_lib.rs:/// Returns the sum", { text: "src/my_lib.rs", end: 13 }],
     [
       "./src/lib.rs:/// Returns the sum",
       { text: "./src/lib.rs:///", end: 16, fallback: { text: "./src/lib.rs", end: 12 } },
