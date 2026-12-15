@@ -389,6 +389,20 @@ describe("IssueService", () => {
               provider: "gitlab",
               host: "gitlab.com",
             }),
+            // A project its login can no longer read does not hide the next one on its host.
+            {
+              ...project({ id: "revoked" }),
+              repositoryIdentity: {
+                canonicalKey: "ssh.gitlab.example.com/group/revoked",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "ssh://git@ssh.gitlab.example.com:2222/group/revoked.git",
+                },
+                provider: SourceControlProviderKind.make("gitlab"),
+                displayName: "group/revoked",
+              },
+            },
             {
               ...project({ id: "gitlab" }),
               repositoryIdentity: {
@@ -411,6 +425,16 @@ describe("IssueService", () => {
               // The login is the remote's host; the server names its pages on its web host.
               getScopeUrl: (input) => {
                 requests.push(`${input.host} ${input.scope}`);
+                if (input.scope === "group/revoked") {
+                  return Effect.fail(
+                    new IssueTrackerError({
+                      tracker: IssueTrackerKind.make("gitlab"),
+                      operation: "getScopeUrl",
+                      reason: "not-found",
+                      detail: "GitLab could not find the project.",
+                    }),
+                  );
+                }
                 const web = input.host === "gitlab.com" ? input.host : "gitlab.example.com";
                 return Effect.succeed(`https://${web}/${input.scope}`);
               },
@@ -432,7 +456,10 @@ describe("IssueService", () => {
         }
         // Another repository on that server is read through the project, read-only.
         expect(
-          yield* service.resolveUrl("https://gitlab.example.com/group/other/-/issues/4"),
+          yield* service.resolveUrl(
+            "https://gitlab.example.com/group/other/-/issues/4",
+            "gitlab" as ProjectId,
+          ),
         ).toMatchObject({ projectId: "gitlab", scope: "group/other", key: "4", writable: false });
 
         // A server no project is on is refused, and no login hears of the link's repository.
@@ -444,7 +471,11 @@ describe("IssueService", () => {
           failure: { detail: expect.stringContaining("No project in T3 Code is on") },
         });
         expect(new Set(requests)).toEqual(
-          new Set(["gitlab.com acme/web", "ssh.gitlab.example.com group/subgroup/project"]),
+          new Set([
+            "gitlab.com acme/web",
+            "ssh.gitlab.example.com group/revoked",
+            "ssh.gitlab.example.com group/subgroup/project",
+          ]),
         );
       }).pipe(Effect.scoped),
   );

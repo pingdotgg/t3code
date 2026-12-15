@@ -980,14 +980,18 @@ const make = Effect.gen(function* () {
         );
         for (const host of new Set(elsewhere.map((project) => project.host))) {
           const onBinding = elsewhere.filter((project) => project.host === host);
-          const own = preferFirst(onBinding);
-          const read = own?.api.getScopeUrl;
-          if (own === undefined || read === undefined) continue;
-          const scopeUrl = yield* read({
-            cwd: own.project.workspaceRoot,
-            host,
-            scope: own.scope,
-          }).pipe(Effect.orElseSucceed(() => null));
+          // A project the login cannot read says nothing of the host, so the next one is asked.
+          let scopeUrl: string | null = null;
+          for (const own of new Set([preferFirst(onBinding), ...onBinding])) {
+            const read = own?.api.getScopeUrl;
+            if (own === undefined || read === undefined) continue;
+            scopeUrl = yield* read({
+              cwd: own.project.workspaceRoot,
+              host,
+              scope: own.scope,
+            }).pipe(Effect.orElseSucceed(() => null));
+            if (scopeUrl !== null) break;
+          }
           if (scopeUrl === null || parseUrl(scopeUrl)?.host.toLowerCase() !== authority) continue;
           const served = serve(onBinding);
           if (served !== null) return served.resolved;
