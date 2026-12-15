@@ -367,13 +367,16 @@ describe("extractTerminalLinks", () => {
     },
   );
 
-  it("opens the path of a dash error at its line", () => {
-    expect(extractTerminalLinks("./deploy.sh: 3: nosuchcmd: not found")).toEqual([
-      { kind: "path", text: "./deploy.sh:3", start: 0, end: "./deploy.sh".length },
+  it.each([
+    ["./deploy.sh: 3: nosuchcmd: not found", "./deploy.sh"],
+    ['./deploy: 12: Syntax error: "fi" unexpected', "./deploy"],
+  ])("opens the path of the dash error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${line.split(": ")[1]}`, start: 0, end: path.length },
     ]);
   });
 
-  it.each(["./deploy.sh: 3 files", "./app.log: 3: started"])(
+  it.each(["./deploy.sh: 3 files", "./app.log: 3: started", "./deploy.sh: 3: started"])(
     "reads no line from the number in %j",
     (line) => {
       expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([line.split(":")[0]]);
