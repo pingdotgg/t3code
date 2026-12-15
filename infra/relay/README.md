@@ -76,10 +76,11 @@ RELAY_LIVE_URL=https://relay-dev-$USER.<your-zone> CLERK_SECRET_KEY=sk_test_... 
   vp run --filter t3code-relay test:live
 ```
 
-Pass `RELAY_LIVE_CLERK_USER_ID` (or `RELAY_LIVE_CLERK_TOKEN`) to reuse an existing test user, or
-omit both to mint and delete an ephemeral Clerk user. Set `RELAY_LIVE_DEPLOY=1` (with Alchemy
-stage env configured) to run a full Alchemy deploy → verify → destroy cycle (`NO_DESTROY=1` keeps
-the stage for debugging).
+Pass `RELAY_LIVE_CLERK_USER_ID` (required when `CLERK_SECRET_KEY` is a `sk_live_*` key, so live
+Clerk never receives ephemeral user create/delete webhooks) or `RELAY_LIVE_CLERK_TOKEN`. With a
+`sk_test_*` key, omitting both mints and deletes an ephemeral Clerk user. Set `RELAY_LIVE_DEPLOY=1`
+(with Alchemy stage env configured) to run a full Alchemy deploy → verify → destroy cycle
+(`NO_DESTROY=1` keeps the stage for debugging).
 
 Before considering a change complete, run the repository-wide checks from the root:
 
@@ -133,13 +134,15 @@ one of those outputs changed, and `T3CODE_RELAY_CLIENT_CONFIG_ENV` redirects it 
 
 ### Deployment CI
 
-The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` deploys
-the shared Alchemy `prod` stage on every push to `main`. Stable and nightly release builds both
-resolve their static public config from the same
-`production` GitHub environment. Labeling a same-repository PR `relay:preview` deploys a `pr-<number>`
-stage, and the cleanup workflow tears it down; see
-[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can
-deploy personal non-production stages locally with any stage name other than `prod`.
+The relay is versioned separately from client releases. `.github/workflows/deploy-relay.yml` plans
+the `prod` stage on every push to `main`; when Alchemy detects changes (or `force` is set on
+`workflow_dispatch`), it deploys the persistent `staging` stage (using the un-gated `relay-staging`
+GitHub environment) and runs `test:live` against it before deploying `prod`. Stable and nightly
+release builds both resolve their static public config from the `production` GitHub environment.
+Labeling a same-repository PR `relay:preview` deploys a `pr-<number>` stage, verifies it with
+`test:live`, and the cleanup workflow tears it down; see
+[`relay-preview.yml`](../../.github/workflows/relay-preview.yml). Developers can deploy personal
+non-production stages locally with any stage name other than `prod`.
 
 The repository must define these Actions variables shared by relay deployments:
 

@@ -29,6 +29,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import RelayStack from "../alchemy.run.ts";
@@ -38,6 +39,15 @@ import * as Crypto from "../testkit/story/Crypto.ts";
 const decodeLinkResponse = Schema.decodeUnknownEffect(RelayEnvironmentLinkResponse);
 const encodeBody = (body: unknown) => JSON.stringify(body);
 const decodeJson = (text: string): unknown => (text.length === 0 ? "" : JSON.parse(text));
+
+class RelayHealthNotReadyError extends Schema.TaggedError<RelayHealthNotReadyError>()(
+  "RelayHealthNotReadyError",
+  { status: Schema.Number, body: Schema.String },
+) {
+  override get message(): string {
+    return `Relay /health not ready yet (HTTP ${this.status}): ${this.body}`;
+  }
+}
 
 const LIVE_URL = process.env.RELAY_LIVE_URL?.trim();
 const LIVE_DEPLOY = process.env.RELAY_LIVE_DEPLOY === "1";
@@ -76,6 +86,13 @@ const optionalTrimmed = (name: string) =>
     Effect.orDie,
   );
 
+const clerkFrontendApiUrl = (publishableKey: string): string | null => {
+  const match = /^pk_(?:live|test)_([A-Za-z0-9+/=_-]+)$/u.exec(publishableKey.trim());
+  if (!match?.[1]) return null;
+  const decoded = Buffer.from(match[1], "base64").toString("utf8").replace(/\$$/u, "").trim();
+  return decoded.length > 0 ? `https://${decoded}` : null;
+};
+
 const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(function* () {
   const prebuiltToken = yield* optionalTrimmed("RELAY_LIVE_CLERK_TOKEN");
   if (Option.isSome(prebuiltToken)) {
@@ -88,13 +105,23 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
       "Live E2E requires either RELAY_LIVE_CLERK_TOKEN or CLERK_SECRET_KEY in the environment.",
     );
   }
-  const clerk = createClerkClient({ secretKey: Redacted.value(secretKey.value).trim() });
+  const rawSecretKey = Redacted.value(secretKey.value).trim();
+  const isLiveClerk = rawSecretKey.startsWith("sk_live_");
+  const clerk = createClerkClient({ secretKey: rawSecretKey });
   const existingUserId = yield* optionalTrimmed("RELAY_LIVE_CLERK_USER_ID");
   const template = yield* optionalTrimmed("RELAY_LIVE_CLERK_JWT_TEMPLATE");
+  const resolvedTemplate = Option.isSome(template)
+    ? template
+    : yield* optionalTrimmed("CLERK_JWT_TEMPLATE");
 
   let userId = Option.getOrUndefined(existingUserId);
   let createdEphemeralUser = false;
   if (!userId) {
+    if (isLiveClerk) {
+      return yield* Effect.die(
+        "Refusing to create/delete ephemeral users in a live Clerk instance (sk_live_*). Set RELAY_LIVE_CLERK_USER_ID to a dedicated test user (or pass RELAY_LIVE_CLERK_TOKEN).",
+      );
+    }
     const suffix = NodeCrypto.randomBytes(6).toString("hex");
     const created = yield* Effect.promise(() =>
       clerk.users.createUser({
@@ -106,15 +133,62 @@ const acquireLiveClerkSession = Effect.fn("LiveStage.acquireLiveClerkSession")(f
     createdEphemeralUser = true;
   }
 
-  const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
+  // Clerk's Backend API `sessions.createSession` only works on development instances (sk_test_*).
+  // On production instances (sk_live_*), mint a single-use sign-in token and exchange it via
+  // Clerk's Frontend API `ticket` strategy to open a real session, then revoke it in cleanup.
+  let sessionId: string;
+  if (isLiveClerk) {
+    const publishableKey = yield* optionalTrimmed("CLERK_PUBLISHABLE_KEY");
+    const fapiBaseUrl = Option.isSome(publishableKey)
+      ? clerkFrontendApiUrl(publishableKey.value)
+      : null;
+    if (!fapiBaseUrl) {
+      return yield* Effect.die(
+        "Live Clerk authentication (sk_live_*) requires CLERK_PUBLISHABLE_KEY to exchange a sign-in ticket.",
+      );
+    }
+    const signInToken = yield* Effect.promise(() =>
+      clerk.signInTokens.createSignInToken({ userId: userId!, expiresInSeconds: 60 }),
+    );
+    const ticketRes = yield* sendJson(`${fapiBaseUrl}/v1/client/sign_ins?_is_native=true`, {
+      method: "POST",
+      contentType: "application/x-www-form-urlencoded",
+      body: new URLSearchParams({
+        strategy: "ticket",
+        ticket: signInToken.token,
+      }).toString(),
+    });
+    if (ticketRes.status !== 200) {
+      return yield* Effect.die(
+        `Clerk ticket sign-in failed (HTTP ${ticketRes.status}): ${ticketRes.text}`,
+      );
+    }
+    const payload = ticketRes.body as {
+      readonly response?: { readonly created_session_id?: string | null };
+      readonly created_session_id?: string | null;
+      readonly client?: { readonly sessions?: ReadonlyArray<{ readonly id: string }> };
+    };
+    const createdSessionId =
+      payload.response?.created_session_id ??
+      payload.created_session_id ??
+      payload.client?.sessions?.[0]?.id;
+    if (!createdSessionId) {
+      return yield* Effect.die(`Clerk ticket sign-in returned no session ID: ${ticketRes.text}`);
+    }
+    sessionId = createdSessionId;
+  } else {
+    const session = yield* Effect.promise(() => clerk.sessions.createSession({ userId: userId! }));
+    sessionId = session.id;
+  }
+
   const tokenResult = yield* Effect.promise(() =>
-    Option.isSome(template)
-      ? clerk.sessions.getToken(session.id, template.value)
-      : clerk.sessions.getToken(session.id),
+    Option.isSome(resolvedTemplate)
+      ? clerk.sessions.getToken(sessionId, resolvedTemplate.value)
+      : clerk.sessions.getToken(sessionId),
   );
 
   const cleanup = Effect.promise(async () => {
-    await clerk.sessions.revokeSession(session.id).catch(() => undefined);
+    await clerk.sessions.revokeSession(sessionId).catch(() => undefined);
     if (createdEphemeralUser && userId) {
       await clerk.users.deleteUser(userId).catch(() => undefined);
     }
@@ -159,7 +233,18 @@ const runLiveRelayE2e = Effect.fn("LiveStage.runLiveRelayE2e")(function* (rawBas
   assertNonProdTarget(baseUrl);
 
   // 1. Health & OAuth discovery prove Worker + Hyperdrive + PlanetScale are live.
-  const health = yield* sendJson(`${baseUrl}/health`);
+  // Retry briefly so brand-new preview/staging custom domains finish DNS + TLS propagation.
+  const health = yield* sendJson(`${baseUrl}/health`).pipe(
+    Effect.filterOrFail(
+      (res) => res.status === 200,
+      (res) => new RelayHealthNotReadyError({ status: res.status, body: res.text }),
+    ),
+    Effect.retry({
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- Waiting on external Cloudflare DNS + TLS propagation right after deploy.
+      schedule: Schedule.spaced("2 seconds"),
+      times: 15,
+    }),
+  );
   expect(health.status).toBe(200);
   expect(health.body).toEqual({ ok: true, service: "relay" });
 
