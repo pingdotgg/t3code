@@ -7,10 +7,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import { HttpServer } from "effect/http";
-import * as NetAddress from "effect/net/NetAddress";
+import * as Option from "effect/Option";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as AcpMcpRelay from "./AcpMcpRelay.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { httpMcpEndpoint } from "./mcpEndpoint.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -83,11 +85,6 @@ const tokenFromBytes = (bytes: Uint8Array): string => Buffer.from(bytes).toStrin
 const idleMs = (since: AliveMark, now: AliveMark): number =>
   Math.max(now.wallMs - since.wallMs, now.monotonicMs - since.monotonicMs);
 
-const getHttpMcpEndpointHost = (address: NetAddress.IpAddress): string =>
-  NetAddress.isUnspecified(address)
-    ? "127.0.0.1"
-    : NetAddress.formatUrlHostString(NetAddress.formatIp(address));
-
 const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   options: McpSessionRegistryOptions = {},
 ) {
@@ -110,9 +107,11 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
         ),
       });
   const livenessWindowMs = options.livenessWindowMs ?? DEFAULT_LIVENESS_WINDOW_MS;
-  const endpoint = NetAddress.isInetAddress(httpServer.address)
-    ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
-    : "http://127.0.0.1/mcp";
+  const endpoint = httpMcpEndpoint(httpServer.address);
+  const stdioBridge = Option.flatMap(
+    yield* Effect.serviceOption(AcpMcpRelay.AcpMcpRelay),
+    (relay) => relay.stdioBridge,
+  );
 
   const hashToken = (token: string) =>
     digest
@@ -160,6 +159,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
+          ...(Option.isSome(stdioBridge) ? { stdioBridge: stdioBridge.value } : {}),
         },
       };
     },
