@@ -232,7 +232,7 @@ export function acpRegistryLiveCatalogKey(
 ): string {
   if (configuration.models.length === 0) return "";
   return `${configuration.modelsFromModelSelect ? "select" : "list"}:${configuration.models
-    .map((model) => `${model.id}\0${model.name}`)
+    .map((model) => `${model.id}\0${model.name}\0${model.group ?? ""}`)
     .join("\u001f")}`;
 }
 
