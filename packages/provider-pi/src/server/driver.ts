@@ -10,10 +10,10 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { piUsageReader } from "./usage.ts";
+import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
 import { PiMaintenanceResolver } from "./maintenance.ts";
 import { makePiTextGeneration } from "./textGeneration.ts";
-import { PiAdapterV2Driver, type PiAdapterV2DriverEnv } from "./adapter.ts";
+import { PiAdapterDriver, type PiAdapterDriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import {
   buildInitialPiProviderSnapshot,
@@ -44,7 +44,7 @@ const decodePiSettings = Schema.decodeSync(PiSettings);
 const DRIVER_KIND = ProviderDriverKind.make("pi");
 
 export type PiDriverEnv =
-  | PiAdapterV2DriverEnv
+  | PiAdapterDriverEnv
   | ProviderHost.ProviderHost
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
@@ -68,7 +68,7 @@ const withInstanceIdentity =
     continuation: { groupKey: input.continuationGroupKey },
   });
 
-export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
+export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv> = {
   driverKind: DRIVER_KIND,
   metadata: {
     displayName: "Pi",
@@ -117,7 +117,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
       ),
     );
 
-    const orchestrationAdapter = yield* PiAdapterV2Driver.create({
+    const orchestrationAdapter = yield* PiAdapterDriver.create({
       instanceId,
       displayName,
       accentColor,

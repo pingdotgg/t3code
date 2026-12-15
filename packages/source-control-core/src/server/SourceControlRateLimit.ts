@@ -1,8 +1,10 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import {
@@ -46,16 +48,22 @@ interface RateLimitEntry {
   readonly retryAt: number;
 }
 
+export function retryHint(retryAt: number): string {
+  const time = DateTime.make(retryAt);
+  return Option.isSome(time) ? `Retry at ${DateTime.formatIso(time.value)}.` : "Retry later.";
+}
+
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
   "SourceControlRateLimitPausedError",
   {
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    resource: Schema.optionalKey(Schema.String),
   },
 ) {
   get detail(): string {
-    return `${this.provider} requests to ${this.host} are paused until the rate limit resets.`;
+    return `${this.provider} requests to ${this.host} are paused due to a rate limit. ${retryHint(this.retryAt)}`;
   }
 
   override get message(): string {
@@ -140,7 +148,7 @@ export const make = Effect.gen(function* () {
       // deadline from the host should delay the background retry in that case.
       const paused = previous !== undefined && previous.retryAt > now;
       if (input.lease.bypassedPause && !paused && reset === undefined) return current;
-      const attempt = paused ? previous.attempt : (previous?.attempt ?? 0) + 1;
+      const attempt = (previous?.attempt ?? 0) + (paused || input.lease.bypassedPause ? 0 : 1);
       const retryAt = paused
         ? Math.max(previous.retryAt, reset ?? previous.retryAt)
         : (reset ?? now + fallbackCooldownMs(attempt));
