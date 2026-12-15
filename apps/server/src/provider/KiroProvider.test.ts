@@ -182,20 +182,28 @@ describe("KiroProvider", () => {
           ["claude-haiku-4.5", "claude-haiku-4.5", false],
         ],
       );
-      // Without a successful agent template probe, models with no static options stay unprobed (`null`).
-      assert.isNull(snapshot.models.find((model) => model.slug === "default")?.capabilities);
-      const emptyTemplate = yield* check(
-        {
-          "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
-          "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
-          "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
-        },
-        { template: { configOptions: [] } },
-      );
-      assert.deepEqual(
-        emptyTemplate.snapshot.models.find((model) => model.slug === "default")?.capabilities,
-        { optionDescriptors: [] },
-      );
+    }),
+  );
+
+  it.effect("clears cached agents only when Kiro's template lists none", () =>
+    Effect.gen(function* () {
+      const capabilitiesFor = (template: unknown) =>
+        check(
+          {
+            "--version": { stdout: "kiro-cli 2.27.0\n", code: 0 },
+            "whoami --format json": { stdout: '{"accountType":"SocialGitHub"}\n', code: 0 },
+            "chat --list-models --format json": { stdout: `${KIRO_MODEL_LIST}\n`, code: 0 },
+          },
+          { template },
+        ).pipe(
+          Effect.map(
+            ({ snapshot }) =>
+              snapshot.models.find((model) => model.slug === "default")?.capabilities,
+          ),
+        );
+      assert.isNull(yield* capabilitiesFor(undefined));
+      assert.isNull(yield* capabilitiesFor({ configOptions: "not a list" }));
+      assert.deepEqual(yield* capabilitiesFor({ configOptions: [] }), { optionDescriptors: [] });
     }),
   );
 

@@ -317,9 +317,11 @@ const decodeKiroConfigTemplate = Schema.decodeUnknownOption(KiroConfigTemplate);
  * opening a session. The template reads no workspace, so a project's
  * `.kiro/agents` are not offered.
  */
-function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | undefined {
+function kiroAgentDescriptor(template: unknown): KiroAgentProbe {
   const decoded = Option.getOrUndefined(decodeKiroConfigTemplate(template));
-  const mode = decoded?.configOptions.find(
+  // An unreadable template says nothing about the agents, so cached ones stay.
+  if (decoded === undefined) return "unprobed";
+  const mode = decoded.configOptions.find(
     (option) => option.id === KIRO_AGENT_CONFIG_ID && option.type === "select",
   );
   const defaultAgent = typeof mode?.currentValue === "string" ? mode.currentValue : undefined;
@@ -339,7 +341,7 @@ function kiroAgentDescriptor(template: unknown): ProviderOptionDescriptor | unde
         ];
   });
   // One agent is nothing to choose between.
-  if (choices.length < 2) return undefined;
+  if (choices.length < 2) return "none";
   return {
     id: KIRO_AGENT_CONFIG_ID,
     label: "Agent",
@@ -463,12 +465,7 @@ export const checkKiroProviderStatus = Effect.fn("checkKiroProviderStatus")(func
               Effect.timeoutOption(
                 resolveProviderProbeTimeoutMs("kiro", AUTH_PROBE_TIMEOUT_MS, environment),
               ),
-              Effect.map(
-                Option.match({
-                  onNone: (): KiroAgentProbe => "unprobed",
-                  onSome: (descriptor): KiroAgentProbe => descriptor ?? "none",
-                }),
-              ),
+              Effect.map(Option.getOrElse((): KiroAgentProbe => "unprobed")),
               Effect.orElseSucceed((): KiroAgentProbe => "unprobed"),
             ),
           ],
