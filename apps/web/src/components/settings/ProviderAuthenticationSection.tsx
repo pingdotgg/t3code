@@ -478,17 +478,17 @@ export function ProviderAuthenticationSection({
     </div>
   ) : active && url ? (
     <div className="grid gap-3">
-      <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <p role="status" className="text-sm font-medium text-foreground">
           {gt`Finish signing in in your browser.`}
         </p>
-        {acceptsCallback ? (
-          <p className="text-xs text-muted-foreground">
-            <T>Approve access in your browser, then return here to continue.</T>
-          </p>
-        ) : null}
+        {linkActions}
       </div>
-      {linkActions}
+      {acceptsCallback ? (
+        <p className="text-xs text-muted-foreground">
+          <T>Approve access in your browser, then return here to continue.</T>
+        </p>
+      ) : null}
       {acceptsCallback ? (
         <form
           className="grid gap-1.5 border-t border-border/50 pt-3"
