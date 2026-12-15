@@ -188,8 +188,11 @@ function normalizeLocalFileHref(href: string): string {
   }
   // Without a scheme the URL constructor only throws, which costs microseconds per relative link.
   if (!href.includes(":")) return href;
-  // The sanitizer reads `.gitignore:3` or `README.md:3` as a URL scheme and drops it.
-  if (/^[^/:]+:\d/.test(href) && parseMarkdownFileLink(href)) return `./${href}`;
+  // The sanitizer reads `.gitignore:3` or `README.md:3` as an unknown URL scheme and drops it;
+  // `file:2026/a.md` has an allowed scheme and keeps its target.
+  const prefix = /^([^/:]+):\d/.exec(href)?.[1];
+  const keepsHref = !prefix || CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols.href.includes(prefix);
+  if (!keepsHref && parseMarkdownFileLink(href)) return `./${href}`;
   try {
     const url = new URL(href);
     return isLocalEditorFileUrl(url) ? url.href : href;
