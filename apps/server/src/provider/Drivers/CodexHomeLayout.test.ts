@@ -159,6 +159,41 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
     );
 
     it.effect.skipIf(!symlinksSupported)(
+      "shares a local marketplace first installed through the shadow",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath: sharedHome, shadowHomePath: shadowHome }),
+          );
+          yield* writeTextFile(path.join(sharedHome, "config.toml"), 'model = "gpt-5-codex"\n');
+          yield* materializeCodexShadowHome(layout);
+
+          // Codex adds the marketplace to the shared config and installs into the shadow cache.
+          const marketplace = path.join("plugins", "cache", "localtest");
+          yield* writeTextFile(
+            path.join(shadowHome, "config.toml"),
+            '[marketplaces.localtest]\nsource_type = "local"\n',
+          );
+          yield* writeTextFile(path.join(shadowHome, marketplace, "sample", "plugin.json"), "{}");
+          yield* materializeCodexShadowHome(layout);
+
+          expect(yield* fileSystem.readLink(path.join(shadowHome, marketplace))).toBe(
+            path.join(sharedHome, marketplace),
+          );
+          expect(
+            yield* fileSystem.readFileString(
+              path.join(sharedHome, marketplace, "sample", "plugin.json"),
+            ),
+          ).toBe("{}");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
       "replaces a Codex-created local sqlite maintenance lock with the shared lock",
       () =>
         Effect.gen(function* () {

@@ -527,6 +527,44 @@ const linkShadowEntries = Effect.fn("CodexHomeLayout.linkShadowEntries")(functio
     { discard: true },
   );
 
+  const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
+  const pluginDirectories = [
+    ["plugins", new Set(["cache", ".remote-plugin-install-staging"])],
+    [path.join("plugins", "cache"), REMOTE_PLUGIN_MARKETPLACES],
+  ] as const;
+  // Older shadows linked all of plugins. Detach each parent before touching its children.
+  yield* removePrivateSymlink({ ...context, entryName: "plugins" });
+  for (const [directory, privateNames] of pluginDirectories) {
+    yield* makeDirectory(path.join(effectiveHomePath, directory));
+    for (const name of privateNames) {
+      yield* removePrivateSymlink({ ...context, entryName: path.join(directory, name) });
+    }
+    // A shared entry installed through the shadow before the shared home had it lands
+    // in the shadow; move it to the shared home so the link below shares it.
+    for (const name of yield* readDirectoryEntries(path.join(effectiveHomePath, directory))) {
+      if (privateNames.has(name.toLowerCase()) || name === ".DS_Store") continue;
+      const entryName = path.join(directory, name);
+      const shadowPath = path.join(effectiveHomePath, entryName);
+      const sharedPath = path.join(layout.sharedHomePath, entryName);
+      const state = yield* readLinkState({ ...context, entryName, linkPath: shadowPath });
+      if (
+        state._tag !== "NotSymlink" ||
+        (yield* fileSystem.exists(sharedPath).pipe(Effect.orElseSucceed(() => true)))
+      ) {
+        continue;
+      }
+      yield* fileSystem.rename(shadowPath, sharedPath).pipe(
+        Effect.catchTags({
+          PlatformError: (cause) =>
+            Effect.logWarning("Codex could not move a shadow plugin entry to the shared home.", {
+              entryName,
+              cause,
+            }),
+        }),
+      );
+    }
+  }
+
   // Reserve configured marketplaces before their first install writes through the shadow.
   const marketplaces = yield* fileSystem
     .readFileString(path.join(layout.sharedHomePath, "config.toml"))
@@ -550,17 +588,7 @@ const linkShadowEntries = Effect.fn("CodexHomeLayout.linkShadowEntries")(functio
     }
   }
 
-  const context = { fileSystem, sharedHomePath: layout.sharedHomePath, effectiveHomePath };
-  // Older shadows linked all of plugins. Detach each parent before touching its children.
-  yield* removePrivateSymlink({ ...context, entryName: "plugins" });
-  for (const [directory, privateNames] of [
-    ["plugins", new Set(["cache", ".remote-plugin-install-staging"])],
-    [path.join("plugins", "cache"), REMOTE_PLUGIN_MARKETPLACES],
-  ] as const) {
-    yield* makeDirectory(path.join(effectiveHomePath, directory));
-    for (const name of privateNames) {
-      yield* removePrivateSymlink({ ...context, entryName: path.join(directory, name) });
-    }
+  for (const [directory, privateNames] of pluginDirectories) {
     const names = yield* readDirectoryEntries(path.join(layout.sharedHomePath, directory));
     for (const name of names) {
       if (privateNames.has(name.toLowerCase()) || name === ".DS_Store") continue;
