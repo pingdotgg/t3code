@@ -12,7 +12,7 @@ the web app's full privileges, so only build an extension you would merge.
   them in the server pack, the web build and the server's tests. Unset, the no-op package
   `packages/extension-default` resolves, and nothing an extension could add exists. Desktop bundles
   the server and web builds, so set the variable for the whole desktop build. Mobile clients never
-  load an extension.
+  load an extension, and neither does a dev server, which runs the server from source.
 - **One copy of shared packages.** Bare imports from inside the directory resolve as if
   `apps/server` or `apps/web` made them. Without that, an extension outside the repo would load its
   own `effect` or `react`, and Effect services or React context would silently not match.
@@ -43,7 +43,9 @@ the web app's full privileges, so only build an extension you would merge.
   shows the mode only when the connected server reports the same id.
 - **Signing.** `SignedHttpClient` signs the exact URL it sends (sorted query) and, for bodies,
   the hash of the exact bytes it sends; it builds multipart bodies itself for that reason. A body-
-  less request carries no `payload` tag. Redirects are returned, never followed. The credential is
+  less request carries no `payload` tag. Redirects are returned, never followed. A 401 fails as
+  `sign-in-required` but keeps the credential; only a dead-credential code drops it, since one
+  route's refusal must not sign every other user of the binding out. The credential is
   whatever `SignedHttpCredential` the server provides; today that is the account binding in
   `bots/KevBinding.ts`.
 

@@ -1116,12 +1116,6 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
-      '@t3tools/extension':
-        specifier: workspace:*
-        version: link:../../packages/extension-default
-      '@t3tools/extension-api':
-        specifier: workspace:*
-        version: link:../../packages/extension-api
       '@t3tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1270,6 +1264,12 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/extension':
+        specifier: workspace:*
+        version: link:../../packages/extension-default
+      '@t3tools/extension-api':
+        specifier: workspace:*
+        version: link:../../packages/extension-api
       '@t3tools/provider-testing':
         specifier: workspace:*
         version: link:../../packages/provider-testing

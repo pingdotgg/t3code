@@ -58,8 +58,8 @@ export interface SignedHttpClient {
   readonly baseUrl: Effect.Effect<Option.Option<string>>;
   /**
    * Sends the request and returns any response, except: 401 or a dead-credential code fails with
-   * `sign-in-required` (and the credential is dropped), and no credential fails with
-   * `not-configured`.
+   * `sign-in-required` (a dead-credential code also drops the credential), and no credential
+   * fails with `not-configured`.
    */
   readonly execute: (
     request: SignedHttpRequest,

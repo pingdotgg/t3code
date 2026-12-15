@@ -21,7 +21,9 @@ export type AppSection = (typeof APP_SECTIONS)[number];
 export function appSectionForPath(pathname: string): AppSection {
   if (isMessagingPage(pathname)) return "messaging";
   if (isBotsPage(pathname)) return "bots";
-  if (pathname === "/x" || pathname.startsWith("/x/")) return "extension";
+  if ((pathname === "/x" || pathname.startsWith("/x/")) && isAppSectionAvailable("extension")) {
+    return "extension";
+  }
   return "code";
 }
 

@@ -165,11 +165,11 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => fail("unreachable", "The remote could not be reached.")),
       );
       const code = response.status >= 400 ? errorCode(response.body) : undefined;
-      if (
-        response.status === 401 ||
-        (code !== undefined && credential.isDeadCredentialCode(code))
-      ) {
-        yield* credential.forget;
+      const dead = code !== undefined && credential.isDeadCredentialCode(code);
+      if (response.status === 401 || dead) {
+        // Only a dead-credential code drops the binding: a bare 401 may be this route's own
+        // refusal, and dropping the binding would sign out everything else that uses it.
+        if (dead) yield* credential.forget;
         yield* Effect.logWarning("the remote refused this server's credential", {
           status: response.status,
           code,

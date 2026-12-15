@@ -161,14 +161,14 @@ it.effect("sends the multipart bytes it signed", () =>
   }),
 );
 
-it.effect("maps 401 and dead-credential codes to sign-in-required and drops the credential", () =>
+it.effect("maps 401 and dead-credential codes to sign-in-required; only the codes drop it", () =>
   Effect.gen(function* () {
     const unauthorized = newWorld(() => new Response("nope", { status: 401 }));
     const first = yield* run(unauthorized, (client) =>
       client.execute({ method: "GET", path: "/api/me" }),
     ).pipe(Effect.flip);
     assert.strictEqual(first.reason, "sign-in-required");
-    assert.strictEqual(unauthorized.forgotten, 1);
+    assert.strictEqual(unauthorized.forgotten, 0);
 
     const revoked = newWorld(() => Response.json({ code: "CREDENTIAL_REVOKED" }, { status: 403 }));
     const second = yield* run(revoked, (client) =>

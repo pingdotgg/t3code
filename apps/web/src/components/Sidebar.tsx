@@ -312,6 +312,7 @@ import { SidebarModeSwitcher } from "./sidebar/SidebarModeSwitcher";
 import { SidebarPinnedManage } from "./sidebar/SidebarPinnedManage";
 import { MessagingSignInPrompt } from "./teamRelay/MessagingSignInPrompt";
 import { SidebarBotsHeader, SidebarBotsList } from "./bots/SidebarBotsList";
+import { useExtensionAvailable } from "../extensions/ExtensionHostProvider";
 import { ExtensionSidebar } from "../extensions/ExtensionSidebar";
 import { moveWorkspaceFocus } from "../lib/workspaceFocus";
 import {
@@ -1158,7 +1159,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (target !== null) openWorkspaceSections.add(appSectionForPaneTarget(target));
   }
 
-  const sidebarMode = useSidebarModeStore((store) => store.mode);
+  const storedSidebarMode = useSidebarModeStore((store) => store.mode);
+  // A saved extension mode shows Code while the connected server does not run the extension.
+  const extensionAvailable = useExtensionAvailable();
+  const sidebarMode =
+    storedSidebarMode === "extension" && !extensionAvailable ? "code" : storedSidebarMode;
   const threadSearchQuery = useSidebarModeStore((store) => store.byMode.code.searchQuery);
   const messagingSearchQuery = useSidebarModeStore((store) => store.byMode.messaging.searchQuery);
   const botSearchQuery = useSidebarModeStore((store) => store.byMode.bots.searchQuery);
