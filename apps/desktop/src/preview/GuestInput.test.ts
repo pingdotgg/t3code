@@ -35,6 +35,26 @@ const makeGuest = ({ focused }: { readonly focused: boolean }) => {
   };
 };
 
+/** A host document whose capture listeners the test can fire. */
+const makeHostDocument = () => {
+  const listeners = new Map<string, (event: { readonly target: unknown }) => void>();
+  return {
+    activeElement: {} as object,
+    addEventListener: (type: string, listener: (event: { readonly target: unknown }) => void) =>
+      void listeners.set(type, listener),
+    removeEventListener: (type: string) => void listeners.delete(type),
+    fire: (type: string, target: unknown) => listeners.get(type)?.({ target }),
+    listening: () => [...listeners.keys()],
+  };
+};
+
+const makeHost = (document: object, context = NodeVM.createContext({ document })) =>
+  Object.assign(new NodeEvents.EventEmitter(), {
+    isDestroyed: () => false,
+    executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
+    sendInputEvent: vi.fn(),
+  });
+
 describe("preview guest input", () => {
   it("types into an unfocused guest's own page, not the app's focused field", async () => {
     const guest = makeGuest({ focused: false });
@@ -59,7 +79,7 @@ describe("preview guest input", () => {
   ])(
     "preserves host focus for $method in $sessionId with $outcome",
     async ({ sessionId, method, type, outcome }) => {
-      const document = { activeElement: {} as object };
+      const document = makeHostDocument();
       const composer = {
         isConnected: true,
         focus: () => {
@@ -70,10 +90,7 @@ describe("preview guest input", () => {
       const otherField = { tagName: "INPUT" };
       document.activeElement = composer;
       const context = NodeVM.createContext({ document });
-      const host = {
-        isDestroyed: () => false,
-        executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
-      };
+      const host = makeHost(document, context);
       const guest = Object.assign(new NodeEvents.EventEmitter(), {
         id: 7,
         focusedFrame: null,
@@ -100,6 +117,7 @@ describe("preview guest input", () => {
         outcome === "other-field" ? otherField : outcome === "removed" ? preview : composer,
       );
       expect(Object.keys(context)).toEqual(["document"]);
+      expect(document.listening()).toEqual([]);
     },
   );
 
@@ -107,7 +125,8 @@ describe("preview guest input", () => {
     { name: "dispatches once it ends", ends: true },
     { name: "refuses it if it outlasts the wait", ends: false },
   ])("holds a press while the app's field is composing: $name", async ({ ends }) => {
-    const document = { activeElement: { tagName: "TEXTAREA", isConnected: true } };
+    const document = makeHostDocument();
+    document.activeElement = { tagName: "TEXTAREA", isConnected: true };
     const composition = Promise.withResolvers<void>();
     const expire = Promise.withResolvers<void>();
     const context = NodeVM.createContext({
@@ -116,11 +135,7 @@ describe("preview guest input", () => {
       setTimeout: (callback: (value: unknown) => void, _delay: number, value: unknown) =>
         void expire.promise.then(() => callback(value)),
     });
-    const host = {
-      isDestroyed: () => false,
-      executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
-      sendInputEvent: vi.fn(),
-    };
+    const host = makeHost(document, context);
     const guest = Object.assign(new NodeEvents.EventEmitter(), {
       id: 7,
       focusedFrame: null,
@@ -146,8 +161,8 @@ describe("preview guest input", () => {
     }
   });
 
-  it("hands keys the user types while a press holds focus back to the app, not the page", async () => {
-    const document = { activeElement: {} as object };
+  it("takes focus back once the guest has it, and sends the app the keys the guest took first", async () => {
+    const document = makeHostDocument();
     const composer = {
       isConnected: true,
       focus: () => {
@@ -155,19 +170,21 @@ describe("preview guest input", () => {
       },
     };
     document.activeElement = composer;
-    const context = NodeVM.createContext({ document });
-    const host = {
-      isDestroyed: () => false,
-      executeJavaScript: async (script: string) => NodeVM.runInContext(script, context),
-      sendInputEvent: vi.fn(),
-    };
+    const timers: Array<() => void> = [];
+    const host = makeHost(
+      document,
+      NodeVM.createContext({
+        document: Object.assign(document, { hasFocus: () => false }),
+        setTimeout: (callback: () => void) => void timers.push(callback),
+      }),
+    );
     const guest = Object.assign(new NodeEvents.EventEmitter(), {
       id: 7,
       focusedFrame: null,
       hostWebContents: host,
     });
-    const reachedPage: Array<string> = [];
-    const userKey = (key: string, shift = false) => {
+    const reached: Array<string> = [];
+    const userKey = (to: "page" | "app", key: string, shift = false) => {
       const event = {
         defaultPrevented: false,
         preventDefault: () => {
@@ -175,32 +192,43 @@ describe("preview guest input", () => {
         },
       };
       const input = { type: "keyDown", key, shift, control: false, alt: false, meta: false };
-      guest.emit("before-input-event", event, input);
-      if (!event.defaultPrevented) reachedPage.push(key);
+      (to === "page" ? guest : host).emit("before-input-event", event, input);
+      if (!event.defaultPrevented) reached.push(`${to}:${key}`);
     };
+    const handled = Promise.withResolvers<void>();
+    const focusedBack = Promise.withResolvers<void>();
     const debuggee = {
       sendCommand: async () => {
+        // Chromium blurs the app's page first, and makes the webview active in a later task.
+        document.fire("focusout", composer);
+        timers.shift()?.();
         document.activeElement = { tagName: "WEBVIEW", getWebContentsId: () => 7 };
-        userKey("A", true);
-        userKey("Enter");
+        userKey("page", "A", true);
+        timers.shift()?.();
+        focusedBack.resolve();
+        await handled.promise;
         return {};
       },
     };
-    await sendPageCommand(
+    const pressed = sendPageCommand(
       guest as unknown as Electron.WebContents,
       debuggee as unknown as Electron.Debugger,
       "Input.dispatchMouseEvent",
       { type: "mousePressed", x: 10, y: 10, button: "left" },
     );
-    userKey("b");
+    await focusedBack.promise;
     expect(document.activeElement).toBe(composer);
-    expect(reachedPage).toEqual(["b"]);
+    userKey("app", "Enter");
+    userKey("app", "b");
+    handled.resolve();
+    await pressed;
+    userKey("page", "c");
+    expect(reached).toEqual(["app:Enter", "app:b", "page:c"]);
     expect(host.sendInputEvent.mock.calls.map(([event]) => event)).toEqual([
       { type: "rawKeyDown", keyCode: "A", modifiers: ["shift"] },
       { type: "char", keyCode: "A", modifiers: ["shift"] },
-      { type: "rawKeyDown", keyCode: "Enter", modifiers: [] },
-      { type: "char", keyCode: "\r", modifiers: [] },
     ]);
+    expect(document.listening()).toEqual([]);
   });
 
   it.each([

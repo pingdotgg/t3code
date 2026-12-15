@@ -35,6 +35,54 @@ const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|cal
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** Keys sent with sendInputEvent can reach the page just after the round trip that settles them. */
 const AGENT_INPUT_REPORT_GRACE_MS = 100;
+
+export type AgentInputSignal =
+  | { readonly kind: "pointer"; readonly x: number; readonly y: number }
+  | { readonly kind: "key"; readonly key: string };
+
+interface AgentInputReport {
+  readonly matches: (signal: AgentInputSignal) => boolean;
+  expiresAt: number;
+}
+
+/** A press the page never reported, such as one inside a cross-site frame, expires unused. */
+const pruneAgentInputReports = (tab: { readonly agentInputReports: Set<AgentInputReport> }) => {
+  const now = performance.now();
+  for (const report of tab.agentInputReports) {
+    if (report.expiresAt < now) tab.agentInputReports.delete(report);
+  }
+};
+
+/** The report the main frame's preload sends for a page command: a pointerdown or a keydown. */
+const expectedAgentReport = (
+  method: string,
+  params: Record<string, unknown>,
+): AgentInputReport["matches"] | null => {
+  const at = (x: unknown, y: unknown) =>
+    typeof x === "number" && typeof y === "number"
+      ? (signal: AgentInputSignal) =>
+          signal.kind === "pointer" && Math.abs(signal.x - x) <= 1 && Math.abs(signal.y - y) <= 1
+      : null;
+  const { type, key } = params;
+  if (method === "Input.dispatchMouseEvent" && type === "mousePressed") {
+    return at(params["x"], params["y"]);
+  }
+  if (method === "Input.dispatchTouchEvent" && type === "touchStart") {
+    const points = params["touchPoints"];
+    const first: unknown = Array.isArray(points) ? points[0] : undefined;
+    return typeof first === "object" && first !== null && "x" in first && "y" in first
+      ? at(first.x, first.y)
+      : null;
+  }
+  if (
+    method === "Input.dispatchKeyEvent" &&
+    (type === "keyDown" || type === "rawKeyDown") &&
+    typeof key === "string"
+  ) {
+    return (signal) => signal.kind === "key" && signal.key === key;
+  }
+  return null;
+};
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
 const POINTER_TRAVEL = new Set<unknown>(["mouseMoved", "mouseWheel"]);
 /** Page-level commands whose navigation a page can block with an unsaved-changes guard. */
@@ -154,9 +202,8 @@ interface AttachedTab {
   agentInputAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
-  /** The agent's input commands not yet answered, nor the page's reports of handling them. */
-  agentInputs: number;
-  agentInputSettledAt: number;
+  /** Reports the page's preload will send for the agent's input, each consumed once. */
+  readonly agentInputReports: Set<AgentInputReport>;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -231,8 +278,14 @@ export class DesktopBrowserHost extends Context.Service<
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
-    /** Whether the agent's input to the page is still in flight; Chromium trusts it like a person's. */
-    readonly agentInputPending: (source: Electron.WebContents) => boolean;
+    /**
+     * Whether the page's report of a press or key is the agent's own input, which Chromium
+     * trusts like a person's; each of the agent's inputs accounts for one report.
+     */
+    readonly consumeAgentInputReport: (
+      source: Electron.WebContents,
+      signal: AgentInputSignal,
+    ) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -678,8 +731,10 @@ export const make = Effect.gen(function* () {
           }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
           // A person's input through a viewer, or Playwright's own housekeeping, is not the agent's.
-          const agentInput =
-            method.startsWith("Input.") && (owner === undefined || !streamingOwners.has(owner));
+          const expected =
+            sessionId === undefined && (owner === undefined || !streamingOwners.has(owner))
+              ? expectedAgentReport(method, params)
+              : null;
           if (AGENT_INPUT_METHOD.test(method)) {
             if (owner === undefined || !streamingOwners.has(owner)) {
               tab.agentUsed = true;
@@ -702,7 +757,11 @@ export const make = Effect.gen(function* () {
                 : paintUntilAnswered(tab, sendUnlessStale);
             return change === null ? run() : change.then(run);
           };
-          if (agentInput) tab.agentInputs += 1;
+          const report = expected && { matches: expected, expiresAt: Number.POSITIVE_INFINITY };
+          if (report) {
+            pruneAgentInputReports(tab);
+            tab.agentInputReports.add(report);
+          }
           const result =
             method === "Page.captureScreenshot"
               ? takeScreenshot(
@@ -747,7 +806,7 @@ export const make = Effect.gen(function* () {
                 : mayWaitOnFrame(tab.frameSessions, method, sessionId)
                   ? holdFocus(tab, owner, sessionId, forward)
                   : forward();
-          if (!agentInput) return result;
+          if (!report) return result;
           // The preload reports input on the channel this script answers on, so those reports come first.
           const settled = async () => {
             try {
@@ -755,8 +814,7 @@ export const make = Effect.gen(function* () {
             } catch {
               // A page that went away reports nothing more.
             } finally {
-              tab.agentInputs -= 1;
-              tab.agentInputSettledAt = performance.now();
+              report.expiresAt = performance.now() + AGENT_INPUT_REPORT_GRACE_MS;
             }
           };
           void result.then(settled, settled);
@@ -885,8 +943,7 @@ export const make = Effect.gen(function* () {
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
-      agentInputs: 0,
-      agentInputSettledAt: Number.NEGATIVE_INFINITY,
+      agentInputReports: new Set(),
       focusEmulated: false,
       focusChange: null,
       viewerSize: null,
@@ -1073,13 +1130,13 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
-  const agentInputPending = (source: Electron.WebContents) =>
-    [...tabs.values()].some(
-      (candidate) =>
-        candidate.debuggee.webContents === source &&
-        (candidate.agentInputs > 0 ||
-          performance.now() - candidate.agentInputSettledAt <= AGENT_INPUT_REPORT_GRACE_MS),
-    );
+  const consumeAgentInputReport = (source: Electron.WebContents, signal: AgentInputSignal) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    if (!tab) return false;
+    pruneAgentInputReports(tab);
+    const report = [...tab.agentInputReports].find((candidate) => candidate.matches(signal));
+    return report !== undefined && tab.agentInputReports.delete(report);
+  };
 
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
@@ -1133,7 +1190,7 @@ export const make = Effect.gen(function* () {
     placeDownload,
     humanStartedDownload,
     agentLedPage,
-    agentInputPending,
+    consumeAgentInputReport,
   });
 });
 

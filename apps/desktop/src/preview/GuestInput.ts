@@ -175,9 +175,10 @@ const userKeyEvents = (input: Electron.Input) => {
 };
 
 /**
- * Chromium gives a guest the window's keyboard focus on any press, focus emulation or not, so
- * keys typed before the app takes it back would reach the agent's page; they go to the app.
- * Refocusing cannot undo the commit a blur forces on an input method, so a press waits for one.
+ * Chromium gives a guest the window's keyboard focus on any press, focus emulation or not. The
+ * app takes it back as soon as the guest has it, not once the page has handled the press, and
+ * keys typed in between go to the app ahead of any typed after. Refocusing cannot undo the
+ * commit a blur forces on an input method, so a press waits for one.
  */
 const sendPointerPress = async (
   webContents: Electron.WebContents,
@@ -195,7 +196,24 @@ const sendPointerPress = async (
       ]);
       if (!ended) return "composing";
     }
-    const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
+    const state = (${HOST_FOCUS} ??= { saved: null, presses: [], guard: null });
+    if (!state.guard) {
+      // The page blurs first; the webview becomes active in a later task, with no event of its own.
+      const retake = () => {
+        const active = document.activeElement;
+        if (state.presses.length === 0 || !state.saved?.isConnected) return;
+        if (active === state.saved && !document.hasFocus()) return void setTimeout(retake, 0);
+        try {
+          if (active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId())) {
+            state.saved.focus({ preventScroll: true });
+          }
+        } catch {}
+      };
+      state.guard = (event) => {
+        if (event.target === state.saved) setTimeout(retake, 0);
+      };
+      document.addEventListener("focusout", state.guard, true);
+    }
     const active = document.activeElement;
     let pressed = false;
     try {
@@ -209,12 +227,31 @@ const sendPointerPress = async (
   })()`);
   if (holdsField === "composing") throw new Error(COMPOSING_MESSAGE);
   const userKeys: Array<Electron.Input> = [];
+  let replaying = false;
+  const replayUserKeys = () => {
+    if (host.isDestroyed()) return;
+    replaying = true;
+    try {
+      for (const input of userKeys.splice(0)) {
+        for (const event of userKeyEvents(input)) host.sendInputEvent(event);
+      }
+    } finally {
+      replaying = false;
+    }
+  };
   const divertUserKey = (event: Electron.Event, input: Electron.Input) => {
     if (sendingAgentKeys || input.isComposing || event.defaultPrevented) return;
     event.preventDefault();
     userKeys.push(input);
   };
-  if (holdsField === true) webContents.on("before-input-event", divertUserKey);
+  // A key reaching the app means it has focus back; the ones the guest took are sent ahead of it.
+  const keepKeyOrder = () => {
+    if (!replaying) replayUserKeys();
+  };
+  if (holdsField === true) {
+    webContents.on("before-input-event", divertUserKey);
+    host.on("before-input-event", keepKeyOrder);
+  }
   try {
     return await dispatch();
   } finally {
@@ -226,7 +263,10 @@ const sendPointerPress = async (
           const index = state ? state.presses.indexOf(${webContents.id}) : -1;
           if (index < 0) return;
           state.presses.splice(index, 1);
-          if (state.presses.length === 0) delete ${HOST_FOCUS};
+          if (state.presses.length === 0) {
+            document.removeEventListener("focusout", state.guard, true);
+            delete ${HOST_FOCUS};
+          }
           const current = document.activeElement;
           try {
             if (state.saved?.isConnected && current?.tagName === "WEBVIEW" &&
@@ -235,11 +275,10 @@ const sendPointerPress = async (
         })()`);
       }
     } finally {
-      webContents.off("before-input-event", divertUserKey);
-      if (!host.isDestroyed()) {
-        for (const input of userKeys) {
-          for (const event of userKeyEvents(input)) host.sendInputEvent(event);
-        }
+      if (holdsField === true) {
+        webContents.off("before-input-event", divertUserKey);
+        host.off("before-input-event", keepKeyOrder);
+        replayUserKeys();
       }
     }
   }

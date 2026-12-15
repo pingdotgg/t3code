@@ -1606,7 +1606,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       );
     };
     const humanInput = (_event: unknown, rawSignal?: unknown): void => {
-      if (browserHost.agentInputPending(wc)) return;
+      if (isPreviewInputSignal(rawSignal) && browserHost.consumeAgentInputReport(wc, rawSignal)) {
+        return;
+      }
       runFork(handleHumanInput(rawSignal));
     };
     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.

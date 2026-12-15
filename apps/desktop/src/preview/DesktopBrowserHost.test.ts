@@ -1029,25 +1029,40 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("holds the agent's input pending until the page has reported handling it", () =>
+  it.effect("takes the page's report of each agent press or key as the agent's, once", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const { webContents } = debuggee.tab;
       using now = vi.spyOn(performance, "now").mockReturnValue(0);
+      const input = (id: number, method: string, params: Record<string, unknown>) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({ id, method, params, sessionId: "t3-preview-page" }),
+          }),
+        );
+      const consume = (signal: DesktopBrowserHost.AgentInputSignal) =>
+        host.consumeAgentInputReport(webContents, signal);
 
-      yield* command(host, 1, "Input.dispatchMouseEvent");
+      yield* input(1, "Input.dispatchMouseEvent", { type: "mouseMoved", x: 40, y: 40 });
+      yield* input(2, "Input.dispatchMouseEvent", { type: "mousePressed", x: 5, y: 6 });
+      yield* input(3, "Input.dispatchKeyEvent", { type: "keyDown", key: "Enter" });
       yield* settle;
-      expect(host.agentInputPending(webContents)).toBe(true);
+      // A move expects no report, and a person's click elsewhere or other key is not the agent's.
+      expect(consume({ kind: "pointer", x: 40, y: 40 })).toBe(false);
+      expect(consume({ kind: "key", key: "a" })).toBe(false);
+      expect(consume({ kind: "pointer", x: 5, y: 6 })).toBe(true);
+      expect(consume({ kind: "pointer", x: 5, y: 6 })).toBe(false);
+
       debuggee.release();
       yield* settle;
-      expect(host.agentInputPending(webContents)).toBe(true);
       debuggee.answerScripts();
       yield* settle;
-      expect(host.agentInputPending(webContents)).toBe(true);
       now.mockReturnValue(1_000);
-      expect(host.agentInputPending(webContents)).toBe(false);
+      expect(consume({ kind: "key", key: "Enter" })).toBe(false);
     }),
   );
 
