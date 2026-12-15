@@ -2141,6 +2141,7 @@ function renderFeedEntry(
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
+    readonly onToggleMessageActions: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
@@ -2494,7 +2495,7 @@ function renderFeedEntry(
         accessibilityLabel={`${m(msg("More actions"))}, ${(template?.displayName ?? renderedText).trim().slice(0, 48) || props.formatMessageTime(message.createdAt)}`}
         accessibilityState={{ expanded: actionsExpanded }}
         className="size-[44px] items-center justify-center"
-        onPress={() => props.onToggleWorkRow(actionRowId, entry.id)}
+        onPress={() => props.onToggleMessageActions(actionRowId, entry.id)}
       >
         <SymbolView
           name={actionsExpanded ? "xmark" : "ellipsis"}
@@ -4918,6 +4919,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     toggleWorkRow(rowId);
   };
 
+  const onToggleMessageActions = (rowId: string, anchorKey: string) => {
+    // Keep the end above the composer, even when opening several footers in a row.
+    if (listRef.current?.getState().isFollowingEnd) {
+      toggleWorkRow(rowId);
+    } else {
+      onToggleWorkRow(rowId, anchorKey);
+    }
+  };
+
   const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
     preserveDisclosurePosition(anchorKey, true);
     toggleWorkRow(rowId, groupId);
@@ -5133,6 +5143,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onCopyWorkRow,
             onToggleWorkGroup,
             onToggleWorkRow,
+            onToggleMessageActions,
             onToggleToolRow,
             onToggleUserMessage,
             onToggleTurnFold,

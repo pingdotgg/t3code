@@ -89,6 +89,7 @@ import { useScheduledTaskTitle } from "../../state/server.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -684,12 +685,19 @@ const AutomationMessage = memo(function AutomationMessage(props: {
   );
 });
 
-function MessageActionsToggle(props: { readonly entryId: string; readonly expanded: boolean }) {
+function MessageActionsToggle(props: {
+  readonly entryId: string;
+  readonly expanded: boolean;
+  readonly text: string;
+  readonly timestamp: string;
+}) {
   const theme = useTheme();
+  const m = useMessages();
   const { toggleRow } = useActions();
+  const title = props.expanded ? m(msg("Close")) : m(msg("More actions"));
+  const preview = props.text.slice(0, 48).trim();
   return (
-    <Pressable
-      onPress={() => toggleRow(props.entryId)}
+    <View
       layout={{
         width: 44,
         height: 44,
@@ -699,7 +707,15 @@ function MessageActionsToggle(props: { readonly entryId: string; readonly expand
       }}
     >
       <Icon name={props.expanded ? "xmark" : "ellipsis"} size={14} color={theme.iconSubtle} />
-    </Pressable>
+      <MenuOverlay
+        items={[]}
+        onSelect={() => {}}
+        onPress={() => toggleRow(props.entryId)}
+        accessibilityTitle={[title, formatMessageTime(props.timestamp), preview]
+          .filter(Boolean)
+          .join(", ")}
+      />
+    </View>
   );
 }
 
@@ -766,7 +782,14 @@ const UserMessage = memo(function UserMessage(props: {
   const hasBubble =
     fileCards === null &&
     (text.length > 0 || hasAttachments || citations.length > 0 || body.quotes.length > 0);
-  const actionToggle = <MessageActionsToggle entryId={props.entry.id} expanded={props.expanded} />;
+  const actionToggle = (
+    <MessageActionsToggle
+      entryId={props.entry.id}
+      expanded={props.expanded}
+      text={text}
+      timestamp={message.createdAt}
+    />
+  );
   const voiceOnly =
     standaloneMedia &&
     !props.entry.pendingFileLabel &&
@@ -950,7 +973,12 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         )}
       </View>
       {props.showMeta ? (
-        <MessageActionsToggle entryId={props.entry.id} expanded={props.expanded} />
+        <MessageActionsToggle
+          entryId={props.entry.id}
+          expanded={props.expanded}
+          text={text}
+          timestamp={message.updatedAt}
+        />
       ) : null}
       {props.showMeta && props.expanded ? (
         <View layout={{ ...MESSAGE_ACTIONS_LAYOUT, width: "100%", flexWrap: "wrap" }}>
