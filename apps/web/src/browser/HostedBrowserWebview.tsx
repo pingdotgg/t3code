@@ -91,7 +91,7 @@ export function HostedBrowserWebview(props: {
     serverRendering,
   } = props;
   const gt = useGT();
-  const frameTitle = props.pageTitle?.trim() || gt("Browser page");
+  const frameTitle = props.pageTitle?.trim() || gt`Browser page`;
   const clientSettingsHydrated = useClientSettingsHydrated();
   const config = usePreviewWebviewConfig(threadRef.environmentId, profileId);
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
