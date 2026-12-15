@@ -88,6 +88,8 @@ const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
 // ping timeout would otherwise leave stalled for 15 seconds or more.
 const UNANSWERED_REQUEST_CHECK_NANOS = Duration.toNanosUnsafe("1 second");
+// A second path lets us try another socket without closing the first one.
+const MULTI_ROUTE_CHECK_NANOS = Duration.toNanosUnsafe("300 millis");
 // Off the LAN one lost packet can stall a live socket for a second, so a remote
 // socket must stay silent this long, except after a long resume. It must end
 // before QUICK_CONNECTION_PROBE_TIMEOUT so a resume replaces a silent socket
@@ -660,6 +662,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     });
   });
 
+  const availableAlternates = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    const latest = yield* Ref.get(currentEntry);
+    const activeId = connectionRouteId(lease.prepared.target);
+    const now = yield* Clock.monotonicTimeNanos;
+    const cooldowns = yield* Ref.get(routeCooldowns);
+    const alternates = usableRoutes(latest).filter((route) => {
+      const id = connectionRouteId(route.target);
+      return id !== activeId && (cooldowns.get(id) ?? 0n) <= now;
+    });
+    return { latest, alternates };
+  });
+
   const checkHttpOriginForLease = Effect.fnUntraced(function* (lease: ConnectedLease) {
     if (lease.prepared.target._tag === "PrimaryConnectionTarget") return;
     if (!(yield* isLiveLease(lease))) return;
@@ -692,14 +706,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
     }
 
-    const latest = yield* Ref.get(currentEntry);
-    const activeId = connectionRouteId(lease.prepared.target);
-    const checkNow = yield* Clock.monotonicTimeNanos;
-    const cooldowns = yield* Ref.get(routeCooldowns);
-    const alternates = usableRoutes(latest).filter((route) => {
-      const id = connectionRouteId(route.target);
-      return id !== activeId && (cooldowns.get(id) ?? 0n) <= checkNow;
-    });
+    const { latest, alternates } = yield* availableAlternates(lease);
     if (alternates.length === 0) return;
     const results = yield* Effect.forEach(
       alternates,
@@ -956,7 +963,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const supervisorScope = yield* Scope.Scope;
-  // Set while a resume probe is unanswered. The next attempt adopts it unless
+  // Set while a probe is unanswered. The next attempt adopts it unless
   // the live socket answers first or the loop parks.
   let replacement: Replacement | undefined;
   // The replacement connected before the live socket answered, so the session
@@ -965,18 +972,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
-    yield* Effect.raceAll(
-      Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
-        Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
-          Effect.andThen(driver.checkHost(lease.prepared)),
-          Effect.filterOrFail((check) => check !== "silent"),
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    fallback?: ConnectionCatalogEntry,
+  ) {
+    if (fallback === undefined) {
+      yield* Effect.raceAll(
+        Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
+          Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
+            Effect.andThen(driver.checkHost(lease.prepared)),
+            Effect.filterOrFail((check) => check !== "silent"),
+          ),
         ),
-      ),
-    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+      ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+    }
     const scope = yield* Scope.make();
     // Progress is not published, so the live session stays the one on screen.
-    const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
+    const dial = driver.connect(fallback ?? (yield* Ref.get(currentEntry)), (progress) =>
       progress.stage === "synchronizing"
         ? Ref.update(replacementSynchronizedRoutes, (count) => count + 1)
         : Effect.void,
@@ -1163,6 +1175,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lease: ConnectedLease,
     routeKind: ConnectionRouteKind | undefined,
     longResume: boolean,
+    stalled?: Deferred.Deferred<void>,
   ) {
     const startedAt = yield* Clock.monotonicTimeNanos;
     yield* Effect.sleep(SILENT_SOCKET_CHECK_AFTER);
@@ -1185,9 +1198,25 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.as("alive" as const),
     );
     const hostAnswersWhileSilent = Effect.gen(function* () {
-      // A radio still waking up or a stale pooled connection can fail one check.
-      while ((yield* driver.checkHost(lease.prepared)) !== "answered") {
+      const check = driver.checkHost(lease.prepared);
+      // Give a slow first request a head start, then try a fresh connection.
+      // Only two misses start a handover. An answer from either wins.
+      const responsive = check.pipe(Effect.filterOrFail((result) => result !== "silent"));
+      let result = stalled
+        ? yield* Effect.race(
+            responsive,
+            Effect.sleep("100 millis").pipe(Effect.andThen(responsive)),
+          ).pipe(
+            Effect.timeout("400 millis"),
+            Effect.orElseSucceed(() => "silent" as const),
+          )
+        : yield* check;
+      if (stalled && result === "silent" && (yield* socketSilent)) {
+        yield* Deferred.succeed(stalled, undefined);
+      }
+      while (result !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
+        result = yield* check;
       }
       if (!answersQuickly(routeKind) && !longResume) {
         const silentFor = (yield* Clock.monotonicTimeNanos) - startedAt;
@@ -1219,16 +1248,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
-    // Skip idle ticks. Keep the same sampling times so a request must still
-    // span two checks without an inbound frame before we probe.
+    const canFailOver =
+      lease.prepared.target._tag === "BearerConnectionTarget" &&
+      (yield* availableAlternates(lease)).alternates.length > 0;
+    const requestInterval = canFailOver ? MULTI_ROUTE_CHECK_NANOS : UNANSWERED_REQUEST_CHECK_NANOS;
+    // Stay parked while idle. A pending request still needs two samples
+    // without an inbound frame before it triggers a probe.
     const requestUnanswered = Effect.gen(function* () {
       let awaitingAtFrames: number | undefined;
       for (;;) {
-        let delay = UNANSWERED_REQUEST_CHECK_NANOS;
+        let delay = requestInterval;
         if (awaitingAtFrames === undefined && lease.session.awaitRequest !== undefined) {
           const parkedAt = yield* Clock.monotonicTimeNanos;
           yield* lease.session.awaitRequest;
-          delay -= ((yield* Clock.monotonicTimeNanos) - parkedAt) % UNANSWERED_REQUEST_CHECK_NANOS;
+          delay -= ((yield* Clock.monotonicTimeNanos) - parkedAt) % requestInterval;
         }
         yield* Effect.sleep(Duration.nanos(delay));
         const frames = yield* lease.session.inboundFrames;
@@ -1268,8 +1301,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let recheck = false;
       let longResume = isLongResume(next);
       let resuming = isResume(next);
+      let stalled =
+        canFailOver &&
+        (next._tag === "RequestUnanswered" ||
+          (next._tag === "Wakeup" && next.reason === "network-changed"))
+          ? yield* Deferred.make<void>()
+          : undefined;
+      let stalledFrames = stalled ? yield* lease.session.inboundFrames : undefined;
       const startSilentSocketCheck = Effect.gen(function* () {
-        silentSocket = yield* Effect.forkChild(awaitSilentSocket(lease, routeKind, longResume));
+        silentSocket = yield* Effect.forkChild(
+          awaitSilentSocket(lease, routeKind, longResume, stalled),
+        );
         recheck = false;
       });
       // The web and desktop foreground probe allows a busy host 15 seconds,
@@ -1315,6 +1357,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           (replacementDue ? Fiber.join(replacementDue) : Effect.never).pipe(
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
+          (stalled ? Deferred.await(stalled) : Effect.never).pipe(
+            Effect.as({ _tag: "RouteStalled" as const }),
+          ),
           // A replacement that fails decides nothing: the probe still does.
           (replacement ? Fiber.await(replacement) : Effect.never).pipe(
             Effect.flatMap((exit) =>
@@ -1324,18 +1369,44 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ),
           ),
         ]);
-        if (probeEvent._tag === "ReplacementDue") {
+        if (probeEvent._tag === "ReplacementDue" || probeEvent._tag === "RouteStalled") {
+          stalled = undefined;
+          let fallback: ConnectionCatalogEntry | undefined;
+          if (probeEvent._tag === "RouteStalled") {
+            if (replacementDue || replacement) continue;
+            if ((yield* lease.session.inboundFrames) !== stalledFrames) continue;
+            const { latest, alternates } = yield* availableAlternates(lease);
+            if (alternates.length === 0) continue;
+            // Keep the original pairing in the entry for routes that borrow it.
+            const active = connectionRoutes(latest).find(
+              (route) =>
+                connectionRouteId(route.target) === connectionRouteId(lease.prepared.target),
+            );
+            fallback = entryWithRoutes(latest, active ? [...alternates, active] : alternates);
+          }
+          if (!fallback) stalledFrames = undefined;
           replacementDue = undefined;
           yield* Ref.set(replacementSynchronizedRoutes, 0);
-          replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+          replacement = yield* connectReplacement(lease, fallback).pipe(
+            Effect.forkIn(supervisorScope),
+          );
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
+          // A frame can beat synchronization between two frame watcher ticks.
+          if (
+            stalledFrames !== undefined &&
+            (yield* lease.session.inboundFrames) !== stalledFrames
+          ) {
+            yield* cancelLosingReplacement;
+            continue;
+          }
           yield* stopSilentSocketCheck;
           replacementReady = true;
           return true;
         }
         if (probeEvent._tag === "SocketAlive") {
+          stalled = undefined;
           silentSocket = undefined;
           if (replacementDue !== undefined) {
             yield* Fiber.interrupt(replacementDue);

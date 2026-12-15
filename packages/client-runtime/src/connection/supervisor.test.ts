@@ -979,6 +979,62 @@ describe("EnvironmentSupervisor", () => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each(["silent", "timeout", "recovered", "frame", "failed"] as const)(
+    "races a stalled direct request against a synchronized relay (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const frames = yield* Ref.make(0);
+        const checks = yield* Ref.make(0);
+        const pending = yield* Ref.make(false);
+        const synchronized = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          prepare: (attempt, target) =>
+            scenario === "failed" && attempt > 1
+              ? Effect.fail(transient("All routes are down."))
+              : Effect.succeed(preparedFor(target)),
+          initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+          probe: () => (scenario === "recovered" ? Effect.sleep("575 millis") : Effect.never),
+          inboundFrames: Ref.get(frames),
+          awaitingReply: (attempt) => (attempt === 1 ? Ref.get(pending) : Effect.succeed(false)),
+          checkHost: () =>
+            Ref.updateAndGet(checks, (count) => count + 1).pipe(
+              Effect.flatMap((count) =>
+                scenario === "timeout"
+                  ? Effect.never
+                  : Effect.succeed<ConnectionDriver.RouteCheck>(
+                      scenario === "recovered" && count > 1 ? "answered" : "silent",
+                    ),
+              ),
+            ),
+          ready: (attempt) =>
+            attempt === 2 && scenario === "frame" ? Deferred.await(synchronized) : Effect.void,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Ref.get(checks)).toBe(0);
+
+        yield* Ref.set(pending, true);
+        yield* TestClock.adjust("1400 millis");
+        if (scenario === "frame") {
+          expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+          yield* Ref.update(frames, (count) => count + 1);
+          yield* Deferred.succeed(synchronized, undefined);
+        }
+        yield* TestClock.adjust("600 millis");
+        const switched = scenario === "silent" || scenario === "timeout";
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target).toEqual(
+          switched ? RELAY_TARGET : LAN_ROUTE.target,
+        );
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(switched ? 2 : 1);
+        if (scenario === "recovered") expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+        if (scenario === "failed") expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        expect(yield* Ref.get(harness.releaseCount)).toBe(switched || scenario === "frame" ? 1 : 0);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("a resume replaces a dead socket without waiting for its probe to time out", () =>
     Effect.gen(function* () {
       // The socket check gives a remote socket 2.5 seconds, and its probe 15.
