@@ -14322,5 +14322,8 @@
         "stopped": "Durchsuchen von T3-Tools abgebrochen"
       }
     ]
-  ]
+  ],
+  "db2ab9179ba7afa9": "Server konnte nicht gestoppt werden",
+  "09592a930d28bb13": "Server",
+  "09756246b4f00416": ["localhost:", ["port"], " stoppen"]
 }

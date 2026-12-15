@@ -15394,5 +15394,8 @@
         "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
       }
     ]
-  ]
+  ],
+  "db2ab9179ba7afa9": "Nie udało się zatrzymać serwera",
+  "09592a930d28bb13": "Serwery",
+  "09756246b4f00416": ["Zatrzymaj localhost:", ["port"]]
 }

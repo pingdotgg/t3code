@@ -14142,5 +14142,8 @@
         "stopped": "Slutade söka bland T3-verktyg"
       }
     ]
-  ]
+  ],
+  "db2ab9179ba7afa9": "Kunde inte stoppa servern",
+  "09592a930d28bb13": "Servrar",
+  "09756246b4f00416": ["Stoppa localhost:", ["port"]]
 }
