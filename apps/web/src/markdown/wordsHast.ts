@@ -470,7 +470,8 @@ function parseSource(
       offsetOf,
     );
   const { root, positioned, hardBreaks } = render();
-  if (hardBreaks.length > 0) {
+  // Only alert detection asks which breaks are Markdown's, so skip the probe render without a marker.
+  if (hardBreaks.length > 0 && source.includes("[!")) {
     if (options.escapeHtml || options.skipHtml || !source.includes("<br />")) {
       for (const { element } of hardBreaks) markdownHardBreaks.add(element);
     } else {

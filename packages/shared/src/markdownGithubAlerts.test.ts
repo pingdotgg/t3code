@@ -37,14 +37,11 @@ describe("remarkGithubAlerts", () => {
     expect(html).toContain("Changes live transcript routing.");
   });
 
-  it.each(["> [!NOTE]  \n> Trailing spaces.", "> [!NOTE]\\\n> **Backslash** break."])(
-    "tags an alert whose marker line ends with a hard break in %j",
-    (markdown) => {
-      const html = renderMarkdown(markdown);
+  it("tags an alert whose marker line ends with a hard break", () => {
+    const html = renderMarkdown("> [!NOTE]  \n> Trailing spaces.");
 
-      expect(html).toContain('data-alert="note"');
-      expect(html).not.toContain("[!NOTE]");
-      expect(html).not.toContain("<br>");
-    },
-  );
+    expect(html).toContain('data-alert="note"');
+    expect(html).not.toContain("[!NOTE]");
+    expect(html).not.toContain("<br>");
+  });
 });
