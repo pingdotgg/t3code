@@ -18,9 +18,9 @@ import {
   type ComposerImageAttachment,
   type ComposerThreadTarget,
 } from "../../composerDraftStore";
-import { msg } from "gt-react";
-import { m } from "../../i18n/messages";
-import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
+import { getMessages, msg } from "gt-react";
+
+import { discardComposerDraftContent } from "../../lib/discardComposerDraft";
 import {
   attachmentContextRecord,
   isSameComposerContextPayload,
@@ -84,18 +84,9 @@ export function matchRestorableQueuedAttachment(input: {
   return { attachment: match.attachment, contextId };
 }
 
-/** Staged attachments upload as soon as they are added, so a dropped edit must release them. */
 export function discardQueuedEditDraft(target: ComposerThreadTarget): void {
-  const store = useComposerDraftStore.getState();
-  const draft = store.getComposerDraft(target);
-  if (draft) {
-    releaseDraftAttachments([...draft.images, ...draft.files]);
-    for (const image of draft.images) {
-      if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
-    }
-  }
-  store.clearComposerContent(target);
-  store.clearDraftThread(target);
+  discardComposerDraftContent(target);
+  useComposerDraftStore.getState().clearDraftThread(target);
 }
 
 export function recoverQueuedMessageEdit(input: {
@@ -166,7 +157,7 @@ export async function prepareQueuedEditAttachments(input: {
 }) {
   const files = input.files.length === 0 ? [] : await input.uploadFiles(input.files);
   if (files.length !== input.files.length)
-    throw new Error(m(msg("Retry or remove failed uploads before saving.")));
+    throw new Error((await getMessages())(msg("Retry or remove failed uploads before saving.")));
   const images = await Promise.all(
     input.images.map(async (image) => ({
       type: "image" as const,

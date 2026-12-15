@@ -50,7 +50,12 @@ export function latestNativeContextUsage(
     )
       continue;
     const run = runs.get(attempt.runId);
-    if (!run || (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)) continue;
+    if (
+      !run ||
+      run.status === "rolled_back" ||
+      (latest && latest.reportedAt >= turn.tokenUsage.updatedAt)
+    )
+      continue;
     latest = {
       usage: {
         usedTokens: turn.tokenUsage.usedTokens,
@@ -135,6 +140,16 @@ export function handoffBudget(input: {
   );
 }
 
+const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+
+// Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
+export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "command_execution" || item.output === undefined) return item;
+  if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
+  const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -180,8 +195,19 @@ export function historicalMessage(
   };
 }
 
-function renderHistoricalMessage(message: OrchestrationV2HistoricalMessage): string {
-  return `[Historical ${message.role}; ${message.kind}; thread=${message.threadId}; run=${message.runId ?? "imported"}; item=${message.itemId}; provider-thread=${message.providerThreadId ?? "none"}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
+function renderHistoricalMessage(
+  message: OrchestrationV2HistoricalMessage,
+  previous?: OrchestrationV2HistoricalMessage,
+): string {
+  const sameRun =
+    message.runId !== null &&
+    previous?.runId === message.runId &&
+    previous.threadId === message.threadId &&
+    previous.providerThreadId === message.providerThreadId;
+  const source = sameRun
+    ? "same thread and run"
+    : `thread=${message.threadId}; run=${message.runId ?? "imported"}; provider-thread=${message.providerThreadId ?? "none"}`;
+  return `[Historical ${message.role}; ${message.kind}; ${source}; item=${message.itemId}; status=${message.status}${message.runStatus === undefined ? "" : `; run-status=${message.runStatus}`}]\n${message.text}`;
 }
 
 export function historyResponseItems(
@@ -190,13 +216,13 @@ export function historyResponseItems(
 ) {
   return [
     { type: "message", role: "user", content: [{ type: "input_text", text: context }] },
-    ...messages.map((message) => ({
+    ...messages.map((message, index) => ({
       type: "message",
       role: message.role,
       content: [
         {
           type: message.role === "user" ? "input_text" : "output_text",
-          text: renderHistoricalMessage(message),
+          text: renderHistoricalMessage(message, messages[index - 1]),
         },
       ],
     })),
@@ -207,7 +233,10 @@ export function renderHistory(
   messages: ReadonlyArray<OrchestrationV2HistoricalMessage>,
   context: string,
 ): string {
-  return [context, ...messages.map(renderHistoricalMessage)].join("\n\n");
+  return [
+    context,
+    ...messages.map((message, index) => renderHistoricalMessage(message, messages[index - 1])),
+  ].join("\n\n");
 }
 
 const jsonByteLength = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
@@ -225,6 +254,7 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -267,6 +297,7 @@ export function selectHistory(input: {
   const tryAdd = (index: number) => {
     const message = messages[index];
     if (message === undefined || selected.has(index) || message.text.length > remaining) return;
+    // Selection visits items out of order. Reserve full IDs until we know which items are adjacent.
     const cost = Math.max(
       Buffer.byteLength(JSON.stringify(historyResponseItems([message], "")[1])) + 1,
       Buffer.byteLength(JSON.stringify(renderHistoricalMessage(message))) + 4,
@@ -275,9 +306,18 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  tryAdd(messages.findLastIndex((message) => message.role === "user"));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
-  tryAdd(messages.findIndex((message) => message.role === "user"));
+  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
+  // tool activity, except the latest activity item (the newest outcome) and the latest file change.
+  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
+    CONVERSATION_KINDS.has(message.kind);
+  tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (isTurn(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
@@ -294,7 +334,7 @@ export function selectHistory(input: {
 export function handoffCoverage(input: {
   readonly threadId: string;
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
-  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  readonly items: ReadonlyArray<{ readonly id: string }>;
 }): string {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
