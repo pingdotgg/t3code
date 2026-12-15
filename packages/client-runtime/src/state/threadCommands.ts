@@ -44,6 +44,7 @@ import {
   markThreadUnread,
   mergeThreadBack,
   promoteQueuedRun,
+  reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
   linkThreadPullRequest,
@@ -87,6 +88,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly workAnchorId?: string;
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
+  readonly throughStart?: boolean;
   readonly runId?: RunId | null;
 };
 
@@ -163,12 +165,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
-      input.detach === undefined && input.gapSeamItemId === undefined && input.runId === undefined
+      input.detach === undefined &&
+        input.gapSeamItemId === undefined &&
+        input.runId === undefined &&
+        input.throughStart === undefined
         ? undefined
         : {
             ...(input.detach === undefined ? {} : { detach: input.detach }),
             ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
             ...(input.runId === undefined ? {} : { runId: input.runId }),
+            ...(input.throughStart === undefined ? {} : { throughStart: input.throughStart }),
           },
     );
   });
@@ -527,6 +533,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     cancelQueuedRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:cancel-queued-run",
       execute: cancelQueuedRun,
+      scheduler,
+      concurrency,
+    }),
+    reorderQueuedRun: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:reorder-queued-run",
+      execute: reorderQueuedRun,
       scheduler,
       concurrency,
     }),

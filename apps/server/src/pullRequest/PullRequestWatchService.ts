@@ -9,6 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -21,6 +22,7 @@ import {
   type PullRequestTargetError,
   type ResolvedTarget,
 } from "./pullRequestTarget.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
@@ -70,6 +72,8 @@ export class PullRequestWatchService extends Context.Service<
         readonly state?: "merged" | "closed";
         /** CI as the start read saw it. Checks that already passed never wake the watch. */
         readonly checksState?: PullRequestChecksState;
+        /** Set when a stop leaves the thread snoozed, so it does not return to the inbox yet. */
+        readonly snoozedUntil?: string;
       },
       | PullRequestWatchFailedError
       | PullRequestWatchFromSubagentError
@@ -132,16 +136,26 @@ const make = Effect.gen(function* () {
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = yield* resolveTarget(input.target, project);
-    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
+    const visibleLinks = threadPullRequestsOf(thread).filter(
+      (link) => link.source !== "stack-dismissed",
+    );
+    // A link made before a repository rename keeps the old name, while its URL names the new one.
+    const before =
+      visibleLinks.find((link) => threadPullRequestKeysEqual(link, target)) ??
+      visibleLinks.find((link) => {
+        const named = sourceControlDefinitions.parseChangeRequestUrl(link.url)?.link;
+        return named !== undefined && threadPullRequestKeysEqual(named, target);
+      });
+    const key = before ?? target;
+    const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(key)}`;
     if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
-        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
+        (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, key),
       );
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
-    const before = watchedLink(thread);
     const wasWatching = before?.watch !== undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.
     const alreadyEnded = (state: "merged" | "closed") => ({
@@ -202,9 +216,9 @@ const make = Effect.gen(function* () {
         type: "thread.pull-request.watch",
         commandId: CommandId.make(`server:mcp-pr-watch:${thread.id}:${uuid}`),
         threadId: thread.id,
-        host: target.host,
-        repository: target.repository,
-        number: target.number,
+        host: key.host,
+        repository: key.repository,
+        number: key.number,
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
@@ -221,11 +235,17 @@ const make = Effect.gen(function* () {
         ),
       );
     const after = yield* requireThread(thread.id);
+    const now = yield* DateTime.now;
+    const snoozedUntil =
+      !watching && after.snoozedUntil != null && DateTime.isGreaterThan(after.snoozedUntil, now)
+        ? DateTime.formatIso(after.snoozedUntil)
+        : undefined;
     return {
       ...target,
       watching: watchedLink(after)?.watch !== undefined,
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
+      ...(snoozedUntil !== undefined && { snoozedUntil }),
     };
   }, Effect.scoped);
 

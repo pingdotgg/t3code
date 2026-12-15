@@ -173,8 +173,18 @@ export function resolveChatCanvasModel({
   const layout = resolveLayout(detailsCardInlineOpen ? detailsCard : null);
   // A closed card reports the presentation it would open in; otherwise opening it under a
   // dragged preview lands inline, flips to a closed popover, and the click does nothing.
+  // Before it has measured, it is assumed to fill its column.
+  const openCard =
+    detailsCard ??
+    (threadRef !== null && preferredDetailsCard && measuredHeight === null
+      ? {
+          left: preferredDetailsCard.x,
+          right: preferredDetailsCard.x + preferredDetailsCard.width,
+          bottom: preferredDetailsCard.y + preferredDetailsCard.height,
+        }
+      : null);
   const openLayout =
-    detailsCardInlineOpen || !detailsCard || !preview ? layout : resolveLayout(detailsCard);
+    detailsCardInlineOpen || !openCard || !preview ? layout : resolveLayout(openCard);
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,

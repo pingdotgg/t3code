@@ -8,6 +8,7 @@ import {
   resolveDevProtocolClient,
   resolveElectronLaunchCommand,
 } from "./electron-launcher.mjs";
+import * as DevAppCleanup from "./dev-app-cleanup.ts";
 import { waitForResources } from "./wait-for-resources.mjs";
 
 const devServerUrl = process.env.VITE_DEV_SERVER_URL?.trim();
@@ -48,6 +49,16 @@ const watchedDirectories = [
 ];
 const forcedShutdownTimeoutMs = 1_500;
 const restartDebounceMs = 120;
+// An app that exits on its own this soon after starting (a crash, or a copy that lost the
+// single-instance lock to a window still running) is retried with backoff, then left stopped
+// until the next rebuild, so the supervisor never respawns it in a loop.
+const quickExitWindowMs = 10_000;
+const maxQuickExits = 3;
+const quickExitBackoffMs = 1_000;
+// Tags our launches; the app's second-instance handler does not focus the running window for them.
+const devSupervisedLaunchFlag = "--t3code-dev-supervised";
+// DesktopLifecycle exits with this code in development to ask us for a relaunch.
+const devRelaunchExitCode = 75;
 const childTreeGracePeriodMs = 1_200;
 const remoteDebuggingPort = process.env.T3CODE_DESKTOP_REMOTE_DEBUGGING_PORT?.trim();
 // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone dev script has no Effect runtime.
@@ -84,6 +95,9 @@ if (devProtocolClient) {
 let shuttingDown = false;
 let restartTimer = null;
 let currentApp = null;
+let quickExits = 0;
+// Bumped by each rebuild, so a crash recovery that started before it stands down.
+let rebuildGeneration = 0;
 let restartQueue = Promise.resolve();
 const expectedExits = new WeakSet();
 const watchers = [];
@@ -96,19 +110,21 @@ function killChildTreeByPid(pid, signal) {
   NodeChildProcess.spawnSync("pkill", [`-${signal}`, "-P", String(pid)], { stdio: "ignore" });
 }
 
-function cleanupStaleDevApps() {
-  if (hostPlatform === "win32") {
-    return;
-  }
+function log(message) {
+  console.error(`[dev-electron] ${message}`);
+}
 
-  const escapedDesktopDir = desktopDir.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  NodeChildProcess.spawnSync(
-    "pkill",
-    ["-f", "--", `(^| )--t3code-dev-root=${escapedDesktopDir}( |$)`],
-    {
-      stdio: "ignore",
-    },
-  );
+// Checkout-scoped cleanup; Windows has no pgrep/pkill, as before.
+function findDevApps() {
+  return hostPlatform === "win32"
+    ? Promise.resolve([])
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.findDevApps(desktopDir));
+}
+
+function terminateDevApps() {
+  return hostPlatform === "win32"
+    ? Promise.resolve()
+    : DevAppCleanup.runDevAppCleanup(DevAppCleanup.terminateDevApps(desktopDir));
 }
 
 function startApp() {
@@ -116,9 +132,10 @@ function startApp() {
     return;
   }
 
-  const electronArgs = remoteDebuggingPort
-    ? [`--remote-debugging-port=${remoteDebuggingPort}`]
-    : [];
+  const electronArgs = [
+    devSupervisedLaunchFlag,
+    ...(remoteDebuggingPort ? [`--remote-debugging-port=${remoteDebuggingPort}`] : []),
+  ];
   const launchArgs = devProtocolClient
     ? electronArgs
     : [...electronArgs, `--t3code-dev-root=${desktopDir}`, "dist-electron/main.cjs"];
@@ -130,27 +147,68 @@ function startApp() {
   });
 
   currentApp = app;
+  let settled = false;
+  const stableTimer = setTimeout(() => {
+    quickExits = 0;
+  }, quickExitWindowMs);
 
-  app.once("error", () => {
+  const onUnexpectedEnd = (reason) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    clearTimeout(stableTimer);
     if (currentApp === app) {
       currentApp = null;
     }
-
-    if (!shuttingDown) {
-      scheduleRestart();
+    if (shuttingDown || expectedExits.has(app) || reason === null) {
+      return;
     }
+    void restartAfterUnexpectedExit(reason);
+  };
+
+  app.once("error", (error) => {
+    onUnexpectedEnd(`failed to start (${error?.message ?? error})`);
   });
 
   app.once("exit", (code, signal) => {
-    if (currentApp === app) {
-      currentApp = null;
+    if (code === devRelaunchExitCode) {
+      onUnexpectedEnd(null);
+      if (!shuttingDown && !expectedExits.has(app)) {
+        quickExits = 0;
+        scheduleRestart();
+      }
+      return;
     }
-
     const exitedAbnormally = signal !== null || code !== 0;
-    if (!shuttingDown && !expectedExits.has(app) && exitedAbnormally) {
-      scheduleRestart();
-    }
+    onUnexpectedEnd(exitedAbnormally ? `exited (${signal ?? `code ${code}`})` : null);
   });
+}
+
+async function restartAfterUnexpectedExit(reason) {
+  // The stable timer resets quickExits once an app has run quickExitWindowMs, so a nonzero count
+  // here means this app died soon after starting.
+  quickExits += 1;
+  const generation = rebuildGeneration;
+  const holders = await findDevApps();
+  // A rebuild during discovery owns the restart now.
+  if (generation !== rebuildGeneration || shuttingDown) {
+    return;
+  }
+  const holderNote =
+    holders.length > 0
+      ? `; T3 Code (Dev) pid ${holders.join(", ")} is still running and holds the single-instance lock`
+      : "";
+  if (quickExits >= maxQuickExits) {
+    log(
+      `T3 Code (Dev) ${reason} ${quickExits} times within ${quickExitWindowMs / 1000}s of starting${holderNote}. ` +
+        "Not relaunching until the next rebuild.",
+    );
+    return;
+  }
+  const delay = quickExitBackoffMs * 2 ** (quickExits - 1);
+  log(`T3 Code (Dev) ${reason}${holderNote}; relaunching in ${delay / 1000}s`);
+  scheduleRestart(delay);
 }
 
 async function stopApp() {
@@ -160,39 +218,28 @@ async function stopApp() {
   }
 
   currentApp = null;
+
   expectedExits.add(app);
+  const exited =
+    app.exitCode !== null || app.signalCode !== null
+      ? Promise.resolve()
+      : new Promise((resolve) => app.once("exit", resolve));
+  app.kill("SIGTERM");
+  killChildTreeByPid(app.pid, "TERM");
+  const timedOut = await Promise.race([
+    exited.then(() => false),
+    new Promise((resolve) => setTimeout(() => resolve(true), forcedShutdownTimeoutMs)),
+  ]);
+  if (timedOut) {
+    killChildTreeByPid(app.pid, "KILL");
+    app.kill("SIGKILL");
+  }
 
-  await new Promise((resolve) => {
-    let settled = false;
-
-    const finish = () => {
-      if (settled) {
-        return;
-      }
-
-      settled = true;
-      resolve();
-    };
-
-    app.once("exit", finish);
-    app.kill("SIGTERM");
-    killChildTreeByPid(app.pid, "TERM");
-    cleanupStaleDevApps();
-
-    setTimeout(() => {
-      if (settled) {
-        return;
-      }
-
-      app.kill("SIGKILL");
-      killChildTreeByPid(app.pid, "KILL");
-      cleanupStaleDevApps();
-      finish();
-    }, forcedShutdownTimeoutMs).unref();
-  });
+  // Also catches copies no child handle points at, such as one orphaned by an earlier supervisor.
+  await terminateDevApps();
 }
 
-function scheduleRestart() {
+function scheduleRestart(delayMs = restartDebounceMs) {
   if (shuttingDown) {
     return;
   }
@@ -211,7 +258,7 @@ function scheduleRestart() {
           startApp();
         }
       });
-  }, restartDebounceMs);
+  }, delayMs);
 }
 
 function startWatchers() {
@@ -224,6 +271,9 @@ function startWatchers() {
           return;
         }
 
+        // A rebuild may fix whatever made the app exit early, so it gets a fresh set of tries.
+        quickExits = 0;
+        rebuildGeneration += 1;
         scheduleRestart();
       },
     );
@@ -265,9 +315,11 @@ async function shutdown(exitCode) {
   process.exit(exitCode);
 }
 
-startWatchers();
-cleanupStaleDevApps();
+// Watchers start after the first cleanup so a rebuild meanwhile cannot run a second cleanup
+// that kills the app this one just launched.
+await terminateDevApps();
 startApp();
+startWatchers();
 
 process.once("SIGINT", () => {
   void shutdown(130);

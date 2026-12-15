@@ -158,7 +158,16 @@ it.effect("resolves only the requested active project page in creation order", (
         auto_pull: 0,
       }));
       yield* sql`INSERT INTO projection_projects ${sql.insert(rows)}`;
-      const first = yield* service.listPage({ cursor: 0, limit: 2 });
+      const spans = new Set<string>();
+      const tracer = Tracer.make({
+        span(options) {
+          spans.add(options.name);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const first = yield* service
+        .listPage({ cursor: 0, limit: 2 })
+        .pipe(Effect.withTracer(tracer));
       assert.deepEqual(
         first.projects.map((project) => project.id),
         ["page:0", "page:2"],
@@ -174,6 +183,9 @@ it.effect("resolves only the requested active project page in creation order", (
       for (;;) {
         if ((yield* PubSub.take(changes)).workspaceRoot === "/work/page-sentinel") break;
       }
+      // Give any folder sync forked by the page a chance to start.
+      yield* Effect.yieldNow;
+      assert.isFalse(spans.has("WorkspaceFolders.discover"));
       assert.deepEqual(
         new Set(yield* Ref.get(inspected)),
         new Set(["/work/page-0", "/work/page-2", "/work/page-sentinel"]),
@@ -498,6 +510,42 @@ it.layer(layerTest)("ProjectService", (it) => {
       assert.deepEqual((yield* update("move", { workspaceRoot: moved })).trackedFolders, [
         { path: path.join(moved, "web"), name: "web", discovered: true },
       ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("a finished clone opens at its subfolder when the checkout has it", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-clone-" }),
+      );
+      yield* fileSystem.makeDirectory(`${checkout}/apps/web`, { recursive: true });
+      const finish = (key: string, subdirectory: string | null) =>
+        Effect.gen(function* () {
+          const projectId = ProjectId.make(`project:clone-${key}`);
+          yield* service.create({
+            commandId: CommandId.make(`command:clone:create:${key}`),
+            projectId,
+            title: "Clone",
+            workspaceRoot: checkout,
+          });
+          const project = yield* service.finishClone({
+            projectId,
+            workspaceRoot: checkout,
+            subdirectory,
+          });
+          yield* service.delete({
+            commandId: CommandId.make(`command:clone:delete:${key}`),
+            projectId,
+          });
+          return project.workspaceRoot;
+        });
+
+      assert.equal(yield* finish("nested", "apps/web"), path.join(checkout, "apps/web"));
+      assert.equal(yield* finish("missing", "apps/gone"), checkout);
+      assert.equal(yield* finish("escape", "../"), checkout);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

@@ -151,16 +151,16 @@ function PreviewPane(props: { readonly tokens: Theme }) {
         style={{ background: t.card }}
       >
         <View layout={{ width: 5, height: 5 }} style={{ background: t.primary, cornerRadius: 3 }} />
-        <View layout={{ flex: 1, height: 3 }} style={{ background: t.tertiary, cornerRadius: 2 }} />
+        <View layout={{ flex: 1, height: 3 }} style={{ background: t.muted, cornerRadius: 2 }} />
       </View>
       <View layout={{ flex: 1, justifyContent: "space-between", padding: 4 }}>
         <View layout={{ gap: 3 }}>
-          <Bar fraction={0.72} height={5} color={t.subtle} />
-          <Bar fraction={0.46} height={5} color={t.subtle} />
+          <Bar fraction={0.72} height={5} color={t.subtleStrong} />
+          <Bar fraction={0.46} height={5} color={t.subtleStrong} />
         </View>
         <View layout={{ gap: 3, paddingBottom: 6 }}>
           <Bar fraction={0.78} height={10} color={t.userBubble} trailing />
-          <Bar fraction={0.38} height={3} color={t.tertiary} trailing />
+          <Bar fraction={0.38} height={3} color={t.muted} trailing />
         </View>
       </View>
     </View>
@@ -188,7 +188,7 @@ function ModeCard(props: {
     >
       <View
         layout={{ width: 56, height: 96, alignSelf: "center", padding: 3, borderWidth: 1.5 }}
-        style={{ borderColor: theme.border, cornerRadius: 16, background: theme.sheet }}
+        style={{ borderColor: theme.border, cornerRadius: 16, background: theme.drawer }}
       >
         <View
           layout={{ flex: 1, flexDirection: "row", overflow: "hidden" }}
@@ -205,7 +205,7 @@ function ModeCard(props: {
       <Text
         fontSize={16}
         fontWeight={props.selected ? "bold" : "regular"}
-        color={props.selected ? theme.foreground : theme.secondary}
+        color={props.selected ? theme.foreground : theme.muted}
         textAlign="center"
       >
         {props.label}
@@ -221,7 +221,7 @@ function previewColorsFor(
 ) {
   if (themeId === "material-you" && systemPalettes !== null) {
     const p = systemPalettes[appearance];
-    return { canvas: p.surface, accent: p.tertiary, messageAction: p.primary };
+    return { canvas: p.surface, accent: p.primary, messageAction: p.tertiary };
   }
   return getMobileThemePreviewColors(themeId, appearance);
 }
@@ -283,7 +283,7 @@ function Orb(props: {
           <Icon
             name={props.appearance === "light" ? "sun.max" : "moon"}
             size={12}
-            color={theme.foreground}
+            color={theme.icon}
           />
         </View>
       ) : null}
@@ -369,7 +369,7 @@ function FontSizeSliderRow(props: {
         <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
           {props.label}
         </Text>
-        <Text fontSize={15} color={theme.secondary}>
+        <Text fontSize={15} color={theme.muted}>
           {props.valueLabel}
         </Text>
       </View>
@@ -452,7 +452,7 @@ function FontMenuRow<Id extends string>(props: {
       <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
         {props.label}
       </Text>
-      <Text fontSize={15} color={theme.secondary}>
+      <Text fontSize={15} color={theme.muted}>
         {selected === undefined ? "" : m(selected.label)}
       </Text>
       <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
