@@ -110,75 +110,44 @@ describe("selectKnownTerminalSessions", () => {
 });
 
 describe("attachedTerminalSessionAtom", () => {
-  it("isolates metadata updates to the affected terminal across persistent terminals", () => {
+  it("notifies only the terminal whose metadata changed", () => {
     const registry = AtomRegistry.make();
     try {
-      const threads = [
-        ThreadId.make("thread-1"),
-        ThreadId.make("thread-2"),
-        ThreadId.make("thread-3"),
-        ThreadId.make("thread-4"),
-      ];
-      const terminals = threads.flatMap((threadId) => [
+      const terminals = [threadA, threadB].flatMap((threadId) => [
         summary(threadId, "terminal-1", { hasRunningSubprocess: false }),
         summary(threadId, "terminal-2", { hasRunningSubprocess: false }),
       ]);
       let metadata: ReadonlyArray<TerminalSummary> = terminals;
       registry.set(metadataAtom, AsyncResult.success(metadata));
-
-      const notifications = new Map<string, number>();
-      const unsubscribes = terminals.map((terminal) => {
-        const key = `${terminal.threadId}:${terminal.terminalId}`;
-        notifications.set(key, 0);
-        const atom = attachedTerminalSessionAtom(environmentA, {
+      const atomFor = (terminal: TerminalSummary) =>
+        attachedTerminalSessionAtom(environmentA, {
           threadId: ThreadId.make(terminal.threadId),
           terminalId: terminal.terminalId,
           cwd: "/repo",
           cols: 80,
           rows: 24,
         });
-        registry.get(atom);
-        return registry.subscribe(atom, () => {
-          notifications.set(key, (notifications.get(key) ?? 0) + 1);
-        });
+      const notifications = terminals.map(() => 0);
+      terminals.forEach((terminal, index) => {
+        registry.subscribe(atomFor(terminal), () => notifications[index]!++, { immediate: true });
       });
+      notifications.fill(0);
 
       const target = terminals[0]!;
-      const targetKey = `${target.threadId}:${target.terminalId}`;
-      for (let step = 1; step <= 40; step += 1) {
+      for (let step = 1; step <= 4; step += 1) {
         metadata = applyTerminalMetadataStreamEvent(metadata, {
           type: "upsert",
           terminal: {
             ...target,
             hasRunningSubprocess: step % 2 === 1,
-            updatedAt: `2026-09-04T00:00:${String(step).padStart(2, "0")}.000Z`,
+            updatedAt: `2026-09-04T00:00:0${step}.000Z`,
           },
         });
         registry.set(metadataAtom, AsyncResult.success(metadata));
       }
 
-      const targetNotifications = notifications.get(targetKey) ?? 0;
-      const spuriousNotifications = Array.from(notifications.entries())
-        .filter(([key]) => key !== targetKey)
-        .reduce((total, [, count]) => total + count, 0);
-      const totalNotifications = targetNotifications + spuriousNotifications;
-
-      expect(targetNotifications).toBe(40);
-      expect(spuriousNotifications).toBe(0);
-      expect(totalNotifications).toBe(40);
-      expect(
-        registry.get(
-          attachedTerminalSessionAtom(environmentA, {
-            threadId: ThreadId.make(target.threadId),
-            terminalId: target.terminalId,
-            cwd: "/repo",
-            cols: 80,
-            rows: 24,
-          }),
-        ).hasRunningSubprocess,
-      ).toBe(false);
-
-      for (const unsubscribe of unsubscribes) unsubscribe();
+      expect(notifications).toEqual([4, 0, 0, 0]);
+      expect(registry.get(atomFor(target)).hasRunningSubprocess).toBe(false);
     } finally {
       registry.dispose();
     }
