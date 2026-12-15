@@ -50,6 +50,8 @@ function setup(
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
         captureAttachmentInsertion: () => undefined,
+        waitForComposition: () => undefined,
+        requestSelectionRange: vi.fn(),
         requestCitationComment: vi.fn(),
         readSnapshot: () => ({
           value: prompt,
