@@ -57,6 +57,7 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
+    ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -312,12 +313,14 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     "src/routes/{-$locale}/about.tsx",
     "src/routes/{-$locale}.about.tsx:3:5",
     "src/routes/files/{$}.tsx",
+    "posts.{-$category}.tsx:3",
+    "files.{$}.tsx#L10",
   ])("links the param route %s in inline code and markdown", (route) => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test(route)).toBe(true);
     expect(parseMarkdownFileLink(route)).not.toBeNull();
   });
 
-  it.each(["${dir}/file.ts", "${$locale}/file.ts"])(
+  it.each(["${dir}/file.ts", "${$locale}/file.ts", "${dir}.ts:3", "${$locale}.ts:3"])(
     "keeps the template expression %s out of inline code and markdown file links",
     (text) => {
       expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
