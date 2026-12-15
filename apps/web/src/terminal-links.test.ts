@@ -249,6 +249,22 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each(["/home/me/game/main.odin", String.raw`C:\game\main.odin`])(
+    "falls back to the line and column of the Odin error in %s",
+    (path) => {
+      const text = `${path}(12:5)`;
+      expect(extractTerminalLinks(`${text} Error: Undeclared name: x`)).toEqual([
+        {
+          kind: "path",
+          text,
+          start: 0,
+          end: text.length,
+          fallback: { text: `${path}:12:5`, end: text.length },
+        },
+      ]);
+    },
+  );
+
   it.each(["Makefile:2: warning: overriding recipe", "see Makefile:2: *** missing separator"])(
     "leaves the makefile in %j unlinked",
     (line) => {
