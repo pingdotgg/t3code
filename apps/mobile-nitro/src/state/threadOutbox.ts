@@ -242,7 +242,7 @@ const inFlight = new Set<MessageId>();
  */
 type DeliveredChat = Pick<
   QueuedNewChat,
-  "environmentId" | "threadId" | "messageId" | "text" | "createdAt"
+  "environmentId" | "threadId" | "messageId" | "text" | "createdAt" | "failure"
 > & {
   readonly attachments: QueuedNewChat["attachments"] | ReadonlyArray<ChatAttachment>;
 };

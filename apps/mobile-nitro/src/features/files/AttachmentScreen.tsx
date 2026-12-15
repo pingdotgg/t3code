@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
@@ -19,6 +20,8 @@ import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
+import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -70,12 +73,65 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
  * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, ZIP).
  */
 export function ThreadAttachmentScreen() {
+  const params = useRoute().params as DetailRoutes["ThreadAttachment"];
+  const { attachment, environmentId, threadId } = params;
+  return "id" in attachment ? (
+    <AttachmentContent environmentId={environmentId} attachment={attachment} />
+  ) : (
+    <PendingRecording environmentId={environmentId} threadId={threadId} attachment={attachment} />
+  );
+}
+
+type AttachmentParams = DetailRoutes["ThreadAttachment"];
+
+// The outbox removes local files on delivery, even when the viewer is still open.
+function PendingRecording(
+  props: AttachmentParams & {
+    readonly attachment: Extract<AttachmentParams["attachment"], { recordingIndex: number }>;
+  },
+) {
+  const m = useMessages();
+  const theme = useTheme();
+  const { environmentId, threadId, attachment } = props;
+  const threadRef = { environmentId, threadId };
+  const pending = useAtomValue(threadPendingMessageAtom(scopedThreadKey(threadRef)));
+  const delivered = useAtomValue(
+    environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef),
+    (items) => {
+      const item = items.find(
+        ({ item }) => item.type === "user_message" && item.messageId === attachment.messageId,
+      )?.item;
+      return item?.type === "user_message" ? item.attachments : undefined;
+    },
+  );
+  const files =
+    delivered ?? (pending?.messageId === attachment.messageId ? pending.attachments : []);
+  const file = files.filter((file) => voiceMessageDuration(file) !== null)[
+    attachment.recordingIndex
+  ];
+  const [opened, setOpened] = useState<Extract<AttachmentParams["attachment"], { id: string }>>();
+  if (opened) return <AttachmentContent environmentId={environmentId} attachment={opened} />;
+  if (file && "type" in file) setOpened(file);
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar title={{ text: m(msg("Audio")) }} />
+      <ListMessage
+        icon={pending?.failure ? "exclamationmark.triangle" : "ellipsis"}
+        title={pending?.failure ?? m(msg("Loading file..."))}
+      />
+    </View>
+  );
+}
+
+function AttachmentContent(props: {
+  readonly environmentId: AttachmentParams["environmentId"];
+  readonly attachment: Extract<AttachmentParams["attachment"], { id: string }>;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const params = useRoute().params as DetailRoutes["ThreadAttachment"];
-  const { attachment } = params;
-  const url = useAssetUrl(params.environmentId, {
+  const { attachment } = props;
+  const url = useAssetUrl(props.environmentId, {
     _tag: "attachment",
     attachmentId: attachment.id,
     fileName: attachment.name,

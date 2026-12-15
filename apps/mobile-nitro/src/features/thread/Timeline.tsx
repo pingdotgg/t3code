@@ -80,7 +80,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openScheduledTask } from "../../navigation/rootNavigation.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type DraftAttachment, previewDraftAttachments } from "../../state/composerAttachments.ts";
+import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -693,6 +693,7 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
@@ -789,11 +790,22 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {recordings.map((recording) => (
+            {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
                 layout={{ alignSelf: "flex-start" }}
-                onPress={() => previewDraftAttachments(recordings, recording.id)}
+                onPress={() =>
+                  navigation.push("ThreadAttachment", {
+                    ...threadRef,
+                    attachment: {
+                      messageId: message.id,
+                      recordingIndex: index,
+                      name: recording.name,
+                      mimeType: recording.mimeType,
+                      sizeBytes: recording.sizeBytes,
+                    },
+                  })
+                }
               >
                 <VoiceMessage duration={voiceMessageDuration(recording)!} />
               </Pressable>
