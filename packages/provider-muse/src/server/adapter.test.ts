@@ -1076,6 +1076,31 @@ describe("MuseAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
+  it.effect(
+    "settles a subagent whose spawn never opened a child session when the turn completes",
+    () =>
+      Effect.gen(function* () {
+        const fake = yield* makeMuse();
+        const { harness, thread } = yield* openMuse(fake);
+        const { turn, nativeId } = yield* startTurn(thread, fake);
+        // A failed subagent_spawn: Muse starts the item, never names a child session, never completes it.
+        yield* fake.emit("item/started", {
+          turnId: nativeId,
+          item: subagentItem(nativeId, { childSessionId: undefined, objective: "Check the thing" }),
+        });
+        yield* harness.awaitEventOf(
+          "provider_thread.updated",
+          (event) => (event.providerThread.pendingBackgroundTasks?.length ?? 0) > 0,
+        );
+        yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
+        assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
+        const roster = harness.eventsOf("provider_thread.updated").at(-1);
+        assert.deepStrictEqual(roster?.providerThread.pendingBackgroundTasks ?? [], []);
+        const subagent = harness.eventsOf("subagent.updated").at(-1);
+        assert.strictEqual(subagent?.subagent.status, "failed");
+      }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
   it.effect("lists a running subagent under its turn item's native id as Muse reveals it", () =>
     Effect.gen(function* () {
       const fake = yield* makeMuse();
