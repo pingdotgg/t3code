@@ -360,13 +360,13 @@ describe("AgentScope service", () => {
               "[Slice]\nIOWeight=10\n",
             );
             const parentDropIn = writeFile(
-              NodePath.join(root, "app-t3code.slice.d", "background.conf"),
-              "[Unit]\nTasksMax=5%\n[Slice]\n# host override\nCPUWeight = idle\n",
+              NodePath.join(root, "my slice", "background.conf"),
+              "[Unit]\nTasksMax=5%\n[Slice]\n# host override\nCPUWeight\\\n=idle\n",
             );
             units.set("app-t3code.slice", {
               activeState: "active",
               result: "success",
-              dropInPaths: [runtimeParentDropIn, "[unprintable]", parentDropIn],
+              dropInPaths: [runtimeParentDropIn, `"${parentDropIn}"`],
             });
 
             const agentsFragment = writeFile(

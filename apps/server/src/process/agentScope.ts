@@ -94,11 +94,30 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 }
 
 function parseDropInPaths(value: string): ReadonlyArray<string> {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return [];
-  // `systemctl show` separates strv items with spaces and prints paths containing
-  // spaces or newlines as `[unprintable]`. Keep only real absolute paths.
-  return trimmed.split(/\s+/).filter((token) => token.startsWith("/"));
+  // `systemctl show` formats string arrays via `shell_maybe_quote` separated by spaces.
+  const paths: Array<string> = [];
+  let i = 0;
+  while (i < value.length) {
+    while (i < value.length && /\s/.test(value.charAt(i))) i += 1;
+    if (i >= value.length) break;
+    let token = "";
+    if (value.charAt(i) === '"') {
+      i += 1;
+      while (i < value.length && value.charAt(i) !== '"') {
+        if (value.charAt(i) === "\\" && i + 1 < value.length) i += 1;
+        token += value.charAt(i);
+        i += 1;
+      }
+      if (i < value.length && value.charAt(i) === '"') i += 1;
+    } else {
+      while (i < value.length && !/\s/.test(value.charAt(i))) {
+        token += value.charAt(i);
+        i += 1;
+      }
+    }
+    if (token.startsWith("/")) paths.push(token);
+  }
+  return paths;
 }
 
 /**
@@ -108,29 +127,26 @@ function parseDropInPaths(value: string): ReadonlyArray<string> {
 function parseConfiguredSliceProperties(text: string): ReadonlySet<string> {
   const keys = new Set<string>();
   let inSliceSection = false;
-  let continuing = false;
+  let logicalLine = "";
   for (const rawLine of text.split("\n")) {
     const lineNoCr = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     const trimmed = lineNoCr.trim();
     if (trimmed.startsWith("#") || trimmed.startsWith(";")) continue;
-    if (trimmed.length === 0) {
-      continuing = false;
+    if (lineNoCr.endsWith("\\")) {
+      logicalLine += `${lineNoCr.slice(0, -1)} `;
       continue;
     }
-    const endsWithContinuation = lineNoCr.endsWith("\\");
-    if (continuing) {
-      continuing = endsWithContinuation;
-      continue;
-    }
-    continuing = endsWithContinuation;
-    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-      inSliceSection = trimmed === "[Slice]";
+    const combined = (logicalLine + lineNoCr).trim();
+    logicalLine = "";
+    if (combined.length === 0) continue;
+    if (combined.startsWith("[") && combined.endsWith("]")) {
+      inSliceSection = combined === "[Slice]";
       continue;
     }
     if (!inSliceSection) continue;
-    const equals = trimmed.indexOf("=");
+    const equals = combined.indexOf("=");
     if (equals > 0) {
-      const key = trimmed.slice(0, equals).trim();
+      const key = combined.slice(0, equals).trim();
       if (key.length > 0) keys.add(key);
     }
   }
