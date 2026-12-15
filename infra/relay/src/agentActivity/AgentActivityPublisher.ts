@@ -80,6 +80,7 @@ const make = Effect.gen(function* () {
     readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
     readonly targets: ReadonlyArray<LiveActivities.TargetRow>;
     readonly state: RelayAgentActivityState | null;
+    readonly repeat: boolean;
     readonly nowMs: number;
   }) {
     const { targets } = input;
@@ -98,12 +99,16 @@ const make = Effect.gen(function* () {
       targets,
       Effect.fnUntraced(function* (target) {
         if (target.platform === "android") {
-          return yield* fcmDeliveries.enqueue({ target, state: input.state });
+          return yield* fcmDeliveries.enqueue({
+            target,
+            state: input.state,
+            ...(input.repeat ? { silent: true } : {}),
+          });
         }
         return yield* apnsDeliveries.sendForTarget({
           target,
           aggregate: liveActivityAggregate,
-          state: input.deliveryUser.notificationsEnabled ? input.state : null,
+          state: input.deliveryUser.notificationsEnabled && !input.repeat ? input.state : null,
           nowMs: input.nowMs,
         });
       }),
@@ -205,12 +210,19 @@ const make = Effect.gen(function* () {
         "relay.thread_id": input.threadId,
         "relay.agent_activity.phase": input.state?.phase ?? "deleted",
       });
+      // The same phase at the same time is the same wait or result republished (e.g. after a
+      // rename): cards still update, but notification-only alerts must not ring again.
+      let repeat = false;
       if (input.state) {
         // Retain terminal rows until cron pruning so completed threads remain visible alongside active ones.
-        yield* rows.upsert({
+        const previous = yield* rows.upsert({
           environmentPublicKey: input.environmentPublicKey,
           state: input.state,
         });
+        repeat =
+          previous !== null &&
+          previous.phase === input.state.phase &&
+          previous.updatedAt === input.state.updatedAt;
       } else {
         yield* rows.remove({
           environmentId: input.environmentId,
@@ -231,6 +243,7 @@ const make = Effect.gen(function* () {
             deliveryUser,
             targets,
             state: input.state,
+            repeat,
             nowMs: now.epochMilliseconds,
           }),
         { concurrency: 4 },

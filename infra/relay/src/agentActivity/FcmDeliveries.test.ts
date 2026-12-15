@@ -135,7 +135,7 @@ function harness() {
       clearExpiredAggregates: Effect.void,
     }),
     Layer.succeed(AgentActivityRows.AgentActivityRows, {
-      upsert: () => Effect.void,
+      upsert: () => Effect.succeed(null),
       remove: () => Effect.void,
       prune: Effect.void,
       listForUser: () =>
@@ -373,6 +373,20 @@ describe("Android delivery routing", () => {
         alert_body: "Done: Project",
       });
       expect(h.sent[0]?.data.user_id).toBe("user");
+    }).pipe(Effect.provide(h.layer));
+  });
+
+  it.effect("does not alert again for a silent republish of the same completion", () => {
+    const h = harness();
+    h.current.state = { ...state, phase: "completed" };
+    h.current.target.preferences_json = encodeJson({
+      ...preferences,
+      liveActivitiesEnabled: false,
+    });
+    return Effect.gen(function* () {
+      const delivery = yield* FcmDeliveries.FcmDeliveries;
+      yield* delivery.process({ ...h.job, state: h.current.state, silent: true });
+      expect(h.sent.some((message) => message.data.alert_title !== undefined)).toBe(false);
     }).pipe(Effect.provide(h.layer));
   });
 

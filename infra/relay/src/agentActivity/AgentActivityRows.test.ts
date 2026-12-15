@@ -51,4 +51,28 @@ describe("AgentActivityRows", () => {
       ]);
     }),
   );
+
+  it.effect("returns the state each upsert replaced", () =>
+    Effect.gen(function* () {
+      const { layer } = yield* makePgliteRelayDb;
+      const rows = yield* Effect.service(AgentActivityRows.AgentActivityRows).pipe(
+        Effect.provide(AgentActivityRows.layer.pipe(Layer.provide(layer))),
+      );
+      const state: RelayAgentActivityState = {
+        environmentId: "env-1" as RelayAgentActivityState["environmentId"],
+        threadId: "thread-1" as RelayAgentActivityState["threadId"],
+        projectTitle: "Project",
+        threadTitle: "Thread",
+        modelTitle: "gpt-5.4",
+        phase: "completed",
+        headline: "Done",
+        updatedAt: "2026-06-01T00:00:00.000Z",
+        deepLink: "/threads/env-1/thread-1",
+      };
+      expect(yield* rows.upsert({ environmentPublicKey: "key-1", state })).toBeNull();
+      const renamed = { ...state, threadTitle: "Renamed" };
+      expect(yield* rows.upsert({ environmentPublicKey: "key-1", state: renamed })).toEqual(state);
+      expect(yield* rows.upsert({ environmentPublicKey: "key-2", state })).toBeNull();
+    }),
+  );
 });

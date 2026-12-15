@@ -94,7 +94,7 @@ function makeAgentActivityRows(
   overrides: Partial<AgentActivityRows.AgentActivityRows["Service"]> = {},
 ): AgentActivityRows.AgentActivityRows["Service"] {
   return {
-    upsert: () => Effect.void,
+    upsert: () => Effect.succeed(null),
     remove: () => Effect.void,
     prune: Effect.void,
     listForUser: () => Effect.succeed([state]),
@@ -204,6 +204,77 @@ describe("AgentActivityPublisher", () => {
                   sendForTarget: (input) =>
                     Effect.sync(() => {
                       appleDevices.push(input.target.device_id);
+                      return null;
+                    }),
+                }),
+              ),
+              Layer.succeed(FcmDeliveries.FcmDeliveries, {
+                enqueue: (input) =>
+                  Effect.sync(() => {
+                    fcmCalls.push(input);
+                    return null;
+                  }),
+                process: () => Effect.void,
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("republishing the same activity updates cards without alerting again", () => {
+    const android = { ...target("android"), platform: "android" as const, ios_major_version: null };
+    const ios = target("ios");
+    const completed = { ...state, phase: "completed" as const };
+    const renamed = { ...completed, threadTitle: "Renamed thread" };
+    const nextRun = { ...renamed, updatedAt: "1970-01-01T00:01:00.000Z" };
+    let stored: RelayAgentActivityState | null = null;
+    const fcmCalls: Array<Parameters<FcmDeliveries.FcmDeliveries["Service"]["enqueue"]>[0]> = [];
+    const appleStates: Array<RelayAgentActivityState | null | undefined> = [];
+    return Effect.gen(function* () {
+      const publisher = yield* AgentActivityPublisher.AgentActivityPublisher;
+      for (const next of [completed, renamed, nextRun]) {
+        yield* publisher.publish({
+          environmentId: state.environmentId,
+          environmentPublicKey: "key",
+          threadId: state.threadId,
+          state: next,
+        });
+      }
+      expect(appleStates).toEqual([completed, null, nextRun]);
+      expect(fcmCalls).toEqual([
+        { target: android, state: completed },
+        { target: android, state: renamed, silent: true },
+        { target: android, state: nextRun },
+      ]);
+    }).pipe(
+      Effect.provide(
+        AgentActivityPublisher.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(
+                AgentActivityRows.AgentActivityRows,
+                makeAgentActivityRows({
+                  upsert: (input) =>
+                    Effect.sync(() => {
+                      const previous = stored;
+                      stored = input.state;
+                      return previous;
+                    }),
+                }),
+              ),
+              Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
+              Layer.succeed(
+                LiveActivities.LiveActivities,
+                makeLiveActivities({ listTargets: () => Effect.succeed([android, ios]) }),
+              ),
+              Layer.succeed(
+                ApnsDeliveries.ApnsDeliveries,
+                makeApnsDeliveries({
+                  sendForTarget: (input) =>
+                    Effect.sync(() => {
+                      appleStates.push(input.state);
                       return null;
                     }),
                 }),
