@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { NO_FSMONITOR_ARGS } from "./VcsProcess.ts";
 import { indexEntryStat, parseIndex, restatIndex, type IndexEntryStat } from "./gitIndexStat.ts";
 
 const KEEP_PER_REPOSITORY = 3;
@@ -50,7 +51,6 @@ const CACHE_INDEX_CONFIG = [
   "index.skipHash=false",
   "core.splitIndex=false",
   "core.untrackedCache=false",
-  "core.fsmonitor=false",
   "core.sparseCheckout=false",
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
@@ -121,7 +121,9 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   // Bumped by `clear`, so a build that started before it does not publish its result.
   let generation = 0;
   let claimedPrimaryRoot: string | null = null;
-  const { cacheDir, execute } = input;
+  const { cacheDir } = input;
+  const execute: typeof input.execute = (command) =>
+    input.execute({ ...command, args: [...NO_FSMONITOR_ARGS, ...command.args] });
   const ownerMarker = `${OWNER_PREFIX}${NodeCrypto.createHash("sha256")
     .update(path.resolve(cacheDir))
     .digest("hex")

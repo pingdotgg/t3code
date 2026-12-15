@@ -89,9 +89,10 @@ export const GIT_INDEX_LOCKED_DETAIL =
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
 
+export const NO_FSMONITOR_ARGS = ["-c", "core.fsmonitor=false"] as const;
+
 export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
-  "-c",
-  "core.fsmonitor=false",
+  ...NO_FSMONITOR_ARGS,
   "-c",
   "core.untrackedCache=false",
 ] as const;

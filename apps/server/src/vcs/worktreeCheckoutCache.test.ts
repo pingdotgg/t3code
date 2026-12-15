@@ -559,7 +559,7 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("moves an older cached checkout to the requested commit", () =>
+  it.effect("updates an older cached checkout without calling fsmonitor", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       yield* fixture.build(yield* fixture.create("base", "main", false));
@@ -568,10 +568,15 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       NodeFS.rmSync(NodePath.join(fixture.repo, "run.bat"));
       sh(fixture.repo, ["add", "-A"]);
       sh(fixture.repo, ["commit", "-qm", "newer"]);
+      sh(fixture.repo, ["config", "core.fsmonitor", "echo ran >> fsmonitor-runs; false"]);
 
       const fast = yield* fixture.create("fast");
       assert.isFalse(fixture.checkedOutWithGit("fast"));
       const stock = yield* fixture.create("stock", "main", false);
+      for (const cwd of [fast, stock, fixture.repo]) {
+        assert.isFalse(NodeFS.existsSync(NodePath.join(cwd, "fsmonitor-runs")), cwd);
+      }
+      sh(fixture.repo, ["config", "--unset", "core.fsmonitor"]);
       assert.deepStrictEqual(snapshot(fast), snapshot(stock));
       assert.equal(sh(fast, ["status", "--porcelain"]), "");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),

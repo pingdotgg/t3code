@@ -8026,8 +8026,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.gen(function* () {
               if (
                 ChildProcess.isStandardCommand(command) &&
-                command.args[0] === "submodule" &&
-                command.args[1] === "update"
+                command.args.includes("submodule") &&
+                command.args.includes("update")
               ) {
                 yield* Deferred.succeed(updateStarted, undefined);
                 yield* Deferred.await(releaseUpdate);

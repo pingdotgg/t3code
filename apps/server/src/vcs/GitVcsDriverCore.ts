@@ -61,6 +61,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  NO_FSMONITOR_ARGS,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -8943,7 +8944,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       runGit(
         "GitVcsDriver.createWorktree.refreshIndex",
         worktreePath,
-        ["update-index", "-q", "--refresh", "--force-write-index"],
+        [...NO_FSMONITOR_ARGS, "update-index", "-q", "--refresh", "--force-write-index"],
         { timeoutMs: WORKTREE_INDEX_REFRESH_TIMEOUT_MS, env },
       );
     const checkoutSecond = yield* indexSecond;
@@ -9109,6 +9110,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.createWorktree.updateSubmodules",
           cwd,
           [
+            ...NO_FSMONITOR_ARGS,
             "submodule",
             "update",
             "--init",
@@ -9257,7 +9259,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* runGit(
         "GitVcsDriver.createWorktree.initSubmodules",
         worktreePath,
-        ["submodule", "init"],
+        [...NO_FSMONITOR_ARGS, "submodule", "init"],
         { writesSharedConfig: true },
       ).pipe(
         Effect.andThen(checkOutUncheckedSubmodules(worktreePath)),
@@ -9452,6 +9454,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.createWorktree",
           input.cwd,
           [
+            ...NO_FSMONITOR_ARGS,
             "-c",
             `checkout.workers=${checkoutWorkers}`,
             "worktree",
@@ -9481,13 +9484,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 yield* runGit(
                   "GitVcsDriver.createWorktree.sparseCheckout",
                   worktreePath,
-                  ["sparse-checkout", "set", "--no-cone", "--stdin"],
+                  [...NO_FSMONITOR_ARGS, "sparse-checkout", "set", "--no-cone", "--stdin"],
                   { stdin: sparsePatterns, writesSharedConfig: true },
                 );
                 yield* executeGitWithStableDiagnostics(
                   "GitVcsDriver.createWorktree.checkout",
                   worktreePath,
-                  ["-c", `checkout.workers=${checkoutWorkers}`, "checkout"],
+                  [...NO_FSMONITOR_ARGS, "-c", `checkout.workers=${checkoutWorkers}`, "checkout"],
                   {
                     fallbackErrorDetail: "git checkout failed",
                     timeoutMs: null,
