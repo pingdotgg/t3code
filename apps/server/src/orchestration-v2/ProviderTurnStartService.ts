@@ -1765,20 +1765,20 @@ export const layer: Layer.Layer<
       // A scheduled side session can leave the last visible answer outside the conversation we resume.
       const followUp = resumeSource ?? run;
       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+      const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
       let firstSend = followUp;
-      const previous = projection.runs.findLast((source) => {
-        if (source.ordinal >= followUp.ordinal) return false;
-        if (
-          source.ordinal !== firstSend.ordinal - 1 ||
-          source.status !== "failed" ||
-          source.freshContext ||
-          source.providerThreadId !== providerThread.id ||
-          deliveredRunIds().has(source.id)
-        )
-          return true;
-        firstSend = source;
-        return false;
-      });
+      let previous = earlierRuns.pop();
+      while (
+        previous !== undefined &&
+        previous.ordinal === firstSend.ordinal - 1 &&
+        previous.status === "failed" &&
+        !previous.freshContext &&
+        previous.providerThreadId === providerThread.id &&
+        !deliveredRunIds().has(previous.id)
+      ) {
+        firstSend = previous;
+        previous = earlierRuns.pop();
+      }
       const eligibleReply = (reply: typeof message) =>
         reply.createdBy === "user" &&
         reply.scheduledTaskId === undefined &&
