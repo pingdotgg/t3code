@@ -368,9 +368,35 @@ function CoverBeat({ model, vp }: BeatProps) {
         style={
           portrait
             ? { left: m, top: Math.min(hy + depth + 20, h - 108), ...d(620) }
-            : { right: m, bottom: h - hy + 16, ...d(620) }
+            : {
+                right: m,
+                bottom: h - hy + 16,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-end",
+                gap: 8,
+                ...d(620),
+              }
         }
       >
+        {!portrait && model.environmentLabels.length > 0 ? (
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: 6 }}>
+            {model.environmentLabels.map((label) => (
+              <span
+                key={label}
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: 8,
+                  background: "rgba(244,239,230,0.07)",
+                  border: "1px solid rgba(244,239,230,0.12)",
+                  color: "rgba(244,239,230,0.82)",
+                }}
+              >
+                {label}
+              </span>
+            ))}
+          </div>
+        ) : null}
         <b>{rangeStr}</b>
       </div>
     </>
@@ -2052,7 +2078,7 @@ function Chrome({
 
   return (
     <div className="hg-chrome" aria-hidden={live ? undefined : "true"}>
-      <WrappedHead year={year} live={live} />
+      {index > 0 ? <WrappedHead year={year} live={live} /> : null}
 
       <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
         <button

@@ -38,9 +38,11 @@ function T3HeaderMark() {
 
 function GraphicWrappedShell({
   isPulling = false,
+  showHeader = true,
   children,
 }: {
   readonly isPulling?: boolean;
+  readonly showHeader?: boolean;
   readonly children: React.ReactNode;
 }) {
   return (
@@ -73,24 +75,26 @@ function GraphicWrappedShell({
         ) : null}
       </div>
 
-      <header
-        className={cn(
-          "relative z-10 flex items-center justify-between px-[clamp(24px,4.4vw,88px)] text-[clamp(19px,1.85vw,26px)] leading-none font-semibold tracking-[-0.02em]",
-          isElectron ? "pt-[clamp(38px,4.4vh,46px)]" : "pt-[clamp(16px,3.2vh,34px)]",
-        )}
-      >
-        <div className="flex items-baseline gap-[0.32em]">
-          <T3HeaderMark />
-          <span>
-            <T>Code</T>
-          </span>
-        </div>
-        <div>
-          <T>
-            Wrapped <Var>{WRAPPED_YEAR}</Var>
-          </T>
-        </div>
-      </header>
+      {showHeader ? (
+        <header
+          className={cn(
+            "relative z-10 flex items-center justify-between px-[clamp(24px,4.4vw,88px)] text-[clamp(19px,1.85vw,26px)] leading-none font-semibold tracking-[-0.02em]",
+            isElectron ? "pt-[clamp(38px,4.4vh,46px)]" : "pt-[clamp(16px,3.2vh,34px)]",
+          )}
+        >
+          <div className="flex items-baseline gap-[0.32em]">
+            <T3HeaderMark />
+            <span>
+              <T>Code</T>
+            </span>
+          </div>
+          <div>
+            <T>
+              Wrapped <Var>{WRAPPED_YEAR}</Var>
+            </T>
+          </div>
+        </header>
+      ) : null}
 
       <div className="relative z-10 flex flex-1 flex-col">{children}</div>
     </div>
@@ -105,6 +109,7 @@ function WrappedLaunchScreen({
   allFailedOrDenied,
   onStart,
   onRetry,
+  onOpenConnections,
   onClose,
 }: {
   readonly environments: readonly EnvironmentWrappedStatus[];
@@ -114,6 +119,7 @@ function WrappedLaunchScreen({
   readonly allFailedOrDenied: boolean;
   readonly onStart: () => void;
   readonly onRetry: () => void;
+  readonly onOpenConnections: () => void;
   readonly onClose: () => void;
 }) {
   const totalCount = environments.length;
@@ -121,7 +127,7 @@ function WrappedLaunchScreen({
   const offlineCount = Math.max(0, totalCount - connectedCount);
 
   return (
-    <GraphicWrappedShell isPulling={isPulling}>
+    <GraphicWrappedShell isPulling={isPulling} showHeader={false}>
       {/* Upper zone sitting directly on the 66.5% horizon — matches Gabriel's CoverBeat */}
       <div
         className="absolute inset-x-0 flex items-end justify-between gap-8 px-[clamp(24px,4.4vw,88px)]"
@@ -248,9 +254,14 @@ function WrappedLaunchScreen({
 
         {/* Action bar */}
         <div className="flex items-center justify-between gap-4 sm:justify-end">
-          <Button size="lg" variant="ghost" onClick={onClose}>
-            <T>Back</T>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="lg" variant="ghost" onClick={onClose}>
+              <T>Back</T>
+            </Button>
+            <Button size="lg" variant="ghost" onClick={onOpenConnections}>
+              <T>Connect devices</T>
+            </Button>
+          </div>
           {allFailedOrDenied || (offlineCount > 0 && readyCount === 0 && !isPulling) ? (
             <Button size="lg" variant="outline" onClick={onRetry}>
               <T>Retry</T>
@@ -303,6 +314,9 @@ export function WrappedPage() {
   const handleOpenUsage = () => {
     void navigate({ to: "/usage" });
   };
+  const handleOpenConnections = () => {
+    void navigate({ to: "/settings/connections" });
+  };
 
   const totalCount = live.environments.length;
   const readyCount = live.environments.filter((env) => env.summary !== null).length;
@@ -323,6 +337,7 @@ export function WrappedPage() {
         allFailedOrDenied={allFailedOrDenied}
         onStart={() => setStarted(true)}
         onRetry={() => window.location.reload()}
+        onOpenConnections={handleOpenConnections}
         onClose={handleClose}
       />
     );

@@ -57,6 +57,7 @@ export interface WrappedStoryModel {
   readonly year: number;
   readonly timeZone: string;
   readonly machines: number;
+  readonly environmentLabels: readonly string[];
   readonly firstDay: string | null;
   readonly lastDay: string | null;
   readonly era: WrappedEraVariant | null;
@@ -490,6 +491,7 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     year: summary.year,
     timeZone: summary.timeZone,
     machines: Math.max(1, summary.environmentCount),
+    environmentLabels: summary.environmentLabels,
     firstDay,
     lastDay,
     era,
