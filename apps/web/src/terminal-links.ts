@@ -121,6 +121,9 @@ const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+
 // column counts from 0, so only the line is read.
 const BABEL_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+):\d+\)\s*$/u;
 const BABEL_PREFIX_BEFORE_PATH_PATTERN = /(?:SyntaxError:|\[plugin:[\w:-]+\]) $/u;
+// The `(2:11)` that Prettier ends `[error] src/a.js: SyntaxError: Unexpected token (2:11)` with;
+// its column counts from 1, so both are read.
+const PRETTIER_POSITION_AFTER_PATH_PATTERN = /^: .*\((\d+:\d+)\)\s*$/u;
 // The ` 5:0-30` that webpack and Rspack put after the module in `ERROR in ./src/a.js 5:0-30`; its
 // columns count from 0, so only the line is read.
 const WEBPACK_POSITION_AFTER_PATH_PATTERN = /^ (\d+):\d+(?:-\d+(?::\d+)?)?\s*$/u;
@@ -366,6 +369,9 @@ function collectMatches(
               (continues ? null : DASH_LINE_AFTER_PATH_PATTERN.exec(afterPath)) ??
               (!continues && BABEL_PREFIX_BEFORE_PATH_PATTERN.test(line.slice(0, start))
                 ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
+                : null) ??
+              (!continues && /^\[error\] $/u.test(line.slice(0, start))
+                ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
                 : null) ??
               (!continues && /^(?:ERROR|WARNING) in $/u.test(line.slice(0, start))
                 ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(afterPath)
