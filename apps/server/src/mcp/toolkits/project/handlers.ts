@@ -436,6 +436,15 @@ const launchesThread = McpToolAccess.startsThreads(
           ),
         };
       } else if (input.workspaceStrategy?.type === "worktree") {
+        if (
+          input.workspaceStrategy.checkoutExisting === true &&
+          input.workspaceStrategy.baseRef === undefined
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "`checkoutExisting` needs `baseRef`, the branch to check out.",
+          });
+        }
         if (input.workspaceStrategy.baseRef !== undefined) {
           workspaceStrategy = {
             ...input.workspaceStrategy,

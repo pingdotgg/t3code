@@ -698,3 +698,149 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
     }),
   ),
 );
+
+const checkoutExistingLaunch = (baseRef: string, key: string) =>
+  Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    return yield* launches.launch(
+      launchInput({
+        command: `command:launch:checkout-existing:${key}`,
+        thread: `thread:launch:checkout-existing:${key}`,
+        message: "Keep working on login",
+        workspace: { type: "worktree", baseRef, checkoutExisting: true, startFromOrigin: true },
+      }),
+    );
+  });
+
+it.live("opens an existing branch in a new worktree without renaming it or branching off it", () =>
+  withGitRepo("launch-checkout-existing-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      const branches = ["feature/login", "t3/1234abcd"];
+      for (const branch of branches) {
+        yield* git.execute({ operation: "launch-test", cwd: repo, args: ["branch", branch] });
+      }
+      const before = yield* git.listLocalBranchNames(repo);
+      let generated = 0;
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () => Effect.sync(() => ({ branch: `generated-${generated++}` })),
+      });
+      yield* Effect.gen(function* () {
+        for (const branch of branches) {
+          const launched = yield* checkoutExistingLaunch(branch, branch);
+          const settled = yield* preparationSettled(launched.threadId);
+          assert.equal(settled.thread.branch, branch);
+          assert.isNotNull(settled.thread.worktreePath);
+          assert.notEqual(settled.thread.worktreePath, repo);
+          const checkedOut = yield* git.execute({
+            operation: "launch-test",
+            cwd: settled.thread.worktreePath!,
+            args: ["branch", "--show-current"],
+          });
+          assert.equal(checkedOut.stdout.trim(), branch);
+        }
+        assert.deepEqual(yield* git.listLocalBranchNames(repo), before);
+        assert.equal(generated, 0);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("joins the worktree that already has the branch checked out", () =>
+  withGitRepo("launch-checkout-join-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const existing = `${tmp}/existing-login`;
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["worktree", "add", "-b", "feature/login", existing],
+      });
+      const worktrees = () =>
+        git
+          .execute({
+            operation: "launch-test",
+            cwd: repo,
+            args: ["worktree", "list", "--porcelain"],
+          })
+          .pipe(Effect.map((result) => result.stdout.match(/^worktree /gm)?.length));
+      const before = yield* worktrees();
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launched = yield* checkoutExistingLaunch("feature/login", "join");
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.thread.worktreePath, existing);
+        assert.equal(settled.thread.branch, "feature/login");
+        assert.equal(yield* worktrees(), before);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("refuses to open the project folder's branch in a separate worktree", () =>
+  withGitRepo("launch-checkout-root-", ({ repo }) =>
+    Effect.gen(function* () {
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const error = yield* checkoutExistingLaunch("main", "root").pipe(Effect.flip);
+        assert.include(String(error.cause), "main is checked out in the project folder");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("creates a local tracking branch for a remote-only branch", () =>
+  withGitRepo("launch-checkout-remote-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const run = (args: ReadonlyArray<string>) =>
+        git.execute({ operation: "launch-test", cwd: repo, args });
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: tmp,
+        args: ["init", "--bare", "-b", "main", "origin.git"],
+      });
+      yield* run(["remote", "add", "origin", `${tmp}/origin.git`]);
+      yield* run(["push", "origin", "main:feature/login"]);
+      yield* run(["fetch", "origin"]);
+      const fixture = makeLaunchFixture({ workspaceRoot: repo });
+      yield* Effect.gen(function* () {
+        const launched = yield* checkoutExistingLaunch("origin/feature/login", "remote");
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.thread.branch, "feature/login");
+        assert.include(yield* git.listLocalBranchNames(repo), "feature/login");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("cancelling setup removes the worktree but keeps the branch it opened", () =>
+  withGitRepo("launch-checkout-cancel-", ({ repo, git }) =>
+    Effect.gen(function* () {
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["branch", "feature/login"],
+      });
+      const setupEntered = yield* Deferred.make<void>();
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* Effect.gen(function* () {
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const launched = yield* checkoutExistingLaunch("feature/login", "cancel");
+        yield* Deferred.await(setupEntered);
+        const worktreePath = (yield* tracker.get(launched.threadId))?.worktreePath;
+        assert.isString(worktreePath);
+        assert.isTrue(yield* tracker.cancel(launched.threadId));
+        assert.include(yield* git.listLocalBranchNames(repo), "feature/login");
+        const listed = yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["worktree", "list", "--porcelain"],
+        });
+        assert.notInclude(listed.stdout, worktreePath!);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
