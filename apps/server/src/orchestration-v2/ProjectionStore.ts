@@ -11286,10 +11286,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }
     `;
 
-    const shellForkCounts = Effect.fn("ProjectionStore.shellForkCounts")(function* (
-      forks: ReadonlyArray<ShellForkRow>,
-      runs: ReadonlyArray<ShellForkRunRow>,
-    ) {
+    const shellForkCounts = Effect.fn("ProjectionStore.shellForkCounts", {
+      attributes: routineSpan,
+    })(function* (forks: ReadonlyArray<ShellForkRow>, runs: ReadonlyArray<ShellForkRunRow>) {
       const bySource = Map.groupBy(runs, (run) => run.thread_id);
       for (const source of bySource.values()) {
         source.sort((a, b) => a.ordinal - b.ordinal);
@@ -11858,9 +11857,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const shellSnapshotReadError = (cause: unknown) =>
       new ProjectionStoreReadError({ threadId: ThreadId.make("thread:shell"), cause });
 
-    const readShellRows = Effect.fn("ProjectionStore.readShellRows")(function* (
-      threadRows: ReadonlyArray<ShellThreadRow>,
-    ) {
+    const readShellRows = Effect.fn("ProjectionStore.readShellRows", {
+      attributes: routineSpan,
+    })(function* (threadRows: ReadonlyArray<ShellThreadRow>) {
       if (threadRows.length === 0) return null;
       const threadIds: Array<ThreadId> = [];
       const forkIds: Array<ThreadId> = [];
@@ -11884,9 +11883,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       };
     });
 
-    const decodeShells = Effect.fn("ProjectionStore.decodeShells")(function* (
-      rows: Effect.Success<ReturnType<typeof readShellRows>>,
-    ) {
+    const decodeShells = Effect.fn("ProjectionStore.decodeShells", {
+      attributes: routineSpan,
+    })(function* (rows: Effect.Success<ReturnType<typeof readShellRows>>) {
       if (rows === null) return [];
       const forkCounts = yield* shellForkCounts(rows.forkRows, rows.runRows);
       const itemCounts = new Map(
