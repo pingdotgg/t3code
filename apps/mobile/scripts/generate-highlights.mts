@@ -22,8 +22,8 @@ const generatedDataPath = NodePath.join(mobileRoot, "src/lib/highlights.generate
 
 interface ThemeStyle {
   readonly color?: string;
-  readonly italic?: boolean;
-  readonly weight?: number;
+  /** Shiki font bits: italic 1, bold 2, strikethrough 8. */
+  readonly fontStyle?: number;
 }
 
 interface PreparedTheme {
@@ -76,8 +76,7 @@ export async function computeHighlightsData() {
       if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/iu.test(color)) {
         throw new Error(`${name} token ${tokenId} has a color React Native cannot draw: ${color}`);
       }
-      const fontStyle = (style?.italic === true ? 1 : 0) | ((style?.weight ?? 0) >= 600 ? 2 : 0);
-      return [color, fontStyle] as const;
+      return [color, (style?.fontStyle ?? 0) & 3] as const;
     });
   }
 
