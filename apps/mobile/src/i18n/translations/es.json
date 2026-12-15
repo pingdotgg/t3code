@@ -14382,5 +14382,22 @@
   "af14d98ea14638ce": ["Se inició ", ["title"], "."],
   "96443cf98fb8d972": "T3 Code no pudo hacerlo.",
   "d1ff4e050cceab22": "Tardó demasiado, así que T3 Code no lo hizo. Inténtalo de nuevo.",
-  "62fbb03140bb2a52": "T3 Code no pudo leer las ramas del proyecto. Inténtalo de nuevo."
+  "62fbb03140bb2a52": "T3 Code no pudo leer las ramas del proyecto. Inténtalo de nuevo.",
+  "f4b11cba3f95acdb": "Widget de la pantalla de inicio",
+  "3de27c47288a73e8": "Cargando widget…",
+  "79660b93d914e497": "Este widget se eliminó.",
+  "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
+  "2c8c9a369371dbc7": "Los widgets de la pantalla de inicio no son compatibles con esta app.",
+  "6759f4c70136add9": "Añadir a la pantalla de inicio",
+  "24efeff49e81ac53": [
+    "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Editar y luego Añadir widget. Busca T3 Code y añade Custom Widget. Después mantenlo pulsado, toca Editar widget y elige «",
+    ["title"],
+    "»."
+  ],
+  "4db0f99622091c2c": "No se pudo cargar este widget. Comprueba que su entorno esté conectado.",
+  "443675ffe9650859": [
+    "Mantén pulsado un espacio vacío de la pantalla de inicio, toca Widgets y añade Custom Widget de T3 Code. Después elige «",
+    ["title"],
+    "»."
+  ]
 }

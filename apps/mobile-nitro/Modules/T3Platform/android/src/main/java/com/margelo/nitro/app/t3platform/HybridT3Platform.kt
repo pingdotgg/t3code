@@ -3,8 +3,11 @@ package com.margelo.nitro.app.t3platform
 import android.Manifest
 import android.app.Activity
 import android.app.Application
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -603,12 +606,34 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
+  override fun requestPinHomeWidget(key: String): Boolean {
+    val context = AndroidHost.context
+    val manager = AppWidgetManager.getInstance(context)
+    if (!manager.isRequestPinAppWidgetSupported) return false
+    // The app module owns the provider and receiver; this module only knows their names.
+    val provider = ComponentName(context.packageName, "com.t3tools.nitrotrial.HomeWidgetProvider")
+    val pinned = Intent()
+      .setClassName(context, "com.t3tools.nitrotrial.HomeWidgetPinnedReceiver")
+      .putExtra(EXTRA_PINNED_WIDGET_KEY, key)
+    // Mutable so the launcher can add the new widget's id; explicit, so only our receiver gets it.
+    val callback = PendingIntent.getBroadcast(
+      context,
+      // Unique per request, so a second pin can't replace the first one's widget key.
+      requestSeq.incrementAndGet(),
+      pinned,
+      PendingIntent.FLAG_UPDATE_CURRENT or
+        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0),
+    )
+    return manager.requestPinAppWidget(provider, null, callback)
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT3PlatformSpec.Companion {
     const val EXTRA_NOTIFICATION_BODY = "com.t3tools.nitrotrial.NOTIFICATION_BODY"
     const val EXTRA_SHORTCUT_HREF = T3AndroidAppShortcutsStore.EXTRA_SHORTCUT_HREF
+    const val EXTRA_PINNED_WIDGET_KEY = "com.t3tools.nitrotrial.PINNED_WIDGET_KEY"
     private const val STARTUP_TAG = "T3Startup"
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"

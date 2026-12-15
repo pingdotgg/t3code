@@ -15503,5 +15503,22 @@
   "af14d98ea14638ce": ["Uruchomiono ", ["title"], "."],
   "96443cf98fb8d972": "T3 Code nie mógł tego zrobić.",
   "d1ff4e050cceab22": "Trwało to zbyt długo, więc T3 Code tego nie zrobił. Spróbuj ponownie.",
-  "62fbb03140bb2a52": "T3 Code nie mógł odczytać gałęzi projektu. Spróbuj ponownie."
+  "62fbb03140bb2a52": "T3 Code nie mógł odczytać gałęzi projektu. Spróbuj ponownie.",
+  "f4b11cba3f95acdb": "Widżet ekranu głównego",
+  "3de27c47288a73e8": "Wczytywanie widżetu…",
+  "79660b93d914e497": "Ten widżet został usunięty.",
+  "c9dfe145a351c5d0": "Widżet ekranu głównego",
+  "2c8c9a369371dbc7": "Widżety ekranu głównego nie są obsługiwane w tej aplikacji.",
+  "6759f4c70136add9": "Dodaj do ekranu głównego",
+  "24efeff49e81ac53": [
+    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Edytuj, a potem Dodaj widżet. Wyszukaj T3 Code i dodaj Custom Widget. Następnie przytrzymaj go, stuknij Edytuj widżet i wybierz „",
+    ["title"],
+    "”."
+  ],
+  "4db0f99622091c2c": "Nie udało się wczytać tego widżetu. Sprawdź, czy jego środowisko jest połączone.",
+  "443675ffe9650859": [
+    "Przytrzymaj puste miejsce na ekranie głównym, stuknij Widżety i dodaj Custom Widget z T3 Code. Następnie wybierz „",
+    ["title"],
+    "”."
+  ]
 }

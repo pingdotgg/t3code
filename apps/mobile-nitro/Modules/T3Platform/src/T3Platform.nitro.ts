@@ -308,4 +308,9 @@ export declare class T3Platform extends HybridObject {
    * any whose `rev` moved past the one given because a tap landed meanwhile.
    */
   removeHomeWidgetEdits(keys: string[], revs: number[]): void;
+  /**
+   * Asks the launcher to place a Home Screen widget already showing this widget key. False when
+   * the platform or launcher can't, as on iOS, where the user adds widgets themselves.
+   */
+  requestPinHomeWidget(key: string): boolean;
 }

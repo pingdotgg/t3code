@@ -37,13 +37,17 @@ export interface EnvironmentHomeWidgets {
   readonly widgets: ReadonlyArray<HomeWidget> | null;
 }
 
+export function homeWidgetKey(environmentId: EnvironmentId, widgetId: string): string {
+  return `${environmentId}/${widgetId}`;
+}
+
 export function homeWidgetEntries(
   environmentId: EnvironmentId,
   label: string,
   widgets: ReadonlyArray<HomeWidget>,
 ): ReadonlyArray<HomeWidgetEntry> {
   return widgets.map((widget) => ({
-    key: `${environmentId}/${widget.id}`,
+    key: homeWidgetKey(environmentId, widget.id),
     widgetId: widget.id,
     environmentId,
     ...(widget.threadId === undefined ? {} : { threadId: widget.threadId }),

@@ -115,6 +115,10 @@
       android:name=".HomeWidgetEditReceiver"
       android:exported="false" />
 
+    <receiver
+      android:name=".HomeWidgetPinnedReceiver"
+      android:exported="false" />
+
     <activity
       android:name=".HomeWidgetConfigureActivity"
       android:exported="true"

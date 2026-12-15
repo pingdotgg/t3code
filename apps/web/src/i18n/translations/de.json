@@ -23714,5 +23714,7 @@
         "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
       }
     ]
-  ]
+  ],
+  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
+  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen."
 }

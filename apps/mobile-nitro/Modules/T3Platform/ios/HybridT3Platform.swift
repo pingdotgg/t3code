@@ -451,6 +451,8 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppGroupStore.removeHomeWidgetEdits(keys, revs: revs)
   }
 
+  func requestPinHomeWidget(key: String) throws -> Bool { false }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"
