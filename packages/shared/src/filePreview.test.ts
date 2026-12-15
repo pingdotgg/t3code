@@ -167,6 +167,8 @@ describe("attachment preview classification", () => {
     ["player.gd", "", "text"],
     ["water.gdshader", "", "text"],
     ["project.godot", "application/octet-stream", "text"],
+    ["config.nu", "application/x-nuscript", "text"],
+    ["schema.cue", "application/x-cue", "text"],
     ["api.raml", "application/raml+yaml", "text"],
     ["install.cmd", "", "text"],
     [".gitignore", "application/octet-stream", "text"],
