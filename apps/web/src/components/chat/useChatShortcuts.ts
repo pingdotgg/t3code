@@ -44,6 +44,14 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 
 const ESCAPE_LAYER = `${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR},[data-composer-stash-drawer="true"],[data-mcp-app-fullscreen]`;
 
+// ProseMirror calls preventDefault on every Escape its editor receives, acting on it or not, so
+// there it says nothing; the composer stops propagation when Escape dismisses something.
+function isEscapeHandled(event: KeyboardEvent): boolean {
+  return (
+    event.defaultPrevented &&
+    !(event.target instanceof Element && event.target.classList.contains("ProseMirror"))
+  );
+}
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
@@ -176,7 +184,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       event.key !== "Escape" ||
       (!embedded && !input.enabled) ||
-      event.defaultPrevented ||
+      isEscapeHandled(event) ||
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
