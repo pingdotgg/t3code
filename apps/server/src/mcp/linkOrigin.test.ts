@@ -511,7 +511,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       const retry = {
         clientRequestId: "first-worker",
         delegatedFrom: {
-          environmentId: boxEnvironmentId,
+          environmentId: EnvironmentId.make("environment:laptop"),
           threadId: parent,
           title: "Ship the importer",
         },

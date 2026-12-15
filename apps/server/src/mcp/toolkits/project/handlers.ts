@@ -625,11 +625,9 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
-      // A local launch can inherit a link's permissions. Only a remote task has a parent elsewhere.
-      const delegatedFrom =
-        input.delegatedFrom?.environmentId === scope.environmentId
-          ? undefined
-          : input.delegatedFrom;
+      // Only the link session itself may name a remote parent; an agent in a thread a link
+      // started inherits linkOrigin but launches local work.
+      const delegatedFrom = scope.client?.linked === true ? input.delegatedFrom : undefined;
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
