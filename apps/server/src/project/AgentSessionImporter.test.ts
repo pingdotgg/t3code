@@ -59,6 +59,7 @@ import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "./T3ProjectFileLoader.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
+const worktreeProjectId = ProjectId.make("project-worktree");
 const timestamp = "2026-09-01T10:00:00.000Z";
 const now = DateTime.makeUnsafe(timestamp);
 const stores = Layer.mergeAll(
@@ -258,27 +259,33 @@ const makeImporter = Effect.fn(function* (
   const layerSeedProject = Layer.effectDiscard(
     Effect.gen(function* () {
       const store = yield* ProjectStore.ProjectStoreV2;
-      yield* store.apply({
-        type: "project.created",
-        eventId: EventId.make(`seed:project:${projectId}`),
-        sequence: 1,
-        aggregateKind: "project",
-        aggregateId: projectId,
-        occurredAt: timestamp,
-        commandId: null,
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        payload: {
-          projectId,
-          title: "Project",
-          workspaceRoot: "/workspace/project",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: timestamp,
-          updatedAt: timestamp,
-        },
-      });
+      const seeds = [
+        { id: projectId, workspaceRoot: "/workspace/project" },
+        { id: worktreeProjectId, workspaceRoot: "/workspace/project-worktree" },
+      ];
+      yield* Effect.forEach(seeds, ({ id, workspaceRoot }, index) =>
+        store.apply({
+          type: "project.created",
+          eventId: EventId.make(`seed:project:${id}`),
+          sequence: index + 1,
+          aggregateKind: "project",
+          aggregateId: id,
+          occurredAt: timestamp,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          payload: {
+            projectId: id,
+            title: "Project",
+            workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          },
+        }),
+      );
     }),
   ).pipe(Layer.provide(layerProjectStore));
   const baseSinkLayer = Layer.fresh(EventSink.layerFromStores).pipe(
@@ -602,7 +609,7 @@ it.effect("does not count a thread that another project already shows as skipped
   Effect.gen(function* () {
     const importer = yield* makeImporter([candidate(CODEX_MODEL_SELECTION, "shared")]);
     expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
-    expect(yield* importer.runIn(ProjectId.make("project-worktree"))).toEqual({
+    expect(yield* importer.runIn(worktreeProjectId)).toEqual({
       importedCount: 0,
       skippedCount: 0,
     });
