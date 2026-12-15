@@ -312,11 +312,77 @@ const antigravityUserConfigFiles = [
   ["config", "mcp_config.json"],
 ] as const;
 
+type AntigravityUserConfigFile = (typeof antigravityUserConfigFiles)[number];
+
+/** While ~/.agents/skills is shared, the profile's skills.json is T3's own; see syncAntigravitySharedSkillsConfig. */
+const userConfigFilesFor = (sharedSkillsDirectory: string | undefined) =>
+  sharedSkillsDirectory === undefined
+    ? antigravityUserConfigFiles
+    : antigravityUserConfigFiles.filter((segments) => segments.join("/") !== "config/skills.json");
+
+const SHARED_SKILLS_CONFIG_RECORD = ".t3-shared-skills.json";
+const SkillsConfigPath = Schema.Struct({ path: Schema.String });
+const encodeSharedSkillsConfig = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      inherits: Schema.optionalKey(Schema.Array(SkillsConfigPath)),
+      entries: Schema.Array(SkillsConfigPath),
+    }),
+  ),
+);
+
+/**
+ * agy reads skills.json only from GEMINI_HOME, so sharing ~/.agents/skills makes the profile own
+ * that file: it inherits the user's ~/.gemini one and adds the folder. The written text is kept
+ * beside it, so turning sharing off removes only a file T3 wrote and the user's link returns.
+ */
+export const syncAntigravitySharedSkillsConfig = Effect.fn("syncAntigravitySharedSkillsConfig")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly userHome: string;
+    readonly sharedSkillsDirectory: string | undefined;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const configPath = path.join(input.profileDirectory, "config", "skills.json");
+    const recordPath = path.join(input.profileDirectory, SHARED_SKILLS_CONFIG_RECORD);
+    const readOptional = (file: string) =>
+      fs.readFileString(file).pipe(Effect.orElseSucceed((): string | undefined => undefined));
+    const recorded = yield* readOptional(recordPath);
+    const current = yield* readOptional(configPath);
+    if (input.sharedSkillsDirectory === undefined) {
+      if (recorded === undefined) return;
+      if (current === recorded) yield* fs.remove(configPath);
+      yield* fs.remove(recordPath, { force: true });
+      return;
+    }
+    const userConfig = path.join(input.userHome, ".gemini", "config", "skills.json");
+    const text = encodeSharedSkillsConfig({
+      ...((yield* fs.exists(userConfig)) ? { inherits: [{ path: userConfig }] } : {}),
+      entries: [{ path: input.sharedSkillsDirectory }],
+    });
+    const linked = yield* fs.readLink(configPath).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+    if (current === text && !linked) return;
+    // Writing through the link would change the user's own file.
+    if (linked) yield* fs.remove(configPath);
+    yield* fs.makeDirectory(path.dirname(configPath), { recursive: true });
+    yield* fs.writeFileString(configPath, text);
+    yield* fs.writeFileString(recordPath, text);
+  },
+  Effect.catch((error) =>
+    Effect.logWarning("Antigravity profile skills.json could not be updated.", { error }),
+  ),
+);
+
 /** Private GEMINI_HOME isolates credentials and hooks; link global skills, rules and MCP servers from the real ~/.gemini. */
 const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
+  readonly files: ReadonlyArray<AntigravityUserConfigFile>;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -335,7 +401,7 @@ const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(functio
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     ...(input.platform === "win32"
       ? []
-      : antigravityUserConfigFiles.map(
+      : input.files.map(
           (segments) =>
             [
               path.join(input.profileDirectory, ...segments),
@@ -403,6 +469,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly files: ReadonlyArray<AntigravityUserConfigFile>;
   }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -413,7 +480,7 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
     const copies: Record<string, string> = {
       ...Option.getOrElse(decodeRuleCopies(manifestText), () => ({})),
     };
-    for (const segments of antigravityUserConfigFiles) {
+    for (const segments of input.files) {
       const key = segments.join("/");
       const link = path.join(input.profileDirectory, ...segments);
       const target = path.join(input.userHome, ".gemini", ...segments);
@@ -459,6 +526,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  /** ~/.agents/skills while the user shares it with agents; see syncAntigravitySharedSkillsConfig. */
+  readonly sharedSkillsDirectory?: string;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -575,10 +644,21 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
+  const sharedSkills = {
+    profileDirectory: geminiHome,
+    userHome,
+    sharedSkillsDirectory: input.sharedSkillsDirectory,
+  };
+  const files = userConfigFilesFor(input.sharedSkillsDirectory);
+  // Off: release T3's skills.json before the user's file is linked or copied back in.
+  if (input.sharedSkillsDirectory === undefined)
+    yield* syncAntigravitySharedSkillsConfig(sharedSkills);
+  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform, files });
   if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome });
+    yield* copyAntigravityUserConfigFiles({ profileDirectory: geminiHome, userHome, files });
   }
+  if (input.sharedSkillsDirectory !== undefined)
+    yield* syncAntigravitySharedSkillsConfig(sharedSkills);
   return profile;
 });
 

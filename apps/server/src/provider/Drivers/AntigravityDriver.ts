@@ -63,8 +63,10 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  syncAntigravitySharedSkillsConfig,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
+import { sharedAgentsSkillsDirectory } from "../sharedAgentsSkills.ts";
 import {
   antigravityModelOptions,
   antigravityExpandsSkillsConfigHome,
@@ -447,6 +449,9 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const readSharedSkillsDirectory = sharedAgentsSkillsDirectory(host.settings.get).pipe(
+      Effect.provideService(Path.Path, path),
+    );
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -636,11 +641,13 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
+      const sharedSkillsDirectory = yield* readSharedSkillsDirectory;
       const profile = yield* prepareAntigravityProfile({
         profileDirectory,
         baseEnv: processEnvironment,
         auth,
         userHome,
+        ...(sharedSkillsDirectory === undefined ? {} : { sharedSkillsDirectory }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -1285,16 +1292,27 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({
-              cwd,
-              userHome,
-              profileDirectory,
-              // Only the version the last health check read from this executable counts: the
-              // cached status may describe a binary that has since been replaced.
-              expandsHome: antigravityExpandsSkillsConfigHome(
-                activeObservation?.executable.version,
+          : readSharedSkillsDirectory.pipe(
+              // The list reads the profile's skills.json, so it follows the setting before agy does.
+              Effect.flatMap((sharedSkillsDirectory) =>
+                syncAntigravitySharedSkillsConfig({
+                  profileDirectory,
+                  userHome,
+                  sharedSkillsDirectory,
+                }),
               ),
-            }).pipe(
+              Effect.andThen(
+                discoverAntigravitySkills({
+                  cwd,
+                  userHome,
+                  profileDirectory,
+                  // Only the version the last health check read from this executable counts: the
+                  // cached status may describe a binary that has since been replaced.
+                  expandsHome: antigravityExpandsSkillsConfigHome(
+                    activeObservation?.executable.version,
+                  ),
+                }),
+              ),
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),

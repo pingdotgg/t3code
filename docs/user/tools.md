@@ -86,6 +86,13 @@ supported yet.
 exact name. Only Claude, Codex and OpenCode apply it; other agents have no way to hide one skill, so they
 can still use it.
 
+Codex, OpenCode, Pi, Grok Build, Kiro, Muse Code and fx read skills from `~/.agents/skills`
+themselves. **Settings → Providers → Advanced → Share ~/.agents/skills** (`"shareAgentsSkills": true`)
+gives them to Claude and Antigravity too, so you don't need to link that folder into `~/.claude/skills`
+or list it in Antigravity's `skills.json`. When a name is taken, the agent's own skill wins. Each new
+session picks up the change. Other ACP agents read whichever folders they read; T3 Code can't add one.
+Kiro's custom agents load only the skills they list.
+
 ## Per project
 
 Ask an agent to add a server for one project only, or to switch one off there. In the file,
