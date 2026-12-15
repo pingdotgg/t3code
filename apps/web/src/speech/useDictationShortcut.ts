@@ -75,6 +75,7 @@ const relayedFrom = new WeakMap<Event, symbol>();
 // Escape inside another shown dictation editor, or the dialog hosting it, belongs to that editor;
 // Escape inside any other dialog, or while another layer (menu, drawer, find bar) is open,
 // belongs to that layer, so it closes before dictation cancels.
+// Open layers are checked first, since they also take Escape from inside this editor.
 // The editor itself is checked before dialogs, since one dialog can host several editors.
 function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Event) {
   const source = relayedFrom.get(event);
@@ -86,15 +87,27 @@ function inOtherShortcutTarget(targets: ShortcutTargets, id: symbol, event: Even
     .filter(([other]) => other !== id)
     .map(([, read]) => read().targetRef?.current)
     .filter((field): field is HTMLElement => !!field?.getClientRects().length);
+  if (openLayerOutside(target, own)) return true;
   for (const scope of [(field?: HTMLElement | null) => field, targetScope]) {
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
   const dialog = target.closest('[role="dialog"]');
-  if (dialog && !dialog.contains(own ?? null)) return true;
+  return !!dialog && !dialog.contains(own ?? null);
+}
+
+// An open drawer, menu or find bar that does not host this editor dismisses on Escape first.
+// Find bars only take Escape from their own chat pane, as useChatShortcuts does.
+function openLayerOutside(target: Element, own: HTMLElement | null | undefined) {
+  const pane = target.closest("[data-side-chat-pane]");
   return [
     ...target.ownerDocument.querySelectorAll(`${ESCAPE_LAYER_SELECTOR},[data-thread-find-bar]`),
-  ].some((layer) => !layer.contains(own ?? null));
+  ].some(
+    (layer) =>
+      !layer.contains(own ?? null) &&
+      !layer.closest("[inert]") &&
+      (!layer.matches("[data-thread-find-bar]") || layer.closest("[data-side-chat-pane]") === pane),
+  );
 }
 
 type HoldPress = {
