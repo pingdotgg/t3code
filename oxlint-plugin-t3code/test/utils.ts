@@ -141,8 +141,6 @@ const getOrCreatePendingBatch = (): BatchState => {
   return pendingBatch;
 };
 
-const caseIndexPattern = /(?:^|[\\/])case-(\d+)[\\/]/;
-
 const formatDiagnostic = (diagnostic: OxlintJsonDiagnostic): string =>
   [
     diagnostic.code ? `${diagnostic.code}: ${diagnostic.message}` : diagnostic.message,
@@ -180,6 +178,10 @@ const executeFixtureBatch = Effect.fnUntraced(function* (cases: ReadonlyArray<Ba
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const fixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-oxlint-" });
+  // Anchor on the generated root so a case-N segment in TMPDIR cannot match.
+  const caseIndexPattern = new RegExp(
+    `(?:^|[\\\\/])${RegExp.escape(path.basename(fixtureDir))}[\\\\/]case-(\\d+)[\\\\/]`,
+  );
   const configPath = path.join(fixtureDir, ".oxlintrc.json");
   const repoRoot = path.join(import.meta.dirname, "..", "..");
   const oxlintBin = path.join(path.dirname(oxlintPackageJsonPath), "bin", "oxlint");
