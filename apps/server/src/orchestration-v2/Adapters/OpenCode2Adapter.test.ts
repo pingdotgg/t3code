@@ -1032,6 +1032,90 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("denies edits outside the plan directory in plan mode and lifts it after", () =>
+    Effect.gen(function* () {
+      const planPaths = [
+        ...buildPaths,
+        rule("edit", "/home/.opencode/plan/*", "allow"),
+        rule("external_directory", "/home/.opencode/plan/*", "allow"),
+      ];
+      const planRules = [
+        rule("*", "*", "allow"),
+        rule("edit", "*", "deny"),
+        ...planPaths,
+        ...mcpRules,
+      ];
+      const planAgents = {
+        ...agentList,
+        data: [
+          ...agentList.data,
+          {
+            id: "plan",
+            name: "Plan",
+            request: { settings: {}, headers: {}, body: {} },
+            description: "Plan.",
+            mode: "primary",
+            hidden: false,
+            permissions: [
+              rule("*", "*", "allow"),
+              rule("external_directory", "*", "ask"),
+              ...buildPaths,
+              rule("edit", "*", "deny"),
+              ...planPaths.slice(buildPaths.length),
+            ],
+          },
+        ],
+      };
+      const harness = yield* openHarness([
+        ...opening,
+        ...req("agent.list", "<any>", planAgents),
+        ...reqData(
+          "session.create",
+          { location: { directory: WORK }, model: "<any>", permissions: planRules },
+          sessionInfo({ permissions: planRules }),
+        ),
+        ...req("session.switchAgent", { sessionID: SESSION, agent: "plan" }),
+        ...withInstructions([
+          ...promptSeq(),
+          execOk(),
+          ...reqData(
+            "session.get",
+            { sessionID: SESSION },
+            sessionInfo({ permissions: planRules }),
+          ),
+          ...req("session.update", { sessionID: SESSION, permissions: t3Rules }),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "build" }),
+          ...promptSeq(),
+          execOk(),
+        ]),
+      ]);
+      const planPolicy = {
+        runtimeMode: "full-access" as const,
+        interactionMode: "plan" as const,
+        cwd: WORK,
+      };
+      const thread = yield* harness.ensureThread({
+        threadId,
+        title: TITLE,
+        modelSelection: bigPickle,
+        runtimePolicy: planPolicy,
+      });
+      assert.equal(
+        (yield* thread.turn("plan", { runtimePolicy: planPolicy })).terminal.status,
+        "completed",
+      );
+      yield* harness.session.resumeThread({
+        providerThread: thread.currentProviderThread(),
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      assert.equal(
+        (yield* thread.turn("build", { runtimePolicy: policy() })).terminal.status,
+        "completed",
+      );
+    }),
+  );
+
   it.effect("omits unlisted catalog variants and preserves first-line prompt indentation", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';
