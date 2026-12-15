@@ -42,7 +42,7 @@ type PersistedPromptStashState = typeof PersistedPromptStashState.Type;
 
 const decodePersistedPromptStashState = Schema.decodeUnknownSync(PersistedPromptStashState);
 
-// Encoders cannot survive reload; clear orphaned counts so entries remain restorable.
+// Encoders die with their tab; clear orphaned counts so entries remain restorable.
 function clearOrphanedPendingImages(entry: PromptStashEntry): PromptStashEntry {
   if (!entry.pendingImageCount) return entry;
   let prompt = entry.prompt;
@@ -97,6 +97,42 @@ const { storage: baseStashStorage, durable: storageIsDurable } = resolveBaseStor
 
 const unpersistedFinalizedEntryIds = new Set<string>();
 
+// Web Locks need a secure context; without them another tab's pending count reads as abandoned.
+const imageLocks: LockManager | undefined =
+  storageIsDurable && typeof navigator !== "undefined" ? navigator.locks : undefined;
+const imageLockName = (entryId: string) => `${PROMPT_STASH_STORAGE_KEY}:${entryId}`;
+
+// This tab's encodes. Each holds its entry's lock until the images are finalized or the tab dies.
+const releaseEncodingLockByEntryId = new Map<string, () => void>();
+const awaitedWriterEntryIds = new Set<string>();
+
+function startEncoding(entryId: string): void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  // Requested before the pending entry is published, so no other tab finds the lock free first.
+  void imageLocks?.request(imageLockName(entryId), () => promise).catch(() => {});
+  releaseEncodingLockByEntryId.set(entryId, resolve);
+}
+
+function stopEncoding(entryId: string): void {
+  releaseEncodingLockByEntryId.get(entryId)?.();
+  releaseEncodingLockByEntryId.delete(entryId);
+}
+
+// The lock frees when the writer finalizes or goes away; a count still pending then is orphaned.
+function awaitWriter(locks: LockManager, entryId: string): void {
+  if (awaitedWriterEntryIds.has(entryId)) return;
+  awaitedWriterEntryIds.add(entryId);
+  const settle = () => {
+    usePromptStashStore.setState((state) => ({
+      entries: latestEntries(state.entries).map((entry) =>
+        entry.id === entryId ? clearOrphanedPendingImages(entry) : entry,
+      ),
+    }));
+    awaitedWriterEntryIds.delete(entryId);
+  };
+  void locks.request(imageLockName(entryId), () => {}).then(settle, settle);
+}
+
 // Clear the composer only after a durable write; debounce cannot confirm durability.
 function persistEntries(entries: ReadonlyArray<PromptStashEntry>): {
   written: boolean;
@@ -132,13 +168,10 @@ function readStoredEntries(): ReadonlyArray<PromptStashEntry> | null {
   }
 }
 
-function readPersistedEntries(): ReadonlyArray<PromptStashEntry> | null {
-  return readStoredEntries()?.map(clearOrphanedPendingImages) ?? null;
-}
-
 /**
  * Starts each write from storage so other tabs' stashes, takes and finalized images survive.
  * Local encoding and failed finalize writes retain ownership while the stored entry exists.
+ * Another tab's pending count is kept while that tab holds the entry's lock.
  */
 function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<PromptStashEntry> {
   const stored = readStoredEntries();
@@ -147,18 +180,24 @@ function latestEntries(memory: ReadonlyArray<PromptStashEntry>): ReadonlyArray<P
   for (const id of unpersistedFinalizedEntryIds) {
     if (!storedIds.has(id)) unpersistedFinalizedEntryIds.delete(id);
   }
+  for (const id of releaseEncodingLockByEntryId.keys()) {
+    if (!storedIds.has(id)) stopEncoding(id);
+  }
   const memoryById = new Map(memory.map((entry) => [entry.id, entry]));
   return stored.map((entry) => {
     const local = memoryById.get(entry.id);
     if (
       local &&
-      (local.pendingImageCount ||
-        entry.pendingImageCount ||
-        unpersistedFinalizedEntryIds.has(entry.id))
+      (releaseEncodingLockByEntryId.has(entry.id) || unpersistedFinalizedEntryIds.has(entry.id))
     ) {
       return local;
     }
-    return clearOrphanedPendingImages(entry);
+    if (!entry.pendingImageCount) return entry;
+    // Another tab's save this tab already gave up on; storage still holds the stale count.
+    if (local && !local.pendingImageCount) return local;
+    if (!imageLocks) return clearOrphanedPendingImages(entry);
+    awaitWriter(imageLocks, entry.id);
+    return entry;
   });
 }
 
@@ -195,9 +234,11 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
       return { full: true, written: false, durable: false };
     }
     const nextEntries = [entry, ...currentEntries];
+    if (entry.pendingImageCount) startEncoding(entry.id);
     const { written, durable } = persistEntries(nextEntries);
     // Failed writes must not duplicate the intact composer.
     if (!written) {
+      stopEncoding(entry.id);
       return { full: false, written: false, durable: false };
     }
     set(() => ({ entries: nextEntries }));
@@ -210,6 +251,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const nextEntries = entries.filter((candidate) => candidate.id !== entryId);
     const { durable } = persistEntries(nextEntries);
     unpersistedFinalizedEntryIds.delete(entryId);
+    stopEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
   },
@@ -217,7 +259,10 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     const entries = latestEntries(get().entries);
     const index = entries.findIndex((candidate) => candidate.id === entryId);
     const existing = index === -1 ? undefined : entries[index];
-    if (!existing) return { attached: false, durable: true };
+    if (!existing) {
+      stopEncoding(entryId);
+      return { attached: false, durable: true };
+    }
     const keptImageIds = new Set(images.attachments.map((image) => image.id));
     let prompt = existing.prompt;
     for (const id of images.sourceImageIds) {
@@ -238,6 +283,8 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     };
     const { written, durable } = persistEntries(nextEntries);
     if (!written) unpersistedFinalizedEntryIds.add(entryId);
+    // Released even after a failed write, so other tabs can restore the text instead of waiting.
+    stopEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { attached: true, durable };
   },
@@ -247,10 +294,7 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
   try {
     baseStashStorage.removeItem(LEGACY_PROMPT_STASH_STORAGE_KEY);
   } catch {}
-  const persisted = readPersistedEntries();
-  if (persisted) {
-    usePromptStashStore.setState({ entries: persisted });
-  }
+  usePromptStashStore.setState({ entries: latestEntries([]) });
   // Storage events fire only for other tabs' writes; a null key means storage was cleared.
   if (storageIsDurable && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
@@ -262,5 +306,5 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
 
 export function writePromptStashStorageForTest(raw: string): void {
   baseStashStorage.setItem(PROMPT_STASH_STORAGE_KEY, raw);
-  usePromptStashStore.setState({ entries: readPersistedEntries() ?? [] });
+  usePromptStashStore.setState({ entries: latestEntries([]) });
 }

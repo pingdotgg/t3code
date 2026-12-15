@@ -223,9 +223,79 @@ describe("promptStashStore", () => {
     }
   });
 
+  it("waits for images another tab is saving and restores the text once that tab gives up", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { usePromptStashStore: observer } = await import("./promptStashStore");
+      vi.resetModules();
+      const { usePromptStashStore: writer } = await import("./promptStashStore");
+      const observed = (id: string, store = observer) => {
+        window.dispatchEvent(
+          Object.assign(new Event("storage"), { key: PROMPT_STASH_STORAGE_KEY }),
+        );
+        return store.getState().entries.find((entry) => entry.id === id);
+      };
+      const stashPending = (id: string) => {
+        const prompt = `Explain ![shot.png](t3-context://v1/image/image_${id}-img) this`;
+        writer.getState().stashEntry({ ...makeEntry({ id, prompt }), pendingImageCount: 1 });
+        return prompt;
+      };
+      const finalize = (id: string, attachmentChars: number) => {
+        const { attachments } = makeEntry({ id, attachmentChars });
+        writer.getState().finalizeEntryImages(id, {
+          sourceImageIds: attachments.map((image) => image.id),
+          attachments,
+          droppedImageNames: [],
+          unreadableImageNames: [],
+        });
+        return attachments;
+      };
+
+      const prompt = stashPending("saving");
+      expect(observed("saving")).toMatchObject({ pendingImageCount: 1, prompt });
+      vi.resetModules();
+      const { usePromptStashStore: openedMidSave } = await import("./promptStashStore");
+      expect(observed("saving", openedMidSave)).toMatchObject({ pendingImageCount: 1, prompt });
+      const attachments = finalize("saving", 12);
+      expect(observed("saving")).toMatchObject({ pendingImageCount: 0, prompt, attachments });
+      expect(observed("saving", openedMidSave)).toMatchObject({ pendingImageCount: 0, prompt });
+
+      // Storage rejects both finalized images, so the stored counts stay pending forever.
+      stashPending("rejected-large");
+      stashPending("rejected-small");
+      expect(observed("rejected-large")?.pendingImageCount).toBe(1);
+      expect(observed("rejected-small")?.pendingImageCount).toBe(1);
+      vi.spyOn(sharedStorage, "setItem").mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+      const restorable = new Promise<void>((resolve) => {
+        observer.subscribe(({ entries }) => {
+          if (entries.every((entry) => !entry.pendingImageCount)) resolve();
+        });
+      });
+      finalize("rejected-large", 2_000);
+      finalize("rejected-small", 12);
+      await restorable;
+      expect(observer.getState().entries.map((entry) => entry.prompt)).toEqual([
+        "Explain this",
+        "Explain this",
+        prompt,
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("drops inline image references when a pending image is lost across reload", async () => {
     vi.stubGlobal("localStorage", createMemoryStorage());
     vi.stubGlobal("window", new EventTarget());
+    // Without Web Locks nothing can vouch for the encoder, as on a plain-HTTP origin.
+    vi.stubGlobal("navigator", {});
     vi.resetModules();
     try {
       const beforeReload = await import("./promptStashStore");
