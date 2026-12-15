@@ -370,3 +370,33 @@ it("a pasted link keeps query-like text that follows it outside the URL, as apps
     ),
   ).toBe("See [https://example.com/api/](https://example.com/api/)?view=full");
 });
+
+it.live("names a code block by its fence title in place of the language, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount(
+      '```ts title="src/app.ts"\nconst a = 1;\n```\n\n```py\nx = 1\n```',
+    );
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll(".t3-chat-codeblock").length).toBe(2),
+    );
+    const headers = Array.from(
+      container.querySelectorAll(".t3-chat-codeblock-language"),
+      (label) => label.textContent,
+    );
+    expect(headers).toEqual(["src/app.ts", ""]);
+  }),
+);
+
+it.live("gives each block its own words' direction and isolates inline code, as apps/web", () =>
+  Effect.gen(function* () {
+    const container = yield* mount("مرحبا بالعالم `npm i`\n\nHello world\n\n- שלום\n- עולם");
+    yield* Effect.promise(() =>
+      expectElement.poll(() => container.querySelectorAll("p").length).toBe(2),
+    );
+    const [arabic, english] = Array.from(container.querySelectorAll("p"));
+    expect(arabic?.getAttribute("dir")).toBe("rtl");
+    expect(english?.getAttribute("dir")).toBe("ltr");
+    expect(container.querySelector("ul")?.getAttribute("dir")).toBe("rtl");
+    expect(arabic?.querySelector("code")?.getAttribute("dir")).toBe("ltr");
+  }),
+);

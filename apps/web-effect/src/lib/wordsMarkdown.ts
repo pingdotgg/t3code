@@ -61,6 +61,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { applyTextDirection } from "./markdown/textDirection.ts";
 
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
@@ -1676,6 +1677,7 @@ function renderMarkdown(
     if (input.footnotes) applyFootnoteMode(template.content, input.footnotes);
     drawMath(template.content);
     assignHeadingIds(template.content);
+    applyTextDirection(template.content);
     drawAlerts(template.content, resolve);
     drawArtifactTemplates(template.content, resolve, handlers.useTemplates);
     // Ahead of images: a context reference written as an image is a chip, not a picture.
