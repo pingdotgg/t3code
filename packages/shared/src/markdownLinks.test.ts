@@ -317,10 +317,13 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     expect(parseMarkdownFileLink(route)).not.toBeNull();
   });
 
-  it("keeps template expressions out of inline code and markdown file links", () => {
-    expect(INLINE_CODE_FILE_LINK_REGEX.test("${dir}/file.ts")).toBe(false);
-    expect(parseMarkdownFileLink("${dir}/file.ts")).toBeNull();
-  });
+  it.each(["${dir}/file.ts", "${$locale}/file.ts"])(
+    "keeps the template expression %s out of inline code and markdown file links",
+    (text) => {
+      expect(INLINE_CODE_FILE_LINK_REGEX.test(text)).toBe(false);
+      expect(parseMarkdownFileLink(text)).toBeNull();
+    },
+  );
 
   it("keeps bare assignments out of inline code and markdown file links", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("a=b/c.ts")).toBe(false);
