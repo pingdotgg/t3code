@@ -64,11 +64,11 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.holisticbiscuit.biscuitcode";
-// electron-builder names the Windows install folder and updater cache after `name`, and the
-// installer's publisher after `author`: sharing T3 Code's would install over it.
+const DESKTOP_APP_ID = "com.t3tools.t3code";
+// electron-builder names the Windows install folder and updater cache after `name`: keeping
+// T3 Code's (with its app ID) makes Biscuit Code install over T3 Code and keep its data.
 export const DESKTOP_STAGE_PACKAGE_IDENTITY = {
-  name: "biscuit-code",
+  name: "t3code",
   description: "Biscuit Code, an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.",
   homepage: "https://github.com/holisticbiscuit/biscuit-code",
   author: "holisticbiscuit",

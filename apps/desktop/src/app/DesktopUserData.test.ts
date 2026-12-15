@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 
 import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
-it.effect.each(["Biscuit Code"])(
+it.effect.each(["t3code", "T3 Code (Alpha)"])(
   "preserves Windows credential keys from %s without copying browser databases",
   (sourceName) =>
     Effect.gen(function* () {
@@ -14,7 +14,7 @@ it.effect.each(["Biscuit Code"])(
       const path = yield* Path.Path;
       const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-profile-" });
       const source = path.join(directory, sourceName);
-      const destination = path.join(directory, "biscuit-code");
+      const destination = path.join(directory, "t3code-v2");
       const state = '{"os_crypt":{"encrypted_key":"test-encrypted-key"}}';
       yield* fs.makeDirectory(path.join(directory, "T3 Code (Alpha)"), { recursive: true });
       yield* fs.makeDirectory(path.join(source, "IndexedDB"), { recursive: true });
@@ -38,24 +38,6 @@ it.effect.each(["Biscuit Code"])(
         yield* fs.readFileString(path.join(destination, "Local State")),
         "existing V2 state",
       );
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.each(["t3code", "T3 Code (Alpha)", "t3code-v2"])(
-  "never copies T3 Code's %s credential keys",
-  (sourceName) =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "biscuit-profile-" });
-      yield* fs.makeDirectory(path.join(directory, sourceName), { recursive: true });
-      yield* fs.writeFileString(path.join(directory, sourceName, "Local State"), "t3 keys");
-      yield* resolveUserDataPath({
-        appDataDirectory: directory,
-        isDevelopment: false,
-        platform: "win32",
-      });
-      assert.isFalse(yield* fs.exists(path.join(directory, "biscuit-code", "Local State")));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

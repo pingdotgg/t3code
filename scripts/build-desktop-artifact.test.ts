@@ -237,10 +237,10 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
 );
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
-  it("installs beside T3 Code, not into its folder", () => {
+  it("installs over T3 Code, in its folder", () => {
     // electron-builder names the Windows install and updater-cache folders after the package name.
     assert.deepStrictEqual(DESKTOP_STAGE_PACKAGE_IDENTITY, {
-      name: "biscuit-code",
+      name: "t3code",
       description:
         "Biscuit Code, an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.",
       homepage: "https://github.com/holisticbiscuit/biscuit-code",
@@ -909,7 +909,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.holisticbiscuit.biscuitcode",
+      appId: "com.t3tools.t3code",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -932,7 +932,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.holisticbiscuit.biscuitcode</string>");
+    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
