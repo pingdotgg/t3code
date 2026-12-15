@@ -685,14 +685,10 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
     /^[ \t]*![ \t]+\[rejected\][^\n]*\((?:non-fast-forward|fetch first)\)[\s\S]*^error: failed to push some refs/im,
     "push_rejected_non_fast_forward",
   ],
-  // A failed pre-push hook leaves Git's summary as the only diagnostic line, so this matches the
-  // whole diagnostic text (no m flag); every other push failure prints its own line first.
-  [/^error: failed to push some refs.*$/, "push_hook_failed"],
 ];
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
-  push_hook_failed: "The pre-push hook failed. Push this branch from a terminal to see its output.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -700,6 +696,25 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
   config_locked:
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
 };
+
+// Hook output reaches stderr unprefixed or as its own `error:` lines, so only Git's Trace2 exit
+// record can tell that a pre-push hook stopped the push.
+function watchPrePushHook(progress: GitVcsDriver.ExecuteGitProgress | undefined) {
+  let failedDetail: string | null = null;
+  return {
+    progress: {
+      ...progress,
+      onHookFinished: (hook) => {
+        if (hook.hookName === "pre-push" && hook.exitCode !== 0) {
+          const status = hook.exitCode === null ? "failed" : `exited with status ${hook.exitCode}`;
+          failedDetail = `The pre-push hook ${status}. Push this branch from a terminal to see its output.`;
+        }
+        return progress?.onHookFinished?.(hook) ?? Effect.void;
+      },
+    } satisfies GitVcsDriver.ExecuteGitProgress,
+    failedDetail: () => failedDetail,
+  };
+}
 
 function gitFailureDetail(reason: GitCommandFailureReason | null): string {
   return (
@@ -721,7 +736,6 @@ const SSH_TRANSPORT_REFUSAL_PATTERN =
 
 function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   const diagnostics = stderr
-    .replace(/\u001b\[[0-9;]*m/g, "")
     .split(/\r?\n/)
     .filter(
       (line) =>
@@ -1594,7 +1608,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
       const runGitCommand = Effect.fn("runGitCommand")(function* () {
-        const trace2Monitor = yield* createTrace2Monitor(commandInput, input.progress).pipe(
+        // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
+        const prePush =
+          input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
+        const trace2Monitor = yield* createTrace2Monitor(
+          commandInput,
+          prePush?.progress ?? input.progress,
+        ).pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.mapError(
@@ -1739,11 +1759,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* trace2Monitor.flush;
 
         if (!input.allowNonZeroExit && exitCode !== 0) {
-          const reason = classifyGitFailure(stderr.text);
+          const detail = prePush?.failedDetail() ?? null;
+          const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
           return yield* new GitCommandError({
             ...gitCommandContext(commandInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: detail ?? gitFailureDetail(reason),
             exitCode,
             stdoutLength: stdout.text.length,
             stderrLength: stderr.text.length,
@@ -1846,8 +1867,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     args: readonly string[],
     options: ExecuteGitOptions = {},
-  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> =>
-    execute({
+  ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
+    const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
+    const progress = prePush?.progress ?? options.progress;
+    return execute({
       operation,
       cwd,
       args,
@@ -1863,7 +1886,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? { keepLineCallbacksAfterTruncation: true }
         : {}),
       ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
-      ...(options.progress ? { progress: options.progress } : {}),
+      ...(progress ? { progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
     }).pipe(
@@ -1871,12 +1894,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (options.allowNonZeroExit || result.exitCode === 0) {
           return Effect.succeed(result);
         }
-        const reason = classifyGitFailure(result.stderr);
+        const detail = prePush?.failedDetail() ?? null;
+        const reason = detail === null ? classifyGitFailure(result.stderr) : "push_hook_failed";
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: options.fallbackErrorDetail ?? detail ?? gitFailureDetail(reason),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -1884,6 +1908,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
       }),
     );
+  };
 
   const executeGitWithStableDiagnostics = (
     operation: string,

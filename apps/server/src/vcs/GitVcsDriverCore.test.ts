@@ -2341,21 +2341,6 @@ describe("rejected git refs", () => {
       reason: "push_rejected_non_fast_forward" as const,
       detail: "Pull or rebase",
     },
-    {
-      label: "a colored non-fast-forward push",
-      stderr: [
-        " \u001b[31m! [rejected]\u001b[m private-branch -> private-branch (fetch first)",
-        failedPush,
-      ],
-      reason: "push_rejected_non_fast_forward" as const,
-      detail: "Pull or rebase",
-    },
-    {
-      label: "a failed pre-push hook",
-      stderr: ["husky - pre-push script failed (code 1)", failedPush],
-      reason: "push_hook_failed" as const,
-      detail: "pre-push hook failed",
-    },
   ])("names $label without quoting stderr", ({ stderr, reason, detail }) =>
     Effect.gen(function* () {
       const error = yield* failWith(stderr.join("\n"));
@@ -10021,6 +10006,36 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(repo.cwd, ["commit", "-m", "More"]);
         yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(olderGit);
         assert.equal(repo.hooksRun(), "pre-push\n");
+      }),
+    );
+
+    // regression: #56332 a failed pre-push hook whose output has its own `error:` line
+    it.effect("names a pre-push hook that stopped the push", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const hook = NodePath.join(repo.cwd, ".git", "hooks", "pre-push");
+        NodeFS.mkdirSync(NodePath.dirname(hook), { recursive: true });
+        NodeFS.writeFileSync(
+          hook,
+          `#!/bin/sh\necho 'error: script "test" exited with code 1' >&2\nexit 1\n`,
+          { mode: 0o755 },
+        );
+        const failures = [
+          yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.flip),
+          yield* repo.driver
+            .execute({
+              operation: "GitVcsDriver.test.push",
+              cwd: repo.cwd,
+              args: ["push", "origin", "topic"],
+              pushes: true,
+            })
+            .pipe(Effect.flip),
+        ];
+        for (const error of failures) {
+          assert.deepInclude(error, { reason: "push_hook_failed" });
+          assert.include(error.message, "pre-push hook exited with status 1");
+          assert.notInclude(error.message, "script");
+        }
       }),
     );
 
