@@ -401,6 +401,11 @@ export interface SupportedProject {
   readonly repositoryKey: string | null;
 }
 
+type WorkspaceProjectFilter = Pick<PullRequestListInput, "projectId" | "projectIds" | "host"> & {
+  /** With `host`: also the checkouts a rewrite serves from another host under that name. */
+  readonly hostAliases?: boolean;
+};
+
 interface IndexedProjectRepo {
   readonly key: string;
   readonly host: string;
@@ -1078,11 +1083,16 @@ const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([
+        filter.projectId,
+        filter.projectIds,
+        filter.host,
+        filter.hostAliases,
+      ]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(readWorkspaceProjects(filter)).pipe(
@@ -1172,7 +1182,7 @@ const make = Effect.gen(function* () {
   });
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
@@ -1253,7 +1263,10 @@ const make = Effect.gen(function* () {
       const host =
         rewrittenHosts.get(checkoutRemoteKey(project, identity.locator.remoteName)) ??
         configuredHost;
-      if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
+      const filterHost = filter.host?.toLowerCase();
+      // Read through another host, so it stays out of what the filtered host indexes.
+      const aliasOnly = filterHost !== undefined && host !== filterHost;
+      if (aliasOnly && !(filter.hostAliases === true && configuredHost === filterHost)) {
         continue;
       }
       if (host !== sourceControlDefinitions.changeRequestHost(identity, identity.provider)) {
@@ -1274,7 +1287,7 @@ const make = Effect.gen(function* () {
           ? null
           : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase());
       const key = listCursorKey(host, repositoryKey ?? repository);
-      if (api !== null) {
+      if (api !== null && !aliasOnly) {
         const repoProjects = projectIdsByRepoKey.get(key);
         if (repoProjects === undefined) projectIdsByRepoKey.set(key, [project.id]);
         else if (!repoProjects.includes(project.id)) repoProjects.push(project.id);
@@ -1402,7 +1415,9 @@ const make = Effect.gen(function* () {
         // can differ from the browser URL's host. Compare the complete repository identity
         // before narrowing those checkouts by host.
         return listWorkspaceProjects(
-          sourceControlDefinitions.findByRepositoryKey(referenceKey) ? {} : { host },
+          sourceControlDefinitions.findByRepositoryKey(referenceKey)
+            ? {}
+            : { host, hostAliases: true },
         ).pipe(
           Effect.flatMap(({ supported }) => {
             const onHost = supported.filter((candidate) => candidate.host === host);
@@ -1411,7 +1426,8 @@ const make = Effect.gen(function* () {
                 (candidate) =>
                   candidate.repositoryKey !== null && candidate.repositoryKey === repositoryKey,
               ) ??
-              onHost.find(
+              // The repository's own checkout, on the host or rewritten from it, before any other.
+              servingReferenceHost(supported, host).find(
                 (candidate) =>
                   candidate.repositoryKey === null &&
                   candidate.repository.toLowerCase() === repository.toLowerCase(),

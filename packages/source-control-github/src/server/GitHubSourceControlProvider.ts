@@ -1142,7 +1142,8 @@ export const make = Effect.gen(function* () {
           Effect.as(true),
           Effect.catchTags({
             GitHubCliMissingError: () => Effect.succeed(false),
-            GitHubHostDisabledError: () => Effect.succeed(true),
+            // Disabled is refused before any token is looked for, so it proves no login.
+            GitHubHostDisabledError: () => Effect.succeed(false),
             GitHubNotSignedInError: () => Effect.succeed(false),
           }),
           Effect.mapError((error) =>

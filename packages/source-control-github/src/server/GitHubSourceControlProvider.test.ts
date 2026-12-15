@@ -378,7 +378,11 @@ describe("GitHubSourceControlProvider rewritten remote host", () => {
         credential: (host) =>
           ["github.proxy.example", "git.acme.test:8443"].includes(host)
             ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` })
-            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+            : Effect.fail(
+                host === "github.disabled.example"
+                  ? new GitHubCredentials.GitHubHostDisabledError({ host })
+                  : new GitHubCredentials.GitHubNotSignedInError({ host }),
+              ),
       },
     });
     return Effect.gen(function* () {
@@ -406,6 +410,8 @@ describe("GitHubSourceControlProvider rewritten remote host", () => {
         ],
         // A fetch-only mirror serves no pull requests, whatever its name.
         ["https://github.com/acme/web.git", "https://github.mirror.example/acme/web.git\n", null],
+        // Nor does one turned off in settings, which is refused before any token is looked for.
+        ["https://github.com/acme/web.git", "https://github.disabled.example/acme/web.git\n", null],
         // Not rewritten, or rewritten to another transport of the same host.
         ["https://github.com/acme/web.git", "https://github.com/acme/web.git\n", null],
         ["https://github.com/acme/web.git", "ssh://git@ssh.github.com:443/acme/web.git\n", null],

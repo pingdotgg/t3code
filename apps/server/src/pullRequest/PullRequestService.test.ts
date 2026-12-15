@@ -1431,12 +1431,14 @@ it.effect("reads a checkout whose remote is rewritten to a proxy there, by eithe
     yield* read(4, "lib", "acme/lib", "github.com");
     // A link opened from another project routes to the rewritten checkout too.
     yield* read(5, "lib", "acme/app", "github.proxy.example");
+    yield* read(6, "lib", "acme/app", "github.com");
 
     assert.deepStrictEqual(seen, [
       "/app github.proxy.example acme/app",
       "/app github.proxy.example acme/app",
       "/app github.proxy.example acme/app",
       "/lib github.com acme/lib",
+      "/app github.proxy.example acme/app",
       "/app github.proxy.example acme/app",
     ]);
 
