@@ -213,7 +213,11 @@ export class DelegateLaunches extends Context.Service<
       instanceId: ProviderInstanceId,
       item: LimitSignal,
       rateLimited?: boolean,
-      modelCooldown?: { model: string; resetAt: string; accountResetAt: string | null },
+      modelCooldown?: {
+        model: string;
+        resetAt: string;
+        accountResetAt?: string | null | undefined;
+      },
     ) => Effect.Effect<void>;
     readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
   }
@@ -526,6 +530,7 @@ const make = Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const checkQuota =
         reset > now ||
+        modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots =
         (checkQuota || modelCooldown) && providers ? yield* providers.getProviders : [];

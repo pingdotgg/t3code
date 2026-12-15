@@ -11096,7 +11096,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly result?: SDKResultMessage;
           readonly modelCooldown?: {
             readonly resetAt: string;
-            readonly accountResetAt: string | null;
+            readonly accountResetAt?: string | null | undefined;
           };
           readonly promptDropped?: boolean;
         }) {
@@ -14089,18 +14089,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // Keep the turn's latest reset for resumption, but don't park other
             // models behind a gateway or model-specific weekly cooldown.
             let modelResetAt: string | null = null;
-            let accountResetAt: string | null = null;
+            let accountResetAt: string | null | undefined;
             for (const [type, time] of limits) {
-              if (!time) continue;
               if (type === "model" || type.startsWith("seven_day_")) {
-                if (!modelResetAt || time > modelResetAt) modelResetAt = time;
-              } else if (!accountResetAt || time > accountResetAt) accountResetAt = time;
+                if (time && (!modelResetAt || time > modelResetAt)) modelResetAt = time;
+              } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
             }
             const resetAt = limits.some(([, time]) => time === null)
               ? null
               : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
                 ? modelResetAt
-                : accountResetAt;
+                : (accountResetAt ?? null);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
