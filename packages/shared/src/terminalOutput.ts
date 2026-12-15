@@ -643,7 +643,8 @@ class Terminal {
       case "G":
         return this.moveTo(this.row, count - 1);
       case "d":
-        return this.moveTo(count - 1, this.col);
+        this.row = Math.min(this.lines.length - 1, count - 1);
+        return;
       case "H":
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
