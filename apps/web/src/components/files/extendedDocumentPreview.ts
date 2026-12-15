@@ -1143,6 +1143,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } catch {
           // An unknown font code page leaves the font on its \fcharset.
         }
+      } else if (word === "fldinst") {
+        state.skip = true;
+        // LibreOffice saves a placeholder as a MACROBUTTON field with no result; Word and LibreOffice show its text.
+        const button = /^ *MACROBUTTON +\S+ +([^\\{}]*)\}\}/.exec(source.slice(i, i + 4096));
+        const field = stack.at(-1);
+        if (button && field && !field.skip && !field.deleted && !field.hiddenText)
+          emit(button[1]!.replace(/[\r\n]/g, ""), false);
       } else if (
         [
           "colortbl",
@@ -1150,7 +1157,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           "info",
           "pict",
           "object",
-          "fldinst",
           // Shape properties, and the drawing that repeats a shape for older readers.
           "sp",
           "shprslt",
