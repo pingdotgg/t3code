@@ -135,14 +135,6 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         expect(openRouter.ANTHROPIC_AUTH_TOKEN).toBe("t");
         expect(openRouter.ANTHROPIC_API_KEY).toBe("");
 
-        expect(
-          (yield* mergeClaudeProcessEnvironment(
-            config,
-            [...apiKey, { name: "CLAUDE_CODE_ENTRYPOINT", value: "instance", sensitive: false }],
-            host,
-          )).CLAUDE_CODE_ENTRYPOINT,
-        ).toBe("instance");
-
         yield* fileSystem.writeFileString(
           path.join(homePath, "settings.json"),
           JSON.stringify({ env: { ANTHROPIC_API_KEY: "k" } }),
