@@ -230,7 +230,7 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let questions = [{ id: "color" }];
+    let questions: Array<{ id: string; multiSelect?: boolean }> = [{ id: "color" }];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
       if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
@@ -244,38 +244,49 @@ it.effect("send answers the question a thread waits on instead of queuing behind
               : { sequence: 7 },
       });
     });
-    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+    const send = Command.runWith(threadCommand, { version: "0.0.0" })([
       "send",
       threadId,
       "blue",
       "--base-dir",
       baseDir,
     ]).pipe(withSession);
+    yield* send;
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_pending_request",
       args: { action: "respond", threadId, requestId: "request-1", answers: { color: "blue" } },
     });
     assert.strictEqual((yield* TestConsole.logLines).at(-1), "Answered.");
 
-    questions = [{ id: "color" }, { id: "size" }];
-    const error = yield* Effect.flip(
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        "blue",
-        "--base-dir",
-        baseDir,
-      ]).pipe(withSession),
-    );
-    assert.strictEqual(
-      error.message,
-      `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
-    );
-    assert.deepStrictEqual(calls.at(-1)?.args, {
-      action: "read",
-      threadId,
-      requestId: "request-1",
-    });
+    for (const { pending, detail } of [
+      {
+        pending: [{ id: "color" }, { id: "size" }],
+        detail: `Thread ${threadId} is waiting on 2 questions. Answer them in T3 Code.`,
+      },
+      {
+        pending: [{ id: "color", multiSelect: true }],
+        detail: `Thread ${threadId} is waiting on a multi-select question. Answer it in T3 Code.`,
+      },
+    ]) {
+      questions = pending;
+      calls.length = 0;
+      const error = yield* send.pipe(
+        Effect.flip,
+        Effect.orElseSucceed(() => undefined),
+      );
+      assert.deepStrictEqual(
+        calls.map(({ args }) => args),
+        [
+          { action: "list", threadId },
+          { action: "read", threadId, requestId: "request-1" },
+        ],
+      );
+      assert.strictEqual(error?.message, detail);
+      assert.deepStrictEqual(
+        (yield* TestConsole.logLines).filter((line) => line === "Answered."),
+        ["Answered."],
+      );
+    }
   }).pipe(
     Effect.scoped,
     Effect.provide(
