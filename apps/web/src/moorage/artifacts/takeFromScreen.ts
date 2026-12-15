@@ -34,9 +34,6 @@ const SURFACES: Record<string, string> = {
   monitor: "A screen",
 };
 
-// Chrome names screens and windows by ids such as `screen:0:0`, which say nothing to a person.
-const isName = (label: string) => label.trim() !== "" && !/^[\w-]+:[\w:/.-]*$/.test(label);
-
 async function frameOf(track: MediaStreamTrack, stream: MediaStream): Promise<CanvasImageSource> {
   // Reads the newest frame even while this page is in the background.
   if (ImageCaptureOf) return new ImageCaptureOf(track).grabFrame();
@@ -94,13 +91,11 @@ export async function takeFromScreen(): Promise<Taken | null> {
       resize: readResizeImageAttachments(),
     });
     if (!compressed.ok) throw new Error("The picture is too large to keep.");
+    // Browsers name the chosen surface by an id, if at all, so only its kind says where it was.
     const surface = track.getSettings().displaySurface;
     return {
       file: compressed.file,
-      facts: [
-        ["Taken from", (surface && SURFACES[surface]) ?? "The screen"],
-        ...(isName(track.label) ? [["Name", track.label] as const] : []),
-      ],
+      facts: [["Taken from", (surface && SURFACES[surface]) ?? "The screen"]],
     };
   } finally {
     for (const track of stream.getTracks()) track.stop();
