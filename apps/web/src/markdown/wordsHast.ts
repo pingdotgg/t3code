@@ -196,7 +196,9 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     last = match.index + match[0].length;
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
-    if (match[1]) {
+    // An HTML parser reads `</br>` as `<br>`, without its attributes.
+    const endBreak = Boolean(match[1]) && tagName === "br" && svgDepth === 0;
+    if (match[1] && !endBreak) {
       if (tagName === "a") anchors.pop();
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
@@ -271,7 +273,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       type: "element",
       // SVG keeps its children's camelCase names; the svg element itself is `svg` in any case.
       tagName: inSvg && tagName !== "svg" ? match[2]! : tagName,
-      properties: properties(match[3], inSvg),
+      properties: properties(endBreak ? undefined : match[3], inSvg),
       children: [],
     };
     const sourcepos = element.properties.dataSourcepos;
