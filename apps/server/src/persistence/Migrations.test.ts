@@ -207,7 +207,6 @@ describe("runMigrations", () => {
             'orchestration_v2_projection_threads_worktree_lookup_idx',
             'orchestration_v2_projection_threads_issues_idx',
             'orchestration_v2_projection_context_transfers_subagent_result_idx',
-            'orchestration_v2_effect_outbox_prune_settled_idx',
             'orchestration_v2_effect_outbox_prune_idx',
             'workflow_steps_thread'
           )
@@ -218,7 +217,6 @@ describe("runMigrations", () => {
           [
             "orchestration_v2_effect_outbox_claim_idx",
             "orchestration_v2_effect_outbox_prune_idx",
-            "orchestration_v2_effect_outbox_prune_settled_idx",
             "orchestration_v2_projection_context_transfers_subagent_result_idx",
             "orchestration_v2_projection_nodes_root_idx",
             "orchestration_v2_projection_threads_active_shell_idx",

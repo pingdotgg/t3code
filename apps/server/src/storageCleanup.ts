@@ -4511,6 +4511,7 @@ const make = Effect.gen(function* () {
       cwd: string | null;
       repositoryPath: string | null;
       repositoryScope: number | null;
+      hasWorkspaceResources: number | null;
     }>`
       WITH RECURSIVE retained_checkpoint_threads(thread_id) AS (
         SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL
@@ -4524,7 +4525,9 @@ const make = Effect.gen(function* () {
         json_extract(t.payload_json, '$.worktreePath') AS "worktreePath",
         p.workspace_root AS "workspaceRoot", s.scope_id AS "scopeId",
         json_extract(s.payload_json, '$.cwd') AS cwd, s.payload_json AS scope_json,
-        json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope"
+        json_type(s.payload_json, '$.repositoryPath') = 'text' AS "repositoryScope",
+        (json_type(s.payload_json, '$.workspace.resources') = 'array'
+          AND json_array_length(s.payload_json, '$.workspace.resources') > 0) AS "hasWorkspaceResources"
       FROM orchestration_v2_projection_threads t
       LEFT JOIN projection_projects p ON p.project_id = t.project_id
       LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
@@ -4536,13 +4539,13 @@ const make = Effect.gen(function* () {
         )
       )
       SELECT threadId, worktreePath, workspaceRoot, scopeId AS "ownerScopeId", scopeId, cwd,
-        NULL AS "repositoryPath", repositoryScope
+        NULL AS "repositoryPath", repositoryScope, hasWorkspaceResources
       FROM cleanup_scopes
       UNION ALL
       SELECT c.threadId, NULL, NULL, c.scopeId AS "ownerScopeId",
         c.scopeId || ':resource:' || json_extract(r.value, '$.id'),
         json_extract(r.value, '$.checkoutRoot'), json_extract(r.value, '$.identity.commonDir'),
-        1 AS "repositoryScope"
+        1 AS "repositoryScope", 0 AS "hasWorkspaceResources"
       FROM cleanup_scopes c, json_each(c.scope_json, '$.workspace.resources') r
     `.pipe(NodeSqliteClient.readOnly);
     const targets = new Map<string, Set<string>>();
@@ -4562,7 +4565,8 @@ const make = Effect.gen(function* () {
       // another T3 home can own refs in the same Git repository.
       const prefixes = [`refs/t3/checkpoints/${Base64Url.encode(row.threadId)}/turn/`];
       if (row.scopeId !== null) {
-        if (row.ownerScopeId !== null) {
+        // Multi-repository scopes store refs exclusively under `:resource:` prefixes, never bare scopeId.
+        if (row.ownerScopeId !== null && !row.hasWorkspaceResources) {
           const required = requiredScopeIdsByOwner.get(row.ownerScopeId) ?? new Set<string>();
           required.add(row.scopeId);
           requiredScopeIdsByOwner.set(row.ownerScopeId, required);

@@ -1108,57 +1108,68 @@ export const make = Effect.fn("resourceTelemetry.nativeTelemetryClient.make")(fu
       ReadonlyArray<ResourceMonitorSnapshotEvent>,
       NativeTelemetryClientError
     >();
-    const role = yield* Ref.modify(
-      historyRing,
-      (ring): readonly [HistoryReadRole, NativeHistoryRing] => {
-        if (ring.generation !== current.restartCount || ring.status === "overBudget") {
-          return [{ _tag: "read" }, ring];
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const role = yield* Ref.modify(
+          historyRing,
+          (ring): readonly [HistoryReadRole, NativeHistoryRing] => {
+            if (ring.generation !== current.restartCount || ring.status === "overBudget") {
+              return [{ _tag: "read" }, ring];
+            }
+            if (ring.status === "exact") {
+              return [{ _tag: "cached", snapshots: ring.snapshots }, ring];
+            }
+            if (ring.reseedRequest) {
+              return [{ _tag: "follow", deferred: ring.reseedRequest }, ring];
+            }
+            return [{ _tag: "reseed" }, { ...ring, reseedRequest: deferred }];
+          },
+        );
+        if (role._tag === "cached" || role._tag === "follow") {
+          const snapshots =
+            role._tag === "cached"
+              ? role.snapshots
+              : yield* restore(awaitHistoryResponse(role.deferred));
+          return sliceHistoryWindow(
+            snapshots,
+            windowMs,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          );
         }
-        if (ring.status === "exact") {
-          return [{ _tag: "cached", snapshots: ring.snapshots }, ring];
-        }
-        if (ring.reseedRequest) {
-          return [{ _tag: "follow", deferred: ring.reseedRequest }, ring];
-        }
-        return [{ _tag: "reseed" }, { ...ring, reseedRequest: deferred }];
-      },
-    );
-    if (role._tag === "cached" || role._tag === "follow") {
-      const snapshots =
-        role._tag === "cached" ? role.snapshots : yield* awaitHistoryResponse(role.deferred);
-      return sliceHistoryWindow(snapshots, windowMs, DateTime.toEpochMillis(yield* DateTime.now));
-    }
-    const reseed = role._tag === "reseed";
-    yield* Ref.update(pendingHistories, (pending) => {
-      const next = new Map(pending);
-      next.set(requestId, { deferred, snapshots: [], reseed });
-      return next;
-    });
-    const fetched = yield* writeCommand(Option.getOrThrow(current.handle), {
-      version: RESOURCE_MONITOR_PROTOCOL_VERSION,
-      type: "readHistory",
-      requestId,
-      windowMs: reseed ? HISTORY_RETENTION_MS : Math.max(0, Math.round(windowMs)),
-    }).pipe(
-      Effect.andThen(awaitHistoryResponse(deferred)),
-      Effect.tapError((error) => releaseReseed(deferred, error)),
-      Effect.onInterrupt(() =>
-        releaseReseed(
-          deferred,
-          new NativeTelemetryUnavailable({ reason: "history read was interrupted" }),
-        ),
-      ),
-      Effect.ensuring(
-        Ref.update(pendingHistories, (pending) => {
+        const reseed = role._tag === "reseed";
+        yield* Ref.update(pendingHistories, (pending) => {
           const next = new Map(pending);
-          next.delete(requestId);
+          next.set(requestId, { deferred, snapshots: [], reseed });
           return next;
-        }),
-      ),
+        });
+        const fetched = yield* restore(
+          writeCommand(Option.getOrThrow(current.handle), {
+            version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+            type: "readHistory",
+            requestId,
+            windowMs: reseed ? HISTORY_RETENTION_MS : Math.max(0, Math.round(windowMs)),
+          }).pipe(Effect.andThen(awaitHistoryResponse(deferred))),
+        ).pipe(
+          Effect.tapError((error) => releaseReseed(deferred, error)),
+          Effect.onInterrupt(() =>
+            releaseReseed(
+              deferred,
+              new NativeTelemetryUnavailable({ reason: "history read was interrupted" }),
+            ),
+          ),
+          Effect.ensuring(
+            Ref.update(pendingHistories, (pending) => {
+              const next = new Map(pending);
+              next.delete(requestId);
+              return next;
+            }),
+          ),
+        );
+        return reseed
+          ? sliceHistoryWindow(fetched, windowMs, DateTime.toEpochMillis(yield* DateTime.now))
+          : fetched;
+      }),
     );
-    return reseed
-      ? sliceHistoryWindow(fetched, windowMs, DateTime.toEpochMillis(yield* DateTime.now))
-      : fetched;
   });
 
   const sampleNow: NativeTelemetryClient["Service"]["sampleNow"] = Effect.gen(function* () {

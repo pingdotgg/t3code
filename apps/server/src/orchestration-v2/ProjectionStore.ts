@@ -3093,7 +3093,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND EXISTS (
                       SELECT 1 FROM orchestration_v2_projection_threads
                       WHERE thread_id = ${event.threadId}
-                        AND json_extract(payload_json, '$.worktreePath') IS NOT ${event.payload.worktreePath}
+                        AND (
+                          json_extract(payload_json, '$.worktreePath') IS NOT ${event.payload.worktreePath}
+                          OR json_extract(payload_json, '$.workspace.id') IS NOT ${event.payload.workspace?.id ?? null}
+                        )
                     )
                 `);
               }
@@ -12317,12 +12320,67 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const worktreePath = options?.worktreePath;
       const worktreeKey =
         worktreePath === undefined ? undefined : normalizeProjectPathForComparison(worktreePath);
-      const targetThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
+      const primaryThreadRows = (yield* selectShellThreadRows(undefined, options)).filter(
         (row) =>
           worktreePath === undefined ||
           (row.worktree_path !== null &&
             normalizeProjectPathForComparison(row.worktree_path) === worktreeKey),
       );
+      let targetThreadRows = primaryThreadRows;
+      if (worktreePath !== undefined && worktreeKey !== undefined) {
+        // Multi-repository threads may share a secondary checkoutRoot that differs from worktreePath.
+        const matchingRevisions = yield* sql<{ readonly revision_id: string }>`
+          SELECT DISTINCT wr.revision_id
+          FROM orchestration_v2_projection_workspace_revisions wr,
+            json_each(wr.payload_json, '$.resources') r
+          WHERE lower(rtrim(replace(trim(json_extract(r.value, '$.checkoutRoot')), '\\', '/'), '/'))
+            = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))
+        `;
+        if (matchingRevisions.length > 0) {
+          const seenIds = new Set(primaryThreadRows.map((row) => row.thread_id));
+          const allowedIds =
+            options?.threadIds === undefined ? undefined : new Set(options.threadIds);
+          const candidateRows = yield* sql<{ readonly thread_id: ThreadId }>`
+            SELECT thread_id
+            FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL
+              AND json_extract(payload_json, '$.workspace.id') IN (
+                SELECT value FROM json_each(${encodeIdList(matchingRevisions.map((r) => r.revision_id))})
+              )
+          `;
+          const extraThreadIds = candidateRows
+            .map((row) => row.thread_id)
+            .filter((id) => !seenIds.has(id) && (allowedIds === undefined || allowedIds.has(id)));
+          if (extraThreadIds.length > 0 && options !== undefined) {
+            const { worktreePath: _worktreePath, ...extraOptions } = options;
+            const extraRows = (yield* selectShellThreadRows(undefined, {
+              ...extraOptions,
+              threadIds: extraThreadIds,
+            })).filter((row) => {
+              const payload = parseEncodedPayload(row.payload_json);
+              const workspace = payload?.workspace as
+                | { readonly resources?: ReadonlyArray<{ readonly checkoutRoot?: unknown }> }
+                | undefined;
+              return (
+                workspace?.resources?.some(
+                  (resource) =>
+                    typeof resource.checkoutRoot === "string" &&
+                    normalizeProjectPathForComparison(resource.checkoutRoot) === worktreeKey,
+                ) ?? false
+              );
+            });
+            if (extraRows.length > 0) {
+              const updatedAtOf = (row: ShellThreadRow) =>
+                nullableStringField(parseEncodedPayload(row.payload_json), "updatedAt") ?? "";
+              targetThreadRows = [...primaryThreadRows, ...extraRows].toSorted(
+                (left, right) =>
+                  updatedAtOf(left).localeCompare(updatedAtOf(right)) ||
+                  left.thread_id.localeCompare(right.thread_id),
+              );
+            }
+          }
+        }
+      }
       const rows = yield* readShellRows(targetThreadRows);
       const sequenceRows = yield* sql<{ readonly snapshot_sequence: number | null }>`
         SELECT MAX(sequence) AS snapshot_sequence

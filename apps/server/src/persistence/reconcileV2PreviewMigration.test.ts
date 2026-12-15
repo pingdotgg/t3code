@@ -74,8 +74,7 @@ describe("V2 preview upgrade", () => {
           [165, "ThreadWorktreeLookupIndex"],
           [166, "IssueThreadIndex"],
           [167, "SubagentResultTransferIndex"],
-          [168, "EffectOutboxPruneIndex"],
-          [169, "WorkflowStepThreadIndex"],
+          [168, "WorkflowStepThreadIndex"],
         ]);
         assert.deepStrictEqual(
           yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id >= 127 ORDER BY migration_id`,
@@ -121,7 +120,6 @@ describe("V2 preview upgrade", () => {
             { name: "ThreadWorktreeLookupIndex" },
             { name: "IssueThreadIndex" },
             { name: "SubagentResultTransferIndex" },
-            { name: "EffectOutboxPruneIndex" },
             { name: "WorkflowStepThreadIndex" },
           ],
         );
@@ -184,8 +182,7 @@ describe("V2 preview upgrade", () => {
                 [165, "ThreadWorktreeLookupIndex"],
                 [166, "IssueThreadIndex"],
                 [167, "SubagentResultTransferIndex"],
-                [168, "EffectOutboxPruneIndex"],
-                [169, "WorkflowStepThreadIndex"],
+                [168, "WorkflowStepThreadIndex"],
               ]
             : [
                 [141, "WorkflowOpenedRunReceipts"],
@@ -215,8 +212,7 @@ describe("V2 preview upgrade", () => {
                 [165, "ThreadWorktreeLookupIndex"],
                 [166, "IssueThreadIndex"],
                 [167, "SubagentResultTransferIndex"],
-                [168, "EffectOutboxPruneIndex"],
-                [169, "WorkflowStepThreadIndex"],
+                [168, "WorkflowStepThreadIndex"],
               ],
         );
         assert.deepStrictEqual(
@@ -250,7 +246,6 @@ describe("V2 preview upgrade", () => {
             { name: "ThreadWorktreeLookupIndex" },
             { name: "IssueThreadIndex" },
             { name: "SubagentResultTransferIndex" },
-            { name: "EffectOutboxPruneIndex" },
             { name: "WorkflowStepThreadIndex" },
           ],
         );
@@ -386,8 +381,7 @@ describe("V2 preview upgrade", () => {
         [165, "ThreadWorktreeLookupIndex"],
         [166, "IssueThreadIndex"],
         [167, "SubagentResultTransferIndex"],
-        [168, "EffectOutboxPruneIndex"],
-        [169, "WorkflowStepThreadIndex"],
+        [168, "WorkflowStepThreadIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(
@@ -583,8 +577,7 @@ describe("V2 preview upgrade", () => {
         [165, "ThreadWorktreeLookupIndex"],
         [166, "IssueThreadIndex"],
         [167, "SubagentResultTransferIndex"],
-        [168, "EffectOutboxPruneIndex"],
-        [169, "WorkflowStepThreadIndex"],
+        [168, "WorkflowStepThreadIndex"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

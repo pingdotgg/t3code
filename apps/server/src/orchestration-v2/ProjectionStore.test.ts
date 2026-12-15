@@ -17475,4 +17475,87 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
     }),
   );
+
+  it.effect(
+    "matches secondary workspace checkouts in worktree shell snapshots and clears pending settle scripts on workspace rebind",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = DateTime.makeUnsafe("2026-12-15T12:00:00.000Z");
+        const baseWorkspace = workspaceFixture();
+        const uniqueBackendRoot = "/tasks/multi-settle-backend";
+        const workspace = workspaceFixture({
+          id: WorkspaceRevisionId.make("workspace-multi-settle-rev-1"),
+          resources: baseWorkspace.resources.map((resource, index) =>
+            index === 1 ? { ...resource, checkoutRoot: uniqueBackendRoot } : resource,
+          ),
+        });
+        const thread = {
+          ...workspaceThreadFixture(workspace),
+          id: ThreadId.make("thread:multi-workspace-settle"),
+          worktreePath: "/tasks/frontend",
+          createdAt: now,
+          updatedAt: now,
+        };
+        yield* store.apply({
+          id: EventId.make("event:multi-workspace:create"),
+          type: "thread.created",
+          threadId: thread.id,
+          providerInstanceId,
+          occurredAt: now,
+          payload: thread,
+        });
+
+        // Secondary resource checkoutRoot differs from `worktreePath`.
+        const secondarySnapshot = yield* store.getShellSnapshot({
+          worktreePath: uniqueBackendRoot,
+        });
+        assert.deepStrictEqual(
+          secondarySnapshot.threads.map((item) => item.id),
+          [thread.id],
+        );
+
+        const settledAt = DateTime.makeUnsafe("2026-12-15T12:05:00.000Z");
+        yield* store.apply({
+          id: EventId.make("event:multi-workspace:settle"),
+          type: "thread.settled",
+          threadId: thread.id,
+          providerInstanceId,
+          occurredAt: settledAt,
+          payload: {
+            ...thread,
+            settledOverride: "settled",
+            settledAt,
+            updatedAt: settledAt,
+          },
+        });
+        const queuedBeforeRebind = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM pending_settle_scripts WHERE thread_id = ${thread.id}
+        `;
+        assert.lengthOf(queuedBeforeRebind, 1);
+
+        const reboundWorkspace = workspaceFixture({
+          id: WorkspaceRevisionId.make("workspace-rev-2"),
+        });
+        yield* store.apply({
+          id: EventId.make("event:multi-workspace:rebind"),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          providerInstanceId,
+          occurredAt: DateTime.makeUnsafe("2026-12-15T12:06:00.000Z"),
+          payload: {
+            ...thread,
+            settledOverride: "settled",
+            settledAt,
+            workspace: reboundWorkspace,
+            updatedAt: DateTime.makeUnsafe("2026-12-15T12:06:00.000Z"),
+          },
+        });
+        const queuedAfterRebind = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM pending_settle_scripts WHERE thread_id = ${thread.id}
+        `;
+        assert.deepStrictEqual(queuedAfterRebind, []);
+      }),
+  );
 });

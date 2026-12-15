@@ -1615,6 +1615,125 @@ describe("checkpoint ref cleanup", () => {
     ),
   );
 
+  it.live("cleans multi-repository checkpoint rows only after every resource repo finishes", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const fs = yield* FileSystem.FileSystem;
+        let cutOffSecondary = true;
+        const secondary = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-multi-secondary-" });
+        const nonGitProjectRoot = yield* fs.makeTempDirectoryScoped({
+          prefix: "cleanup-multi-root-",
+        });
+        const { service, sql, repo, worktree, command, listRefs } =
+          yield* checkpointCleanupFixture().pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, {
+              ...git,
+              execute: (input) =>
+                git.execute(input).pipe(
+                  Effect.map((result) => {
+                    if (
+                      !cutOffSecondary ||
+                      input.operation !== "StorageCleanup.listCheckpointRefs" ||
+                      !input.cwd.includes(secondary)
+                    ) {
+                      return result;
+                    }
+                    cutOffSecondary = false;
+                    return { ...result, stdout: "", stdoutTruncated: true };
+                  }),
+                ),
+            }),
+          );
+        yield* command(repo, ["clone", "--no-hardlinks", repo, secondary]);
+        const workspace = workspaceFixture();
+        const resources = workspace.resources.map((resource, index) => ({
+          ...resource,
+          checkoutRoot: index === 0 ? worktree : secondary,
+          identity: {
+            ...resource.identity,
+            commonDir: `${index === 0 ? repo : secondary}/.git`,
+          },
+        }));
+        const id = "deleted-multi-rows";
+        const scopeId = CheckpointScopeId.make(`scope:${id}`);
+        const timestamp = DateTime.formatIso(at(0));
+        // Project root is not a Git repository, and multi-repository scopes write only `:resource:` refs.
+        yield* sql`INSERT INTO projection_projects ${sql.insert({
+          project_id: "project-multi",
+          title: "Multi",
+          workspace_root: nonGitProjectRoot,
+          scripts_json: "[]",
+          created_at: timestamp,
+          updated_at: timestamp,
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+          thread_id: id,
+          project_id: "project-multi",
+          title: id,
+          default_provider: "codex",
+          runtime_mode: "full-access",
+          interaction_mode: "default",
+          created_at: timestamp,
+          updated_at: timestamp,
+          deleted_at: timestamp,
+          payload_json: JSON.stringify({ worktreePath: null }),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoint_scopes ${sql.insert({
+          scope_id: scopeId,
+          thread_id: id,
+          node_id: `node:${id}`,
+          kind: "root_run",
+          ordinal_within_parent: 0,
+          advances_app_run_count: 1,
+          created_at: timestamp,
+          payload_json: JSON.stringify({
+            cwd: `${worktree}/subdir`,
+            workspace: { ...workspace, resources },
+          }),
+        })}`;
+        yield* sql`INSERT INTO orchestration_v2_projection_checkpoints ${sql.insert({
+          checkpoint_id: `checkpoint:${id}`,
+          thread_id: id,
+          scope_id: scopeId,
+          node_id: `node:${id}`,
+          ordinal_within_scope: 0,
+          status: "ready",
+          captured_at: timestamp,
+          payload_json: "{}",
+        })}`;
+        for (const resource of resources) {
+          const ref = yield* checkpointRefForScopeOrdinal({
+            scopeId: CheckpointScopeId.make(`${scopeId}:resource:${resource.id}`),
+            ordinalWithinScope: 0,
+          });
+          yield* command(resource.checkoutRoot, ["update-ref", ref, "HEAD"]);
+        }
+        yield* command(repo, ["worktree", "remove", worktree]);
+
+        const remainingScopes = sql<{ readonly scopeId: string }>`
+          SELECT scope_id AS "scopeId" FROM orchestration_v2_projection_checkpoint_scopes
+          WHERE scope_id = ${scopeId}
+        `;
+        const remainingCheckpoints = sql<{ readonly id: string }>`
+          SELECT checkpoint_id AS id FROM orchestration_v2_projection_checkpoints
+          WHERE scope_id = ${scopeId}
+        `;
+        // First sweep cleans primary repo but secondary listing is cut off: rows stay until next sweep.
+        yield* service.runNow;
+        expect(yield* listRefs()).toEqual([]);
+        expect(yield* remainingScopes).toHaveLength(1);
+        expect(yield* remainingCheckpoints).toHaveLength(1);
+
+        // Second sweep finishes secondary repo and deletes both SQLite rows even without bare scopeId refs.
+        yield* service.runNow;
+        expect(yield* listRefs(secondary)).toEqual([]);
+        expect(yield* remainingScopes).toEqual([]);
+        expect(yield* remainingCheckpoints).toEqual([]);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
   it.live("cleans many deleted checkpoint scopes without removing live refs", () =>
     runCleanupTest(
       Effect.gen(function* () {
