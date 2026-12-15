@@ -137,6 +137,7 @@ import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts
 import {
   WorkGroupSection,
   WorkingTimelineRow,
+  WorkDisclosure,
   ThinkingTimelineRow,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
@@ -305,6 +306,7 @@ interface MessagesTimelineProps {
   /** Off where another region already speaks the thread's status, like a subagent's bar. */
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
+  subagentRequests?: TimelineRowSharedState["subagentRequests"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -442,6 +444,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   announceTurnStatus = true,
   onOpenToolDiff,
   onOpenThread,
+  subagentRequests,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -746,6 +749,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     latestRun,
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
+    subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
@@ -1436,6 +1440,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     openPullRequest,
     onOpenToolDiff,
     onOpenThread,
+    subagentRequests,
     renderHtmlRender,
     turnItemSource,
     workflowOpening,
@@ -2315,21 +2320,13 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
             {label}
           </div>
         ) : (
-          <button
-            type="button"
-            aria-expanded={row.expanded}
-            data-scroll-anchor-ignore
-            onClick={toggle}
-            aria-busy={loading}
-            className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-          >
-            {label}
-            {row.expanded ? (
-              <ChevronDownIcon className="size-3.5" />
-            ) : (
-              <ChevronRightIcon className="size-3.5" />
-            )}
-          </button>
+          <WorkDisclosure
+            expanded={row.expanded}
+            loading={loading}
+            onToggle={toggle}
+            agents={row.agents}
+            label={label}
+          />
         )}
         <TimelineRowTimestamp
           createdAt={row.createdAt}
