@@ -619,6 +619,8 @@ export function Composer(props: {
   const composerKey = draftKeyOf(props.threadRef);
   const [draft, setDraft] = useState(() => readComposerDraft(composerKey).text);
   const draftRef = useRef(draft);
+  // The draft keeps the `/side` line until its side chat starts, so a second send waits.
+  const startingSplitSideChat = useRef(false);
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -923,7 +925,7 @@ export function Composer(props: {
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
-    if (!canSend || !attachmentsCurrent()) return;
+    if (!canSend || startingSplitSideChat.current || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
     let text = trimMessageText(draftRef.current);
@@ -948,6 +950,7 @@ export function Composer(props: {
       return;
     }
     let sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    let splitSideChat: ScopedThreadRef | null = null;
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
@@ -963,6 +966,7 @@ export function Composer(props: {
       }
       // The side chat starts with the lines from `/side`; the text above it then sends here.
       if (sideChat.mainText !== "") {
+        startingSplitSideChat.current = true;
         const started = await startSideChat({
           source: props.threadRef,
           prompt: sideChat.prompt,
@@ -970,17 +974,19 @@ export function Composer(props: {
           context: undefined,
           modelSelection: picks.selection,
           runtimeMode: picks.runtimeMode,
+        }).finally(() => {
+          startingSplitSideChat.current = false;
         });
         if (started._tag === "Failed") {
           setError(started.message ?? m(msg("Could not start a side chat.")));
           return;
         }
         armLiveActivityForThread(started.ref);
+        splitSideChat = started.ref;
         text = sideChat.mainText;
         records = composerDraftContext(composerKey, text);
         replaceDraft(text);
         sideChat = null;
-        navigation.push("Thread", { ...started.ref, title: m(msg("Side chat")), subtitle: "" });
       }
     }
     if (
@@ -1142,6 +1148,10 @@ export function Composer(props: {
       );
     }
     settle(failure);
+    // Opened once the thread's text is in, so a failure to send it shows here first.
+    if (splitSideChat && failure === null) {
+      navigation.push("Thread", { ...splitSideChat, title: m(msg("Side chat")), subtitle: "" });
+    }
   };
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
