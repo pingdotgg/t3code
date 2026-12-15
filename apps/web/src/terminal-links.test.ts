@@ -440,11 +440,14 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("opens a bare path at the start of the GHC span after it", () => {
-    expect(extractTerminalLinks("src/Main.hs:(10,5)-(12,3): error:")).toEqual([
-      { kind: "path", text: "src/Main.hs:10", start: 0, end: 11 },
-    ]);
-  });
+  it.each(["src/Main.hs", "Main.hs"])(
+    "opens the bare path %s at the start of the GHC span after it",
+    (path) => {
+      expect(extractTerminalLinks(`${path}:(10,5)-(12,3): error:`)).toEqual([
+        { kind: "path", text: `${path}:10`, start: 0, end: path.length },
+      ]);
+    },
+  );
 
   it("offers the start of the GHC span on an absolute path as the fallback", () => {
     const text = "/repo/src/Main.hs:(10,5)-(12,3)";
