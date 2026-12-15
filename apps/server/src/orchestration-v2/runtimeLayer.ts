@@ -352,6 +352,7 @@ const layerPipelineProvided = PipelineService.layer.pipe(
       TaskFolderStore.layer,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
+      ThreadIssueService.layer.pipe(Layer.provide(layerOrchestratorProvided)),
       IdAllocator.layer,
     ),
   ),

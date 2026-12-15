@@ -46,6 +46,8 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueLaunchService from "../issue/IssueLaunchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -174,7 +176,13 @@ const makeLaptopWith = (
       Layer.provideMerge(layerThreads),
       Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
       Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-      Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(PipelineService.PipelineService)({}),
+          Layer.mock(IssueService.IssueService)({}),
+          Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+        ),
+      ),
       Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
       Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
       Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),

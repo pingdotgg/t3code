@@ -8,6 +8,7 @@ import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import { readCaller } from "../../threadAccess.ts";
+import { issuePipelineInput, prepareMcpIssueLaunch } from "../../issueLaunch.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
@@ -207,7 +208,25 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        return yield* service.startPipeline(scope, input);
+        if (input.issue === undefined) {
+          if (input.prompt === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "Pass prompt, issue, or both.",
+            });
+          return yield* service.startPipeline(scope, { ...input, prompt: input.prompt });
+        }
+        const { caller } = yield* readCaller();
+        const plan = yield* prepareMcpIssueLaunch(
+          input.issue,
+          input.projectId ?? caller?.projectId,
+        );
+        return yield* service.startPipeline(scope, {
+          ...input,
+          projectId: input.projectId ?? plan.projectId,
+          prompt: issuePipelineInput(plan, input.prompt),
+          issueLaunch: plan,
+        });
       }),
     // A run's threads carry no link origin, so a linked caller could not be fenced to its own runs.
     { refused: "start pipelines in this environment" },

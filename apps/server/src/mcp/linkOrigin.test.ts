@@ -45,6 +45,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueLaunchService from "../issue/IssueLaunchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -194,7 +196,13 @@ const layerTools = Layer.mergeAll(
   ),
   Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
   Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(PeerForwarding.PeerForwarding)({}),
+      Layer.mock(IssueService.IssueService)({}),
+      Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+    ),
+  ),
   Layer.provide(
     Layer.merge(
       Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),

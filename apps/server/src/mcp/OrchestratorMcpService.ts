@@ -204,6 +204,7 @@ import {
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import type { IssueLaunchPlan } from "../issue/IssueLaunchService.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import { resolveStepIds } from "@t3tools/shared/pipelineStepIds";
@@ -309,10 +310,13 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeletePipelineInput,
   ) => Effect.Effect<OrchestratorMcpDeletePipelineResult, OrchestratorMcpFailure>;
-  /** Steps run at the caller's runtime mode or narrower. A plan-mode caller is refused. */
+  /**
+   * Steps run at the caller's runtime mode or narrower. A plan-mode caller is refused. From an
+   * issue, the worktree takes its branch, the run carries it as context and links its parent.
+   */
   readonly startPipeline: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpStartPipelineInput,
+    input: OrchestratorMcpStartPipelineInput & { readonly issueLaunch?: IssueLaunchPlan },
   ) => Effect.Effect<OrchestratorMcpPipelineRun, OrchestratorMcpFailure>;
   readonly pipelineStatus: (
     scope: McpInvocationScope,
@@ -3607,7 +3611,7 @@ const make = Effect.gen(function* () {
         parent !== undefined && parent.thread.projectId === projectId
           ? parent.thread.worktreePath
           : null;
-      const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
+      const checkoutStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
         input.worktree === true
           ? yield* worktreeStrategyFromCheckout({
               project,
@@ -3624,6 +3628,11 @@ const make = Effect.gen(function* () {
                 worktreePath: callerWorktree,
                 ...(parent?.thread.branch ? { branch: parent.thread.branch } : {}),
               };
+      const { issueLaunch } = input;
+      const workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy =
+        checkoutStrategy.type === "worktree" && issueLaunch && issueLaunch.branchName.length > 0
+          ? { ...checkoutStrategy, branch: issueLaunch.branchName, freeBranchName: true }
+          : checkoutStrategy;
       const { run } = yield* pipelines
         .start(
           {
@@ -3641,6 +3650,12 @@ const make = Effect.gen(function* () {
             input: input.prompt,
             workspaceStrategy,
             creationSource: "mcp",
+            ...(issueLaunch === undefined
+              ? {}
+              : {
+                  context: { version: 1, records: [issueLaunch.record] },
+                  issue: { ...issueLaunch.link, projectId },
+                }),
           },
           { createdBy: "agent", modeLimit: limits },
         )

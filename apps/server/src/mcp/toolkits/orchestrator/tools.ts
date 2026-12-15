@@ -66,6 +66,9 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as IssueLaunchService from "../../../issue/IssueLaunchService.ts";
+import * as IssueService from "../../../issue/IssueService.ts";
+import { IssueTargetInput } from "../issues/tools.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -287,12 +290,26 @@ const DeletePipelineTool = Tool.make("delete_pipeline", {
 
 const StartPipelineTool = Tool.make("start_pipeline", {
   description:
-    "Run a saved pipeline on `prompt` when the user asks for one by name or purpose. Not for ordinary delegation. Steps share your checkout (in another project or environment, its root), or one new worktree with `worktree=true`. They run at your runtime mode or narrower. Plan mode cannot start one. Returns `runId`: poll `pipeline_status`. In your reply, name the run as its `link` verbatim.",
-  parameters: OrchestratorMcpStartPipelineInput,
+    "Run a saved pipeline on `prompt` or a tracker `issue` when the user asks for one by name or purpose. Not for ordinary delegation. Steps share your checkout (in another project or environment, its root), or one new worktree with `worktree=true`. They run at your runtime mode or narrower. Plan mode cannot start one. Returns `runId`: poll `pipeline_status`. In your reply, name the run as its `link` verbatim.",
+  parameters: Schema.Struct({
+    ...OrchestratorMcpStartPipelineInput.fields,
+    prompt: Schema.optional(
+      OrchestratorMcpStartPipelineInput.fields.prompt.annotate({
+        description:
+          "The pipeline's input: what the first step works on. With `issue`, optional instructions that follow the issue.",
+      }),
+    ),
+    issue: Schema.optional(
+      IssueTargetInput.annotate({
+        description:
+          "Issue to work on (GitHub, GitLab, Jira, Linear…): its text is the input and the run is linked to it. Runs in the project bound to the issue unless `projectId`; with `worktree=true` the worktree takes the issue's branch.",
+      }),
+    ),
+  }),
   success: OrchestratorMcpPipelineRun,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  dependencies: [...dependencies, IssueService.IssueService, IssueLaunchService.IssueLaunchService],
 })
   .annotate(Tool.Title, "Start a pipeline")
   .annotate(Tool.Destructive, true)

@@ -47,6 +47,7 @@ import {
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
 import type { DispatchModes } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -136,6 +137,7 @@ export const layerWithStarters = (
   | Digest.Digest
   | ThreadLaunchService.ThreadLaunchService
   | ThreadManagementService.ThreadManagementService
+  | ThreadIssueService.ThreadIssueService
   | IdAllocator.IdAllocatorV2
   | ServerSettings.ServerSettingsService
   | CheckpointStore.CheckpointStore

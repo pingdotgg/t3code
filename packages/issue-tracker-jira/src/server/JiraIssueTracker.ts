@@ -439,6 +439,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
         return {
           ...summary,
           body: toMarkdown(issue.fields.description),
+          ...(issue.fields.issuetype?.name ? { issueType: issue.fields.issuetype.name } : {}),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
             allowed === null

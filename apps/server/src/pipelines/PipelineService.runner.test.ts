@@ -44,6 +44,7 @@ import type {
   ThreadManagementWaitResult,
 } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -138,6 +139,7 @@ const makeHarness = Effect.gen(function* () {
     holdLaunches: false,
     failFirstSubscription: false,
     failParentCreate: false,
+    failIssueLink: false,
     subscriptionCount: 0,
     worktreeRoot: "/wt",
     restoreFails: false,
@@ -158,6 +160,11 @@ const makeHarness = Effect.gen(function* () {
   /** Threads whose agent watches pull request 7; ending the watch removes them. */
   const watchedThreads = new Set<ThreadId>();
   const commands: Array<OrchestrationV2ServerCommand> = [];
+  /** Each issue link asked for, and whether its thread had been created by then. */
+  const issueLinks: Array<{
+    readonly input: ThreadIssueService.LinkThreadIssueInput;
+    readonly threadCreated: boolean;
+  }> = [];
   /** Keyed by the run a wait names, else by its thread. */
   const waits = new Map<string, Deferred.Deferred<ThreadManagementWaitResult>>();
   const sentMessages = yield* Queue.unbounded<{
@@ -476,6 +483,21 @@ const makeHarness = Effect.gen(function* () {
         }),
       ),
     }),
+    Layer.mock(ThreadIssueService.ThreadIssueService)({
+      link: (input) =>
+        behavior.failIssueLink
+          ? Effect.fail(new Error("link boom") as never)
+          : Effect.sync(() => {
+              issueLinks.push({
+                input,
+                threadCreated: commands.some(
+                  (command) =>
+                    command.type === "thread.create" && command.threadId === input.threadId,
+                ),
+              });
+              return { alreadyLinked: false };
+            }),
+    }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.sync(
         () =>
@@ -534,6 +556,7 @@ const makeHarness = Effect.gen(function* () {
     interrupted,
     providerEnabled,
     commands,
+    issueLinks,
     deletes,
     compactions,
     compactionState,
@@ -1165,6 +1188,59 @@ it.effect("a start replay resumes a run that has no driver and repeats a failed 
       assert.strictEqual(replayed.message, "parent boom");
     }),
   ),
+);
+
+it.effect(
+  "a start from an issue links its parent thread once created; a failed link keeps the run",
+  () =>
+    withService(
+      Effect.fn(function* (harness, service) {
+        const issue = {
+          projectId: "project-1",
+          tracker: "jira",
+          host: "acme.atlassian.net",
+          scope: "ENG",
+          key: "ENG-7",
+          url: "https://acme.atlassian.net/browse/ENG-7",
+          displayKey: "ENG-7",
+          title: "Crash on save",
+        };
+        const fromIssue = (commandId: string) =>
+          decodeStart({
+            commandId,
+            pipelineId: PIPELINE_ID,
+            projectId: "project-1",
+            input: "Fix the bug",
+            workspaceStrategy: { type: "root" },
+            issue,
+          });
+        const { run } = yield* service.start(fromIssue("cmd-issue"), { createdBy: "agent" });
+        assert.deepStrictEqual(harness.issueLinks, [
+          {
+            input: {
+              threadId: run.parentThreadId,
+              ref: {
+                projectId: "project-1",
+                tracker: "jira",
+                host: "acme.atlassian.net",
+                scope: "ENG",
+                key: "ENG-7",
+              },
+              url: issue.url,
+              displayKey: "ENG-7",
+              title: "Crash on save",
+              source: "agent",
+            },
+            threadCreated: true,
+          },
+        ]);
+
+        harness.behavior.failIssueLink = true;
+        const unlinked = yield* service.start(fromIssue("cmd-issue-2"));
+        assert.strictEqual(unlinked.run.status, "running");
+        assert.strictEqual(harness.issueLinks.length, 1);
+      }),
+    ),
 );
 
 it.effect("pipelineRuns live stream lists running and paused runs and drops finished ones", () =>

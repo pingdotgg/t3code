@@ -45,6 +45,8 @@ import * as ThreadManagement from "../../orchestration-v2/ThreadManagementServic
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
+import * as IssueLaunchService from "../../issue/IssueLaunchService.ts";
+import * as IssueService from "../../issue/IssueService.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
@@ -78,7 +80,13 @@ const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadR
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(PipelineService.PipelineService)({}),
+      Layer.mock(IssueService.IssueService)({}),
+      Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+    ),
+  ),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -708,7 +716,13 @@ it.effect("hides act-as-caller tools from a client caller", () =>
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(PipelineService.PipelineService)({}),
+            Layer.mock(IssueService.IssueService)({}),
+            Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+          ),
+        ),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -772,7 +786,13 @@ it.effect("a caller cannot rewrite a scheduled task that runs above its own mode
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(PipelineService.PipelineService)({}),
+            Layer.mock(IssueService.IssueService)({}),
+            Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+          ),
+        ),
         Layer.provide(
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({
             list: () =>
@@ -890,7 +910,13 @@ it.effect(
                 }),
             }),
           ),
-          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+              Layer.mock(IssueService.IssueService)({}),
+              Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+            ),
+          ),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
               getById: () =>
@@ -1014,7 +1040,13 @@ it.effect.each([
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(PipelineService.PipelineService)({}),
+              Layer.mock(IssueService.IssueService)({}),
+              Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+            ),
+          ),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
@@ -1088,7 +1120,13 @@ it.effect(
           Layer.provide(ServerSettings.layerTest()),
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-          Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(PipelineService.PipelineService)({}),
+              Layer.mock(IssueService.IssueService)({}),
+              Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+            ),
+          ),
           Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
           Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
           Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
@@ -1192,7 +1230,13 @@ it.effect("discovers workflow stop targets and requires orchestration capability
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(PipelineService.PipelineService)({})),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(PipelineService.PipelineService)({}),
+            Layer.mock(IssueService.IssueService)({}),
+            Layer.mock(IssueLaunchService.IssueLaunchService)({}),
+          ),
+        ),
         Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),

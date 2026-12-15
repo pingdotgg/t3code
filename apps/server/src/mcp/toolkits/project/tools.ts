@@ -34,6 +34,9 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as IssueLaunchService from "../../../issue/IssueLaunchService.ts";
+import * as IssueService from "../../../issue/IssueService.ts";
+import { IssueTargetInput } from "../issues/tools.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -163,10 +166,16 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`.",
+    "Create a top-level thread in its workspace before starting. Task in `message`. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. On error or lost reply, reuse `clientRequestId`. Follow it with `t3_thread_read` or `t3_thread_wait`. Mention it with its `link`. To work on a tracker issue, pass `issue`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
+    issue: Schema.optional(
+      IssueTargetInput.annotate({
+        description:
+          "Issue to work on (GitHub, GitLab, Jira, Linear…): attached for the thread to read and linked to it. Runs in the project bound to the issue unless `projectId`; a 'worktree' without `branch` takes the issue's branch. `message` then replaces the default 'implement it' prompt.",
+      }),
+    ),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -214,10 +223,21 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: ModelSelection,
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
+    issue: Schema.optional(
+      Schema.Struct({
+        key: Schema.String,
+        displayKey: Schema.String,
+        url: Schema.String,
+        /** The branch a new worktree asked for; it may get a free `-2` suffix. */
+        branch: Schema.NullOr(Schema.String),
+      }),
+    ),
   }),
   dependencies: [
     ...shared.dependencies,
     ThreadLaunchService.ThreadLaunchService,
+    IssueService.IssueService,
+    IssueLaunchService.IssueLaunchService,
     ManagedProjectFolders.ManagedProjectFolders,
     GitVcsDriver.GitVcsDriver,
     FileSystem.FileSystem,

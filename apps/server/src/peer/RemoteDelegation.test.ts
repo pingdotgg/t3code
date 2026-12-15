@@ -58,6 +58,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueLaunchService from "../issue/IssueLaunchService.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
@@ -710,6 +712,8 @@ const boxToolkitLayer = (thread: BoxThread) => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(PipelineService.PipelineService)({}),
+        Layer.mock(IssueService.IssueService)({}),
+        Layer.mock(IssueLaunchService.IssueLaunchService)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ThreadSearch.ThreadSearch)({}),
       ),
@@ -870,6 +874,8 @@ const makeLaptop = (
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(PipelineService.PipelineService)({}),
+          Layer.mock(IssueService.IssueService)({}),
+          Layer.mock(IssueLaunchService.IssueLaunchService)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         ),
       ),

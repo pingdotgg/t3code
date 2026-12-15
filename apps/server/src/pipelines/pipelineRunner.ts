@@ -63,6 +63,7 @@ import {
   parseThreadSegmentFromAttachmentId,
   toSafeThreadAttachmentSegment,
 } from "../attachmentStore.ts";
+import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { isPullRequestWatchWake } from "../orchestration-v2/pullRequestWatch.ts";
@@ -193,6 +194,7 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
     ServerConfig.ServerConfig | FileSystem.FileSystem | DocumentText.DocumentText
   >();
   const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
+  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
 
   /** Only a step that reads `{{input}}` carries the run's attachments and context. */
   const stepInputMessage = Effect.fn("PipelineRunner.stepInputMessage")(function* (
@@ -1219,6 +1221,32 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
     return yield* result(run.id);
   });
 
+  /** Links the run's parent thread to the issue it was started from; the run goes on without it. */
+  const linkIssue = (
+    run: Pick<PipelineRun, "parentThreadId">,
+    issue: PipelineRunStartInput["issue"],
+    createdBy: OrchestrationV2Actor | undefined,
+  ) =>
+    issue === undefined
+      ? Effect.void
+      : bestEffort(
+          "Could not link the pipeline's parent thread to its issue",
+          threadIssues.link({
+            threadId: run.parentThreadId,
+            ref: {
+              projectId: issue.projectId,
+              tracker: issue.tracker,
+              host: issue.host,
+              scope: issue.scope,
+              key: issue.key,
+            },
+            url: issue.url,
+            displayKey: issue.displayKey,
+            title: issue.title,
+            source: createdBy === "agent" ? "agent" : "manual",
+          }),
+        );
+
   const releaseClaims = (paths: ReadonlyArray<string>) =>
     AttachmentClaims.releaseClaimedAttachments(paths).pipe(Effect.provideContext(claimServices));
 
@@ -1232,7 +1260,12 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
     const suffix = input.commandId ?? (yield* random.uuidV4());
     const runId = PipelineRunId.make(`pipeline-run:${suffix}`);
     const existing = yield* store.getRun(runId);
-    if (existing !== null) return yield* replay(existing);
+    if (existing !== null) {
+      const replayed = yield* replay(existing);
+      // A retry links what the first attempt could not.
+      yield* linkIssue(existing, input.issue, options?.createdBy);
+      return replayed;
+    }
 
     const definition = yield* store.getDefinition(input.pipelineId);
     if (definition === null) {
@@ -1359,6 +1392,7 @@ export const makePipelineRunner = Effect.fn("PipelineRunner.make")(function* (
             ),
           ),
         );
+        yield* linkIssue({ parentThreadId }, input.issue, options?.createdBy);
         return yield* result(runId);
       }),
     );

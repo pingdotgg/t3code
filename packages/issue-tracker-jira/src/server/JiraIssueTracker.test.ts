@@ -218,6 +218,7 @@ describe("JiraIssueTracker", () => {
           return issue(
             "ENG-7",
             {
+              issuetype: { name: "Bug" },
               description: {
                 type: "doc",
                 content: [{ type: "paragraph", content: [{ type: "text", text: "Body" }] }],
@@ -282,6 +283,7 @@ describe("JiraIssueTracker", () => {
       expect(detail).toMatchObject({
         key: "ENG-7",
         body: "Body",
+        issueType: "Bug",
         viewer: "Julius",
         commentCount: 51,
         commentsCursor: "1",
@@ -462,7 +464,11 @@ describe("JiraIssueTracker", () => {
             return { startAt: 30, total: 62, issues: [issue("ENG-2", { reporter: jdoe })] };
           },
           "GET /jira/rest/api/2/issue/ENG-2": () =>
-            issue("ENG-2", { reporter: jdoe, description: "h1. Crash\nSee {{log}}" }),
+            issue("ENG-2", {
+              reporter: jdoe,
+              issuetype: { name: "Story" },
+              description: "h1. Crash\nSee {{log}}",
+            }),
           "GET /jira/rest/api/2/issue/ENG-2/comment": ({ query }) => {
             expect(query.get("expand")).toBe("properties");
             return {
@@ -523,6 +529,7 @@ describe("JiraIssueTracker", () => {
 
       const detail = yield* api.getIssue(dataCenter);
       expect(detail.body).toBe("# Crash\nSee `log`");
+      expect(detail).toMatchObject({ issueType: "Story" });
       expect(detail.comments).toMatchObject([{ body: "**noted**", internal: true }]);
 
       const candidates = yield* api.listCandidates!({ ...target, query: "Jo" });
