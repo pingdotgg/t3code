@@ -194,7 +194,10 @@ export function compactDynamicToolOutput(
     ) {
       output.sentMessage = data.sentMessage;
     }
-    const homeWidgetId = Predicate.isObject(data.widget) ? boundedId(data.widget.id) : undefined;
+    // The wire carries this compact form, which clients compact again.
+    const homeWidgetId = boundedId(
+      Predicate.isObject(data.widget) ? data.widget.id : data.homeWidgetId,
+    );
     if (homeWidgetId !== undefined) output.homeWidgetId = homeWidgetId;
     const htmlRender = readHtmlRenderReference(data.htmlRender);
     if (htmlRender !== undefined) output.htmlRender = htmlRender;
