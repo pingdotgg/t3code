@@ -3252,15 +3252,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     // A driver that runs `race.current.before` right before `git diff --patch` starts and
     // `race.current.after` right after it exits, so a test can change the repo only while Git
     // reads a patch.
-    const makePatchRaceDriver = Effect.fnUntraced(function* () {
+    // `gitConfig` (`-c` pairs) outranks the test setup's environment config in every Git command.
+    const makePatchRaceDriver = Effect.fnUntraced(function* (
+      gitConfig: ReadonlyArray<string> = [],
+    ) {
       const race: {
         current:
           | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
           | undefined;
       } = { current: undefined };
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const spawner = ChildProcessSpawner.make((command) =>
+      const spawner = ChildProcessSpawner.make((original) =>
         Effect.gen(function* () {
+          const command =
+            ChildProcess.isStandardCommand(original) && gitConfig.length > 0
+              ? ChildProcess.make(
+                  original.command,
+                  [...gitConfig.flatMap((entry) => ["-c", entry]), ...original.args],
+                  original.options,
+                )
+              : original;
           const hooks =
             ChildProcess.isStandardCommand(command) && command.args.includes("--patch")
               ? race.current
@@ -3402,79 +3413,108 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("changes worktree fingerprints when the index entry changes CRLF conversion", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        // Same automatic CRLF handling as `core.autocrlf=true`, which the test setup turns off.
-        yield* writeTextFile(cwd, ".gitattributes", "* text=auto\n");
-        yield* writeTextFile(cwd, "a.txt", "line1\n");
-        yield* git(cwd, ["add", ".gitattributes", "a.txt"]);
-        yield* git(cwd, ["commit", "-m", "Add a"]);
-        // Git keeps a worktree file's CRLF when its index entry already has CRLF.
-        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\n");
-        const crlfBlob = yield* git(cwd, ["hash-object", "-w", "--no-filters", "a.txt"]);
-        yield* git(cwd, ["update-index", "--cacheinfo", `100644,${crlfBlob},a.txt`]);
-        yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\nline3\r\n");
-        yield* writeTextFile(cwd, "new.txt", "new\r\n");
-        yield* writeTextFile(cwd, "lf.txt", "lf\n");
-        const fileSystem = yield* FileSystem.FileSystem;
-        const write = (contents: string) =>
-          fileSystem.writeFileString(NodePath.join(cwd, "a.txt"), contents).pipe(Effect.orDie);
-        const { driver, race } = yield* makePatchRaceDriver();
-        const read = Effect.fnUntraced(function* (filePath: string) {
-          const preview = yield* driver.getReviewDiffPreview({
-            cwd,
-            sourceKind: "working-tree",
-            metadataOnly: true,
-            includeFileFingerprints: true,
-          });
-          const stat = preview.sources[0]!.files?.find((file) => file.path === filePath);
-          assert.isDefined(stat?.fingerprint);
-          const patch = yield* driver.getReviewDiffPreview({
-            cwd,
-            includeFileFingerprints: true,
-            file: {
+    it.effect.each(["text=auto", "core.autocrlf=true"])(
+      "confirms CRLF patch fingerprints against the index with %s",
+      (source) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const attributes = source === "text=auto" ? "* text=auto" : "";
+          yield* writeTextFile(cwd, ".gitattributes", attributes);
+          yield* writeTextFile(cwd, "a.txt", "line1\n");
+          yield* git(cwd, ["add", ".gitattributes", "a.txt"]);
+          yield* git(cwd, ["commit", "-m", "Add a"]);
+          // Git keeps a worktree file's CRLF when its index entry already has CRLF.
+          yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\n");
+          const crlfBlob = yield* git(cwd, ["hash-object", "-w", "--no-filters", "a.txt"]);
+          yield* git(cwd, ["update-index", "--cacheinfo", `100644,${crlfBlob},a.txt`]);
+          yield* writeTextFile(cwd, "a.txt", "line1\r\nline2\r\nline3\r\n");
+          yield* writeTextFile(cwd, "new.txt", "new\r\n");
+          yield* writeTextFile(cwd, "lf.txt", "lf\n");
+          const fileSystem = yield* FileSystem.FileSystem;
+          const write = (contents: string) =>
+            fileSystem.writeFileString(NodePath.join(cwd, "a.txt"), contents).pipe(Effect.orDie);
+          const { driver, race } = yield* makePatchRaceDriver(
+            source === "text=auto" ? [] : [source],
+          );
+          const read = Effect.fnUntraced(function* (filePath: string) {
+            const preview = yield* driver.getReviewDiffPreview({
+              cwd,
               sourceKind: "working-tree",
-              path: filePath,
-              previousPath: null,
-              ...(stat?.changeType ? { changeType: stat.changeType } : {}),
-            },
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const stat = preview.sources[0]!.files?.find((file) => file.path === filePath);
+            assert.isDefined(stat?.fingerprint);
+            const patch = yield* driver.getReviewDiffPreview({
+              cwd,
+              includeFileFingerprints: true,
+              file: {
+                sourceKind: "working-tree",
+                path: filePath,
+                previousPath: null,
+                ...(stat?.changeType ? { changeType: stat.changeType } : {}),
+              },
+            });
+            return {
+              fingerprint: stat?.fingerprint,
+              patchFingerprint: patch.sources[0]!.files?.[0]?.fingerprint,
+              diff: patch.sources[0]!.diff,
+            };
           });
-          return {
-            fingerprint: stat?.fingerprint,
-            patchFingerprint: patch.sources[0]!.files?.[0]?.fingerprint,
-            diff: patch.sources[0]!.diff,
+          const staged = yield* read("a.txt");
+          const untracked = yield* read("new.txt");
+          // Bytes the path's filters leave alone keep their fingerprint in a file read.
+          const lf = yield* read("lf.txt");
+          assert.equal(lf.patchFingerprint, lf.fingerprint);
+          // The CRLF index suppresses conversion. The untracked file has an empty index blob.
+          assert.isUndefined(staged.patchFingerprint);
+          assert.equal(untracked.patchFingerprint, untracked.fingerprint);
+          // CRLF swapped for LF only while Git reads the patch cannot keep a stale fingerprint.
+          race.current = {
+            before: write("line1\nline2\nline3\n"),
+            after: write("line1\r\nline2\r\nline3\r\n"),
           };
-        });
-        const staged = yield* read("a.txt");
-        const untracked = yield* read("new.txt");
-        // Bytes the path's filters leave alone keep their fingerprint in a file read.
-        const lf = yield* read("lf.txt");
-        assert.equal(lf.patchFingerprint, lf.fingerprint);
-        // Git's CRLF conversion also reads the index entry, which the patch confirmation cannot
-        // reproduce, so a file read of bytes the filters would convert carries no fingerprint.
-        assert.isUndefined(staged.patchFingerprint);
-        assert.isUndefined(untracked.patchFingerprint);
-        // CRLF swapped for LF only while Git reads the patch cannot keep a stale fingerprint.
-        race.current = {
-          before: write("line1\nline2\nline3\n"),
-          after: write("line1\r\nline2\r\nline3\r\n"),
-        };
-        const swapped = yield* read("a.txt");
-        race.current = undefined;
-        assert.notInclude(swapped.diff, "-line1");
-        assert.isUndefined(swapped.patchFingerprint);
-        assert.equal(swapped.fingerprint, staged.fingerprint);
+          const swapped = yield* read("a.txt");
+          race.current = undefined;
+          assert.notInclude(swapped.diff, "-line1");
+          assert.isUndefined(swapped.patchFingerprint);
+          assert.equal(swapped.fingerprint, staged.fingerprint);
 
-        yield* git(cwd, ["restore", "--staged", "a.txt"]);
-        const restored = yield* read("a.txt");
-        assert.include(staged.diff, "-line1");
-        assert.notInclude(restored.diff, "-line1");
-        assert.notEqual(restored.fingerprint, staged.fingerprint);
-        assert.isUndefined(restored.patchFingerprint);
-        assert.equal((yield* read("new.txt")).fingerprint, untracked.fingerprint);
-      }),
+          // Swap only the index during --patch. The unfiltered bytes still match both stats.
+          const lfBlob = yield* git(cwd, ["rev-parse", "HEAD:a.txt"]);
+          const gitDriver = yield* GitVcsDriver.GitVcsDriver;
+          const setIndex = (blob: string) =>
+            git(cwd, ["update-index", "--cacheinfo", `100644,${blob},a.txt`]).pipe(
+              Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+              Effect.orDie,
+              Effect.asVoid,
+            );
+          race.current = { before: setIndex(lfBlob), after: setIndex(crlfBlob) };
+          const indexSwap = yield* read("a.txt");
+          race.current = undefined;
+          assert.notInclude(indexSwap.diff, "-line1");
+          assert.equal(indexSwap.fingerprint, staged.fingerprint);
+          assert.isUndefined(indexSwap.patchFingerprint);
+
+          yield* git(cwd, ["restore", "--staged", "a.txt"]);
+          const restored = yield* read("a.txt");
+          assert.include(staged.diff, "-line1");
+          assert.notInclude(restored.diff, "-line1");
+          assert.notEqual(restored.fingerprint, staged.fingerprint);
+          // An LF index blob makes Git convert the CRLF bytes, so the file read keeps its fingerprint.
+          assert.equal(restored.patchFingerprint, restored.fingerprint);
+          assert.equal((yield* read("new.txt")).fingerprint, untracked.fingerprint);
+
+          yield* write("line1\r\nline2\nline3\r\n");
+          const mixed = yield* read("a.txt");
+          assert.equal(mixed.patchFingerprint, mixed.fingerprint);
+
+          // A second clean transformation must not count as newline conversion.
+          yield* writeTextFile(cwd, ".gitattributes", attributes + "\na.txt ident\n");
+          yield* write("line1\r\n$Id: transformed $\r\n");
+          assert.isUndefined((yield* read("a.txt")).patchFingerprint);
+        }),
     );
 
     it.effect("omits fingerprints while replace refs swap diffed objects", () =>
