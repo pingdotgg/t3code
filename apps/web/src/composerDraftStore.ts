@@ -152,7 +152,8 @@ let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
 // Drafts sent or cleared here since the last save. What is typed next is a new message,
-// so it must not take over images another tab saved for the old one.
+// so it must not take over images another tab saved for the old one. A draft restored
+// unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
 
 function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null {
@@ -201,26 +202,21 @@ function mergeComposerDraftStates(
     const value = Equal.equals(local[key], baseline[key]) ? stored[key] : local[key];
     return value === undefined ? {} : { [key]: value };
   };
-  const draftsByThreadKey = mergeDraftRecord(
-    stored.draftsByThreadKey,
-    local.draftsByThreadKey,
-    baseline.draftsByThreadKey,
-    // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or removed.
-    (draft, previous, saved, key) =>
-      !cleared.has(key) &&
-      persistedComposerDraftHasUserContent(previous) &&
-      persistedComposerDraftHasUserContent(draft) &&
-      Equal.equals(draft.attachments, previous.attachments)
-        ? { ...draft, attachments: saved?.attachments ?? [] }
-        : draft,
-  );
-  // Retyping the sent text makes the new message equal this tab's last save, which reads as no change.
-  for (const key of cleared) {
-    const draft = local.draftsByThreadKey[key];
-    if (draft && persistedComposerDraftHasUserContent(draft)) draftsByThreadKey[key] = draft;
-  }
   return {
-    draftsByThreadKey,
+    draftsByThreadKey: mergeDraftRecord(
+      stored.draftsByThreadKey,
+      local.draftsByThreadKey,
+      baseline.draftsByThreadKey,
+      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
+      // removed. A message typed after a send has no images of its own and must not gain any.
+      (draft, previous, saved, key) =>
+        (draft.attachments.length > 0 || !cleared.has(key)) &&
+        persistedComposerDraftHasUserContent(previous) &&
+        persistedComposerDraftHasUserContent(draft) &&
+        Equal.equals(draft.attachments, previous.attachments)
+          ? { ...draft, attachments: saved?.attachments ?? [] }
+          : draft,
+    ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
       local.draftThreadsByThreadKey,
