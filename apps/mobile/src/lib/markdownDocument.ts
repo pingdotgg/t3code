@@ -110,8 +110,8 @@ function markdownDestination(url: string): string {
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 
-/** Replacements for the anchor tags still ahead, and how many emitted links are open. */
-type AnchorState = { readonly pending: string[]; open: number };
+/** Replacements for the anchor tags still ahead, how many emitted links are open, and whether the label's output ends a line. */
+type AnchorState = { readonly pending: string[]; open: number; lineEnd?: boolean };
 
 // Code spans keep their text; an odd trailing backslash would escape the closing "]".
 function escapeLinkLabel(text: string): string {
@@ -122,6 +122,14 @@ function escapeLinkLabel(text: string): string {
         : `${match.slice(0, -1)}\\${match.slice(-1)}`,
     )
     .replace(/\\+$/, (slashes) => (slashes.length % 2 ? `${slashes}\\` : slashes));
+}
+
+// A blank line inside a link label would end the paragraph before its "]", so after a line end
+// the label drops the whitespace and writes a `<br>` as a `\` break, which is not blank.
+function labelOutput(output: string, anchors: AnchorState): string {
+  const label = anchors.lineEnd ? output.replace(/^[ \t\r\n]+$|^(?:[ \t]*[\r\n])+/, "") : output;
+  if (label) anchors.lineEnd = /[\r\n][ \t]*$/.test(label);
+  return label;
 }
 
 // An unescaped "!" before the inserted "[" would turn the link into an image.
@@ -245,18 +253,21 @@ export function markdownHtmlContent(
   let end = 0;
   for (const match of tags) {
     const text = content.slice(end, match.index);
-    result += anchors.open > 0 ? escapeLinkLabel(text) : text;
+    result += anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text;
     const replacement = htmlTagMarkdown(match[0], anchors, options);
     if (replacement === "[" && bangBefore(result, result.length))
       result = `${result.slice(0, -1)}\\!`;
     result +=
-      anchors.open > 0 && /[\s[]/.test(result.at(-1) ?? "")
-        ? replacement.replace(/^ /, "")
+      anchors.open > 0
+        ? labelOutput(
+            /[\s[]/.test(result.at(-1) ?? "") ? replacement.replace(/^ /, "") : replacement,
+            anchors,
+          )
         : replacement;
     end = match.index + match[0].length;
   }
   const text = content.slice(end);
-  return result + (anchors.open > 0 ? escapeLinkLabel(text) : text);
+  return result + (anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
 }
 
 function htmlTagMarkdown(
@@ -284,7 +295,8 @@ function htmlTagMarkdown(
   if (/^<summary\b/i.test(tag)) return `${blockBreak}**`;
   if (/^<\/summary\s*>/i.test(tag)) return `**${blockBreak}`;
   // An HTML parser reads `</br>` as `<br>`.
-  if (/^<\/?br[\s/>]/i.test(tag)) return options.inTableCell ? cellBreak : "  \n";
+  if (/^<\/?br[\s/>]/i.test(tag))
+    return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
   if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
 }
@@ -316,12 +328,14 @@ export function markdownWithHtml(markdown: string): string {
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
       if (child.type === "text") {
         if (linkLabel && start !== undefined && end !== undefined) {
-          const content = escapeLinkLabel(source.slice(start, end));
+          const escaped = escapeLinkLabel(source.slice(start, end));
+          const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
           if (content !== source.slice(start, end)) edits.push({ start, end, content });
         }
         continue;
       }
       if (child.type !== "html") {
+        if (anchors) anchors.lineEnd = child.type === "break";
         visit(child, inTableCell, linkLabel);
         continue;
       }
