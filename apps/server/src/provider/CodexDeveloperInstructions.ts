@@ -57,7 +57,9 @@ export function buildCodexAdditionalContext(
         availability.configuredDelegationTarget,
         availability.delegateRoles,
         {
-          nativeSubagents: availability.nativeSubagents,
+          ...(availability.nativeSubagents === undefined
+            ? {}
+            : { nativeSubagents: availability.nativeSubagents }),
           themeRouting: true,
           widgetRouting: availability.homeWidgets === true,
         },

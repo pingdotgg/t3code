@@ -438,6 +438,9 @@ const make = Effect.gen(function* () {
               rolePrefix: resolveDelegateRolePrompt(settings, parent.thread.projectId, input.role),
             };
           }),
+          Effect.tapError((cause) =>
+            Effect.logWarning("remote-delegation.settings-read-failed", { cause }),
+          ),
           Effect.mapError(
             () =>
               new OrchestratorMcpFailure({

@@ -327,7 +327,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.equal(prompt?.text, childCase.prompt);
 });
 
-
 it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
   const sample = makeSample(
     childCase,

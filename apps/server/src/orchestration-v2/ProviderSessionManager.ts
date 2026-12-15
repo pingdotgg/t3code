@@ -1031,8 +1031,8 @@ export const layerWithOptions = (
                     }
                     // Routing reads the secret store, so an interruption before the caller
                     // gets the credential releases the reservation, as during resolution.
-                    yield* Effect.gen(function* () {
-                      yield* mcpSessions.set(
+                    yield* mcpSessions
+                      .set(
                         keepLiveCredential
                           ? {
                               ...existing,
@@ -1048,18 +1048,18 @@ export const layerWithOptions = (
                               ...(delegateRoles === undefined ? {} : { delegateRoles }),
                               tools: routedTools,
                             },
-                      );
-                    }).pipe(
-                      Effect.onInterrupt(() =>
-                        Effect.sync(() =>
-                          dropMcpCredentialReservation(
-                            threadId,
-                            existing.providerSessionId,
-                            ownerOpenGeneration,
+                      )
+                      .pipe(
+                        Effect.onInterrupt(() =>
+                          Effect.sync(() =>
+                            dropMcpCredentialReservation(
+                              threadId,
+                              existing.providerSessionId,
+                              ownerOpenGeneration,
+                            ),
                           ),
                         ),
-                      ),
-                    );
+                      );
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   reservedForCleanup = undefined;
