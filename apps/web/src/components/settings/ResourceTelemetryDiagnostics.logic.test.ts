@@ -5,6 +5,7 @@ import {
   formatCpuTime,
   formatDurationMicros,
   formatDurationSeconds,
+  formatSamplingStatus,
 } from "./ResourceTelemetryDiagnostics.logic";
 
 const runtime = vi.hoisted(() => ({ formattingLocale: "en" as string | undefined }));
@@ -53,5 +54,16 @@ describe("duration formatters", () => {
   it("drops whole-number decimals", () => {
     expect(formatDurationMicros(2_000)).toBe("2 ms");
     expect(formatDurationMicros(1_999_999)).toBe("2 s");
+  });
+});
+
+describe("formatSamplingStatus", () => {
+  it("uses the app language's decimal separator", () => {
+    runtime.formattingLocale = "de";
+    expect(formatSamplingStatus(1_500)).toBe("Sampling every 1,5 seconds");
+  });
+
+  it("picks the plural from the rounded seconds", () => {
+    expect(formatSamplingStatus(1_040)).toBe("Sampling every 1 second");
   });
 });
