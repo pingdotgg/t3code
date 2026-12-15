@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
-import { MOBILE_MOTION } from "../../lib/designTokens";
+import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
 import {
   AccessibilityInfo,
@@ -69,16 +69,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     Platform.OS === "android"
       ? (typography.fontSize / MOBILE_TYPOGRAPHY.footnote.fontSize) * fontScale
       : 1;
-  const layoutScale = Math.min(scale, 1);
-  const controlSize = Math.max(
-    32,
-    40 * layoutScale,
-    typography.lineHeight * fontScale + 16 * layoutScale,
-  );
-  // Keep the full touch target in the layout; hitSlop cannot extend past a parent.
-  const controlInset = Math.max(0, (48 - controlSize) / 2);
-  const verticalPadding = 8 - controlInset;
-  const borderRadius = Platform.OS === "ios" ? 28 : controlSize / 2 + 8;
+  const borderRadius = Platform.OS === "ios" ? 28 : MOBILE_SHAPE.toast;
   const { onCollapsedHeightChange } = props;
   // Explicit single-line notices reserve the action's width and truncate the text.
   const inlineAction =
@@ -89,65 +80,33 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       ? `${props.message}: ${props.description}`
       : props.message;
   const action = props.action ? (
-    Platform.OS === "android" ? (
-      <Pressable
-        accessibilityRole="button"
-        onPress={props.action.onPress}
-        className="items-center justify-center active:opacity-70"
-        style={{ minHeight: 48, minWidth: 48, paddingVertical: controlInset }}
-      >
-        <View
-          className="items-center justify-center bg-secondary"
-          style={{
-            borderRadius: controlSize / 2,
-            minHeight: controlSize,
-            minWidth: 48,
-            paddingHorizontal: 16 * layoutScale,
-            paddingVertical: 8 * layoutScale,
-          }}
-        >
-          <AppText
-            textRole="footnote"
-            className="text-center text-secondary-foreground"
-            style={{ fontFamily: "sans-serif-medium" }}
-          >
-            {props.action.label}
-          </AppText>
-        </View>
-      </Pressable>
-    ) : (
-      <Button label={props.action.label} onPress={props.action.onPress} size="compact" />
-    )
+    <Button
+      label={props.action.label}
+      onPress={props.action.onPress}
+      size={Platform.OS === "ios" ? "compact" : "default"}
+    />
   ) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the toast message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     if (Platform.OS === "ios") AccessibilityInfo.announceForAccessibility(props.message);
   }, [props.message]);
+  const hasTrailingControl =
+    Boolean(inlineAction && action) ||
+    Boolean(props.onExpandedChange) ||
+    Boolean(props.onDismiss && props.dismissMode !== "swipe");
   const surface = (
     <GlassSurface
       key={props.glassReady === false ? "entering" : "settled"}
       chrome={Platform.OS === "ios" && colorScheme === "dark" ? "none" : undefined}
       tintColor={Platform.OS === "ios" ? null : undefined}
-      className={Platform.OS === "ios" ? "bg-transparent p-2" : undefined}
-      style={{
-        borderRadius,
-        ...(Platform.OS === "android"
-          ? {
-              minHeight: 48,
-              justifyContent: "center",
-              paddingLeft: Math.max(16, 18 * layoutScale),
-              paddingRight: 8,
-              paddingVertical: verticalPadding,
-            }
-          : {}),
-      }}
+      className={
+        Platform.OS === "ios"
+          ? "bg-transparent p-2"
+          : cn("min-h-12 justify-center py-2 pl-4", hasTrailingControl ? "pr-2" : "pr-4")
+      }
+      style={{ borderRadius }}
     >
       <View
-        style={
-          Platform.OS === "android" && action && !inlineAction
-            ? { paddingTop: 14 - verticalPadding }
-            : undefined
-        }
         onLayout={
           onCollapsedHeightChange &&
           ((event) => {
@@ -164,7 +123,6 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
             Platform.OS === "ios" && inlineAction && action && "pl-5",
             Platform.OS === "ios" && props.onExpandedChange && "pl-3",
           )}
-          style={Platform.OS === "android" ? { gap: 12 * layoutScale } : undefined}
         >
           {props.busy ? (
             <AppActivityIndicator size={Platform.OS === "android" ? 20 * scale : "small"} />
@@ -185,15 +143,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
               }
             />
           )}
-          <View
-            className="min-w-0 flex-1"
-            accessibilityLiveRegion="polite"
-            style={
-              Platform.OS === "android"
-                ? { paddingVertical: action && !inlineAction ? 0 : controlInset }
-                : undefined
-            }
-          >
+          <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
             <AppText
               textRole="footnote"
               className="font-t3-semibold"
@@ -216,33 +166,14 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
             />
           ) : null}
           {props.onDismiss && props.dismissMode !== "swipe" ? (
-            Platform.OS === "android" ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Dismiss message`}
-                onPress={props.onDismiss}
-                className="items-center justify-center active:opacity-70"
-                style={{ width: Math.max(48, 24 * scale), height: Math.max(48, 24 * scale) }}
-              >
-                <SymbolView name="xmark" size={24 * scale} tintColorClassName="accent-foreground" />
-              </Pressable>
-            ) : (
-              <IconButton
-                accessibilityLabel={gt`Dismiss message`}
-                icon="xmark"
-                onPress={props.onDismiss}
-              />
-            )
+            <IconButton
+              accessibilityLabel={gt`Dismiss message`}
+              icon="xmark"
+              onPress={props.onDismiss}
+            />
           ) : null}
         </View>
-        {action && !inlineAction ? (
-          <View
-            className="mt-2 self-end"
-            style={Platform.OS === "android" ? { marginTop: 8 - controlInset } : undefined}
-          >
-            {action}
-          </View>
-        ) : null}
+        {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
       </View>
       {props.children ? (
         <ToastExpansion expanded={props.expanded === true}>{props.children}</ToastExpansion>
