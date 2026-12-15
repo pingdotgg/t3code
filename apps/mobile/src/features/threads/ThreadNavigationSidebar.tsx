@@ -11,6 +11,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import type { ThreadListTab } from "@t3tools/client-runtime/state/thread-list";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import {
   exitThreadSelection,
@@ -80,7 +82,7 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "../home/thr
 import { usePendingTaskListActions } from "../home/usePendingTaskListActions";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useFabScroll, useSuppressAndroidHomeFab } from "../home/FabScrollContext";
-import { useThreadListTab } from "../home/thread-list-tab";
+import { useThreadListTab, useThreadListTabPositions } from "../home/thread-list-tab";
 import { NoProjectTaskBar, ThreadListTabSwitch } from "../home/ThreadListTabControls";
 import { openNoProjectDraft } from "./open-no-project-draft";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
@@ -148,6 +150,12 @@ interface ThreadNavigationSidebarProps {
     pr: ThreadPrPresentation,
   ) => void;
   readonly onRequestVisibility: () => void;
+  /** The list switched tabs; the page beside it follows. A No project draft starts on `environmentId`. */
+  readonly onThreadListTabChange: (
+    from: ThreadListTab,
+    to: ThreadListTab,
+    environmentId: EnvironmentId | null,
+  ) => void;
   readonly searchQuery: string;
 }
 
@@ -176,6 +184,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { fabSize } = useAndroidControlSizing();
   const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
+  const tabPositions = useThreadListTabPositions(listRef);
   const projects = useProjects();
   const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
   const searching = props.searchQuery.trim().length > 0;
@@ -327,18 +336,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   }, [projects]);
 
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const [settledVisibleCount, setSettledVisibleCount] = useState(
-    THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  );
   const listActive = tabActive && props.visible;
   const showsNoProjectBar = listTab.tab === "no-project" && !searching;
   useSuppressAndroidHomeFab(listActive && showsNoProjectBar);
   const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${listScopeKey}:${props.searchQuery.trim()}`;
+  // Kept per list, so a tab shown again lists as many Settled threads as it did.
+  const [settledVisibleCounts, setSettledVisibleCounts] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const settledVisibleCount =
+    settledVisibleCounts.get(settledResetKey) ?? THREAD_LIST_V2_SETTLED_INITIAL_COUNT;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
     setLastSettledResetKey(settledResetKey);
-    setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
   }
   const effectiveSelection =
     (resetSelection || !listActive) && selection.active ? exitThreadSelection() : selection;
@@ -346,7 +357,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     setSelection(effectiveSelection);
   }
   const showMoreSettled = () =>
-    setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
+    setSettledVisibleCounts((counts) =>
+      new Map(counts).set(settledResetKey, settledVisibleCount + THREAD_LIST_V2_SETTLED_PAGE_COUNT),
+    );
   const {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
@@ -863,11 +876,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       ) : null}
     </View>
   );
+  const listStart = tabPositions.start(listTab.tab, listItems);
   const tabSwitch = (
     <ThreadListTabSwitch
       tab={listTab.tab}
       awaitingUser={listTab.awaitingUser}
-      onTabChange={listTab.setTab}
+      onTabChange={(next) => {
+        tabPositions.leave(listTab.tab);
+        listTab.setTab(next);
+        props.onThreadListTabChange(listTab.tab, next, options.selectedEnvironmentId);
+      }}
       className="px-3 pb-2"
     />
   );
@@ -901,7 +919,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled}>
             <GestureDetector gesture={sidebarScrollGesture}>
               <AnimatedLegendList
+                key={listTab.tab}
                 ref={listRef}
+                initialScrollIndex={typeof listStart === "object" ? listStart : undefined}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
                 renderScrollComponent={NativeScrollView}
@@ -970,7 +990,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             <GestureDetector gesture={sidebarScrollGesture}>
               {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- The Android sidebar has no native header to register with. */}
               <AnimatedLegendList
+                key={listTab.tab}
                 ref={listRef}
+                initialScrollIndex={typeof listStart === "object" ? listStart : undefined}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
