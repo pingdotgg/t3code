@@ -545,6 +545,7 @@ const make = Effect.gen(function* () {
     {
       readonly common: string;
       readonly projectId: ProjectId;
+      readonly branch: string;
       readonly checkedAt: number;
       readonly expiresAt: number;
       readonly seenInMergedPrList: boolean;
@@ -2365,25 +2366,17 @@ const make = Effect.gen(function* () {
             const members = workspaceGroup.threads.map((member) => threadsById.get(member.id));
             if (members.some((member) => member === undefined))
               return "workspace membership changed";
-            const bindings = new Map<string, WorkspaceRootBinding>();
-            for (const member of members) {
-              if (!member?.workspace) continue;
-              for (const resource of member.workspace.resources) {
-                const binding = member.workspace.bindings.find(
-                  (binding) => binding.resourceId === resource.id,
-                );
-                if (!binding) continue;
-                const checkout = yield* fs
-                  .realPath(resource.checkoutRoot)
-                  .pipe(Effect.orElseSucceed(() => path.resolve(resource.checkoutRoot)));
-                bindings.set(checkout, binding);
-              }
-            }
-            let reason = "";
-            const observed = new Map<ThreadId, OrchestrationV2ThreadShell>();
-            const settlementChains = new Map<ThreadId, ReadonlyArray<ThreadId>>();
-            const subagentSettledChains = new Map<ThreadId, ReadonlyArray<ThreadId>>();
-            const detachedChecks = new Map<string, string | undefined>();
+            const cached = Effect.fnUntraced(function* <K, A, E, R>(
+              cache: Map<K, A>,
+              key: K,
+              compute: () => Effect.Effect<A, E, R>,
+            ) {
+              const existing = cache.get(key);
+              if (existing !== undefined) return existing;
+              const value = yield* compute();
+              cache.set(key, value);
+              return value;
+            });
             const allMembersSubagent =
               members.length > 0 &&
               members.every(
@@ -2400,6 +2393,17 @@ const make = Effect.gen(function* () {
               : policies.includes("uncommitted-changes")
                 ? "uncommitted-changes"
                 : "tracked-changes";
+            const memberChecks: Array<{
+              readonly member: OrchestrationV2ThreadShell;
+              readonly rules: WorktreeCleanupRules;
+              readonly settlement: OrchestrationV2ThreadShell | undefined;
+              readonly settlementChain: ReadonlyArray<OrchestrationV2ThreadShell>;
+              readonly subagentSettled: ReturnType<typeof subagentRootSettledAt>;
+              readonly old: boolean;
+              readonly settled: boolean;
+              readonly subagentSettledDue: boolean;
+              readonly dueByAgeOrSettlement: boolean;
+            }> = [];
             for (const member of members) {
               if (!member) continue;
               const rules = resolveWorktreeCleanup(serverSettings, member.projectId);
@@ -2453,15 +2457,116 @@ const make = Effect.gen(function* () {
                 now - Math.max(subagentSettled.settledAt, activity) >=
                   rules.worktreeSubagentSettledAfterDays! * DAY_MS;
               const dueByAgeOrSettlement = old || settled || subagentSettledDue;
+              memberChecks.push({
+                member,
+                rules,
+                settlement,
+                settlementChain,
+                subagentSettled,
+                old,
+                settled,
+                subagentSettledDue,
+                dueByAgeOrSettlement,
+              });
+            }
+            const realCheckoutPaths = new Map<string, string>();
+            const bindings = new Map<string, WorkspaceRootBinding>();
+            for (const { member } of memberChecks) {
+              if (!member.workspace) continue;
+              for (const resource of member.workspace.resources) {
+                const binding = member.workspace.bindings.find(
+                  (binding) => binding.resourceId === resource.id,
+                );
+                if (!binding) continue;
+                const checkout = yield* cached(realCheckoutPaths, resource.checkoutRoot, () =>
+                  fs
+                    .realPath(resource.checkoutRoot)
+                    .pipe(Effect.orElseSucceed(() => path.resolve(resource.checkoutRoot))),
+                );
+                bindings.set(checkout, binding);
+              }
+            }
+            for (const resource of workspaceGroup.resources) {
+              if (!resource.present) return "some working directories are missing";
+              if (!bindings.has(resource.path)) return "workspace branch or source is unavailable";
+            }
+            let reason = "";
+            const observed = new Map<ThreadId, OrchestrationV2ThreadShell>();
+            const settlementChains = new Map<ThreadId, ReadonlyArray<ThreadId>>();
+            const subagentSettledChains = new Map<ThreadId, ReadonlyArray<ThreadId>>();
+            const detachedChecks = new Map<string, string | undefined>();
+            const pathReasonCache = new Map<
+              string,
+              Effect.Success<ReturnType<typeof worktreePathReason>>
+            >();
+            const branchChangedCache = new Map<
+              string,
+              Effect.Success<ReturnType<typeof branchChanged>>
+            >();
+            const localChangesCache = new Map<
+              string,
+              Effect.Success<ReturnType<typeof localChangesReason>>
+            >();
+            const integrationCache = new Map<
+              string,
+              Effect.Success<ReturnType<typeof integrationReason>>
+            >();
+            const checkIntegration = (input: {
+              readonly resourcePath: string;
+              readonly sourcePathAtBind: string;
+              readonly branchName: string | null;
+              readonly rules: WorktreeCleanupRules;
+              readonly unchangedApplies: boolean;
+              readonly detached: boolean;
+              readonly settledOwner: OrchestrationV2ThreadShell | undefined;
+            }) => {
+              const key = JSON.stringify([
+                input.resourcePath,
+                input.sourcePathAtBind,
+                input.branchName,
+                input.rules.worktreeOnMerge,
+                input.rules.worktreeUnchanged,
+                input.unchangedApplies,
+                input.detached,
+                input.settledOwner?.lineage.relationshipToParent === "subagent"
+                  ? input.settledOwner.id
+                  : "",
+              ]);
+              return cached(integrationCache, key, () =>
+                integrationReason(
+                  input.resourcePath,
+                  input.sourcePathAtBind,
+                  input.branchName,
+                  input.rules,
+                  input.unchangedApplies,
+                  "not settled",
+                  input.settledOwner,
+                  input.detached,
+                ),
+              );
+            };
+            for (const {
+              member,
+              rules,
+              settlement,
+              settlementChain,
+              subagentSettled,
+              old,
+              settled,
+              subagentSettledDue,
+              dueByAgeOrSettlement,
+            } of memberChecks) {
               for (const resource of workspaceGroup.resources) {
-                if (!resource.present) return "some working directories are missing";
-                const binding = bindings.get(resource.path);
-                if (!binding) return "workspace branch or source is unavailable";
+                const binding = bindings.get(resource.path)!;
                 // A damaged checkout must be kept before git status turns it into a failure.
-                const pathReason = yield* worktreePathReason(resource.path);
+                const pathReason = yield* cached(pathReasonCache, resource.path, () =>
+                  worktreePathReason(resource.path),
+                );
                 if (pathReason !== null) return pathReason;
                 if (resource.branch === null) {
-                  const changed = yield* branchChanged(resource.path, undefined);
+                  const changed = yield* cached(branchChangedCache, resource.path, () =>
+                    branchChanged(resource.path, undefined),
+                  );
                   const allowMergedDetached = changed === "detached" && rules.worktreeOnMerge;
                   if (changed !== false && !allowMergedDetached)
                     return "repository or branch changed";
@@ -2469,17 +2574,17 @@ const make = Effect.gen(function* () {
                   if (allowMergedDetached || !dueByAgeOrSettlement) {
                     if (!allowMergedDetached && !rules.worktreeUnchanged && !rules.worktreeOnMerge)
                       return "no cleanup rule is due";
-                    const integrated = yield* integrationReason(
-                      resource.path,
-                      binding.sourcePathAtBind,
-                      null,
+                    const integrated = yield* checkIntegration({
+                      resourcePath: resource.path,
+                      sourcePathAtBind: binding.sourcePathAtBind,
+                      branchName: null,
                       rules,
-                      rules.worktreeUnchanged &&
+                      unchangedApplies:
+                        rules.worktreeUnchanged &&
                         (settlement !== undefined || member.archivedAt !== null),
-                      "not settled",
-                      settlement === undefined ? undefined : member,
-                      allowMergedDetached,
-                    );
+                      detached: allowMergedDetached,
+                      settledOwner: settlement === undefined ? undefined : member,
+                    });
                     if (!integrated.eligible)
                       return (
                         integrated.reason ??
@@ -2494,23 +2599,28 @@ const make = Effect.gen(function* () {
                 } else if (!dueByAgeOrSettlement) {
                   if (!rules.worktreeUnchanged && !rules.worktreeOnMerge)
                     return "no cleanup rule is due";
-                  const integrated = yield* integrationReason(
-                    resource.path,
-                    binding.sourcePathAtBind,
-                    resource.branch,
+                  const integrated = yield* checkIntegration({
+                    resourcePath: resource.path,
+                    sourcePathAtBind: binding.sourcePathAtBind,
+                    branchName: resource.branch,
                     rules,
-                    rules.worktreeUnchanged &&
+                    unchangedApplies:
+                      rules.worktreeUnchanged &&
                       (settlement !== undefined || member.archivedAt !== null),
-                    "not settled",
-                    settlement === undefined ? undefined : member,
-                  );
+                    detached: false,
+                    settledOwner: settlement === undefined ? undefined : member,
+                  });
                   if (!integrated.eligible)
                     return (
                       integrated.reason ?? "workspace repositories are not all merged or unchanged"
                     );
                   reason = integrated.reason!;
                 }
-                const changes = yield* localChangesReason(resource.path, rules);
+                const changes = yield* cached(
+                  localChangesCache,
+                  `${resource.path}\0${rules.worktreeKeepWhen}`,
+                  () => localChangesReason(resource.path, rules),
+                );
                 if (changes !== null) return changes;
               }
               if (old) reason = "inactive retention expired";
@@ -3995,6 +4105,7 @@ const make = Effect.gen(function* () {
                   unmergedBranchPrCache.set(branchKey, {
                     common,
                     projectId: project.id,
+                    branch: branch.name,
                     checkedAt: now,
                     expiresAt: now + ttlMs,
                     seenInMergedPrList,
@@ -5339,12 +5450,32 @@ const make = Effect.gen(function* () {
   });
   type MergedBase = Pick<
     PullRequestService.PullRequestMergeEvent,
-    "projectId" | "url" | "number" | "baseBranch"
+    "projectId" | "url" | "number" | "baseBranch" | "headBranch"
   >;
+  const clearUnmergedBranchPrCacheFallback = (mergedBranch: string | null) => {
+    if (mergedBranch === null) {
+      unmergedBranchPrCache.clear();
+      return;
+    }
+    for (const [key, entry] of unmergedBranchPrCache) {
+      if (entry.branch === mergedBranch) unmergedBranchPrCache.delete(key);
+    }
+  };
   // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
   const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
       if (unmergedBranchPrCache.size === 0) return;
+      const mergedBranch = merge.headBranch?.trim() || null;
+      if (mergedBranch !== null) {
+        let hasMatchingBranch = false;
+        for (const entry of unmergedBranchPrCache.values()) {
+          if (entry.branch === mergedBranch) {
+            hasMatchingBranch = true;
+            break;
+          }
+        }
+        if (!hasMatchingBranch) return;
+      }
       const project = (yield* projectStore.listShells()).find(
         (entry) => entry.id === merge.projectId,
       );
@@ -5364,21 +5495,27 @@ const make = Effect.gen(function* () {
         }
       }
       if (common === null) {
-        unmergedBranchPrCache.clear();
+        clearUnmergedBranchPrCacheFallback(mergedBranch);
         return;
       }
       const commonKey = pathKey(common);
       for (const [key, entry] of unmergedBranchPrCache) {
-        if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
+        if (
+          (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) &&
+          (mergedBranch === null || entry.branch === mergedBranch)
+        ) {
           unmergedBranchPrCache.delete(key);
         }
       }
     },
-    Effect.catch(() =>
-      Effect.sync(() => {
-        unmergedBranchPrCache.clear();
-      }),
-    ),
+    (effect, merge) =>
+      effect.pipe(
+        Effect.catch(() =>
+          Effect.sync(() => {
+            clearUnmergedBranchPrCacheFallback(merge.headBranch?.trim() || null);
+          }),
+        ),
+      ),
   );
   const synchronizedMerges = new Set<string>();
   const synchronizeMergedBase = Effect.fn("StorageCleanup.synchronizeMergedBase")(
@@ -5727,6 +5864,7 @@ const make = Effect.gen(function* () {
                       url: event.payload.url,
                       number: event.payload.number,
                       baseBranch: event.payload.snapshot!.baseBranch,
+                      headBranch: event.payload.snapshot!.headBranch,
                     },
                   }),
             ),

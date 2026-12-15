@@ -1945,6 +1945,7 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
       target: { provider: SourceControlProviderKind.make("github"), origin: "https://github.com" },
       mergedAt,
       baseBranch: "main",
+      headBranch: "feat/1",
       url: "https://host/pull/1",
     });
   }),
@@ -2010,6 +2011,7 @@ it.effect("returns the host's merged reply as a summary and trusts it without an
       target: { provider: SourceControlProviderKind.make("github"), origin: "https://github.com" },
       mergedAt,
       baseBranch: merged.baseBranch,
+      headBranch: merged.headBranch,
       url: merged.url,
     });
   }),

@@ -412,6 +412,8 @@ const cleanupFixture = (
     let remoteListCalls = 0;
     let primaryRemoteCalls = 0;
     let integratedBranchChecks = 0;
+    let branchChangedChecks = 0;
+    let localChangesChecks = 0;
     const worktreeListCalls: Array<string> = [];
     let snapshotReads = 0;
     let onSnapshotRead: Effect.Effect<void> = Effect.void;
@@ -518,6 +520,9 @@ const cleanupFixture = (
             gitInspections++;
             if (input.operation === "StorageCleanup.listRemotes") remoteListCalls++;
             if (input.operation === "StorageCleanup.integratedBranch") integratedBranchChecks++;
+            if (input.operation === "StorageCleanup.branchChanged" && input.args[0] === "rev-parse")
+              branchChangedChecks++;
+            if (input.operation === "StorageCleanup.localChanges") localChangesChecks++;
             if (input.args[0] === "status") statusCommands++;
             // Inject the edit after cleanup's inspections, just before removal checks status.
             if (editBeforeRemoval && input.args.includes("--porcelain"))
@@ -897,6 +902,8 @@ const cleanupFixture = (
       remoteListCalls: () => remoteListCalls,
       primaryRemoteCalls: () => primaryRemoteCalls,
       integratedBranchChecks: () => integratedBranchChecks,
+      branchChangedChecks: () => branchChangedChecks,
+      localChangesChecks: () => localChangesChecks,
       worktreeListCalls: () => [...worktreeListCalls],
       fullStatusCalls: () => fullStatusCalls,
       statusCommands: () => statusCommands,
@@ -8421,6 +8428,113 @@ it.effect(
     ),
 );
 
+const detachedSharedWorkspaceFixture = () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW_MS);
+    const fixture = yield* cleanupFixture({
+      ...disabledCleanup,
+      worktreeUnchanged: true,
+      worktreeSettledAfterDays: 7,
+    });
+    yield* fixture.command(fixture.worktree, ["checkout", "--detach", "main"]);
+    const realWorktree = yield* fixture.fs.realPath(fixture.worktree);
+    const base = workspaceFixture();
+    const sharedWorkspace = {
+      ...base,
+      projectId: ProjectId.make("project-1"),
+      resources: [{ ...base.resources[0]!, checkoutRoot: realWorktree }],
+      bindings: [
+        {
+          ...base.bindings[0]!,
+          sourcePathAtBind: fixture.repo,
+          executionPath: realWorktree,
+          launchBranch: null,
+        },
+      ],
+    };
+    return { fixture, realWorktree, sharedWorkspace };
+  });
+
+it.effect(
+  "deduplicates Git checks across multiple idle threads sharing a detached-HEAD workspace group",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { fixture, realWorktree, sharedWorkspace } = yield* detachedSharedWorkspaceFixture();
+        const settledAt = at(-2 * 60 * 60 * 1_000);
+        fixture.setThreads(
+          [1, 2, 3, 4].map((index) =>
+            shell({
+              id: ThreadId.make(`shared-detached-${index}`),
+              branch: null,
+              worktreePath: realWorktree,
+              workspace: sharedWorkspace,
+              status: "completed",
+              settledAt,
+              updatedAt: settledAt,
+            }),
+          ),
+        );
+
+        const report = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(1);
+        expect(report.entries.some((entry) => entry.outcome === "removed")).toBe(true);
+        // One cached inspection across all four members plus one pre-removal check for detached HEAD.
+        expect(fixture.branchChangedChecks()).toBe(2);
+        expect(fixture.localChangesChecks()).toBe(1);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
+it.effect(
+  "skips Git checks for a detached-HEAD workspace group when any member thread is running",
+  () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { fixture, realWorktree, sharedWorkspace } = yield* detachedSharedWorkspaceFixture();
+        const settledAt = at(-2 * 60 * 60 * 1_000);
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("shared-detached-idle-1"),
+            branch: null,
+            worktreePath: realWorktree,
+            workspace: sharedWorkspace,
+            status: "completed",
+            settledAt,
+            updatedAt: settledAt,
+          }),
+          shell({
+            id: ThreadId.make("shared-detached-idle-2"),
+            branch: null,
+            worktreePath: realWorktree,
+            workspace: sharedWorkspace,
+            status: "completed",
+            settledAt,
+            updatedAt: settledAt,
+          }),
+          shell({
+            id: ThreadId.make("shared-detached-running"),
+            branch: null,
+            worktreePath: realWorktree,
+            status: "running",
+          }),
+        ]);
+
+        const report = yield* fixture.service.runNow;
+        expect(fixture.workspaceRemovals()).toBe(0);
+        expect(report.entries).toContainEqual(
+          expect.objectContaining({
+            kind: "worktree",
+            outcome: "kept",
+            reason: "Thread is running or has pending work",
+          }),
+        );
+        expect(fixture.branchChangedChecks()).toBe(0);
+        expect(fixture.localChangesChecks()).toBe(0);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);
+
 it.live(
   "removes deleted threads' detached worktrees, leftover branches, empty containers, and Git refs while protecting live thread state",
   () =>
@@ -8909,4 +9023,120 @@ it.effect("invalidates only the merged repository in unmergedBranchPrCache on me
       ).toEqual(["feature", "feature-b"]);
     }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
   ),
+);
+
+it.effect.each(["merge", "domain"] as const)(
+  "invalidates only the merged branch in unmergedBranchPrCache when headBranch is known (%s)",
+  (source) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+
+        const worktreeOther = `${fixture.config.worktreesDir}/feature-other`;
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "add",
+          "-b",
+          "feature-other",
+          worktreeOther,
+        ]);
+        yield* fixture.fs.writeFileString(`${worktreeOther}/feature-other.txt`, "wip\n");
+        yield* fixture.command(worktreeOther, ["add", "."]);
+        yield* fixture.command(worktreeOther, ["commit", "-m", "wip"]);
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            projectId: ProjectId.make("project-1"),
+            branch: "feature",
+            worktreePath: fixture.worktree,
+          }),
+          shell({
+            id: ThreadId.make("thread-2"),
+            projectId: ProjectId.make("project-1"),
+            branch: "feature-other",
+            worktreePath: worktreeOther,
+          }),
+        ]);
+        fixture.setPullRequestListResult({
+          ...mergedPullRequestList([{ headBranch: "other" }]),
+          truncated: true,
+        });
+
+        const triggerMerge = yield* Deferred.make<void>();
+        const mergeDelivered = yield* Deferred.make<void>();
+        const mergedAt = DateTime.formatIso(at(0));
+        const mergeEvent: PullRequestService.PullRequestMergeEvent = {
+          projectId: ProjectId.make("project-1"),
+          repository: "owner/repo",
+          url: "https://github.com/owner/repo/pull/99",
+          number: 99,
+          baseBranch: "main",
+          headBranch: "feature",
+          mergedAt,
+        };
+        const domainEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make("merged-feature"),
+          threadId: ThreadId.make("thread-1"),
+          occurredAt: at(0),
+          type: "thread.pull-request-link-updated",
+          payload: {
+            host: "github.com",
+            repository: "owner/repo",
+            number: 99,
+            url: mergeEvent.url,
+            source: "manual",
+            linkedAt: mergedAt,
+            stack: null,
+            snapshot: {
+              state: "merged",
+              title: "Merged",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: mergedAt,
+              syncedAt: mergedAt,
+              mergedAt,
+            },
+          },
+        };
+        const gatedStream = <A>(event: A) =>
+          Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+            Stream.map(() => event),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+            ),
+          );
+        yield* fixture.activate(
+          source === "domain" ? gatedStream(domainEvent) : Stream.empty,
+          source === "merge" ? gatedStream(mergeEvent) : Stream.empty,
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(
+          fixture
+            .branchPullRequestCalls()
+            .map((call) => call.branch)
+            .sort(),
+        ).toEqual(["feature", "feature-other"]);
+
+        fixture.clearBranchPullRequestCalls();
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerMerge, undefined);
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
 );
