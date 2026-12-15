@@ -122,6 +122,7 @@ import { projectForPullRequestListing } from "./pullRequestTarget.ts";
 export interface PullRequestMergeEvent extends PullRequestRef {
   readonly mergedAt: string;
   readonly baseBranch: string;
+  readonly headBranch?: string | null;
   readonly url: string;
 }
 
@@ -5327,6 +5328,7 @@ export const make = Effect.gen(function* () {
           number: input.number,
           mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),
           baseBranch: confirmed.baseBranch,
+          headBranch: confirmed.headBranch,
           url: confirmed.url,
         });
       }

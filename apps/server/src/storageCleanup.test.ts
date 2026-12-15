@@ -8910,3 +8910,119 @@ it.effect("invalidates only the merged repository in unmergedBranchPrCache on me
     }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
   ),
 );
+
+it.effect.each(["merge", "domain"] as const)(
+  "invalidates only the merged branch in unmergedBranchPrCache when headBranch is known (%s)",
+  (source) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        fixture.disable();
+        fixture.setSettings({ autoDeleteMergedBranches: true });
+        yield* fixture.command(fixture.repo, ["remote", "add", "origin", fixture.repo]);
+        yield* fixture.fs.writeFileString(`${fixture.worktree}/feature.txt`, "wip\n");
+        yield* fixture.command(fixture.worktree, ["add", "."]);
+        yield* fixture.command(fixture.worktree, ["commit", "-m", "wip"]);
+
+        const worktreeOther = `${fixture.config.worktreesDir}/feature-other`;
+        yield* fixture.command(fixture.repo, [
+          "worktree",
+          "add",
+          "-b",
+          "feature-other",
+          worktreeOther,
+        ]);
+        yield* fixture.fs.writeFileString(`${worktreeOther}/feature-other.txt`, "wip\n");
+        yield* fixture.command(worktreeOther, ["add", "."]);
+        yield* fixture.command(worktreeOther, ["commit", "-m", "wip"]);
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            projectId: ProjectId.make("project-1"),
+            branch: "feature",
+            worktreePath: fixture.worktree,
+          }),
+          shell({
+            id: ThreadId.make("thread-2"),
+            projectId: ProjectId.make("project-1"),
+            branch: "feature-other",
+            worktreePath: worktreeOther,
+          }),
+        ]);
+        fixture.setPullRequestListResult({
+          ...mergedPullRequestList([{ headBranch: "other" }]),
+          truncated: true,
+        });
+
+        const triggerMerge = yield* Deferred.make<void>();
+        const mergeDelivered = yield* Deferred.make<void>();
+        const mergedAt = DateTime.formatIso(at(0));
+        const mergeEvent: PullRequestService.PullRequestMergeEvent = {
+          projectId: ProjectId.make("project-1"),
+          repository: "owner/repo",
+          url: "https://github.com/owner/repo/pull/99",
+          number: 99,
+          baseBranch: "main",
+          headBranch: "feature",
+          mergedAt,
+        };
+        const domainEvent: OrchestrationV2DomainEvent = {
+          id: EventId.make("merged-feature"),
+          threadId: ThreadId.make("thread-1"),
+          occurredAt: at(0),
+          type: "thread.pull-request-link-updated",
+          payload: {
+            host: "github.com",
+            repository: "owner/repo",
+            number: 99,
+            url: mergeEvent.url,
+            source: "manual",
+            linkedAt: mergedAt,
+            stack: null,
+            snapshot: {
+              state: "merged",
+              title: "Merged",
+              headBranch: "feature",
+              baseBranch: "main",
+              isDraft: false,
+              updatedAt: mergedAt,
+              syncedAt: mergedAt,
+              mergedAt,
+            },
+          },
+        };
+        const gatedStream = <A>(event: A) =>
+          Stream.fromEffect(Deferred.await(triggerMerge)).pipe(
+            Stream.map(() => event),
+            Stream.concat(
+              Stream.fromEffect(Deferred.succeed(mergeDelivered, undefined)).pipe(Stream.drain),
+            ),
+          );
+        yield* fixture.activate(
+          source === "domain" ? gatedStream(domainEvent) : Stream.empty,
+          source === "merge" ? gatedStream(mergeEvent) : Stream.empty,
+        );
+        yield* fixture.service.reports.pipe(
+          Stream.filter((report) => report !== null),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        yield* fixture.service.drain;
+        expect(
+          fixture
+            .branchPullRequestCalls()
+            .map((call) => call.branch)
+            .sort(),
+        ).toEqual(["feature", "feature-other"]);
+
+        fixture.clearBranchPullRequestCalls();
+        yield* TestClock.adjust("1 minute");
+        yield* Deferred.succeed(triggerMerge, undefined);
+        yield* Deferred.await(mergeDelivered);
+        yield* fixture.service.drain;
+        expect(fixture.branchPullRequestCalls().map((call) => call.branch)).toEqual(["feature"]);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+    ),
+);

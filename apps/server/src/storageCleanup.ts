@@ -545,6 +545,7 @@ const make = Effect.gen(function* () {
     {
       readonly common: string;
       readonly projectId: ProjectId;
+      readonly branch: string;
       readonly checkedAt: number;
       readonly expiresAt: number;
       readonly seenInMergedPrList: boolean;
@@ -3995,6 +3996,7 @@ const make = Effect.gen(function* () {
                   unmergedBranchPrCache.set(branchKey, {
                     common,
                     projectId: project.id,
+                    branch: branch.name,
                     checkedAt: now,
                     expiresAt: now + ttlMs,
                     seenInMergedPrList,
@@ -5339,12 +5341,32 @@ const make = Effect.gen(function* () {
   });
   type MergedBase = Pick<
     PullRequestService.PullRequestMergeEvent,
-    "projectId" | "url" | "number" | "baseBranch"
+    "projectId" | "url" | "number" | "baseBranch" | "headBranch"
   >;
+  const clearUnmergedBranchPrCacheFallback = (mergedBranch: string | null) => {
+    if (mergedBranch === null) {
+      unmergedBranchPrCache.clear();
+      return;
+    }
+    for (const [key, entry] of unmergedBranchPrCache) {
+      if (entry.branch === mergedBranch) unmergedBranchPrCache.delete(key);
+    }
+  };
   // Inner git.execute traces actual repo lookups; avoid empty-cache wrapper spans on PR merges.
   const invalidateUnmergedBranchPrCacheForMerge = Effect.fnUntraced(
     function* (merge: MergedBase) {
       if (unmergedBranchPrCache.size === 0) return;
+      const mergedBranch = merge.headBranch?.trim() || null;
+      if (mergedBranch !== null) {
+        let hasMatchingBranch = false;
+        for (const entry of unmergedBranchPrCache.values()) {
+          if (entry.branch === mergedBranch) {
+            hasMatchingBranch = true;
+            break;
+          }
+        }
+        if (!hasMatchingBranch) return;
+      }
       const project = (yield* projectStore.listShells()).find(
         (entry) => entry.id === merge.projectId,
       );
@@ -5364,21 +5386,27 @@ const make = Effect.gen(function* () {
         }
       }
       if (common === null) {
-        unmergedBranchPrCache.clear();
+        clearUnmergedBranchPrCacheFallback(mergedBranch);
         return;
       }
       const commonKey = pathKey(common);
       for (const [key, entry] of unmergedBranchPrCache) {
-        if (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) {
+        if (
+          (pathKey(entry.common) === commonKey || entry.projectId === merge.projectId) &&
+          (mergedBranch === null || entry.branch === mergedBranch)
+        ) {
           unmergedBranchPrCache.delete(key);
         }
       }
     },
-    Effect.catch(() =>
-      Effect.sync(() => {
-        unmergedBranchPrCache.clear();
-      }),
-    ),
+    (effect, merge) =>
+      effect.pipe(
+        Effect.catch(() =>
+          Effect.sync(() => {
+            clearUnmergedBranchPrCacheFallback(merge.headBranch?.trim() || null);
+          }),
+        ),
+      ),
   );
   const synchronizedMerges = new Set<string>();
   const synchronizeMergedBase = Effect.fn("StorageCleanup.synchronizeMergedBase")(
@@ -5727,6 +5755,7 @@ const make = Effect.gen(function* () {
                       url: event.payload.url,
                       number: event.payload.number,
                       baseBranch: event.payload.snapshot!.baseBranch,
+                      headBranch: event.payload.snapshot!.headBranch,
                     },
                   }),
             ),
