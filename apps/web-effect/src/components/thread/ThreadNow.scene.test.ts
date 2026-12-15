@@ -20,7 +20,7 @@ import {
   ThreadNowMessage,
   ThreadSyncStatus,
 } from "./ThreadNow.ts";
-import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff } from "./mounts.ts";
+import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
 import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -566,6 +566,18 @@ describe("CommandOutputPanel", () => {
         .expect(Locator.text("failed"))
         .toHaveStyle({ color: "#f47067" })
         .expectMount(FollowOutputEnd({}));
+    }),
+  );
+
+  it.effect("Details' output has a handle that resizes it, as apps/web", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommandOutputPanel, { ...props, resizable: true });
+      s.shared(I18n, { locale: "en" })
+        .loaded("output", { text: "ready", truncated: false, running: true })
+        .expectMount(FollowOutputEnd({}))
+        .expectMount(ResizeCommandOutput({}))
+        .expect(HtmlLocator.role("separator", { name: "Resize command output" }))
+        .toHaveAttribute("tabindex", "0");
     }),
   );
 

@@ -69,7 +69,7 @@ import {
 import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
 import { LiveDuration } from "./LiveDuration.ts";
 import { ROW } from "./detailsStyles.ts";
-import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff } from "./mounts.ts";
+import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
 import { subagentStatusLabel } from "./subagentStatus.ts";
 import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 import {
@@ -230,6 +230,8 @@ export const CommandOutputPanel = Html.component({
     appearance: Appearance,
     /** Several tasks share the dialog: the output keeps to a few unwrapped lines. */
     compact: Schema.optional(Schema.Boolean),
+    /** Background work's Details: a handle under the output sizes it (apps/web `resizable`). */
+    resizable: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({}),
   message: UiSchema.TaggedEnum({}),
@@ -267,7 +269,7 @@ export const CommandOutputPanel = Html.component({
           ? h.div.class("contents")
           : h.div.class("text-muted-foreground italic").children(m(msg("No output.")));
       }
-      return h.div
+      const scroller = h.div
         .class(
           "overflow-auto text-muted-foreground",
           h.props.compact === true ? "max-h-16 whitespace-pre" : "max-h-80",
@@ -282,6 +284,26 @@ export const CommandOutputPanel = Html.component({
               : h.span.style(terminalSpanStyle(span.style)).children(span.text),
           ),
         );
+      if (h.props.resizable !== true) return scroller;
+      return h.div.class("contents").children(
+        scroller,
+        h.div
+          .attr("role", "separator")
+          .attr("aria-orientation", "horizontal")
+          .attr("aria-label", m(msg("Resize command output")))
+          .attr("tabindex", "0")
+          .class(
+            "group -mx-3 -mb-1.5 flex h-3 cursor-row-resize touch-none items-center justify-center outline-none select-none any-pointer-coarse:h-5",
+          )
+          .onMount(ResizeCommandOutput({}))
+          .children(
+            h.span
+              .attr("aria-hidden", "true")
+              .class(
+                "h-0.5 w-8 rounded-full bg-muted-foreground/35 group-hover:bg-muted-foreground group-focus-visible:bg-primary group-active:bg-primary",
+              ),
+          ),
+      );
     },
   })
   .pipe(Component.provide(LiveCommandOutput.layer));
@@ -752,6 +774,7 @@ function detailSections(
                                   itemId: outputItemId,
                                   appearance: props.appearance,
                                   compact: several,
+                                  resizable: true,
                                 },
                               }),
                             ),

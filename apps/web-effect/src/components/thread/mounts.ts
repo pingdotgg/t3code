@@ -1531,3 +1531,96 @@ export const AnchorEndSpace = Mount.make(
       return Component.noop;
     }),
 );
+
+const MIN_OUTPUT_HEIGHT = 16;
+const MAX_OUTPUT_HEIGHT = 640;
+
+/**
+ * apps/web CommandOutputPanel's OutputResizeHandle, on the separator after the output: drag it,
+ * or use the arrow keys, Home and End, to size the output; a double click or Enter resets it.
+ */
+export const ResizeCommandOutput = Mount.make(
+  "ResizeCommandOutput",
+  { args: {} },
+  (node: HTMLElement) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const output = node.previousElementSibling;
+        if (!(output instanceof HTMLElement)) return null;
+        const view = node.ownerDocument.defaultView;
+        const bounds = () => {
+          const min = MIN_OUTPUT_HEIGHT + output.offsetHeight - output.clientHeight;
+          const max = Math.min(MAX_OUTPUT_HEIGHT, Math.floor((view?.innerHeight ?? 1000) * 0.6));
+          return { min, max: Math.max(min, max) };
+        };
+        const describe = () => {
+          const { min, max } = bounds();
+          node.setAttribute("aria-valuemin", String(min));
+          node.setAttribute("aria-valuemax", String(Math.max(output.offsetHeight, max)));
+          node.setAttribute("aria-valuenow", String(output.offsetHeight));
+        };
+        const resize = (height: number | null) => {
+          if (height === null) {
+            output.style.removeProperty("height");
+            output.style.removeProperty("max-height");
+          } else {
+            const { min, max } = bounds();
+            output.style.height = `${Math.max(min, Math.min(max, height))}px`;
+            output.style.maxHeight = "60dvh";
+          }
+          describe();
+        };
+        let drag: { readonly id: number; readonly offset: number } | null = null;
+        const onPointerDown = (event: PointerEvent) => {
+          if (event.button !== 0 || drag !== null) return;
+          node.setPointerCapture(event.pointerId);
+          drag = { id: event.pointerId, offset: event.clientY - output.offsetHeight };
+        };
+        const onPointerMove = (event: PointerEvent) => {
+          if (drag?.id === event.pointerId) resize(event.clientY - drag.offset);
+        };
+        const onLostCapture = (event: PointerEvent) => {
+          if (drag?.id === event.pointerId) drag = null;
+        };
+        const onDoubleClick = () => resize(null);
+        const onKeyDown = (event: KeyboardEvent) => {
+          const { min, max } = bounds();
+          const height = output.offsetHeight;
+          const next =
+            event.key === "ArrowUp"
+              ? height - 16
+              : event.key === "ArrowDown"
+                ? height + 16
+                : event.key === "Home"
+                  ? min
+                  : event.key === "End"
+                    ? max
+                    : event.key === "Enter"
+                      ? null
+                      : undefined;
+          if (next === undefined) return;
+          event.preventDefault();
+          event.stopPropagation();
+          resize(next);
+        };
+        node.addEventListener("pointerdown", onPointerDown);
+        node.addEventListener("pointermove", onPointerMove);
+        node.addEventListener("lostpointercapture", onLostCapture);
+        node.addEventListener("dblclick", onDoubleClick);
+        node.addEventListener("keydown", onKeyDown);
+        const observer =
+          typeof ResizeObserver === "undefined" ? null : new ResizeObserver(describe);
+        observer?.observe(output);
+        describe();
+        return () => {
+          observer?.disconnect();
+          node.removeEventListener("pointerdown", onPointerDown);
+          node.removeEventListener("pointermove", onPointerMove);
+          node.removeEventListener("lostpointercapture", onLostCapture);
+          node.removeEventListener("dblclick", onDoubleClick);
+          node.removeEventListener("keydown", onKeyDown);
+        };
+      }),
+      (stop) => Effect.sync(() => stop?.()),
+    ).pipe(Effect.as(Component.noop)),
+);
