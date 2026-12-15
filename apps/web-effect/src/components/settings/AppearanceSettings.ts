@@ -64,6 +64,15 @@ import {
 } from "./CoreSettingsForm.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { fontDefaultFamilies } from "../../domain/settings/CoreAppearance.ts";
+import { FontFamilyPicker } from "./FontFamilyPicker.ts";
+
+/** Code and terminal need a fixed-width font (apps/web's requireMonospace). */
+const FONT_REQUIRES_MONOSPACE: Readonly<Record<FontFamilyKey, boolean>> = {
+  fontFamilySans: false,
+  fontFamilyCode: true,
+  fontFamilyComposer: false,
+  fontFamilyTerminal: true,
+};
 import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./CoreFontPreviews.ts";
 import { CoreIcon } from "./CoreSettingsIcons.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
@@ -1159,6 +1168,7 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
   const draft = edited ? field.value : family;
   const dirty = family !== DEFAULTS[options.family] || size !== DEFAULTS[options.size];
   const problem = field._tag === "Invalid" ? field.errors[0] : null;
+  const familyLabel = m(msg`${{ title: options.title ?? settingTitle(options.id, m) }} family`);
   return Settings.Row(h, {
     id: options.id,
     title: options.title ?? settingTitle(options.id, m),
@@ -1179,39 +1189,57 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
           }),
         })
       : null,
-    control: h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
-      Input(h, {
-        value: draft,
-        onUpdate: (value) => CoreFormMessage.UpdatedFontFamily({ key: options.family, value }),
-        size: "sm",
-        width: "w-full flex-1 sm:w-44",
-        invalid: Boolean(problem),
-      })
-        .attr("type", "text")
-        .attr(
-          "aria-label",
-          m(msg`${{ title: options.title ?? settingTitle(options.id, m) }} family`),
-        )
-        .attr("placeholder", options.placeholder)
-        .attr("spellcheck", "false")
-        .style({ fontFamily: draft.trim() ? draft : "inherit" })
-        .on("change", ({ value }) =>
-          value.trim() !== family.trim() || problem
-            ? CoreFormMessage.CommittedFontFamily({ key: options.family })
-            : undefined,
-        ),
-      SettingsSelect(h, {
-        key: `${options.id}-size`,
-        value: String(size),
-        label: options.sizeLabel,
-        options: sizeOptions(options.min, options.max),
-        onChange: (value) => {
-          const next = Number(value);
-          return options.isSize(next) ? setClient({ [options.size]: next }) : undefined;
-        },
-        width: "w-24",
-      }),
-    ),
+    controls: [
+      h.div.class("flex w-full items-center gap-2 sm:w-auto").children(
+        // apps/web: a list of the installed families once the browser grants it, else the name.
+        context.installedFonts
+          ? FontFamilyPicker(h, {
+              key: `${options.id}-family-picker`,
+              props: {
+                label: familyLabel,
+                defaultFamily: options.placeholder,
+                selectedFamily: family.trim(),
+                requireMonospace: FONT_REQUIRES_MONOSPACE[options.family],
+                initialOpen: model.fontFocus === options.family,
+              },
+              onEmit: (event) =>
+                event._tag === "Picked"
+                  ? CoreFormMessage.PickedFontFamily({ key: options.family, family: event.family })
+                  : CoreFormMessage.RefusedFontFamily({ family: event.family }),
+            })
+          : Input(h, {
+              value: draft,
+              onUpdate: (value) =>
+                CoreFormMessage.UpdatedFontFamily({ key: options.family, value }),
+              size: "sm",
+              width: "w-full flex-1 sm:w-44",
+              invalid: Boolean(problem),
+            })
+              .attr("type", "text")
+              .attr("aria-label", familyLabel)
+              .attr("placeholder", options.placeholder)
+              .attr("spellcheck", "false")
+              .style({ fontFamily: draft.trim() ? draft : "inherit" })
+              .on("focus", () => CoreFormMessage.FocusedFontFamily({ key: options.family }))
+              .on("blur", () => CoreFormMessage.BlurredFontFamily())
+              .on("change", ({ value }) =>
+                value.trim() !== family.trim() || problem
+                  ? CoreFormMessage.CommittedFontFamily({ key: options.family })
+                  : undefined,
+              ),
+        SettingsSelect(h, {
+          key: `${options.id}-size`,
+          value: String(size),
+          label: options.sizeLabel,
+          options: sizeOptions(options.min, options.max),
+          onChange: (value) => {
+            const next = Number(value);
+            return options.isSize(next) ? setClient({ [options.size]: next }) : undefined;
+          },
+          width: "w-24",
+        }),
+      ),
+    ],
   });
 }
 
@@ -1733,6 +1761,7 @@ export const AppearanceSettings = makeCoreSettingsForm({
   name: "AppearanceSettings",
   server: false,
   theme: true,
+  installedFonts: true,
   foldTargets: [
     ["typography-advanced", ["separate-fonts", "font-smoothing"]],
     ["appearance-advanced", ["panel-animations", "environment-identification", "composer-context"]],

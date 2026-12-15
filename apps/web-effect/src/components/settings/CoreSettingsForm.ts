@@ -67,7 +67,8 @@ import {
 } from "../../domain/settings/CoreThemes.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { type FoldTargets, foldsHoldingTarget, openFoldsOnSearchJump } from "./searchFallbacks.ts";
-import { Alert, Settings, Skeleton } from "../../ui/index.ts";
+import { Alert, Settings, Skeleton, Toast } from "../../ui/index.ts";
+import { DiscoverInstalledFonts, LiveInstalledFonts } from "../../queries/LiveInstalledFonts.ts";
 
 /**
  * One component shape for every core settings page: it reads the device client settings, the
@@ -185,6 +186,8 @@ export const CoreFormModel = Schema.Struct({
   fonts: FontFamilyValidation.State,
   /** Fonts committed while their check was still running; each saves once its check passes. */
   pendingFonts: Schema.Array(FontFamilyKey),
+  /** The family field that has focus, whose picker opens once the installed fonts arrive. */
+  fontFocus: Schema.NullOr(FontFamilyKey),
   themeDialog: Schema.NullOr(CoreThemeDialog),
   removeThemeId: Schema.NullOr(Schema.String),
   /** A speech action's failure; a failed catalog read shows from its query. */
@@ -227,6 +230,11 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   UpdatedFontFamily: { key: FontFamilyKey, value: Schema.String },
   CommittedFontFamily: { key: FontFamilyKey },
   CheckedFontFamily: { key: FontFamilyKey },
+  /** apps/web asks for the installed fonts when a family field takes focus. */
+  FocusedFontFamily: { key: FontFamilyKey },
+  BlurredFontFamily: {},
+  PickedFontFamily: { key: FontFamilyKey, family: Schema.String },
+  RefusedFontFamily: { family: Schema.String },
   PressedImportTheme: {},
   UpdatedThemeImportText: { value: Schema.String },
   ChoseThemeFile: { file: Schema.instanceOf(File) },
@@ -740,6 +748,8 @@ export interface CoreFormContext {
   readonly speechError: string | null;
   /** Each font family field as typed and checked. */
   readonly fonts: Validation.Validated<FontFamilyForm["values"]>["fields"];
+  /** The browser lists the installed fonts, so each family is picked from them (apps/web). */
+  readonly installedFonts: boolean;
 }
 
 const loaded = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
@@ -815,6 +825,8 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
   readonly speech?: boolean;
   /** Follow apps/web's theme library and the OS appearance. */
   readonly theme?: boolean;
+  /** Follow the installed font list, for font family rows that pick from it. */
+  readonly installedFonts?: boolean;
   /** Follow T3 Connect's sign-in state, for rows that offer sign-in. */
   readonly cloudAuth?: boolean;
   /** apps/web's AdvancedSettings `targetIds`: each fold opens when a search jump names a row in it. */
@@ -855,6 +867,10 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           );
           return options.speech && environmentId !== null ? { environmentId } : undefined;
         },
+      },
+      installedFonts: {
+        query: LiveInstalledFonts,
+        args: () => (options.installedFonts === true ? {} : undefined),
       },
       fontSans: {
         query: CheckFontFamily,
@@ -905,6 +921,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           systemDark: false,
           fonts: EMPTY_FONT_FORM,
           pendingFonts: [],
+          fontFocus: null,
           themeDialog: null,
           removeThemeId: null,
           speechError: null,
@@ -1026,6 +1043,29 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           const value = fonts.values[key].trim();
           return $.evolve({ fonts: clearFontDraft(fonts, key) }).run(
             UpdateClientSettings.make({ patch: { [key]: value } }),
+          );
+        },
+        FocusedFontFamily: ($, { key }) =>
+          $.evolve({ fontFocus: key }).run(
+            DiscoverInstalledFonts.make({}).pipe(Command.map(() => Component.noop)),
+          ),
+        BlurredFontFamily: ($) => $.evolve({ fontFocus: null }),
+        PickedFontFamily: ($, { key, family }) =>
+          $.evolve({ fonts: clearFontDraft($.model.fonts, key), fontFocus: null }).run(
+            UpdateClientSettings.make({ patch: { [key]: family } }),
+          ),
+        RefusedFontFamily: ($, { family }) => {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "font-not-monospace",
+              variant: "error",
+              title: m(msg`"${{ font: family }}" isn't monospace`),
+              description: m(
+                msg("Code and terminal need a fixed-width font, so the current font was kept."),
+              ),
+            }),
           );
         },
         CheckedFontFamily: ($, { key }) => {
@@ -1395,12 +1435,15 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
                 Option.map(AsyncResult.error(h.queries.speech), SettingsCoreApi.coreErrorText),
               ),
             fonts: validateFonts(model.fonts, h.queries).fields,
+            installedFonts: loaded(h.queries.installedFonts)?.status === "granted",
           }),
         );
       },
     })
     .pipe(
       Component.provide(UpdateClientSettings.layer),
+      Component.provide(DiscoverInstalledFonts.layer),
+      Component.provide(LiveInstalledFonts.layer),
       Component.provide(UpdateDevicePreferences.layer),
       Component.provide(UpdateServerSettings.layer),
       Component.provide(RequestNotificationPermission.layer),
