@@ -39,7 +39,11 @@ export default function ProviderAuthTerminal({
       onData: (data) => respond({ type: "terminal", data }),
       onBinary: (data) => respond({ type: "terminal", data, binary: true }),
       onReply: (data) => respond({ type: "terminal", data }),
-      onResize: (cols, rows) => respond({ type: "terminal", data: "", size: { cols, rows } }),
+      onResize: (cols, rows) => {
+        if (disposed || !created || (cols === 1 && rows === 1)) return;
+        setSurface(created);
+        respond({ type: "terminal", data: "", size: { cols, rows } });
+      },
       onSelectionChange: () => {},
       beforeKey: (event) => event.key !== "Tab",
       onLinkActivate: (url) => {
@@ -56,7 +60,8 @@ export default function ProviderAuthTerminal({
         }
         created = terminal;
         written.current = 0;
-        setSurface(terminal);
+        // A hidden dialog starts at 1x1. Wait for its first fit, then keep writing even when closed.
+        if (terminal.cols > 1 || terminal.rows > 1) setSurface(terminal);
       })
       .catch(() => setError(gt`Could not load the sign-in terminal. Cancel and retry sign-in.`));
     return () => {
