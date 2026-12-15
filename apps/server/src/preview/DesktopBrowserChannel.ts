@@ -9,6 +9,7 @@ import {
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -77,6 +78,8 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
+  // The bootstrap fds cannot reopen, so once the stream ends no tab can attach again.
+  const stopped = yield* Deferred.make<boolean>();
 
   const command = (message: DesktopBrowserCommandType) =>
     writeLock.withPermits(1)(
@@ -134,6 +137,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
         attachedTabs.clear();
         const queues = [...inbound.values()];
         inbound.clear();
+        yield* Deferred.succeed(stopped, false);
         yield* Effect.forEach(queues, (queue) => Queue.shutdown(queue), { discard: true });
         yield* Effect.forEach(
           detachedKeys,
@@ -220,6 +224,7 @@ export const makeFromInput = Effect.fn("DesktopBrowserChannel.makeFromInput")(fu
             Stream.filter((change) => change.attached && keyOf(change.key) === keyOf(key)),
             Stream.runHead,
             Effect.map(Option.isSome),
+            Effect.raceFirst(Deferred.await(stopped)),
             Effect.timeoutOption(timeout),
             Effect.map((result) => Option.getOrElse(result, () => false)),
           );

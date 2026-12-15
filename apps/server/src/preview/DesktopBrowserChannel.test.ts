@@ -83,6 +83,9 @@ it.live("detaches remaining tabs and closes CDP relays when the desktop channel 
     yield* send({ type: "detached", ...gone });
     expect(yield* Queue.take(detached)).toEqual(gone);
 
+    const pending = yield* channel
+      .awaitAttached({ threadId: "thread-3", tabId: "tab-4" }, "1 hour")
+      .pipe(Effect.forkChild);
     yield* Queue.shutdown(input);
     // Playwright's pending commands fail only once the relay socket closes.
     yield* Deferred.await(relayClosed);
@@ -90,5 +93,8 @@ it.live("detaches remaining tabs and closes CDP relays when the desktop channel 
     expect(yield* Queue.size(detached)).toBe(0);
     expect(yield* channel.isAttached(relayed)).toBe(false);
     expect(yield* channel.isAttached(idle)).toBe(false);
+    // Nothing can attach over a closed channel, so waits end now instead of at their timeout.
+    expect(yield* Fiber.join(pending)).toBe(false);
+    expect(yield* channel.awaitAttached(relayed, "1 hour")).toBe(false);
   }).pipe(Effect.scoped),
 );
