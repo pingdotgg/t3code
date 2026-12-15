@@ -133,6 +133,35 @@ describe("thread relationships", () => {
     );
   });
 
+  it("lists a nested native agent under the agent that launched it, not the session", () => {
+    const root = ThreadId.make("root");
+    const outer = ThreadId.make("outer");
+    const inner = ThreadId.make("inner");
+    const native = { origin: "provider_native", status: "completed" };
+    const projection = {
+      thread: { id: root, lineage: { rootThreadId: root, parentThreadId: null } },
+      // The session owns both native task records; idle child shells are not loaded with it.
+      subagents: [
+        { ...native, id: "task-outer", parentNodeId: "run-node", childThreadId: outer },
+        { ...native, id: "task-inner", parentNodeId: "task-outer", childThreadId: inner },
+      ],
+      contextTransfers: [],
+    } as never;
+    const relatedToRoot = (threads: ReadonlyArray<unknown>) =>
+      immediateThreadRelationships(
+        deriveThreadRelationshipGraph({ threads: threads as never, projection }),
+        root,
+      ).map((row) => row.threadId);
+
+    expect(relatedToRoot([])).toEqual([outer]);
+    // A thread saved before nested lineage still names the session as its parent.
+    const savedUnderRoot = {
+      id: inner,
+      lineage: { rootThreadId: root, parentThreadId: root, relationshipToParent: "subagent" },
+    };
+    expect(relatedToRoot([savedUnderRoot])).toEqual([inner, outer]);
+  });
+
   it("resolves merge-back only for forks and prefers the recorded fork source", () => {
     const source = ThreadId.make("thread-source");
     const fallbackParent = ThreadId.make("thread-parent");

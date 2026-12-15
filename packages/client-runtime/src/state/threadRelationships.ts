@@ -135,8 +135,22 @@ export function deriveThreadRelationshipGraph(input: {
   if (input.projection !== null) {
     const ownerThreadId = input.projection.thread.id;
     const latestByChildId = selectLatestSubagentsByChildThread(input.projection.subagents);
+    const nativeTaskIds = new Set<string>(
+      input.projection.subagents
+        .filter((subagent) => subagent.origin === "provider_native")
+        .map((subagent) => subagent.id),
+    );
     for (const [childThreadId, subagent] of latestByChildId) {
       const child = threadsById.get(childThreadId);
+      // A nested native agent's record stays with the session, but its thread hangs under the
+      // agent that launched it. Threads saved before that keep the session as their parent.
+      if (
+        subagent.origin === "provider_native" &&
+        nativeTaskIds.has(subagent.parentNodeId) &&
+        child?.lineage.parentThreadId !== ownerThreadId
+      ) {
+        continue;
+      }
       addEdge({
         sourceThreadId: ownerThreadId,
         targetThreadId: childThreadId,
