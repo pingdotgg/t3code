@@ -26,6 +26,10 @@ feature updates its line here.
 - A thread holds its Work Items, and each item shows its threads. (moorage#7034, #14)
 - Agents read, file and update Work Items and are given the rules; only you accept, reject or mark
   an item Done. (moorage#7037, #16)
+- Every agent with the Work tools, Pi, Muse Code and Cursor included, gets the rules and names items
+  like Bug 233 so they show as chips. (moorage#7042, #22)
+- A Work Item or artifact named in a thread shows as a chip, and one click opens it on the right.
+  (moorage#7042, #21)
 
 ## Artifacts
 
