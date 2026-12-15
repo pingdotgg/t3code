@@ -1,3 +1,4 @@
+import { getMessages } from "gt-react-native";
 import * as QuickActions from "expo-quick-actions";
 import { Platform } from "react-native";
 import type { NavigationState } from "@react-navigation/native";
@@ -187,7 +188,7 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   const recents = createRecentThreadShortcuts({
     load: loadRecentThreadShortcuts,
     save: saveRecentThreadShortcuts,
-    publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
+    publish: async (list) => QuickActions.setItems(buildShortcutActions(list, await getMessages())),
   });
   installedRecents = recents;
   const unsubscribe = appAtomRegistry.subscribe(

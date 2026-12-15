@@ -7,11 +7,18 @@ import {
 import type { ProviderOptionDescriptor, RuntimeMode } from "@t3tools/contracts";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
 import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  use,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import {
   Menu,
@@ -87,7 +94,7 @@ export function describeComposerEffort(
   traits: TraitsSelectionInput | null,
   effortDisplay: EffortDisplay,
   size: ComposerControlSize,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { suffix: ReactNode; detail: string | null } {
   if (!traits) return { suffix: null, detail: null };
   const visibility = getTraitsSectionVisibility({ ...traits, resolve });
@@ -260,7 +267,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
-  const index = rows.findIndex((row) => row === document.activeElement);
+  const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   const next = arrow
     ? rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]
     : [...rows.slice(index + 1), ...rows.slice(0, index + 1)].find((row) =>
@@ -401,7 +408,12 @@ function OptionMenuRow(props: {
 }) {
   const gt = useGT();
   const { descriptor, traits } = props;
+  const picker = use(DockedPickerContext);
   const [open, setOpen] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted picker closes its nested menus with it
+  useEffect(() => {
+    if (!picker.open) setOpen(false);
+  }, [picker.open]);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const choices = selectableProviderOptionChoices(descriptor);
@@ -691,8 +703,13 @@ function PermissionsMenu(props: {
   onChange: (mode: RuntimeMode) => void;
 }) {
   const gt = useGT();
+  const picker = use(DockedPickerContext);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a kept-mounted picker closes its nested menus with it
+  useEffect(() => {
+    if (!picker.open) setMenuOpen(false);
+  }, [picker.open]);
   const current = props.options.find((option) => option.mode === props.runtimeMode);
   if (!current) return null;
   const CurrentIcon = current.icon;

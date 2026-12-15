@@ -3214,6 +3214,64 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("pages conversation threads and reviews without restarting completed connections", () =>
+    Effect.gen(function* () {
+      const [issue, hidden] = threadComments(["issue", "hidden"], null).nodes;
+      const next = (endCursor: string) => ({ hasNextPage: true, endCursor });
+      const page = (date: string, pullRequest: Record<string, unknown>) =>
+        Effect.succeed(
+          output(encodeJson({ data: { repository: { pullRequest } } }), false, false, { date }),
+        );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:00 GMT", {
+          comments: { nodes: [issue, { ...hidden, isMinimized: true }], pageInfo: lastPage },
+          reviews: { nodes: [], pageInfo: next("reviews") },
+          reviewThreads: { nodes: [thread("t1", "first")], pageInfo: next("threads") },
+          reviewDismissals: { nodes: [], pageInfo: lastPage },
+        }),
+      );
+      mockedExecute.mockReturnValueOnce(
+        page("Mon, 14 Dec 2026 10:00:02 GMT", {
+          reviews: {
+            nodes: [
+              {
+                ...issue,
+                id: "approval",
+                body: "",
+                state: "APPROVED",
+                submittedAt: issue!.createdAt,
+              },
+            ],
+            pageInfo: lastPage,
+          },
+          reviewThreads: {
+            nodes: [{ ...thread("t2"), comments: threadComments(["second"], "replies", 2) }],
+            pageInfo: lastPage,
+          },
+        }),
+      );
+
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const conversation = yield* cli.getPullRequestConversation(pullRequestInput);
+      expect(conversation.remarksReadAt).toBe(Date.parse("2026-12-14T10:00:00Z"));
+      expect(varsAt(1)).toMatchObject({
+        withComments: false,
+        withDismissals: false,
+        reviewsAfter: "reviews",
+        threadsAfter: "threads",
+      });
+      expect(conversation.comments.map((comment) => comment.id)).toEqual([
+        "issue",
+        "approval",
+        "first",
+        "second",
+      ]);
+      expect(conversation.reviewThreads[1]?.nextCommentsCursor).toBe("replies");
+      assert.isTrue(conversation.commentsTruncated);
+      assert.isFalse(conversation.reviewThreadsTruncated);
+    }),
+  );
+
   it.effect("follows the cursor to the review threads the first page left behind", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(

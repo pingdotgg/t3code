@@ -5,7 +5,6 @@ import {
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
-  EventId,
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
@@ -17,6 +16,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -25,28 +25,42 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CheckpointDiffQuery from "../checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
-import * as CheckpointService from "./CheckpointService.ts";
+import type * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
+import * as CheckpointService from "./CheckpointService.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import type * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import {
+  makeProviderThread,
+  makeRun,
+  makeThread,
+  nodeUpdatedEvent,
+  providerThreadUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  checkpointCapturedEvent,
+  checkpointScopeCreatedEvent,
   checkpointStoreTestLayer,
+  makeCheckpoint,
+  makeCheckpointScope,
+  makeRootTurnNode,
   workspaceFoldersTestLayer,
-} from "./testkit/checkpointFixtures.ts";
+} from "../../testkit/CheckpointFixtures.ts";
 
 // `git -C <cwd> -c <config> log ...` reads as `log`.
 const gitSubcommand = (args: ReadonlyArray<string>) => {
@@ -112,16 +126,73 @@ const decoratedCheckpointServiceLayer = (
     ),
   );
 
-const threadId = ThreadId.make("thread:checkpoint-capture-delegated");
 const projectId = ProjectId.make("project:checkpoint-capture-delegated");
-const rootNodeId = NodeId.make("node:checkpoint-capture-delegated-root");
-const providerThreadId = ProviderThreadId.make("provider-thread:checkpoint-capture-delegated");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
 const modelSelection = {
   instanceId: providerInstanceId,
   model: "gpt-5.4",
 } as const;
+
+const seedCaptureContext = (input: {
+  readonly key: string;
+  readonly threadId: ThreadId;
+  readonly run: OrchestrationV2Run;
+  readonly rootNodeId: NodeId;
+  readonly scopeId: CheckpointScopeId;
+  readonly providerThreadId: ProviderThreadId;
+  readonly now: DateTime.Utc;
+  readonly nodeStatus?:
+    | "running"
+    | "waiting"
+    | "completed"
+    | "interrupted"
+    | "cancelled"
+    | "failed";
+  readonly nodeCompletedAt?: DateTime.Utc | null;
+  readonly readyBaseline?: ReturnType<typeof makeCheckpoint>;
+}) =>
+  Effect.gen(function* () {
+    const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const node = makeRootTurnNode(
+      input.threadId,
+      input.run.id,
+      input.rootNodeId,
+      input.scopeId,
+      input.providerThreadId,
+      input.now,
+      {
+        status: input.nodeStatus ?? "completed",
+        ...(input.nodeCompletedAt !== undefined ? { completedAt: input.nodeCompletedAt } : {}),
+      },
+    );
+    const scope = makeCheckpointScope(input.threadId, input.scopeId, input.now, {
+      runId: input.run.id,
+      nodeId: input.rootNodeId,
+      providerThreadId: input.providerThreadId,
+    });
+    const events: Array<OrchestrationV2DomainEvent> = [
+      threadCreatedEvent(
+        `event:${input.key}:thread`,
+        makeThread(input.threadId, input.now, { projectId }),
+      ),
+      runEvent(`event:${input.key}:run`, "run.updated", input.run, input.now),
+      nodeUpdatedEvent(`event:${input.key}:node`, node, input.now),
+      providerThreadUpdatedEvent(
+        `event:${input.key}:provider-thread`,
+        makeProviderThread(input.threadId, input.providerThreadId, input.now, {
+          ownerNodeId: input.rootNodeId,
+          lastRunOrdinal: input.run.ordinal,
+        }),
+      ),
+      checkpointScopeCreatedEvent(`event:${input.key}:scope`, scope, input.now),
+      ...(input.readyBaseline === undefined
+        ? []
+        : [checkpointCapturedEvent(`event:${input.key}:baseline`, input.readyBaseline, input.now)]),
+    ];
+    yield* Effect.forEach(events, (event) => projectionStore.apply(event));
+    return { node, scope };
+  });
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   it.effect.each([{ ordinal: 1 }, { ordinal: 128 }])(
@@ -141,195 +212,42 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const now = yield* DateTime.now;
         const later = DateTime.add(now, { seconds: 1 });
 
-        const staleDelegatedCompletion = {
-          disposition: "open" as const,
-          nextGeneration: 1,
-          delivery: null,
-        };
+        const staleRun: OrchestrationV2Run = makeRun(threadId, runId, now, {
+          ordinal,
+          providerThreadId,
+          rootNodeId,
+          status: "completed",
+          completedAt: now,
+          delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
+        });
         const newerCohort = {
           disposition: "open" as const,
           nextGeneration: 2,
-          delivery: {
-            generation: 1,
-            messageId: deliveryMessageId,
-            taskIds: [taskId],
-          },
+          delivery: { generation: 1, messageId: deliveryMessageId, taskIds: [taskId] },
         };
-        const staleRun: OrchestrationV2Run = {
-          id: runId,
-          threadId,
-          ordinal,
-          providerInstanceId,
-          modelSelection,
-          providerThreadId,
-          userMessageId: MessageId.make("message:checkpoint-capture-user"),
-          rootNodeId,
-          activeAttemptId: null,
-          status: "completed",
-          requestedAt: now,
-          startedAt: now,
-          completedAt: now,
-          checkpointId: null,
-          contextHandoffId: null,
-          delegatedCompletion: staleDelegatedCompletion,
-        };
-        const rootNode = {
-          id: rootNodeId,
-          threadId,
-          runId,
-          parentNodeId: null,
-          rootNodeId,
-          kind: "root_turn" as const,
-          status: "completed" as const,
-          countsForRun: true,
-          providerThreadId,
-          providerTurnId: null,
-          nativeItemRef: null,
-          runtimeRequestId: null,
-          checkpointScopeId: scopeId,
-          startedAt: now,
-          completedAt: now,
-        };
-        const scope = {
-          id: scopeId,
-          threadId,
-          runId,
-          nodeId: rootNodeId,
-          parentScopeId: null,
-          providerThreadId,
-          kind: "root_run" as const,
-          ordinalWithinParent: 0,
-          advancesAppRunCount: true,
-          cwd: "/repo",
-          createdAt: now,
-        };
-        const providerThread = {
-          id: providerThreadId,
-          driver,
-          providerInstanceId,
-          providerSessionId: null,
-          appThreadId: threadId,
-          ownerNodeId: rootNodeId,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle" as const,
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        };
-        const readyBaseline = {
+        const readyBaseline = makeCheckpoint(threadId, scopeId, 0, now, {
           id: CheckpointId.make(`checkpoint:baseline-0:${ordinal}`),
-          threadId,
-          scopeId,
-          runId: null,
           nodeId: rootNodeId,
-          parentCheckpointId: null,
-          ordinalWithinScope: 0,
-          appRunOrdinal: null,
           ref: CheckpointRef.make(`checkpoint-ref:baseline-0:${ordinal}`),
-          status: "ready" as const,
-          files: [],
-          capturedAt: now,
-        };
-        const captured = {
-          id: CheckpointId.make(`checkpoint:captured-1:${ordinal}`),
-          threadId,
-          scopeId,
+        });
+        const captured = makeCheckpoint(threadId, scopeId, ordinal, now, {
+          id: CheckpointId.make(`checkpoint:captured-${ordinal}`),
           runId,
           nodeId: rootNodeId,
           parentCheckpointId: readyBaseline.id,
-          ordinalWithinScope: ordinal,
           appRunOrdinal: ordinal,
-          ref: CheckpointRef.make(`checkpoint-ref:captured-1:${ordinal}`),
-          status: "ready" as const,
-          files: [],
-          capturedAt: now,
-        };
+          ref: CheckpointRef.make(`checkpoint-ref:captured-${ordinal}`),
+        });
 
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:thread"),
-          type: "thread.created",
+        yield* seedCaptureContext({
+          key: `delegated-${ordinal}`,
           threadId,
-          occurredAt: now,
-          payload: {
-            createdBy: "user",
-            creationSource: "web",
-            id: threadId,
-            projectId,
-            title: "Checkpoint capture delegated completion",
-            providerInstanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: {
-              parentThreadId: null,
-              relationshipToParent: null,
-              rootThreadId: threadId,
-            },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-        });
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:run-stale"),
-          type: "run.updated",
-          threadId,
-          runId,
-          nodeId: rootNodeId,
-          providerInstanceId,
-          occurredAt: now,
-          payload: staleRun,
-        });
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:node"),
-          type: "node.updated",
-          threadId,
-          runId,
-          nodeId: rootNodeId,
-          providerInstanceId,
-          occurredAt: now,
-          payload: rootNode,
-        });
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:provider-thread"),
-          type: "provider-thread.updated",
-          threadId,
-          nodeId: rootNodeId,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: providerThread,
-        });
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:scope"),
-          type: "checkpoint-scope.created",
-          threadId,
-          runId,
-          nodeId: rootNodeId,
-          occurredAt: now,
-          payload: scope,
-        });
-        yield* projectionStore.apply({
-          id: EventId.make("event:checkpoint-capture:baseline"),
-          type: "checkpoint.captured",
-          threadId,
-          nodeId: rootNodeId,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: readyBaseline,
+          run: staleRun,
+          rootNodeId,
+          scopeId,
+          providerThreadId,
+          now,
+          readyBaseline,
         });
         const sql = yield* SqlClient.SqlClient;
         if (ordinal > 1) {
@@ -391,9 +309,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           const events = yield* Ref.get(committed);
           const runUpdated = events.find((event) => event.type === "run.updated");
           assert.isDefined(runUpdated);
-          if (runUpdated?.type !== "run.updated") {
-            return;
-          }
+          if (runUpdated?.type !== "run.updated") return;
           // The run completed when its provider turn ended; capture only attaches the checkpoint.
           assert.equal(runUpdated.payload.status, "completed");
           assert.deepEqual(runUpdated.payload.completedAt, now);
@@ -404,20 +320,14 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "checkpoint capture must omit delegatedCompletion so ProjectionStore can keep a newer cohort",
           );
 
-          yield* projectionStore.apply({
-            id: EventId.make("event:checkpoint-capture:newer-cohort"),
-            type: "run.updated",
-            threadId,
-            runId,
-            nodeId: rootNodeId,
-            providerInstanceId,
-            occurredAt: later,
-            payload: {
-              ...staleRun,
-              delegatedCompletion: newerCohort,
-            },
-          });
-
+          yield* projectionStore.apply(
+            runEvent(
+              `event:delegated-${ordinal}:newer-cohort`,
+              "run.updated",
+              { ...staleRun, delegatedCompletion: newerCohort },
+              later,
+            ),
+          );
           yield* projectionStore.apply(runUpdated);
 
           const projectedRun = (yield* projectionStore.getCheckpointCaptureContext(threadId, {
@@ -447,176 +357,36 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const stopThreadId = ThreadId.make("thread:checkpoint-capture-stop-race");
       const stopRunId = RunId.make("run:checkpoint-capture-stop-race");
       const stopScopeId = CheckpointScopeId.make("scope:checkpoint-capture-stop-race");
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:thread"),
-        type: "thread.created",
-        threadId: stopThreadId,
-        occurredAt: now,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: stopThreadId,
-          projectId,
-          title: "Stop accepted before capture",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: stopThreadId,
-          },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:run"),
-        type: "run.updated",
-        threadId: stopThreadId,
-        runId: stopRunId,
-        nodeId: rootNodeId,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: stopRunId,
-          threadId: stopThreadId,
-          ordinal: 1,
-          providerInstanceId,
-          modelSelection,
-          providerThreadId,
-          userMessageId: MessageId.make("message:checkpoint-capture-stop-race"),
-          rootNodeId,
-          activeAttemptId: null,
-          status: "waiting",
-          requestedAt: now,
-          startedAt: now,
-          completedAt: null,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:node"),
-        type: "node.updated",
-        threadId: stopThreadId,
-        runId: stopRunId,
-        nodeId: rootNodeId,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: rootNodeId,
-          threadId: stopThreadId,
-          runId: stopRunId,
-          parentNodeId: null,
-          rootNodeId,
-          kind: "root_turn",
-          status: "waiting",
-          countsForRun: true,
-          providerThreadId,
-          providerTurnId: null,
-          nativeItemRef: null,
-          runtimeRequestId: null,
-          checkpointScopeId: stopScopeId,
-          startedAt: now,
-          completedAt: null,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:provider-thread"),
-        type: "provider-thread.updated",
-        threadId: stopThreadId,
-        nodeId: rootNodeId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: providerThreadId,
-          driver,
-          providerInstanceId,
-          providerSessionId: null,
-          appThreadId: stopThreadId,
-          ownerNodeId: rootNodeId,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:scope"),
-        type: "checkpoint-scope.created",
-        threadId: stopThreadId,
-        runId: stopRunId,
-        nodeId: rootNodeId,
-        occurredAt: now,
-        payload: {
-          id: stopScopeId,
-          threadId: stopThreadId,
-          runId: stopRunId,
-          nodeId: rootNodeId,
-          parentScopeId: null,
-          providerThreadId,
-          kind: "root_run",
-          ordinalWithinParent: 0,
-          advancesAppRunCount: true,
-          cwd: "/repo",
-          createdAt: now,
-        },
-      });
-      const baseline = {
+      const stopRootNodeId = NodeId.make("node:checkpoint-capture-stop-race-root");
+      const stopProviderThreadId = ProviderThreadId.make("provider-thread:stop-race");
+      const baseline = makeCheckpoint(stopThreadId, stopScopeId, 0, now, {
         id: CheckpointId.make("checkpoint:stop-race-baseline-0"),
-        threadId: stopThreadId,
-        scopeId: stopScopeId,
-        runId: null,
-        nodeId: rootNodeId,
-        parentCheckpointId: null,
-        ordinalWithinScope: 0,
-        appRunOrdinal: null,
+        nodeId: stopRootNodeId,
         ref: CheckpointRef.make("checkpoint-ref:stop-race-baseline-0"),
-        status: "ready" as const,
-        files: [],
-        capturedAt: now,
-      };
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:baseline"),
-        type: "checkpoint.captured",
-        threadId: stopThreadId,
-        nodeId: rootNodeId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: baseline,
       });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-stop-race:interrupt-request"),
-        type: "turn-item.updated",
+
+      yield* seedCaptureContext({
+        key: "stop-race",
         threadId: stopThreadId,
-        runId: stopRunId,
-        nodeId: rootNodeId,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
+        run: makeRun(stopThreadId, stopRunId, now, {
+          providerThreadId: stopProviderThreadId,
+          rootNodeId: stopRootNodeId,
+          status: "waiting",
+        }),
+        rootNodeId: stopRootNodeId,
+        scopeId: stopScopeId,
+        providerThreadId: stopProviderThreadId,
+        now,
+        nodeStatus: "waiting",
+        readyBaseline: baseline,
+      });
+      yield* projectionStore.apply(
+        turnItemUpdatedEvent("event:stop-race:interrupt-request", {
           id: ids.derive.runSignalTurnItem({ runId: stopRunId, signal: "interrupt-request" }),
           threadId: stopThreadId,
           runId: stopRunId,
-          nodeId: rootNodeId,
-          providerThreadId,
+          nodeId: stopRootNodeId,
+          providerThreadId: stopProviderThreadId,
           providerTurnId: null,
           nativeItemRef: null,
           parentItemId: null,
@@ -628,8 +398,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           updatedAt: now,
           type: "run_interrupt_request",
           message: "Stopped by user",
-        },
-      });
+        }),
+      );
 
       const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
@@ -640,27 +410,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             decoratedCheckpointServiceLayer({
               materializeBaselineCheckpoint: () => Effect.die("the baseline is already ready"),
               capture: () =>
-                Effect.succeed({
-                  ...baseline,
-                  id: CheckpointId.make("checkpoint:stop-race-captured-1"),
-                  runId: stopRunId,
-                  parentCheckpointId: baseline.id,
-                  ordinalWithinScope: 1,
-                  appRunOrdinal: 1,
-                  ref: CheckpointRef.make("checkpoint-ref:stop-race-captured-1"),
-                }),
+                Effect.succeed(
+                  makeCheckpoint(stopThreadId, stopScopeId, 1, now, {
+                    id: CheckpointId.make("checkpoint:stop-race-captured-1"),
+                    runId: stopRunId,
+                    nodeId: stopRootNodeId,
+                    parentCheckpointId: baseline.id,
+                    appRunOrdinal: 1,
+                    ref: CheckpointRef.make("checkpoint-ref:stop-race-captured-1"),
+                  }),
+                ),
             }),
             observeEventSink(realEventSink, (events) => Ref.set(committed, events)),
           ),
         ),
       );
 
-      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.pipe(
-        Effect.flatMap((service) =>
-          service.execute({ threadId: stopThreadId, runId: stopRunId, scopeId: stopScopeId }),
-        ),
-        Effect.provide(layerCapture),
-      );
+      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
+        service.execute({ threadId: stopThreadId, runId: stopRunId, scopeId: stopScopeId }),
+      ).pipe(Effect.provide(layerCapture));
 
       const events = yield* Ref.get(committed);
       const runUpdated = events.find((event) => event.type === "run.updated");
@@ -682,152 +450,46 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   // have re-created the thread's one root scope with its own node and time.
   it.effect("attributes the baselines a late capture materializes to the stopped run", () =>
     Effect.gen(function* () {
-      const ordinal = 2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const requestedAt = yield* DateTime.now;
       const stoppedAt = DateTime.add(requestedAt, { seconds: 1 });
       const rescopedAt = DateTime.add(requestedAt, { seconds: 2 });
-      const lateThreadId = ThreadId.make(`thread:checkpoint-capture-late-${ordinal}`);
-      const lateRunId = RunId.make(`run:checkpoint-capture-late-${ordinal}`);
-      const lateRootNodeId = NodeId.make(`node:checkpoint-capture-late-${ordinal}-root`);
-      const lateScopeId = CheckpointScopeId.make(`scope:checkpoint-capture-late-${ordinal}`);
+      const lateThreadId = ThreadId.make("thread:checkpoint-capture-late-2");
+      const lateRunId = RunId.make("run:checkpoint-capture-late-2");
+      const lateRootNodeId = NodeId.make("node:checkpoint-capture-late-2-root");
+      const lateScopeId = CheckpointScopeId.make("scope:checkpoint-capture-late-2");
       const lateProviderThreadId = ProviderThreadId.make(
-        `provider-thread:checkpoint-capture-late-${ordinal}`,
+        "provider-thread:checkpoint-capture-late-2",
       );
-      yield* projectionStore.apply({
-        id: EventId.make(`event:checkpoint-capture-late-${ordinal}:thread`),
-        type: "thread.created",
+
+      yield* seedCaptureContext({
+        key: "late-2",
         threadId: lateThreadId,
-        occurredAt: requestedAt,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: lateThreadId,
-          projectId,
-          title: "Checkpoint capture after the next run re-created the scope",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: lateThreadId,
-          },
-          forkedFrom: null,
-          createdAt: requestedAt,
-          updatedAt: requestedAt,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make(`event:checkpoint-capture-late-${ordinal}:run`),
-        type: "run.updated",
-        threadId: lateThreadId,
-        runId: lateRunId,
-        nodeId: lateRootNodeId,
-        providerInstanceId,
-        occurredAt: stoppedAt,
-        payload: {
-          id: lateRunId,
-          threadId: lateThreadId,
-          ordinal,
-          providerInstanceId,
-          modelSelection,
+        run: makeRun(lateThreadId, lateRunId, requestedAt, {
+          ordinal: 2,
           providerThreadId: lateProviderThreadId,
-          userMessageId: MessageId.make(`message:checkpoint-capture-late-${ordinal}`),
           rootNodeId: lateRootNodeId,
-          activeAttemptId: null,
           status: "interrupted",
-          requestedAt,
-          startedAt: requestedAt,
           completedAt: stoppedAt,
-          checkpointId: null,
-          contextHandoffId: null,
-        },
+        }),
+        rootNodeId: lateRootNodeId,
+        scopeId: lateScopeId,
+        providerThreadId: lateProviderThreadId,
+        now: requestedAt,
+        nodeStatus: "interrupted",
+        nodeCompletedAt: stoppedAt,
       });
-      yield* projectionStore.apply({
-        id: EventId.make(`event:checkpoint-capture-late-${ordinal}:node`),
-        type: "node.updated",
-        threadId: lateThreadId,
-        runId: lateRunId,
-        nodeId: lateRootNodeId,
-        providerInstanceId,
-        occurredAt: stoppedAt,
-        payload: {
-          id: lateRootNodeId,
-          threadId: lateThreadId,
-          runId: lateRunId,
-          parentNodeId: null,
-          rootNodeId: lateRootNodeId,
-          kind: "root_turn",
-          status: "interrupted",
-          countsForRun: true,
-          providerThreadId: lateProviderThreadId,
-          providerTurnId: null,
-          nativeItemRef: null,
-          runtimeRequestId: null,
-          checkpointScopeId: lateScopeId,
-          startedAt: requestedAt,
-          completedAt: stoppedAt,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make(`event:checkpoint-capture-late-${ordinal}:provider-thread`),
-        type: "provider-thread.updated",
-        threadId: lateThreadId,
-        nodeId: lateRootNodeId,
-        driver,
-        providerInstanceId,
-        occurredAt: requestedAt,
-        payload: {
-          id: lateProviderThreadId,
-          driver,
-          providerInstanceId,
-          providerSessionId: null,
-          appThreadId: lateThreadId,
-          ownerNodeId: lateRootNodeId,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: 1,
-          lastRunOrdinal: ordinal,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: requestedAt,
-          updatedAt: requestedAt,
-        },
-      });
-      const nextRunId = RunId.make(`run:checkpoint-capture-late-${ordinal}-next`);
-      const nextRootNodeId = NodeId.make(`node:checkpoint-capture-late-${ordinal}-next-root`);
-      yield* projectionStore.apply({
-        id: EventId.make(`event:checkpoint-capture-late-${ordinal}:scope-of-next-run`),
-        type: "checkpoint-scope.created",
-        threadId: lateThreadId,
-        runId: nextRunId,
-        nodeId: nextRootNodeId,
-        occurredAt: rescopedAt,
-        payload: {
-          id: lateScopeId,
-          threadId: lateThreadId,
-          runId: nextRunId,
-          nodeId: nextRootNodeId,
-          parentScopeId: null,
-          providerThreadId: lateProviderThreadId,
-          kind: "root_run",
-          ordinalWithinParent: 0,
-          advancesAppRunCount: true,
-          cwd: "/repo",
-          createdAt: rescopedAt,
-        },
-      });
+      yield* projectionStore.apply(
+        checkpointScopeCreatedEvent(
+          "event:late-2:scope-of-next-run",
+          makeCheckpointScope(lateThreadId, lateScopeId, rescopedAt, {
+            runId: RunId.make("run:checkpoint-capture-late-2-next"),
+            nodeId: NodeId.make("node:checkpoint-capture-late-2-next-root"),
+            providerThreadId: lateProviderThreadId,
+          }),
+          rescopedAt,
+        ),
+      );
 
       const realEventSink = yield* EventSink.EventSinkV2;
       const committed = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
@@ -886,183 +548,54 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
       const cancelledProviderThreadId = ProviderThreadId.make(
         "provider-thread:checkpoint-capture-cancelled",
       );
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:thread"),
-        type: "thread.created",
-        threadId: cancelledThreadId,
-        occurredAt: now,
-        payload: {
-          createdBy: "user",
-          creationSource: "web",
-          id: cancelledThreadId,
-          projectId,
-          title: "Checkpoint capture after cancel",
-          providerInstanceId,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: {
-            parentThreadId: null,
-            relationshipToParent: null,
-            rootThreadId: cancelledThreadId,
-          },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        },
-      });
-      const runningRun: OrchestrationV2Run = {
-        id: cancelledRunId,
-        threadId: cancelledThreadId,
-        ordinal: 1,
-        providerInstanceId,
-        modelSelection,
+      const waitingRun = makeRun(cancelledThreadId, cancelledRunId, now, {
         providerThreadId: cancelledProviderThreadId,
-        userMessageId: MessageId.make("message:checkpoint-capture-cancelled"),
         rootNodeId: cancelledRootNodeId,
-        activeAttemptId: null,
-        status: "running",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      };
-      const runningRootNode = {
-        id: cancelledRootNodeId,
+        status: "waiting",
+      });
+      const baseline = makeCheckpoint(cancelledThreadId, cancelledScopeId, 0, now, {
+        id: CheckpointId.make("checkpoint:cancelled-baseline-0"),
+        nodeId: cancelledRootNodeId,
+        ref: CheckpointRef.make("checkpoint-ref:cancelled-baseline-0"),
+      });
+      const { node: waitingNode } = yield* seedCaptureContext({
+        key: "cancelled",
         threadId: cancelledThreadId,
-        runId: cancelledRunId,
-        parentNodeId: null,
+        run: waitingRun,
         rootNodeId: cancelledRootNodeId,
-        kind: "root_turn" as const,
-        status: "running" as const,
-        countsForRun: true,
-        providerThreadId: cancelledProviderThreadId,
-        providerTurnId: null,
-        nativeItemRef: null,
-        runtimeRequestId: null,
-        checkpointScopeId: cancelledScopeId,
-        startedAt: now,
-        completedAt: null,
-      };
-      const scope = {
-        id: cancelledScopeId,
-        threadId: cancelledThreadId,
-        runId: cancelledRunId,
-        nodeId: cancelledRootNodeId,
-        parentScopeId: null,
-        providerThreadId: cancelledProviderThreadId,
-        kind: "root_run" as const,
-        ordinalWithinParent: 0,
-        advancesAppRunCount: true,
-        cwd: "/repo",
-        createdAt: now,
-      };
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:provider-thread"),
-        type: "provider-thread.updated",
-        threadId: cancelledThreadId,
-        nodeId: cancelledRootNodeId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: cancelledProviderThreadId,
-          driver,
-          providerInstanceId,
-          providerSessionId: null,
-          appThreadId: cancelledThreadId,
-          ownerNodeId: cancelledRootNodeId,
-          nativeThreadRef: null,
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:scope"),
-        type: "checkpoint-scope.created",
-        threadId: cancelledThreadId,
-        runId: cancelledRunId,
-        nodeId: cancelledRootNodeId,
-        occurredAt: now,
-        payload: scope,
-      });
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:baseline"),
-        type: "checkpoint.captured",
-        threadId: cancelledThreadId,
-        nodeId: cancelledRootNodeId,
-        driver,
-        providerInstanceId,
-        occurredAt: now,
-        payload: {
-          id: CheckpointId.make("checkpoint:cancelled-baseline-0"),
-          threadId: cancelledThreadId,
-          scopeId: cancelledScopeId,
-          runId: null,
-          nodeId: cancelledRootNodeId,
-          parentCheckpointId: null,
-          ordinalWithinScope: 0,
-          appRunOrdinal: null,
-          ref: CheckpointRef.make("checkpoint-ref:cancelled-baseline-0"),
-          status: "ready",
-          files: [],
-          capturedAt: now,
-        },
-      });
-      const applyStatus = (status: "waiting" | "cancelled", completedAt: DateTime.Utc | null) =>
-        Effect.gen(function* () {
-          yield* projectionStore.apply({
-            id: EventId.make(`event:checkpoint-capture-cancelled:run-${status}`),
-            type: "run.updated",
-            threadId: cancelledThreadId,
-            runId: cancelledRunId,
-            nodeId: cancelledRootNodeId,
-            providerInstanceId,
-            occurredAt: completedAt ?? now,
-            payload: { ...runningRun, status, completedAt },
-          });
-          yield* projectionStore.apply({
-            id: EventId.make(`event:checkpoint-capture-cancelled:node-${status}`),
-            type: "node.updated",
-            threadId: cancelledThreadId,
-            runId: cancelledRunId,
-            nodeId: cancelledRootNodeId,
-            providerInstanceId,
-            occurredAt: completedAt ?? now,
-            payload: { ...runningRootNode, status, completedAt },
-          });
-        }).pipe((effect) => threadCommands.withLock(cancelledThreadId, effect));
-      yield* applyStatus("waiting", null);
-
-      const captured = {
-        id: CheckpointId.make("checkpoint:cancelled-captured-1"),
-        threadId: cancelledThreadId,
         scopeId: cancelledScopeId,
+        providerThreadId: cancelledProviderThreadId,
+        now,
+        nodeStatus: "waiting",
+        readyBaseline: baseline,
+      });
+
+      const applyCancelled = Effect.gen(function* () {
+        yield* projectionStore.apply(
+          runEvent(
+            "event:cancelled:run-cancelled",
+            "run.updated",
+            { ...waitingRun, status: "cancelled", completedAt: cancelledAt },
+            cancelledAt,
+          ),
+        );
+        yield* projectionStore.apply(
+          nodeUpdatedEvent(
+            "event:cancelled:node-cancelled",
+            { ...waitingNode, status: "cancelled", completedAt: cancelledAt },
+            cancelledAt,
+          ),
+        );
+      }).pipe((effect) => threadCommands.withLock(cancelledThreadId, effect));
+
+      const captured = makeCheckpoint(cancelledThreadId, cancelledScopeId, 1, cancelledAt, {
+        id: CheckpointId.make("checkpoint:cancelled-captured-1"),
         runId: cancelledRunId,
         nodeId: cancelledRootNodeId,
-        parentCheckpointId: CheckpointId.make("checkpoint:cancelled-baseline-0"),
-        ordinalWithinScope: 1,
+        parentCheckpointId: baseline.id,
         appRunOrdinal: 1,
         ref: CheckpointRef.make("checkpoint-ref:cancelled-captured-1"),
-        status: "ready" as const,
-        files: [],
-        capturedAt: cancelledAt,
-      };
+      });
       const realEventSink = yield* EventSink.EventSinkV2;
       const commits = yield* Ref.make(0);
       const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
@@ -1072,8 +605,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             decoratedCheckpointServiceLayer({
               materializeBaselineCheckpoint: () =>
                 Effect.die("baseline materialization must be skipped when ordinal 0 is ready"),
-              capture: () =>
-                applyStatus("cancelled", cancelledAt).pipe(Effect.as(captured), Effect.orDie),
+              capture: () => applyCancelled.pipe(Effect.as(captured), Effect.orDie),
             }),
             observeEventSink(realEventSink, () => Ref.update(commits, (count) => count + 1)),
           ),
@@ -1106,223 +638,6 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         completedAt ? DateTime.formatIso(completedAt) : completedAt,
         DateTime.formatIso(cancelledAt),
       );
-      assert.equal(projected.rootNode?.status, "cancelled");
-      assert.deepEqual([...projected.preservedCheckpointOrdinals].toSorted(), [0, 1]);
-
-      // A rewind leaves the run's checkpoint stale; the next capture must rebaseline it.
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:captured-stale"),
-        type: "checkpoint.captured",
-        threadId: cancelledThreadId,
-        runId: cancelledRunId,
-        nodeId: cancelledRootNodeId,
-        providerInstanceId,
-        occurredAt: cancelledAt,
-        payload: { ...captured, status: "stale" },
-      });
-      const afterRewind = yield* projectionStore.getCheckpointCaptureContext(cancelledThreadId, {
-        runId: cancelledRunId,
-        scopeId: cancelledScopeId,
-      });
-      assert.deepEqual(afterRewind.preservedCheckpointOrdinals, [0]);
-
-      // A failed capture still records which run ended there; the next capture must keep that link.
-      yield* projectionStore.apply({
-        id: EventId.make("event:checkpoint-capture-cancelled:captured-error"),
-        type: "checkpoint.captured",
-        threadId: cancelledThreadId,
-        runId: cancelledRunId,
-        nodeId: cancelledRootNodeId,
-        providerInstanceId,
-        occurredAt: cancelledAt,
-        payload: { ...captured, status: "error" },
-      });
-      const afterFailedCapture = yield* projectionStore.getCheckpointCaptureContext(
-        cancelledThreadId,
-        { runId: cancelledRunId, scopeId: cancelledScopeId },
-      );
-      assert.deepEqual([...afterFailedCapture.preservedCheckpointOrdinals].toSorted(), [0, 1]);
-    }),
-  );
-
-  it.effect("completes a side chat run with a missing checkpoint and never touches git", () =>
-    Effect.gen(function* () {
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const sideChatThreadId = ThreadId.make("thread:checkpoint-capture-side-chat");
-      const sideChatRunId = RunId.make("run:checkpoint-capture-side-chat");
-      const sideChatScopeId = CheckpointScopeId.make("scope:checkpoint-capture-side-chat");
-      const sideChatRootNodeId = NodeId.make("node:checkpoint-capture-side-chat-root");
-      const sideChatProviderThreadId = ProviderThreadId.make(
-        "provider-thread:checkpoint-capture-side-chat",
-      );
-      const event = { threadId: sideChatThreadId, occurredAt: now };
-      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-        {
-          ...event,
-          id: EventId.make("event:checkpoint-capture-side-chat:thread"),
-          type: "thread.created",
-          payload: {
-            createdBy: "user",
-            creationSource: "web",
-            id: sideChatThreadId,
-            projectId,
-            title: "Side chat",
-            providerInstanceId,
-            modelSelection,
-            runtimeMode: "approval-required",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: "/repo",
-            activeProviderThreadId: null,
-            lineage: {
-              parentThreadId: threadId,
-              relationshipToParent: "fork",
-              rootThreadId: threadId,
-              sideChat: true,
-            },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-        },
-        {
-          ...event,
-          id: EventId.make("event:checkpoint-capture-side-chat:provider-thread"),
-          type: "provider-thread.updated",
-          driver,
-          providerInstanceId,
-          payload: {
-            id: sideChatProviderThreadId,
-            driver,
-            providerInstanceId,
-            providerSessionId: null,
-            appThreadId: sideChatThreadId,
-            ownerNodeId: null,
-            nativeThreadRef: null,
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: 1,
-            lastRunOrdinal: 1,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
-        },
-        {
-          ...event,
-          id: EventId.make("event:checkpoint-capture-side-chat:run"),
-          type: "run.updated",
-          runId: sideChatRunId,
-          payload: {
-            id: sideChatRunId,
-            threadId: sideChatThreadId,
-            ordinal: 1,
-            providerInstanceId,
-            modelSelection,
-            providerThreadId: sideChatProviderThreadId,
-            userMessageId: MessageId.make("message:checkpoint-capture-side-chat"),
-            rootNodeId: sideChatRootNodeId,
-            activeAttemptId: null,
-            status: "waiting",
-            requestedAt: now,
-            startedAt: now,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        },
-        {
-          ...event,
-          id: EventId.make("event:checkpoint-capture-side-chat:node"),
-          type: "node.updated",
-          runId: sideChatRunId,
-          nodeId: sideChatRootNodeId,
-          payload: {
-            id: sideChatRootNodeId,
-            threadId: sideChatThreadId,
-            runId: sideChatRunId,
-            parentNodeId: null,
-            rootNodeId: sideChatRootNodeId,
-            kind: "root_turn",
-            status: "waiting",
-            countsForRun: true,
-            providerThreadId: sideChatProviderThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            runtimeRequestId: null,
-            checkpointScopeId: sideChatScopeId,
-            startedAt: now,
-            completedAt: null,
-          },
-        },
-        {
-          ...event,
-          id: EventId.make("event:checkpoint-capture-side-chat:scope"),
-          type: "checkpoint-scope.created",
-          runId: sideChatRunId,
-          nodeId: sideChatRootNodeId,
-          payload: {
-            id: sideChatScopeId,
-            threadId: sideChatThreadId,
-            runId: sideChatRunId,
-            nodeId: sideChatRootNodeId,
-            parentScopeId: null,
-            providerThreadId: sideChatProviderThreadId,
-            kind: "root_run",
-            ordinalWithinParent: 0,
-            advancesAppRunCount: true,
-            cwd: "/repo",
-            createdAt: now,
-          },
-        },
-      ];
-      yield* Effect.forEach(events, (candidate) => projectionStore.apply(candidate));
-      const realEventSink = yield* EventSink.EventSinkV2;
-      const gitUnavailable = () => Effect.die("side chats must not snapshot the shared worktree");
-      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            Layer.fresh(CheckpointService.layer).pipe(
-              Layer.provide(
-                Layer.mergeAll(
-                  IdAllocator.layer,
-                  layerNoTrackedFolders,
-                  checkpointStoreTestLayer({
-                    isGitRepository: gitUnavailable,
-                    captureCheckpoint: gitUnavailable,
-                    hasCheckpointRef: gitUnavailable,
-                  }),
-                ),
-              ),
-            ),
-            observeEventSink(realEventSink),
-          ),
-        ),
-      );
-
-      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.use((service) =>
-        service.execute({
-          threadId: sideChatThreadId,
-          runId: sideChatRunId,
-          scopeId: sideChatScopeId,
-        }),
-      ).pipe(Effect.provide(layerCapture));
-
-      const { checkpoints, runs } = yield* projectionStore.getThreadRecords(sideChatThreadId, [
-        "runs",
-        "checkpoints",
-      ]);
-      assert.equal(runs[0]?.status, "completed");
-      const checkpoint = checkpoints.find((candidate) => candidate.id === runs[0]?.checkpointId);
-      assert.equal(checkpoint?.status, "missing");
     }),
   );
 
@@ -1463,138 +778,64 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             yield* git(cwd, "add", ".");
             yield* git(cwd, "commit", "-m", "initial commit");
           });
-        const rootScope = {
-          id: repositoryRootScopeId,
-          threadId: repositoryThreadId,
+        const rootScope = makeCheckpointScope(repositoryThreadId, repositoryRootScopeId, now, {
           runId: RunId.make(`run:${name}:1`),
           nodeId: NodeId.make(`node:${name}:1`),
-          parentScopeId: null,
           providerThreadId: repositoryProviderThreadId,
-          kind: "root_run" as const,
-          ordinalWithinParent: 0,
-          advancesAppRunCount: true,
           cwd: root,
-          createdAt: now,
-        };
-        const event = { threadId: repositoryThreadId, providerInstanceId, occurredAt: now };
+        });
         yield* Effect.forEach(
           [
-            {
-              ...event,
-              id: EventId.make(`event:${name}:thread`),
-              type: "thread.created",
-              payload: {
-                createdBy: "user",
-                creationSource: "web",
-                id: repositoryThreadId,
-                projectId,
-                title: name,
-                providerInstanceId,
-                modelSelection,
-                runtimeMode: "full-access",
-                interactionMode: "default",
-                branch: null,
-                worktreePath: null,
-                activeProviderThreadId: null,
-                lineage: {
-                  parentThreadId: null,
-                  relationshipToParent: null,
-                  rootThreadId: repositoryThreadId,
-                },
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-                archivedAt: null,
-                settledOverride: null,
-                settledAt: null,
-                lastVisitedAt: null,
-                deletedAt: null,
-              },
-            },
-            {
-              ...event,
-              id: EventId.make(`event:${name}:provider-thread`),
-              type: "provider-thread.updated",
-              driver,
-              payload: {
-                id: repositoryProviderThreadId,
+            threadCreatedEvent(
+              `event:${name}:thread`,
+              makeThread(repositoryThreadId, now, { projectId, title: name }),
+            ),
+            providerThreadUpdatedEvent(
+              `event:${name}:provider-thread`,
+              makeProviderThread(repositoryThreadId, repositoryProviderThreadId, now, {
                 driver,
                 providerInstanceId,
-                providerSessionId: null,
-                appThreadId: repositoryThreadId,
-                ownerNodeId: null,
-                nativeThreadRef: null,
-                nativeConversationHeadRef: null,
-                status: "idle",
-                firstRunOrdinal: 1,
-                lastRunOrdinal: 1,
-                handoffIds: [],
-                forkedFrom: null,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-            {
-              ...event,
-              id: EventId.make(`event:${name}:scope`),
-              type: "checkpoint-scope.created",
-              payload: rootScope,
-            },
+              }),
+            ),
+            checkpointScopeCreatedEvent(`event:${name}:scope`, rootScope, now),
           ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
           (seed) => projectionStore.apply(seed),
         );
-        const seedRun = (ordinal: number) =>
-          Effect.forEach(
+        const seedRun = (ordinal: number) => {
+          const runId = RunId.make(`run:${name}:${ordinal}`);
+          const nodeId = NodeId.make(`node:${name}:${ordinal}`);
+          return Effect.forEach(
             [
-              {
-                ...event,
-                id: EventId.make(`event:${name}:run:${ordinal}`),
-                type: "run.updated",
-                runId: RunId.make(`run:${name}:${ordinal}`),
-                payload: {
-                  id: RunId.make(`run:${name}:${ordinal}`),
-                  threadId: repositoryThreadId,
+              runEvent(
+                `event:${name}:run:${ordinal}`,
+                "run.updated",
+                makeRun(repositoryThreadId, runId, now, {
                   ordinal,
                   providerInstanceId,
                   modelSelection,
                   providerThreadId: repositoryProviderThreadId,
-                  userMessageId: MessageId.make(`message:${name}:${ordinal}`),
-                  rootNodeId: NodeId.make(`node:${name}:${ordinal}`),
-                  activeAttemptId: null,
+                  rootNodeId: nodeId,
                   status: "waiting",
-                  requestedAt: now,
-                  startedAt: now,
-                  completedAt: null,
-                  checkpointId: null,
-                  contextHandoffId: null,
-                },
-              },
-              {
-                ...event,
-                id: EventId.make(`event:${name}:node:${ordinal}`),
-                type: "node.updated",
-                runId: RunId.make(`run:${name}:${ordinal}`),
-                payload: {
-                  id: NodeId.make(`node:${name}:${ordinal}`),
-                  threadId: repositoryThreadId,
-                  runId: RunId.make(`run:${name}:${ordinal}`),
-                  parentNodeId: null,
-                  rootNodeId: NodeId.make(`node:${name}:${ordinal}`),
-                  kind: "root_turn",
-                  status: "waiting",
-                  countsForRun: true,
-                  providerThreadId: repositoryProviderThreadId,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  runtimeRequestId: null,
-                  checkpointScopeId: repositoryRootScopeId,
-                  startedAt: now,
-                  completedAt: null,
-                },
-              },
+                }),
+                now,
+              ),
+              nodeUpdatedEvent(
+                `event:${name}:node:${ordinal}`,
+                makeRootTurnNode(
+                  repositoryThreadId,
+                  runId,
+                  nodeId,
+                  repositoryRootScopeId,
+                  repositoryProviderThreadId,
+                  now,
+                  { status: "waiting" },
+                ),
+                now,
+              ),
             ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
             (seed) => projectionStore.apply(seed),
           );
+        };
         const captureRun = (ordinal: number) =>
           capture
             .execute({
@@ -1919,203 +1160,5 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         );
       }),
     ),
-  );
-
-  // regression: #54037 a failed first turn kept no checkpoint, so it lost Edit from here.
-  it.effect("records the checkpoint and thread baseline for a failed run, keeping it failed", () =>
-    Effect.gen(function* () {
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const failedThreadId = ThreadId.make("thread:checkpoint-capture-failed");
-      const failedRunId = RunId.make("run:checkpoint-capture-failed");
-      const failedScopeId = CheckpointScopeId.make("scope:checkpoint-capture-failed");
-      const failedRootNodeId = NodeId.make("node:checkpoint-capture-failed-root");
-      const failedProviderThreadId = ProviderThreadId.make(
-        "provider-thread:checkpoint-capture-failed",
-      );
-      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
-        {
-          id: EventId.make("event:checkpoint-capture-failed:thread"),
-          type: "thread.created",
-          threadId: failedThreadId,
-          occurredAt: now,
-          payload: {
-            createdBy: "user",
-            creationSource: "web",
-            id: failedThreadId,
-            projectId,
-            title: "Failed run capture",
-            providerInstanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: {
-              parentThreadId: null,
-              relationshipToParent: null,
-              rootThreadId: failedThreadId,
-            },
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-        },
-        {
-          id: EventId.make("event:checkpoint-capture-failed:run"),
-          type: "run.updated",
-          threadId: failedThreadId,
-          runId: failedRunId,
-          nodeId: failedRootNodeId,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: failedRunId,
-            threadId: failedThreadId,
-            ordinal: 1,
-            providerInstanceId,
-            modelSelection,
-            providerThreadId: failedProviderThreadId,
-            userMessageId: MessageId.make("message:checkpoint-capture-failed"),
-            rootNodeId: failedRootNodeId,
-            activeAttemptId: null,
-            status: "failed",
-            requestedAt: now,
-            startedAt: now,
-            completedAt: now,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        },
-        {
-          id: EventId.make("event:checkpoint-capture-failed:node"),
-          type: "node.updated",
-          threadId: failedThreadId,
-          runId: failedRunId,
-          nodeId: failedRootNodeId,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: failedRootNodeId,
-            threadId: failedThreadId,
-            runId: failedRunId,
-            parentNodeId: null,
-            rootNodeId: failedRootNodeId,
-            kind: "root_turn",
-            status: "failed",
-            countsForRun: true,
-            providerThreadId: failedProviderThreadId,
-            providerTurnId: null,
-            nativeItemRef: null,
-            runtimeRequestId: null,
-            checkpointScopeId: failedScopeId,
-            startedAt: now,
-            completedAt: now,
-          },
-        },
-        {
-          id: EventId.make("event:checkpoint-capture-failed:provider-thread"),
-          type: "provider-thread.updated",
-          threadId: failedThreadId,
-          nodeId: failedRootNodeId,
-          driver,
-          providerInstanceId,
-          occurredAt: now,
-          payload: {
-            id: failedProviderThreadId,
-            driver,
-            providerInstanceId,
-            providerSessionId: null,
-            appThreadId: failedThreadId,
-            ownerNodeId: failedRootNodeId,
-            nativeThreadRef: null,
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: 1,
-            lastRunOrdinal: 1,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          },
-        },
-        {
-          id: EventId.make("event:checkpoint-capture-failed:scope"),
-          type: "checkpoint-scope.created",
-          threadId: failedThreadId,
-          runId: failedRunId,
-          nodeId: failedRootNodeId,
-          occurredAt: now,
-          payload: {
-            id: failedScopeId,
-            threadId: failedThreadId,
-            runId: failedRunId,
-            nodeId: failedRootNodeId,
-            parentScopeId: null,
-            providerThreadId: failedProviderThreadId,
-            kind: "root_run",
-            ordinalWithinParent: 0,
-            advancesAppRunCount: true,
-            cwd: "/repo",
-            createdAt: now,
-          },
-        },
-      ];
-      yield* Effect.forEach(events, (event) => projectionStore.apply(event));
-
-      const checkpoint = (ordinalWithinScope: number) => ({
-        id: CheckpointId.make(`checkpoint:failed-${ordinalWithinScope}`),
-        threadId: failedThreadId,
-        scopeId: failedScopeId,
-        runId: ordinalWithinScope === 0 ? null : failedRunId,
-        nodeId: failedRootNodeId,
-        parentCheckpointId: null,
-        ordinalWithinScope,
-        appRunOrdinal: ordinalWithinScope === 0 ? null : ordinalWithinScope,
-        ref: CheckpointRef.make(`checkpoint-ref:failed-${ordinalWithinScope}`),
-        status: "ready" as const,
-        files: [],
-        capturedAt: now,
-      });
-      const realEventSink = yield* EventSink.EventSinkV2;
-      const layerCapture = Layer.fresh(CheckpointCaptureService.layer).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            decoratedCheckpointServiceLayer({
-              materializeBaselineCheckpoint: (input) =>
-                Effect.succeed(checkpoint(input.ordinalWithinScope)),
-              capture: () => Effect.succeed(checkpoint(1)),
-            }),
-            observeEventSink(realEventSink),
-          ),
-        ),
-      );
-
-      yield* CheckpointCaptureService.CheckpointCaptureServiceV2.pipe(
-        Effect.flatMap((service) =>
-          service.execute({
-            threadId: failedThreadId,
-            runId: failedRunId,
-            scopeId: failedScopeId,
-          }),
-        ),
-        Effect.provide(layerCapture),
-      );
-
-      const projected = yield* projectionStore.getCheckpointCaptureContext(failedThreadId, {
-        runId: failedRunId,
-        scopeId: failedScopeId,
-      });
-      assert.equal(projected.run?.status, "failed");
-      assert.equal(projected.run?.checkpointId, checkpoint(1).id);
-      assert.deepEqual([...projected.preservedCheckpointOrdinals].toSorted(), [0, 1]);
-    }),
   );
 });

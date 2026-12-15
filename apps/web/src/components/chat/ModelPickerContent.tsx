@@ -472,10 +472,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
     initialInstance,
   );
+  const [wasOpen, setWasOpen] = useState(props.open);
+  // A kept-mounted picker starts each open with the current thread's state.
+  const opening = props.open && !wasOpen;
+  const refreshInstanceId = opening ? initialInstance() : selectedInstanceId;
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.open ? (props.workspaceCwd ?? null) : null,
-    instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
+    instanceId: refreshInstanceId === "favorites" ? undefined : refreshInstanceId,
   });
   const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const initialLegacyInstances = () =>
@@ -494,8 +498,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     );
   // The thread's backend opens expanded, so its models show without a click.
   const [expandedSubProviderKeys, setExpandedSubProviderKeys] = useState(initialSubProviders);
-  const [wasOpen, setWasOpen] = useState(props.open);
-  // A kept-mounted picker starts each open with the current thread's state.
   if (props.open !== wasOpen) {
     setWasOpen(props.open);
     if (props.open) {
