@@ -2,7 +2,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -38,7 +38,7 @@ import {
   type Msg,
 } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -126,6 +126,7 @@ function UsageScreen(props: {
   readonly tabParam: string | undefined;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({
@@ -314,6 +315,26 @@ function UsageScreen(props: {
           }
         >
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Open Wrapped 2026`}
+              onPress={() =>
+                (navigation as { navigate: (name: string) => void }).navigate("Wrapped")
+              }
+              className="flex-row items-center justify-between rounded-2xl border border-border bg-card px-4 py-3.5 active:opacity-80"
+            >
+              <View className="flex-1 gap-0.5 pr-3">
+                <Text className="font-mono text-2xs font-semibold tracking-widest text-primary uppercase">
+                  <T>WRAPPED 2026</T>
+                </Text>
+                <Text className="text-base font-semibold text-foreground">
+                  <T>See your year across connected machines</T>
+                </Text>
+              </View>
+              <Text className="text-sm font-semibold text-primary">
+                <T>Open</T>
+              </Text>
+            </Pressable>
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (

@@ -26,6 +26,7 @@ import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
+import type { StackNavigationProp } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
@@ -33,6 +34,8 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { filterMenu, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import type { UsageRoutes } from "../../routes.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -86,6 +89,7 @@ function useIsFocused(): boolean {
 
 export function UsageScreen() {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<UsageRoutes>>();
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
@@ -227,6 +231,43 @@ export function UsageScreen() {
         {text}
       </Text>,
     );
+
+  add(
+    "wrapped",
+    <View layout={{ paddingBottom: 12 }}>
+      <Pressable
+        onPress={() => navigation.navigate("Wrapped")}
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          paddingLeft: 16,
+          paddingRight: 16,
+          paddingTop: 14,
+          paddingBottom: 14,
+          gap: 12,
+          borderWidth: 1,
+        }}
+        style={{
+          background: theme.card,
+          cornerRadius: 16,
+          borderColor: theme.border,
+        }}
+      >
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text fontSize={11} fontWeight="semibold" color={theme.primary}>
+            {m(msg("WRAPPED 2026"))}
+          </Text>
+          <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
+            {m(msg("See your year across connected machines"))}
+          </Text>
+        </View>
+        <Text fontSize={14} fontWeight="semibold" color={theme.primary}>
+          {m(msg("Open"))}
+        </Text>
+      </Pressable>
+    </View>,
+  );
 
   add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
 

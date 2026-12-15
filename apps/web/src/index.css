@@ -203,6 +203,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
+  /* One step above text-9xl, for Wrapped's headline numbers. */
+  --text-10xl: 11rem;
+  --text-10xl--line-height: 1;
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
@@ -249,6 +252,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-step-in: step-in 180ms ease-out;
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
+  /* Wrapped: a slide's one-shot entrance. */
+  --animate-wrapped-rise: wrapped-rise 420ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -382,6 +387,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   @keyframes check-draw {
     from {
       stroke-dashoffset: 12;
+    }
+  }
+  @keyframes wrapped-rise {
+    from {
+      opacity: 0;
+      translate: 0 10px;
     }
   }
   @keyframes status-ping {
@@ -2872,4 +2883,271 @@ code {
 
 .messages-timeline-scroll:focus-visible {
   outline: none;
+}
+
+@keyframes t3-tile-drop {
+  from {
+    opacity: 0;
+    translate: 0 -34px;
+    rotate: 0deg;
+    scale: 0.88;
+  }
+}
+
+@keyframes t3-cell-in {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
+}
+
+@keyframes t3-row-in {
+  from {
+    opacity: 0;
+    translate: -12px 0;
+  }
+}
+
+@keyframes t3-type {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes t3-replay-enter {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes t3-replay-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes t3-cursor-fan {
+  from {
+    opacity: 0;
+    transform: translate(56px, -68px) scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+}
+
+@keyframes t3-ring-ripple {
+  from {
+    opacity: 0;
+    transform: scale(0.68);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes t3-glyph-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.45) rotate(-14deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes t3-petal-bloom {
+  from {
+    opacity: 0;
+    transform: scale(0.28) rotate(-32deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes t3-sun-rise {
+  from {
+    opacity: 0;
+    transform: translateY(44px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes t3-horizon-draw {
+  from {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes t3-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes t3-bar-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@layer components {
+  /* Wrapped's stage: the app's own canvas with the hairline grid from T3 Code's artwork. */
+  .t3-wrapped-mesh {
+    background-color: var(--background);
+    background-image: radial-gradient(
+      ellipse 80% 55% at 50% -12%,
+      color-mix(in oklab, var(--primary) 16%, transparent),
+      transparent 72%
+    );
+  }
+
+  .t3-wrapped-grid {
+    background-image:
+      linear-gradient(
+        to right,
+        color-mix(in oklab, var(--foreground) 5%, transparent) 1px,
+        transparent 1px
+      ),
+      linear-gradient(
+        to bottom,
+        color-mix(in oklab, var(--foreground) 5%, transparent) 1px,
+        transparent 1px
+      );
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse 85% 70% at 50% 40%, #000 40%, transparent 100%);
+  }
+
+  .t3-tile-drop {
+    animation: t3-tile-drop 680ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
+  }
+
+  .t3-cell-in {
+    animation: t3-cell-in 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-row-in {
+    animation: t3-row-in 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-type {
+    animation: t3-type 620ms steps(13, end) 240ms both;
+  }
+
+  .t3-replay-enter {
+    animation: t3-replay-enter 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-replay-d1 {
+    animation-delay: 80ms;
+  }
+
+  .t3-replay-d2 {
+    animation-delay: 160ms;
+  }
+
+  .t3-replay-d3 {
+    animation-delay: 240ms;
+  }
+
+  .t3-cursor-fan {
+    animation: t3-cursor-fan 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-ring-ripple {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t3-ring-ripple 620ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-glyph-pop {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t3-glyph-pop 540ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  .t3-petal-bloom {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t3-petal-bloom 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-sun-rise {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: t3-sun-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-horizon-draw {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t3-horizon-draw 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-bar-grow {
+    transform-origin: bottom center;
+    animation: t3-bar-grow 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-bar-sweep {
+    transform-origin: left center;
+    animation: t3-bar-sweep 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .t3-replay-progress-fill {
+    transform-origin: left center;
+    animation: t3-replay-progress var(--replay-duration, 6500ms) linear forwards;
+  }
+
+  .t3-replay-progress-fill[data-paused="true"] {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t3-replay-enter,
+    .t3-cursor-fan,
+    .t3-ring-ripple,
+    .t3-glyph-pop,
+    .t3-petal-bloom,
+    .t3-sun-rise,
+    .t3-horizon-draw,
+    .t3-bar-grow,
+    .t3-bar-sweep,
+    .t3-tile-drop,
+    .t3-cell-in,
+    .t3-row-in,
+    .t3-type {
+      animation: none;
+    }
+  }
 }
