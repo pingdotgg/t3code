@@ -5,6 +5,37 @@ import { Provider, Story, Thread } from "../Story.ts";
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
 
+  it.effect("waits for an unread child steer before waking the parent", () => {
+    const parent = Thread.ref("steer-parent");
+    const child = Thread.ref("steer-child");
+    return story(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.send(child, "review the follow-up")),
+      Story.turnStarts(child, "review the follow-up"),
+      Story.when(Thread.steer(child, "check the tests too")),
+      Story.call(Provider.steerTurn, { threadId: child }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(child, { status: "pending" })),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(child, "check the tests too"),
+      Story.projection(parent, (p) => {
+        assert.lengthOf(p.subagents, 2);
+        assert.isNull(p.subagents[1]?.result);
+      }),
+      Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /TESTS_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+    );
+  });
+
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {

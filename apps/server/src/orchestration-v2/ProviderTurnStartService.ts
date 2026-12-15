@@ -2212,11 +2212,13 @@ export const layer: Layer.Layer<
               source.ordinal >= boundary &&
               source.ordinal < run.ordinal &&
               source.status !== "rolled_back";
-            const to = projection.runs.reduce(
-              (largest, source) =>
-                isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
-              from,
-            );
+            const includedRunIds = new Set<OrchestrationV2Run["id"]>();
+            let to = from;
+            for (const source of projection.runs) {
+              if (!isIncludedRun(source)) continue;
+              includedRunIds.add(source.id);
+              to = Math.max(to, source.ordinal);
+            }
             const handoff = yield* contextHandoffService.prepareProviderHandoff({
               threadId: projection.thread.id,
               targetRunId: run.id,
@@ -2236,11 +2238,7 @@ export const layer: Layer.Layer<
                     )
                   : []),
                 ...history.filter((item) =>
-                  item.runId === null
-                    ? boundary === 0
-                    : projection.runs.some(
-                        (source) => source.id === item.runId && isIncludedRun(source),
-                      ),
+                  item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
                 ),
               ],
               createdAt,

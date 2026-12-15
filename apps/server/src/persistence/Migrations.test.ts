@@ -31,6 +31,7 @@ const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 const upgradeVersions = [
   54, 78, 79, 80, 87, 90, 96, 97, 98, 99, 100, 101, 102, 108, 119, 126, 129, 137, 141, 155, 156,
+  159,
 ];
 
 const history = Effect.gen(function* () {
@@ -191,6 +192,43 @@ describe("runMigrations", () => {
           [
             "orchestration_v2_projection_turn_items_active_ordinal_idx",
             "orchestration_v2_projection_turn_items_active_run_idx",
+          ],
+        );
+        const perfIndexes = yield* sql<{ name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'index'
+          AND name IN (
+            'orchestration_v2_effect_outbox_claim_idx',
+            'orchestration_v2_projection_threads_active_shell_idx',
+            'orchestration_v2_projection_turn_items_window_ordinal_idx',
+            'orchestration_v2_projection_turn_items_fold_run_idx',
+            'orchestration_v2_projection_nodes_root_idx',
+            'orchestration_v2_projection_threads_limit_recovery_wake_idx',
+            'orchestration_v2_projection_threads_pending_handoff_idx',
+            'orchestration_v2_projection_threads_worktree_lookup_idx',
+            'orchestration_v2_projection_threads_issues_idx',
+            'orchestration_v2_projection_context_transfers_subagent_result_idx',
+            'orchestration_v2_effect_outbox_prune_settled_idx',
+            'orchestration_v2_effect_outbox_prune_idx',
+            'workflow_steps_thread'
+          )
+          ORDER BY name
+        `;
+        assert.deepStrictEqual(
+          perfIndexes.map(({ name }) => name),
+          [
+            "orchestration_v2_effect_outbox_claim_idx",
+            "orchestration_v2_effect_outbox_prune_idx",
+            "orchestration_v2_effect_outbox_prune_settled_idx",
+            "orchestration_v2_projection_context_transfers_subagent_result_idx",
+            "orchestration_v2_projection_nodes_root_idx",
+            "orchestration_v2_projection_threads_active_shell_idx",
+            "orchestration_v2_projection_threads_issues_idx",
+            "orchestration_v2_projection_threads_limit_recovery_wake_idx",
+            "orchestration_v2_projection_threads_pending_handoff_idx",
+            "orchestration_v2_projection_threads_worktree_lookup_idx",
+            "orchestration_v2_projection_turn_items_fold_run_idx",
+            "orchestration_v2_projection_turn_items_window_ordinal_idx",
+            "workflow_steps_thread",
           ],
         );
         yield* Effect.gen(function* () {

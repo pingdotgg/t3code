@@ -57,6 +57,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadViewers from "./ThreadViewers.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 
@@ -138,7 +139,14 @@ const makeRunExecutionLayer = (options: {
 
   return RunExecutionService.layer.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(layerPlatform, layerStores, layerCheckpoints, layerIngestor, layerMcpContext),
+      Layer.mergeAll(
+        layerPlatform,
+        layerStores,
+        layerCheckpoints,
+        layerIngestor,
+        layerMcpContext,
+        ThreadViewers.layer,
+      ),
     ),
   );
 };

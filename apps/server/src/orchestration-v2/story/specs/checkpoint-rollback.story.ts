@@ -114,6 +114,15 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
         }),
         Story.succeed(Provider.rollbackThread),
         Story.runs(t1, ["rolled_back", "rolled_back", "rolled_back"]),
+        Story.events(t1, (events) => {
+          const rewound = events
+            .filter((event) => event.type === "run.updated")
+            .filter((event) => event.payload.status === "rolled_back");
+          assert.lengthOf(rewound, 3);
+          for (const event of rewound) {
+            assert.equal(event.nodeId, event.payload.rootNodeId);
+          }
+        }),
       );
     },
   );
