@@ -4928,21 +4928,10 @@ const ThreadViewBase = Html.component({
         key: "markdown-server-origin",
         props: { origin: Option.getOrNull(AsyncResult.value(h.queries.serverOrigin)) },
         view: () =>
-          MarkdownMentionCatalog(h, {
-            key: "markdown-models",
-            props: {
-              mentions: markdownMentionsOf(
-                Option.getOrNull(AsyncResult.value(h.queries.config)),
-                undefined,
-                "",
-              ),
-            },
-            view: () =>
-              MarkdownHostPaths(h, {
-                key: "markdown-host-paths",
-                props: hostPathsOf(Option.getOrNull(AsyncResult.value(h.queries.config))),
-                view: () => content,
-              }),
+          MarkdownHostPaths(h, {
+            key: "markdown-host-paths",
+            props: hostPathsOf(Option.getOrNull(AsyncResult.value(h.queries.config))),
+            view: () => content,
           }),
       });
     },

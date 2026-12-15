@@ -593,13 +593,20 @@ export function markdownFindText(
   markdown: string,
   cwd: string | undefined,
   footnotes?: FootnoteMode,
+  windowsDrivePaths?: boolean,
 ): string {
   if (typeof document === "undefined") return markdown;
   const root = document.createElement("div");
   root.innerHTML = renderUncachedWordsHtml(markdown, false, false, true, false, false);
   if (footnotes) applyFootnoteMode(root, footnotes);
   fileLinkImages(root, cwd);
-  fileChips(root, cwd, "inert", mSource);
+  fileChips(
+    root,
+    cwd,
+    "inert",
+    mSource,
+    windowsDrivePaths === undefined ? {} : { windowsDrivePaths },
+  );
   return collectFindRuns(root, true)
     .map((run) => run.text)
     .join("\0");
@@ -1271,15 +1278,17 @@ type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
 
 /**
  * apps/web's remarkLinkAbsoluteFilePaths: a bare absolute file path in prose links to itself; a
- * drive path (`C:\x`) as a Markdown link to it does.
+ * drive path (`C:\x`) as a Markdown link to it does, unless the host can't open drive paths.
  */
-const absoluteFilePathLinks = (text: string): ReadonlyArray<TextLink> =>
-  absoluteFilePathMatches(text).map(({ index, path }) => ({
-    index,
-    text: path,
-    label: path,
-    url: isWindowsDrivePath(path) ? `file:///${path.replaceAll("\\", "/")}` : path,
-  }));
+const absoluteFilePathLinks =
+  (windowsDrivePaths: boolean | undefined) =>
+  (text: string): ReadonlyArray<TextLink> =>
+    absoluteFilePathMatches(text, windowsDrivePaths).map(({ index, path }) => ({
+      index,
+      text: path,
+      label: path,
+      url: isWindowsDrivePath(path) ? `file:///${path.replaceAll("\\", "/")}` : path,
+    }));
 
 function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
@@ -1691,7 +1700,7 @@ function renderMarkdown(
       input.mediaSizes,
     );
     node.replaceChildren(template.content);
-    autolink(node, absoluteFilePathLinks);
+    autolink(node, absoluteFilePathLinks(input.windowsDrivePaths));
     if (input.userMessage !== true) tagSpeechMath(node, input.markdown);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
@@ -1922,6 +1931,7 @@ export const WordsMarkdown = Html.component({
     i18n: I18n,
     mentions: { owner: MarkdownMentionCatalog, optional: true },
     serverOrigin: { owner: MarkdownServerOrigin, optional: true },
+    hostPaths: { owner: MarkdownHostPaths, optional: true },
   },
   restore: false,
 }).make({
@@ -1945,6 +1955,10 @@ export const WordsMarkdown = Html.component({
           ...(props.lineBreaks === true ? { lineBreaks: true } : {}),
           ...(mentions ? { mentions } : {}),
           ...(h.reads.serverOrigin ? { serverOrigin: h.reads.serverOrigin } : {}),
+          ...(h.reads.hostPaths?.windowsDrivePaths === false ? { windowsDrivePaths: false } : {}),
+          ...(h.reads.hostPaths?.homeDirectory
+            ? { homeDirectory: h.reads.hostPaths.homeDirectory }
+            : {}),
         }),
       )
       .children(props.markdown);

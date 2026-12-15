@@ -30,6 +30,7 @@ import {
   markdownFragments,
   type MarkdownFragment,
 } from "../../lib/wordsMarkdown.ts";
+import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
 import { Spinner, VirtualList } from "../../ui/index.ts";
 import { selectAllWithin } from "./openXml/workerClient.ts";
 import { type FindRows, RenderedMarkdownFind } from "./RenderedMarkdownFind.ts";
@@ -73,12 +74,16 @@ const PiecesSchema = Schema.declare(
 const recentPieces: Array<{
   readonly text: string;
   readonly cwd: string;
+  readonly windowsDrivePaths: boolean | undefined;
   readonly pieces: Pieces;
 }> = [];
 const MAX_RECENT_PIECES = 2;
 
-function piecesOf(text: string, cwd: string): Pieces {
-  const recent = recentPieces.find((entry) => entry.text === text && entry.cwd === cwd);
+function piecesOf(text: string, cwd: string, windowsDrivePaths: boolean | undefined): Pieces {
+  const recent = recentPieces.find(
+    (entry) =>
+      entry.text === text && entry.cwd === cwd && entry.windowsDrivePaths === windowsDrivePaths,
+  );
   if (recent) return recent.pieces;
   const split = splitMarkdown(text, undefined, { mathHtmlBlocks: true });
   const footnotes = buildMarkdownFootnotesSection(split.definitions, split.footnotes);
@@ -91,13 +96,13 @@ function piecesOf(text: string, cwd: string): Pieces {
     let shown = "";
     if (chunk === undefined) {
       if (footnotes !== null && row === split.chunks.length) {
-        shown = markdownFindText(footnotes.text, cwd, "only");
+        shown = markdownFindText(footnotes.text, cwd, "only", windowsDrivePaths);
       }
     } else if (chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) {
       shown = chunk.text;
     } else {
       const prepared = prepareMarkdownChunk(chunk.text, row, split.definitions, split.footnotes);
-      shown = markdownFindText(prepared.text, cwd, prepared.footnotesMode);
+      shown = markdownFindText(prepared.text, cwd, prepared.footnotesMode, windowsDrivePaths);
     }
     findText[row] = shown;
     return shown;
@@ -149,7 +154,7 @@ function piecesOf(text: string, cwd: string): Pieces {
     find: { count: split.chunks.length + (footnotes === null ? 0 : 1), text: rowText },
     documentFragment,
   };
-  recentPieces.unshift({ text, cwd, pieces });
+  recentPieces.unshift({ text, cwd, windowsDrivePaths, pieces });
   recentPieces.length = Math.min(recentPieces.length, MAX_RECENT_PIECES);
   return pieces;
 }
@@ -366,7 +371,10 @@ export const ChunkedMarkdown = Html.component({
     scroll: Schema.NullOr(Schema.Struct({ index: Schema.Number, id: Schema.Number })),
   }),
   message: ChunkedMarkdownMessage,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    hostPaths: { owner: MarkdownHostPaths, optional: true },
+  },
   restore: false,
 }).make({
   init: ($) => ({ restore: savedPositions.get($.props.positionKey) ?? null, scroll: null }),
@@ -377,7 +385,11 @@ export const ChunkedMarkdown = Html.component({
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
-    const pieces = piecesOf(props.text, props.cwd);
+    const pieces = piecesOf(
+      props.text,
+      props.cwd,
+      h.reads.hostPaths?.windowsDrivePaths ?? undefined,
+    );
     const { split } = pieces;
     const count = pieces.find.count;
     const spinner = h.div

@@ -1,6 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import { markdownMathRanges, renderWordsHtml } from "../wordsMarkdown.ts";
+import { markdownFindText, markdownMathRanges, renderWordsHtml } from "../wordsMarkdown.ts";
 import { fileChipLabels, findFileChips } from "./fileLinks.ts";
 
 const rendered = (markdown: string) => {
@@ -90,3 +90,19 @@ it("an editable task after a dollar file link keeps its place in the message", (
   ]);
   expect(template.content.querySelector("a")?.getAttribute("href")).toBe("/r/$id.ts");
 });
+
+it.each([
+  { windowsDrivePaths: false, shown: ["C:\\ci\\src\\app.ts", "c:\\x\\app.ts"] },
+  { windowsDrivePaths: true, shown: ["app.ts · ci/src", "app.ts · c:/x"] },
+])(
+  "find in a long Markdown preview keeps inline drive paths as code where the host can't open them, as apps/web (#56323): $windowsDrivePaths",
+  ({ windowsDrivePaths, shown }) => {
+    const text = markdownFindText(
+      "See `C:\\ci\\src\\app.ts`, `c:\\x\\app.ts` and `src/app.ts`.",
+      "/repo",
+      undefined,
+      windowsDrivePaths,
+    );
+    for (const label of shown) expect(text).toContain(label);
+  },
+);

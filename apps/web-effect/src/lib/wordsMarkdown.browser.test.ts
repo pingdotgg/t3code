@@ -11,12 +11,16 @@ import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
-import { MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
+import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import { markdownPlainText, WordsMarkdown } from "./wordsMarkdown.ts";
 
 const Host = Html.component({
   name: "WordsMarkdownHost",
-  props: Schema.Struct({ markdown: Schema.String, serverOrigin: Schema.optional(Schema.String) }),
+  props: Schema.Struct({
+    markdown: Schema.String,
+    serverOrigin: Schema.optional(Schema.String),
+    windowsDrivePaths: Schema.optional(Schema.Boolean),
+  }),
   model: Schema.Null,
   message: Schema.Never,
 })
@@ -30,15 +34,26 @@ const Host = Html.component({
           MarkdownServerOrigin(h, {
             props: { origin: h.props.serverOrigin ?? null },
             view: () =>
-              WordsMarkdown(h, {
-                props: { markdown: h.props.markdown, theme: "light", className: "" },
+              MarkdownHostPaths(h, {
+                props: {
+                  windowsDrivePaths: h.props.windowsDrivePaths ?? null,
+                  homeDirectory: null,
+                },
+                view: () =>
+                  WordsMarkdown(h, {
+                    props: { markdown: h.props.markdown, theme: "light", className: "" },
+                  }),
               }),
           }),
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));
 
-const mount = Effect.fnUntraced(function* (markdown: string, serverOrigin?: string) {
+const mount = Effect.fnUntraced(function* (
+  markdown: string,
+  serverOrigin?: string,
+  windowsDrivePaths?: boolean,
+) {
   const container = yield* Effect.acquireRelease(
     Effect.sync(() => document.body.appendChild(document.createElement("div"))),
     (container) => Effect.sync(() => container.remove()),
@@ -46,7 +61,11 @@ const mount = Effect.fnUntraced(function* (markdown: string, serverOrigin?: stri
   yield* Layer.build(
     BrowserHost.mount(
       Host,
-      serverOrigin === undefined ? { markdown } : { markdown, serverOrigin },
+      {
+        markdown,
+        ...(serverOrigin === undefined ? {} : { serverOrigin }),
+        ...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths }),
+      },
       container,
     ),
   );
@@ -103,6 +122,32 @@ it.live("a plain Windows file path in chat becomes a file link, as apps/web (#56
     );
     expect(container.querySelector(".t3-chat-file-link")?.textContent).toContain("app.ts");
   }),
+);
+
+it.live.each([
+  { windowsDrivePaths: false, chips: ["app.ts"] },
+  { windowsDrivePaths: true, chips: ["app.ts · ci/src", "app.ts · C:/prose", "app.ts · me/src"] },
+])(
+  "drive paths stay as written on a host that can't open them, as apps/web (#56240, #56306): $windowsDrivePaths",
+  ({ windowsDrivePaths, chips }) =>
+    Effect.gen(function* () {
+      const container = yield* mount(
+        "See `C:\\ci\\src\\app.ts`, C:\\prose\\app.ts and `/home/me/src/app.ts`.",
+        undefined,
+        windowsDrivePaths,
+      );
+      yield* Effect.promise(() =>
+        expectElement
+          .poll(() =>
+            [...container.querySelectorAll(".t3-chat-file-link")].map((chip) => chip.textContent),
+          )
+          .toEqual(chips),
+      );
+      if (!windowsDrivePaths) {
+        expect(container.querySelector("code")?.textContent).toBe("C:\\ci\\src\\app.ts");
+        expect(container.textContent).toContain("C:\\prose\\app.ts and");
+      }
+    }),
 );
 
 it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
