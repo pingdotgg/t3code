@@ -179,7 +179,8 @@ export function resolveChatCanvasModel({
       preview,
       lane,
       topInset: detailsCardTopInset,
-      cardWaitsForTransition: detailsCardInlineOpen && threadRef !== null && detailsCard === null,
+      cardWaitsForTransition:
+        detailsCardInlineOpen && threadRef !== null && preferredDetailsCard === null,
     },
   );
   // A closed card reports the presentation it would open in; otherwise opening it under a

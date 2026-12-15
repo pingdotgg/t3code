@@ -53,6 +53,16 @@ describe("chat canvas model", () => {
     expect(closing.left).toBe(settled.left);
     expect(closing.width).toBe(settled.width);
     expect(resolve(1000, 1300, 900).left).toBeLessThan(settled.left);
+    // A card that measured empty leaves the chat centered once nothing animates.
+    const emptyCard = resolveChatCanvasModel({
+      measurements: measurements(1300),
+      detailsCardMeasurement: { threadRef, width: 280, fullContentHeight: 0 },
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+    });
+    expect(emptyCard.layout.chat.left).toBe((1300 - 768) / 2);
+    expect(emptyCard.chatLaneInsetEnd).toBe("0px");
   });
 
   it("gives a closed card the presentation it opens in beside a dragged preview", () => {
