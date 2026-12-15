@@ -35,6 +35,7 @@ import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ArtifactCapture from "./ArtifactCapture.ts";
 import { layerPlatform, writeFile } from "./artifacts.testkit.ts";
@@ -74,12 +75,8 @@ describe("the places in T3 Code that report artifacts", () => {
           HtmlRender.layer.pipe(
             Layer.provide(hooks.layer),
             Layer.provide(ThreadViewers.layer),
-            Layer.provide(
-              Layer.succeed(PreviewBrowser.PreviewBrowser, {
-                executable: Effect.die("This test draws in no browser."),
-                installed: Effect.succeedNone,
-              }),
-            ),
+            // Never asked for its executable: this page needs no browser.
+            Layer.provide(PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer))),
             Layer.provide(McpProviderSessions.layer),
           ),
         ),

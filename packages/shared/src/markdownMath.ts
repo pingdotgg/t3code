@@ -100,15 +100,12 @@ export function mayContainMath(text: string): boolean {
  * chips and prices skip the parser.
  */
 function mayContainDollarMath(text: string): boolean {
-  let opened = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    if (char === "\n" || char === "\r") {
-      opened = false;
-    } else if (char === "$") {
-      if (opened && text[index - 1] !== " ") return true;
-      opened = true;
-    }
+  let previous = text.indexOf("$");
+  while (previous !== -1) {
+    const next = text.indexOf("$", previous + 1);
+    if (next === -1) break;
+    if (text[next - 1] !== " " && !/[\r\n]/.test(text.slice(previous + 1, next))) return true;
+    previous = next;
   }
   return false;
 }

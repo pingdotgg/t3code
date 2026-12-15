@@ -50,6 +50,7 @@ import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 
 export interface PullRequestServiceHarnessOptions {
   readonly settings?: ServerSettings;
+  readonly rateLimits?: SourceControlRateLimit.SourceControlRateLimit["Service"];
   readonly projects?: ReadonlyArray<OrchestrationProjectShell>;
   readonly providers: ReadonlyArray<PullRequestProviderApi>;
   readonly sourceControlRegistrations?: ReadonlyArray<SourceControlProviderRegistry.SourceControlProviderRegistration>;
@@ -248,7 +249,9 @@ export function makePullRequestServiceHarness(
         PullRequestProviderRegistry.PullRequestProviderRegistry,
         PullRequestProviderRegistry.fromProviders(input.providers),
       ),
-      SourceControlRateLimit.layer,
+      input.rateLimits === undefined
+        ? SourceControlRateLimit.layer
+        : Layer.succeed(SourceControlRateLimit.SourceControlRateLimit, input.rateLimits),
       PullRequestFilesViewed.layer.pipe(Layer.provide(layerDatabase)),
     ).pipe(Layer.provideMerge(NodeCrypto.layer));
 

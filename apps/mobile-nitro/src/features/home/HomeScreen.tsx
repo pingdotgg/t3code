@@ -84,9 +84,8 @@ import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
-  type ListDataSource,
   type ListDataSourceConfig,
   type ListItem,
   type ListRenderers,
@@ -141,12 +140,14 @@ import {
   filterGroup,
   filterMenu,
   NavigationBar,
+  useSearchField,
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
+import { ThreadSearchRecents } from "./ThreadSearchRecents.tsx";
 import {
   openAppLink,
   openNewChatWithDraft,
@@ -595,13 +596,12 @@ function ChatsContent() {
   const operateScopes = useAtomValue(environmentOperateScopesAtom);
   const preferences = useAtomValue(preferencesAtom);
   const connectionStatus = useConnectionStatus();
-  // The native field cannot be filled from here, so a recalled search shows as a chip instead.
-  const [recalledQuery, setRecalledQuery] = useState<string | null>(null);
-  const changeQuery = useCallback((text: string, recalled = false) => {
+  const changeQuery = useCallback((text: string) => {
     setActiveThreadSearch(text);
     setQuery(text);
-    setRecalledQuery(recalled ? text : null);
   }, []);
+  const searchField = useSearchField();
+  const [searchOpen, setSearchOpen] = useState(false);
 
   // apps/mobile's list chips: one machine or all, one project group or all, saved across launches.
   const connectedEnvironments = environments.filter(
@@ -662,39 +662,6 @@ function ChatsContent() {
       }),
     [],
   );
-  const searchHistory = preferences.threadSearchHistory;
-  const searchHistoryGroup = useMemo((): FilterGroup | null => {
-    if (searchHistory.length === 0) return null;
-    const group = m(msg("Recent searches"));
-    return {
-      items: [
-        ...searchHistory.map((entry) => ({
-          id: `search:${entry}`,
-          title: entry,
-          group,
-          on: entry === recalledQuery,
-        })),
-        {
-          id: "clear-search-history",
-          title: m(msg("Clear search history")),
-          group,
-          on: false,
-        },
-      ],
-      select: (id) => {
-        if (id === "clear-search-history") {
-          if (recalledQuery !== null) changeQuery("");
-          void savePreferences({ threadSearchHistory: [] });
-          return true;
-        }
-        if (!id.startsWith("search:")) return false;
-        const entry = id.slice("search:".length);
-        // Choosing the running search again ends it.
-        changeQuery(entry === recalledQuery ? "" : entry, entry !== recalledQuery);
-        return true;
-      },
-    };
-  }, [changeQuery, m, recalledQuery, searchHistory]);
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
@@ -734,22 +701,7 @@ function ChatsContent() {
     projectOptions,
     saveFilters,
   ]);
-  const listChips = useMemo(
-    (): ReadonlyArray<FilterGroup | ChipButton> =>
-      recalledQuery === null
-        ? chipGroups
-        : [
-            {
-              id: "recalled-search",
-              label: recalledQuery,
-              active: true,
-              dismisses: true,
-              onPress: () => changeQuery(""),
-            },
-            ...chipGroups,
-          ],
-    [changeQuery, chipGroups, recalledQuery],
-  );
+  const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
   const searchEnvironmentIds =
     environmentFilter === "all"
@@ -1209,6 +1161,7 @@ function ChatsContent() {
           : undefined,
         searchQuery: rowSearchQuery,
         threadSwipes: preferences.threadSwipes,
+        titleQuery: searchQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1235,6 +1188,7 @@ function ChatsContent() {
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
+      searchQuery,
       threadRowLayout,
       preferences.threadSwipes,
       selectedThreadKey,
@@ -1328,7 +1282,7 @@ function ChatsContent() {
                   detail: m(msg("Create a task to start a new coding session.")),
                 };
 
-  const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const [rows] = useState(() => new ListDataSource<Rows>({ isContentEqualByType: rowContent }));
   const [noticeClearance, setNoticeClearance] = useState(0);
   const listBottomPadding = Math.max(
     noticeClearance,
@@ -1391,17 +1345,13 @@ function ChatsContent() {
   useLayoutEffect(() => {
     if (!focused || !hasAnyThreads) return;
     // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
-    // A recalled search has no other visible sign, so its chip shows on Android too.
-    const shownChips =
-      Platform.OS === "android"
-        ? rowChips.filter((chip) => "id" in chip && chip.id === "recalled-search")
-        : rowChips;
+    const shownChips = Platform.OS === "android" ? [] : rowChips;
     const chips =
       environmentCount > 0 && shownChips.length > 0
         ? [
             {
               type: "chips" as const,
-              key: `chips:${recalledQuery ?? ""}:${rowChipsKey}`,
+              key: `chips:${rowChipsKey}`,
               data: { groups: shownChips },
             },
           ]
@@ -1556,7 +1506,6 @@ function ChatsContent() {
     rowChipsKey,
     rowChips,
     gap,
-    recalledQuery,
     items,
     contextFor,
     labelByEnvironmentId,
@@ -1582,16 +1531,15 @@ function ChatsContent() {
 
   // Cancel and the clear button empty the field in one step; apps/mobile remembers the search then.
   const handleSearchChange = (text: string) => {
-    if (text.trim() === "" && recalledQuery === null && searchQuery.length > 1) {
+    if (text.trim() === "" && searchQuery.length > 1) {
       rememberThreadSearch(searchQuery);
     }
     changeQuery(text);
   };
   // Android keeps Environment and Project in this menu; iOS shows them as chips above the list.
-  const headerFilterGroups = [
-    ...(Platform.OS === "android" && environmentCount > 0 ? chipGroups : []),
-    ...(searchHistoryGroup === null ? [] : [searchHistoryGroup]),
-  ];
+  const headerFilterGroups = Platform.OS === "android" && environmentCount > 0 ? chipGroups : [];
+  const searchHistory = preferences.threadSearchHistory;
+  const showSearchRecents = searchOpen && query === "" && searchHistory.length > 0;
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const openAddEnvironment = () =>
@@ -1741,6 +1689,8 @@ function ChatsContent() {
         search={{
           placeholder: m(msg("Search threads")),
           onChange: handleSearchChange,
+          onActiveChange: setSearchOpen,
+          field: searchField,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
         {...(Platform.OS === "android" && hasVisibleThreads && !selectionMode
@@ -1773,6 +1723,18 @@ function ChatsContent() {
             : {})}
         />
       )}
+      {showSearchRecents ? (
+        <View
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+          style={{ background: inSidebar ? theme.drawer : theme.screen }}
+        >
+          <ThreadSearchRecents
+            searches={searchHistory}
+            onSelect={searchField.setText}
+            onClear={() => void savePreferences({ threadSearchHistory: [] })}
+          />
+        </View>
+      ) : null}
       {selectionMode ? (
         <ThreadListSelectionBar
           plan={bulkPlan}
