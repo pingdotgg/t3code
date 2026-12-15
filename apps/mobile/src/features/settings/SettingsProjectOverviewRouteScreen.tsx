@@ -15,15 +15,19 @@ import {
   deriveProjectGroupLabel,
   type ProjectGroup,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  type EnvironmentProject,
+  shellSnapshotSequence,
+} from "@t3tools/client-runtime/state/shell";
 import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { projectEnvironment } from "../../state/projects";
-import { useThreadShells } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentShell } from "../../state/shell";
+import { environmentThreadShells } from "../../state/threads";
 import {
   clearComposerDraft,
   composerDraftsAtom,
@@ -153,7 +157,6 @@ function ProjectOverviewContent(props: {
   });
   const [draftName, setDraftName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const threads = useThreadShells();
   const allMembers = props.group.members.map((member) => member.project);
   const removableEnvironments = useEnvironmentsWithScope(allMembers, AuthOrchestrationOperateScope);
   const canRemoveGroup = props.members.every((member) =>
@@ -235,9 +238,7 @@ function ProjectOverviewContent(props: {
   const removeMembers = (members: readonly EnvironmentProject[]) => {
     if (!checkRemovalAccess(members) || !startRemoval()) return;
     const projectKey = props.projectKey;
-    const unloadedThreadCounts = new Map(
-      members.map((member) => [member, readUnloadedThreadCount([member], threads)]),
-    );
+    const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
     const plan = planProjectRemoval(
       {
         members: members.map((member) => ({
@@ -250,10 +251,11 @@ function ProjectOverviewContent(props: {
         hasOtherMembers: props.hasOtherMembers,
         displayName,
         threads,
-        unloadedThreadCount: [...unloadedThreadCounts.values()].reduce(
-          (sum, count) => sum + count,
-          0,
-        ),
+        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
       },
       m,
     );
@@ -274,12 +276,7 @@ function ProjectOverviewContent(props: {
               input: {
                 projectId: member.id,
                 force: true,
-                expectedThreadIds: threads.flatMap((thread) =>
-                  thread.environmentId === member.environmentId && thread.projectId === member.id
-                    ? [thread.id]
-                    : [],
-                ),
-                unloadedThreadCount: unloadedThreadCounts.get(member) ?? 0,
+                ...plan.confirmedThreads(member),
               },
             });
             if (result._tag === "Failure") {

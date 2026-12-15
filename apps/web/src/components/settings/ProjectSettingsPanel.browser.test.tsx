@@ -410,12 +410,7 @@ describe("project settings permissions", () => {
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     expect(state.delete).toHaveBeenCalledWith({
       environmentId: primaryId,
-      input: {
-        projectId: state.projects[0]!.id,
-        force: true,
-        expectedThreadIds: [],
-        unloadedThreadCount: 0,
-      },
+      input: { projectId: state.projects[0]!.id, force: true },
     });
     await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
     expect(state.clearDraft).toHaveBeenCalledOnce();

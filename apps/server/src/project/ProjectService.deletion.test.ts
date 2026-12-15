@@ -602,7 +602,7 @@ it.effect("force-deletes a project without reading its threads' finished-run his
   }).pipe(Effect.provide(layerDatabase)),
 );
 
-it.effect("force-delete refuses more unheld threads than the confirm counted", () =>
+it.effect("force-delete refuses threads that changed after the confirm's snapshot", () =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:expected-threads");
     const shown = ThreadId.make("thread:expected-shown");
@@ -628,12 +628,10 @@ it.effect("force-delete refuses more unheld threads than the confirm counted", (
         };
       };
       yield* eventSink.write({
-        events: [
-          nativeThreadCreated(projectId, shown),
-          settled(older, "2026-01-02T00:00:00.000Z"),
-          settled(added, "2026-01-03T00:00:00.000Z"),
-        ],
+        events: [nativeThreadCreated(projectId, shown), settled(older, "2026-01-02T00:00:00.000Z")],
       });
+      const confirmedAt = yield* eventSink.latestSequence();
+      yield* eventSink.write({ events: [settled(added, "2026-01-03T00:00:00.000Z")] });
 
       const refused = yield* service
         .delete({
@@ -641,7 +639,7 @@ it.effect("force-delete refuses more unheld threads than the confirm counted", (
           projectId,
           force: true,
           expectedThreadIds: [shown],
-          unloadedThreadCount: 1,
+          snapshotSequence: confirmedAt,
         })
         .pipe(Effect.flip);
       assert.equal(refused._tag, "ProjectInvalidError");
@@ -654,8 +652,8 @@ it.effect("force-delete refuses more unheld threads than the confirm counted", (
         commandId: CommandId.make("command:expected-threads:current"),
         projectId,
         force: true,
-        expectedThreadIds: [shown, added],
-        unloadedThreadCount: 1,
+        expectedThreadIds: [shown],
+        snapshotSequence: yield* eventSink.latestSequence(),
       });
       assert.isTrue(Option.isNone(yield* service.getById(projectId)));
       for (const threadId of [shown, older, added]) {

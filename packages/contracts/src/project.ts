@@ -262,8 +262,8 @@ export const ProjectMutation = Schema.Union([
     force: Schema.optional(Schema.Boolean),
     // The threads a confirm counted: a forced delete refuses when the project gained one since.
     expectedThreadIds: Schema.optional(Schema.Array(ThreadId)),
-    // How many listed threads the confirm counted without holding them (older settled threads).
-    unloadedThreadCount: Schema.optional(NonNegativeInt),
+    // The shell sequence those threads were read at: a thread changed after it was not confirmed.
+    snapshotSequence: Schema.optional(NonNegativeInt),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;
