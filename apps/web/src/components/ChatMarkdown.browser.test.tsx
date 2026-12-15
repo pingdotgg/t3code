@@ -1159,7 +1159,10 @@ describe("ChatMarkdown copy", () => {
     const selection = window.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
