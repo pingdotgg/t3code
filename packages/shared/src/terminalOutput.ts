@@ -537,20 +537,21 @@ class Terminal {
     this.saved = screen.saved;
   }
 
-  write(text: string): void {
+  write(text: string, mode: "print" | "erase" = "print"): void {
+    const pen = mode === "erase" ? "" : this.pen;
     let line = this.lines[this.row]!;
     const length = lineWidth(line);
     const width = textWidth(text);
     if (this.col === length && this.owned.has(line)) {
       const units = lineLength(line);
-      pushRun(line as Array<Run>, { pen: this.pen, text });
+      pushRun(line as Array<Run>, { pen, text });
       lineWidths.set(line, length + width);
       lineLengths.set(line, units + text.length);
     } else {
-      line = writeLine(line, this.col, text, this.pen);
+      line = writeLine(line, this.col, text, pen);
       this.owned.add(line);
     }
-    this.col += width;
+    if (mode === "print") this.col += width;
     if (line.length > MAX_LINE_RUNS) {
       // Flatten old runs so later trimming stays cheap.
       const keep = line.length - MAX_LINE_RUNS / 8;
@@ -648,6 +649,11 @@ class Terminal {
       case "f":
         // Rows count from the top of the window: there is no fixed screen height.
         return this.moveTo(count - 1, Math.max(1, numbers[1] || 1) - 1);
+      case "X": {
+        const width = Math.min(count, lineWidth(this.lines[this.row]!) - this.col);
+        if (width > 0) this.write(" ".repeat(width), "erase");
+        return;
+      }
       case "K":
         this.lines[this.row] = eraseLine(this.lines[this.row]!, this.col, numbers[0] ?? 0);
         return;
