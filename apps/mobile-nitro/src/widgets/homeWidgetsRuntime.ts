@@ -167,10 +167,12 @@ async function syncHomeWidgetEditsOnce(): Promise<void> {
       if (live.has(key.slice(0, key.lastIndexOf("/")))) done.set(key, edit.rev);
       continue;
     }
-    // A snapshot from before our last send can't confirm a tap: one that returns an element to
-    // that older value would look landed. Until the widget's version moves, send every tap.
-    const fresh = sentVersions.get(key) !== entry.updatedAt;
-    if (fresh) sentVersions.delete(key);
+    // Only a live list newer than our last send can confirm a tap. A cached one (say, from
+    // disk after a restart) or one from before the send would make a tap that returns an element
+    // to that older value look landed, so until then every tap is sent.
+    const moved = sentVersions.get(key) !== entry.updatedAt;
+    if (moved) sentVersions.delete(key);
+    const fresh = moved && entry.environmentId !== undefined && live.has(entry.environmentId);
     const unsynced = unsyncedHomeWidgetEdits(entry.elements, edit, fresh);
     // Taps stay until the snapshot shows them, so the widget never steps from an older value.
     if (unsynced.items.length === 0 && unsynced.counters.length === 0) {
