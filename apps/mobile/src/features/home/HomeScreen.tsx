@@ -118,7 +118,7 @@ import {
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
 import { FabTopContext, useFabScroll, useSuppressAndroidHomeFab } from "./FabScrollContext";
-import type { ThreadListTabState } from "./thread-list-tab";
+import { type ThreadListTabState, useThreadListTabPositions } from "./thread-list-tab";
 import { NoProjectTaskBar, ThreadListTabSwitch } from "./ThreadListTabControls";
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
@@ -344,6 +344,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   const onFabScroll = useFabScroll();
   const listRef = useRef<LegendListRef>(null);
+  const tabPositions = useThreadListTabPositions(listRef);
   const searchMode = threadsTab?.searchMode;
   const restoredOffset = threadsTab?.scrollOffset;
   useSearchScrollRestoration(searchMode, () => {
@@ -469,18 +470,18 @@ export function HomeScreen(props: HomeScreenProps) {
   const handleDeleteThread = props.onDeleteThread;
   const handleUnsettleThread = props.onUnsettleThread;
   const [noticeClearance, setNoticeClearance] = useState(0);
-  const [settledVisibleCount, setSettledVisibleCount] = useState(
-    THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
-  );
   const listScopeKey = `${listTab.tab}:${v2ScopedProjectGroup?.key ?? "all"}`;
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${listScopeKey}:${props.searchQuery.trim()}`;
-  const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
-  if (lastSettledResetKey !== settledResetKey) {
-    setLastSettledResetKey(settledResetKey);
-    setSettledVisibleCount(THREAD_LIST_V2_SETTLED_INITIAL_COUNT);
-  }
+  const settledListKey = `${props.selectedEnvironmentId ?? "all"}:${listScopeKey}:${props.searchQuery.trim()}`;
+  // Kept per list, so a tab shown again lists as many Settled threads as it did.
+  const [settledVisibleCounts, setSettledVisibleCounts] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const settledVisibleCount =
+    settledVisibleCounts.get(settledListKey) ?? THREAD_LIST_V2_SETTLED_INITIAL_COUNT;
   const showMoreSettled = () =>
-    setSettledVisibleCount((count) => count + THREAD_LIST_V2_SETTLED_PAGE_COUNT);
+    setSettledVisibleCounts((counts) =>
+      new Map(counts).set(settledListKey, settledVisibleCount + THREAD_LIST_V2_SETTLED_PAGE_COUNT),
+    );
   const {
     loaded: shelfPreferencesLoaded,
     settledShelfExpanded,
@@ -496,6 +497,8 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleWorkingShelf,
     toggleProjectFolder,
   } = useThreadListV2ShelfPreferences();
+  // Each No project thread has a project of its own, so that tab never groups by project.
+  const projectFoldersEnabled = boringSidebarEnabled && listTab.tab === "projects";
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
   const {
@@ -505,7 +508,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleShowAll: toggleProjectFolderShowAll,
     resolveNewThreadProject,
   } = useThreadListProjectFolders({
-    enabled: boringSidebarEnabled && listTab.tab === "projects",
+    enabled: projectFoldersEnabled,
     projectScopes: projectsTabScopes,
     threads: props.threads,
     filterScope: v2ScopedProjectGroup,
@@ -618,7 +621,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0 ||
-    (boringSidebarEnabled &&
+    (projectFoldersEnabled &&
       (props.projects.some((project) => project.pinnedAt != null && project.archivedAt == null) ||
         v2ScopedProjectGroup !== null ||
         (threadListV2Layout.projectFolders?.length ?? 0) > 0));
@@ -931,7 +934,10 @@ export function HomeScreen(props: HomeScreenProps) {
     <ThreadListTabSwitch
       tab={listTab.tab}
       awaitingUser={listTab.awaitingUser}
-      onTabChange={listTab.setTab}
+      onTabChange={(next) => {
+        tabPositions.leave(listTab.tab);
+        listTab.setTab(next);
+      }}
       className={cn(Platform.OS === "ios" && "pb-2", sidebarSurface ? "px-3" : "px-5")}
     />
   );
@@ -1004,6 +1010,7 @@ export function HomeScreen(props: HomeScreenProps) {
     );
   }
 
+  const listStart = tabPositions.start(listTab.tab, homeListItems);
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
   const v2ListHeader = (
@@ -1098,6 +1105,7 @@ export function HomeScreen(props: HomeScreenProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList
+                key={listTab.tab}
                 itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
@@ -1144,9 +1152,17 @@ export function HomeScreen(props: HomeScreenProps) {
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
                 contentInsetAdjustmentBehavior="never"
                 contentInset={Platform.OS === "ios" ? { top: contentTopInset } : undefined}
-                initialScrollIndex={remountScrollIndex}
+                initialScrollIndex={
+                  listStart === undefined
+                    ? remountScrollIndex
+                    : listStart === "top"
+                      ? undefined
+                      : listStart
+                }
                 initialScrollOffset={
-                  remountScrollIndex === undefined && initialScrollOffset > 0
+                  listStart === undefined &&
+                  remountScrollIndex === undefined &&
+                  initialScrollOffset > 0
                     ? initialScrollOffset - contentTopInset
                     : undefined
                 }
