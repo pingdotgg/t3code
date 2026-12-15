@@ -5,7 +5,7 @@ import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
-import { useProjects, useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useQuietThreadShells } from "~/state/entities";
 import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 import { textDirection } from "~/textDirection";
@@ -14,7 +14,7 @@ import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logi
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
 import { PickerRowContent } from "./ui/picker-row-content";
 
-type ThreadShell = ReturnType<typeof useVisibleThreadShells>[number];
+type ThreadShell = ReturnType<typeof useQuietThreadShells>[number];
 
 /** Search over an environment's unarchived threads, to link one to a pull request or an issue. */
 export function ThreadLinkPicker({
@@ -29,7 +29,7 @@ export function ThreadLinkPicker({
   onSelect: (threadId: ThreadId) => void;
 }) {
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const threads = useQuietThreadShells();
   const projects = useProjects();
   const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
   const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
