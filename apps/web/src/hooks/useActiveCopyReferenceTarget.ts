@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { issueReferenceCompatible } from "@t3tools/client-runtime/issue-links";
 import {
   EnvironmentId,
   type IssueRef,
@@ -125,8 +126,17 @@ function resolveIssueSurfaceReference(
   const fallbackUrl = activeSurface.url ?? fallbackIssueUrl ?? null;
   if (environmentId === null) return { detail: null, fallbackUrl };
   if (activeSurface.kind === "issue") {
+    const capabilities = serverConfigs?.get(environmentId)?.environment.capabilities;
     const issuesSupported =
-      serverConfigs?.get(environmentId)?.environment.capabilities.issues === true;
+      capabilities?.issues === true &&
+      issueReferenceCompatible(
+        {
+          tracker: activeSurface.tracker,
+          host: activeSurface.host,
+          url: activeSurface.url,
+        },
+        capabilities,
+      );
     return {
       detail: issuesSupported
         ? {

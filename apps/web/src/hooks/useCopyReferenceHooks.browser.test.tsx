@@ -675,6 +675,161 @@ it("does not fall through to the thread link when a requirement issue has no URL
   await expect.element(screen.getByLabelText("copy target")).toHaveTextContent("none");
 });
 
+it("skips the issue detail query for a ported GitHub issue surface on servers without port support", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const surfaceUrl = "https://forge.test:8443/acme/web/issues/7";
+  const detailUrl = "https://forge.test:8443/acme/web/issues/7?detail";
+  const issueDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+  const openPortedIssue = () =>
+    useRightPanelStore.getState().openIssue(REQUIREMENTS_PANEL_REF, {
+      environmentId,
+      projectId: "project-1",
+      tracker: "github",
+      host: "forge.test:8443",
+      scope: "acme/web",
+      key: "7",
+      url: surfaceUrl,
+    });
+
+  {
+    openPortedIssue();
+    const serverConfigs = new Map([
+      [environmentId, { environment: { capabilities: { issues: true } } }],
+    ]);
+    const detail = vi.fn(() => issueDetailAtom);
+    using _configs = patchProperty(
+      environmentPresentations,
+      "serverConfigsAtom",
+      Atom.make(serverConfigs as never),
+    );
+    using _detail = patchProperty(issueEnvironment, "detail", detail as never);
+
+    expect(
+      readActiveCopyReferenceTarget(input, {
+        registry: fakeRegistry([
+          [environmentServerConfigsAtom, serverConfigs],
+          [issueDetailAtom, AsyncResult.success({ url: detailUrl })],
+        ]),
+      }),
+    ).toMatchObject({ kind: "issue", value: surfaceUrl });
+
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <CopyTargetOutput {...input} />
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(screen.getByLabelText("copy target"))
+      .toHaveTextContent(`issue:${surfaceUrl}`);
+    expect(detail).not.toHaveBeenCalled();
+  }
+
+  resetStores();
+  openPortedIssue();
+  {
+    const serverConfigs = new Map([
+      [
+        environmentId,
+        {
+          environment: {
+            capabilities: { issues: true, githubIssueSourcePorts: true },
+          },
+        },
+      ],
+    ]);
+    const detail = vi.fn(() => issueDetailAtom);
+    using _configs = patchProperty(
+      environmentPresentations,
+      "serverConfigsAtom",
+      Atom.make(serverConfigs as never),
+    );
+    using _detail = patchProperty(issueEnvironment, "detail", detail as never);
+
+    expect(
+      readActiveCopyReferenceTarget(input, {
+        registry: fakeRegistry([
+          [environmentServerConfigsAtom, serverConfigs],
+          [issueDetailAtom, AsyncResult.success({ url: detailUrl })],
+        ]),
+      }),
+    ).toMatchObject({ kind: "issue", value: detailUrl });
+
+    await using screen = await render(
+      <AppAtomRegistryProvider>
+        <CopyTargetOutput {...input} />
+      </AppAtomRegistryProvider>,
+    );
+    await expect
+      .element(screen.getByLabelText("copy target"))
+      .toHaveTextContent(`issue:${detailUrl}`);
+    expect(detail).toHaveBeenCalled();
+  }
+});
+
+it("skips the issue detail query when a GitHub issue host and URL authority disagree", async () => {
+  resetStores();
+  const environmentId = EnvironmentId.make("env-1");
+  const surfaceUrl = "https://forge.test:8443/acme/web/issues/7";
+  const detailUrl = "https://forge.test/acme/web/issues/7";
+  const issueDetailAtom = Atom.make(AsyncResult.success({ url: detailUrl } as never));
+  const serverConfigs = new Map([
+    [
+      environmentId,
+      {
+        environment: {
+          capabilities: { issues: true, githubIssueSourcePorts: true },
+        },
+      },
+    ],
+  ]);
+  const detail = vi.fn(() => issueDetailAtom);
+  using _configs = patchProperty(
+    environmentPresentations,
+    "serverConfigsAtom",
+    Atom.make(serverConfigs as never),
+  );
+  using _detail = patchProperty(issueEnvironment, "detail", detail as never);
+  useRightPanelStore.getState().openIssue(REQUIREMENTS_PANEL_REF, {
+    environmentId,
+    projectId: "project-1",
+    tracker: "github",
+    host: "forge.test",
+    scope: "acme/web",
+    key: "7",
+    url: surfaceUrl,
+  });
+  const input = {
+    panelRef: REQUIREMENTS_PANEL_REF,
+    fallbackEnvironmentId: environmentId,
+    thread: null,
+  };
+
+  expect(
+    readActiveCopyReferenceTarget(input, {
+      registry: fakeRegistry([
+        [environmentServerConfigsAtom, serverConfigs],
+        [issueDetailAtom, AsyncResult.success({ url: detailUrl })],
+      ]),
+    }),
+  ).toMatchObject({ kind: "issue", value: surfaceUrl });
+
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CopyTargetOutput {...input} />
+    </AppAtomRegistryProvider>,
+  );
+  await expect
+    .element(screen.getByLabelText("copy target"))
+    .toHaveTextContent(`issue:${surfaceUrl}`);
+  expect(detail).not.toHaveBeenCalled();
+});
+
 it("validates the panel pull request URL through the project host for read and hook", async () => {
   resetStores();
   const environmentId = EnvironmentId.make("env-1");
