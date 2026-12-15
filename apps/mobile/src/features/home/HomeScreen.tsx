@@ -650,6 +650,7 @@ export function HomeScreen(props: HomeScreenProps) {
     props.selectedEnvironmentId,
     scopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
+    selectedThreadKey,
   );
   useThreadJumpShortcuts(threadListItems, selectThread, props.onSelectPendingTask);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows

@@ -463,6 +463,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     options.selectedEnvironmentId,
     selectedProjectKey,
     () => listRef.current?.getState(),
+    selectedThreadKey,
   );
 
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {

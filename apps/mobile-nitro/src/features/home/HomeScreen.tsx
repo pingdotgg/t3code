@@ -12,6 +12,7 @@ import {
   threadGroupHeadingsEqual,
   threadListInboxReturns,
   threadListLayoutTime,
+  sortedAheadOf,
   type ProjectFolderDot,
   type ThreadListGroupHeading,
   type ThreadListProjectFolders,
@@ -364,6 +365,34 @@ function threadRowCellType(
 ): "thread" | "threadGroup" | "threadSlim" {
   if (item.outline !== undefined) return "threadGroup";
   return item.variant === "slim" ? "threadSlim" : "thread";
+}
+
+type ThreadListRowEntry = ReturnType<typeof buildThreadListRowItems>[number];
+
+// A send sorts the open thread and its project ahead, which leaves the native list where it was.
+// Show the moved row, under its project heading, at the top of the list.
+function followAnchorFor(
+  previous: readonly ThreadListRowEntry[],
+  next: readonly ThreadListRowEntry[],
+  selectedThreadKey: string | null,
+): Pick<ListItem<Rows>, "type" | "key"> | null {
+  if (selectedThreadKey === null || isListScrolling()) return null;
+  let heading: ThreadListRowEntry | null = null;
+  for (const entry of next) {
+    if (entry.type === "list-project-folder") heading = entry;
+    if (
+      entry.type !== "list-thread" ||
+      `${entry.item.thread.environmentId}:${entry.item.thread.id}` !== selectedThreadKey
+    ) {
+      continue;
+    }
+    const keys = (entries: readonly ThreadListRowEntry[]) => entries.map((row) => row.key);
+    if (!sortedAheadOf(keys(previous), keys(next), entry.key)) return null;
+    return entry.item.variant === "folder" && heading !== null
+      ? { type: "projectFolder", key: heading.key }
+      : { type: threadRowCellType(entry.item), key: entry.key };
+  }
+  return null;
 }
 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
@@ -1271,6 +1300,15 @@ function ChatsContent() {
                 };
 
   const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  // Held for the rows a send reorders; the next rows release it.
+  const [follow, setFollow] = useState({
+    items,
+    anchor: null as Pick<ListItem<Rows>, "type" | "key"> | null,
+  });
+  if (follow.items !== items) {
+    setFollow({ items, anchor: followAnchorFor(follow.items, items, selectedThreadKey) });
+  }
+  const followAnchor = follow.anchor;
   const [noticeClearance, setNoticeClearance] = useState(0);
   const listBottomPadding = Math.max(
     noticeClearance,
@@ -1303,9 +1341,10 @@ function ChatsContent() {
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
+        {...(followAnchor ? { anchorItem: followAnchor } : {})}
       />
     ),
-    [rows, renderers, insets.left, insets.right, listBottomPadding],
+    [rows, renderers, insets.left, insets.right, listBottomPadding, followAnchor],
   );
 
   const hasAnyThreads =

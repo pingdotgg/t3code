@@ -520,3 +520,23 @@ export function resolveOlderSettledScopes(input: {
 }
 
 export * from "./threadListLayout.ts";
+
+/**
+ * Whether `key` now comes before a row that preceded it, as when a send sorts its thread or
+ * project ahead. Rows added or removed around it (Show more, Show less) do not count.
+ */
+export function sortedAheadOf(
+  previousKeys: readonly string[],
+  nextKeys: readonly string[],
+  key: string,
+): boolean {
+  const previousIndex = previousKeys.indexOf(key);
+  if (previousIndex <= 0) return false;
+  const nextIndexByKey = new Map(nextKeys.map((nextKey, index) => [nextKey, index]));
+  const nextIndex = nextIndexByKey.get(key);
+  if (nextIndex === undefined) return false;
+  return previousKeys.slice(0, previousIndex).some((previousKey) => {
+    const passed = nextIndexByKey.get(previousKey);
+    return passed !== undefined && passed > nextIndex;
+  });
+}
