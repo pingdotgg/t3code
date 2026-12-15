@@ -2930,3 +2930,71 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "replays an accepted default-remote delegation when retrying the same clientRequestId after the remote becomes unreachable",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const db = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const retries = yield* steppedRetries;
+        const a = yield* makeLaptop(db, offers, undefined, Effect.void, {
+          serverSettings: {
+            defaultDelegateEnvironment: { environmentId: box.environmentId },
+          },
+        }).pipe(Effect.provideService(RemoteDelegation.FollowRetrySchedule, retries.schedule));
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        const clientRequestId = "retry-accepted-default-remote-unreachable";
+        const firstCall = yield* a.call("delegate_task", {
+          task: "Run on box once.",
+          mode: "async",
+          clientRequestId,
+        });
+        expect(firstCall.isError, JSON.stringify(firstCall.content)).toBe(false);
+        const firstPayload = firstCall.structuredContent as {
+          taskId: NodeId;
+          childThreadId: ThreadId | null;
+          warning?: string;
+        };
+        expect(firstPayload.warning).toBeUndefined();
+        expect(firstPayload.childThreadId).toBeNull();
+
+        // Make the default remote environment unreachable before the client retries the request.
+        yield* Ref.set(b.descriptor, descriptorOf("environment-elsewhere", "Elsewhere"));
+
+        const retryCall = yield* a.call("delegate_task", {
+          task: "Run on box once.",
+          mode: "async",
+          clientRequestId,
+        });
+        expect(retryCall.isError, JSON.stringify(retryCall.content)).toBe(false);
+        const retryPayload = retryCall.structuredContent as {
+          taskId: NodeId;
+          childThreadId: ThreadId | null;
+          warning?: string;
+        };
+        expect(retryPayload.taskId).toBe(firstPayload.taskId);
+        expect(retryPayload.childThreadId).toBeNull();
+        expect(retryPayload.warning).toBeUndefined();
+
+        const { subagents } = yield* a.threads.getThreadRecords(parentThreadId, ["subagents"]);
+        expect(subagents).toHaveLength(1);
+        expect(subagents[0]?.id).toBe(firstPayload.taskId);
+        expect(subagents[0]?.remoteChild?.environmentId).toBe(box.environmentId);
+
+        // Restore reachability and let the original remote worker finish cleanly.
+        yield* Ref.set(b.descriptor, box);
+        yield* Ref.set(thread.status, "completed");
+        yield* Deferred.succeed(thread.finished, undefined);
+        yield* Queue.offer(retries.retry, undefined);
+        expect(yield* taskResult(a, firstPayload.taskId)).toMatchObject({ status: "completed" });
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);

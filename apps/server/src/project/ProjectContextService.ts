@@ -831,32 +831,40 @@ const make = Effect.gen(function* () {
       const memoriesFingerprint = fingerprintMemories(activeMemories);
 
       let hasFreshInstructions: boolean;
+      let instructionsCleared = false;
       let hasFreshMemories: boolean;
+      let memoriesCleared = false;
       if (Option.isSome(priorDelivery) && priorDelivery.value.projectId === input.projectId) {
         hasFreshInstructions =
-          snapshot.instructions.trim().length > 0 &&
+          instructionsFingerprint !== "" &&
           priorDelivery.value.instructionsFingerprint !== instructionsFingerprint;
+        instructionsCleared =
+          priorDelivery.value.instructionsFingerprint !== "" && instructionsFingerprint === "";
         hasFreshMemories =
-          activeMemories.length > 0 &&
+          memoriesFingerprint !== "" &&
           priorDelivery.value.memoriesFingerprint !== memoriesFingerprint;
+        memoriesCleared =
+          priorDelivery.value.memoriesFingerprint !== "" && memoriesFingerprint === "";
       } else {
         const sinceIso = input.fallbackSinceIso ?? null;
         hasFreshInstructions =
-          snapshot.instructions.trim().length > 0 &&
+          instructionsFingerprint !== "" &&
           (sinceIso === null ||
             snapshot.instructionsUpdatedAt === null ||
             snapshot.instructionsUpdatedAt > sinceIso);
         hasFreshMemories =
-          activeMemories.length > 0 &&
+          memoriesFingerprint !== "" &&
           (sinceIso === null || activeMemories.some((entry) => entry.updatedAt > sinceIso));
       }
 
       const text =
-        !hasFreshInstructions && !hasFreshMemories
+        !hasFreshInstructions && !instructionsCleared && !hasFreshMemories && !memoriesCleared
           ? ""
           : formatProjectContextForPrompt({
               instructions: hasFreshInstructions ? snapshot.instructions : "",
+              instructionsCleared,
               memories: hasFreshMemories ? activeMemories : undefined,
+              memoriesCleared,
               remoteHome: input.remoteHome,
             });
 

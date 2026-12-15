@@ -15,6 +15,7 @@ import {
   type CoordinatorRolloverNotice,
   type CoordinatorRolloverTriggerInput,
   type CoordinatorRolloverTriggerResult,
+  type ServerSettings as ServerSettingsValue,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -203,6 +204,38 @@ const make = Effect.gen(function* () {
     source: row.source,
     summaryModelSelection: row.summaryModelSelection,
     updatedAt: row.updatedAt,
+  });
+
+  const loadThread = Effect.fn("CoordinatorRolloverService.loadThread")(function* (
+    threadId: ThreadId,
+  ) {
+    return yield* projections.getThreadRecords(threadId, []).pipe(
+      Effect.mapError(
+        (cause) =>
+          new CoordinatorRolloverError({
+            operation: "load-thread",
+            threadId,
+            message: `Failed to load thread ${threadId} for coordinator rollover.`,
+            cause,
+          }),
+      ),
+    );
+  });
+
+  const readSettings = Effect.fn("CoordinatorRolloverService.readSettings")(function* (
+    threadId: ThreadId,
+  ) {
+    return yield* settings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new CoordinatorRolloverError({
+            operation: "read-settings",
+            threadId,
+            message: "Failed to read server settings.",
+            cause,
+          }),
+      ),
+    );
   });
 
   const loadRecords = Effect.fn("CoordinatorRolloverService.loadRecords")(function* (
@@ -484,18 +517,9 @@ const make = Effect.gen(function* () {
     function* (
       records: CoordinatorRolloverRecords,
       rollingSummary: CoordinatorRollingSummary | null,
+      preloadedSettings?: ServerSettingsValue,
     ) {
-      const currentSettings = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new CoordinatorRolloverError({
-              operation: "read-settings",
-              threadId: records.thread.id,
-              message: "Failed to read server settings.",
-              cause,
-            }),
-        ),
-      );
+      const currentSettings = preloadedSettings ?? (yield* readSettings(records.thread.id));
       const effectiveSettings = resolveCoordinatorRolloverSettings(
         currentSettings,
         records.thread.projectId,
@@ -533,6 +557,13 @@ const make = Effect.gen(function* () {
   const refreshSummary: CoordinatorRolloverService["Service"]["refreshSummary"] = Effect.fn(
     "CoordinatorRolloverService.refreshSummary",
   )(function* (threadId) {
+    const { thread } = yield* loadThread(threadId);
+    const currentSettings = yield* readSettings(threadId);
+    const providerDisplayName =
+      currentSettings.providerInstances[thread.modelSelection.instanceId]?.displayName;
+    if (!isCoordinatorThread(thread, providerDisplayName)) {
+      return { summary: null, refreshed: false };
+    }
     const records = yield* loadRecords(threadId);
     return yield* refreshSummaryForRecords(records);
   });
@@ -698,12 +729,29 @@ const make = Effect.gen(function* () {
       ) {
         return null;
       }
-      const records = yield* loadRecords(input.threadId).pipe(Effect.orElseSucceed(() => null));
-      if (records === null) return null;
+      const threadRecord = yield* loadThread(input.threadId).pipe(Effect.orElseSucceed(() => null));
+      if (threadRecord === null) return null;
+      const currentSettings = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      if (currentSettings === null) return null;
+      const providerDisplayName =
+        currentSettings.providerInstances[threadRecord.thread.modelSelection.instanceId]
+          ?.displayName;
+      if (!isCoordinatorThread(threadRecord.thread, providerDisplayName)) {
+        return null;
+      }
       const summary = yield* getRollingSummary(input.threadId).pipe(
         Effect.orElseSucceed(() => null),
       );
-      const status = yield* computeStatusForRecords(records, summary).pipe(
+      const effectiveSettings = resolveCoordinatorRolloverSettings(
+        currentSettings,
+        threadRecord.thread.projectId,
+      );
+      if (!effectiveSettings.enabled && !(summary?.pendingManualRollover ?? false)) {
+        return null;
+      }
+      const records = yield* loadRecords(input.threadId).pipe(Effect.orElseSucceed(() => null));
+      if (records === null) return null;
+      const status = yield* computeStatusForRecords(records, summary, currentSettings).pipe(
         Effect.orElseSucceed(() => null),
       );
       if (status === null || !status.isCoordinator || status.rolloverReason === null) {
@@ -842,27 +890,18 @@ const make = Effect.gen(function* () {
 
   const refreshSummaryIfDue = Effect.fn("CoordinatorRolloverService.refreshSummaryIfDue")(
     function* (threadId: ThreadId) {
-      const records = yield* loadRecords(threadId);
-      const currentSettings = yield* settings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new CoordinatorRolloverError({
-              operation: "read-settings",
-              threadId,
-              message: "Failed to read server settings.",
-              cause,
-            }),
-        ),
-      );
+      const { thread } = yield* loadThread(threadId);
+      const currentSettings = yield* readSettings(threadId);
       const providerDisplayName =
-        currentSettings.providerInstances[records.thread.modelSelection.instanceId]?.displayName;
-      if (!isCoordinatorThread(records.thread, providerDisplayName)) return;
+        currentSettings.providerInstances[thread.modelSelection.instanceId]?.displayName;
+      if (!isCoordinatorThread(thread, providerDisplayName)) return;
       const effectiveSettings = resolveCoordinatorRolloverSettings(
         currentSettings,
-        records.thread.projectId,
+        thread.projectId,
       );
       if (!effectiveSettings.enabled) return;
 
+      const records = yield* loadRecords(threadId);
       const existing = yield* getRollingSummary(threadId);
       const newTurns = extractCompletedTurnPairs(records.runs, records.turnItems, {
         afterRunOrdinal: existing?.lastSummarizedRunOrdinal ?? 0,

@@ -262,3 +262,96 @@ it.effect("stores, archives, restores, and removes project library items with en
     expect(yield* service.listLibraryItems({ projectId })).toHaveLength(1);
   }).pipe(Effect.provide(makeTestLayer())),
 );
+
+it.effect(
+  "delivers explicit removal notices once when previously delivered instructions or last active memory are cleared",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectContextService.ProjectContextService;
+      const projectId = ProjectId.make("project-removal");
+      const deliveryKey = "pthread-1:native-1";
+
+      // Fresh empty session gets no spurious removal notices.
+      const freshEmpty = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey: "pthread-fresh:native-fresh",
+      });
+      expect(freshEmpty.text).toBe("");
+
+      // Initial delivery with instructions and one active memory.
+      yield* service.setInstructions({
+        projectId,
+        instructions: "Always reply in concise bullet points.",
+      });
+      const mem = yield* service.upsertMemory({
+        projectId,
+        category: "decision",
+        title: "API transport",
+        content: "Use Effect RPC over WebSocket.",
+        actor: { kind: "user" },
+      });
+      const initial = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(initial.text).toContain("<project_instructions>");
+      expect(initial.text).toContain("Always reply in concise bullet points.");
+      expect(initial.text).toContain("<project_memory>");
+      expect(initial.text).toContain("Use Effect RPC over WebSocket.");
+      yield* service.recordPromptContextDelivery(initial.watermark);
+
+      // Clearing instructions emits an explicit removal notice for instructions only.
+      yield* service.setInstructions({ projectId, instructions: "   " });
+      const instrClearedAttempt1 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+      });
+      expect(instrClearedAttempt1.text).toContain("<project_instructions>");
+      expect(instrClearedAttempt1.text).toContain("Project instructions were cleared.");
+      expect(instrClearedAttempt1.text).not.toContain("<project_memory>");
+
+      // If the turn was not accepted (watermark not recorded), the next preparation retries the notice.
+      const instrClearedAttempt2 = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+      });
+      expect(instrClearedAttempt2.text).toContain("Project instructions were cleared.");
+      yield* service.recordPromptContextDelivery(instrClearedAttempt2.watermark);
+
+      // Once recorded, subsequent turns send nothing while still cleared.
+      const afterInstrClear = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+      });
+      expect(afterInstrClear.text).toBe("");
+
+      // Archiving the last active memory emits an explicit removal notice for memories only.
+      yield* service.setMemoryStatus({
+        projectId,
+        memoryId: mem.id,
+        status: "archived",
+        actor: { kind: "user" },
+      });
+      const memCleared = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(memCleared.text).toContain("<project_memory>");
+      expect(memCleared.text).toContain("All active project memories were archived or cleared.");
+      expect(memCleared.text).not.toContain("<project_instructions>");
+      yield* service.recordPromptContextDelivery(memCleared.watermark);
+
+      // Once recorded, subsequent turns send nothing.
+      const afterMemClear = yield* service.preparePromptContextDelivery({
+        projectId,
+        deliveryKey,
+      });
+      expect(afterMemClear.text).toBe("");
+
+      // Re-adding instructions and restoring the memory delivers them again.
+      yield* service.setInstructions({ projectId, instructions: "New rule v2." });
+      yield* service.setMemoryStatus({
+        projectId,
+        memoryId: mem.id,
+        status: "active",
+        actor: { kind: "user" },
+      });
+      const restored = yield* service.preparePromptContextDelivery({ projectId, deliveryKey });
+      expect(restored.text).toContain("New rule v2.");
+      expect(restored.text).toContain("Use Effect RPC over WebSocket.");
+    }).pipe(Effect.provide(makeTestLayer())),
+);

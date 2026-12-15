@@ -277,7 +277,9 @@ export function formatProjectMemoriesForPrompt(
 
 export function formatProjectContextForPrompt(input: {
   readonly instructions: string;
+  readonly instructionsCleared?: boolean | undefined;
   readonly memories?: ReadonlyArray<ProjectMemoryEntry> | undefined;
+  readonly memoriesCleared?: boolean | undefined;
   readonly maxInstructionChars?: number | undefined;
   readonly maxMemoryChars?: number | undefined;
   readonly maxMemoryEntries?: number | undefined;
@@ -290,6 +292,10 @@ export function formatProjectContextForPrompt(input: {
   );
   if (instructionsBlock.length > 0) {
     sections.push(instructionsBlock);
+  } else if (input.instructionsCleared === true) {
+    sections.push(
+      "<project_instructions>\nProject instructions were cleared. Disregard any previously delivered <project_instructions> from earlier in this session.\n</project_instructions>",
+    );
   }
   const memoriesBlock =
     input.memories === undefined
@@ -300,6 +306,10 @@ export function formatProjectContextForPrompt(input: {
         }).text;
   if (memoriesBlock.length > 0) {
     sections.push(memoriesBlock);
+  } else if (input.memoriesCleared === true) {
+    sections.push(
+      "<project_memory>\nAll active project memories were archived or cleared. Disregard any previously delivered <project_memory> entries from earlier in this session.\n</project_memory>",
+    );
   }
   if (sections.length === 0) return "";
   const homeLine =

@@ -102,6 +102,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
@@ -3445,6 +3446,31 @@ const make = Effect.gen(function* () {
         ? PeerForwarding.remoteTarget(callerScope, input.target?.environmentId)
         : undefined;
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      // Replay an already accepted remote delegation before checking reachability or falling back locally.
+      if (input.clientRequestId !== undefined) {
+        const remoteCommandId = stableCommandId({
+          scope,
+          requestKey: input.clientRequestId,
+          operation: "remote-delegate",
+        });
+        if (yield* threadManagement.hasReceipt(remoteCommandId)) {
+          const remoteTaskId = IdAllocator.derive.delegatedTaskNode({
+            commandId: remoteCommandId,
+          });
+          const existingRemoteTask = (yield* loadTasks(scope.thread.threadId, [remoteTaskId])).find(
+            (task) =>
+              task.id === remoteTaskId &&
+              task.origin === "app_owned" &&
+              task.threadId === scope.thread.threadId &&
+              task.remoteChild !== undefined,
+          );
+          if (existingRemoteTask !== undefined) {
+            return yield* input.mode === "wait"
+              ? awaitTask(scope, existingRemoteTask.id, existingRemoteTask.id, input.timeoutMs)
+              : readTask(scope, existingRemoteTask.id, false, true);
+          }
+        }
+      }
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );

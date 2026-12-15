@@ -1890,7 +1890,7 @@ describe("CoordinatorRollover", () => {
       );
 
       // Add a project memory while Turn 2 is still replying (instructions unchanged).
-      yield* projectContext.upsertMemory({
+      const addedMemory = yield* projectContext.upsertMemory({
         projectId: coordProjectId,
         category: "decision",
         title: "Build target",
@@ -1954,6 +1954,211 @@ describe("CoordinatorRollover", () => {
       expect(startedTurns[3]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
       expect(startedTurns[3]?.text).toBe("第四轮任务");
       expect(startedTurns[3]?.inlineContextLength).toBeUndefined();
+
+      // Clear instructions and archive the last active memory -> Turn 5 delivers removal notices.
+      yield* projectContext.setInstructions({
+        projectId: coordProjectId,
+        instructions: "",
+      });
+      yield* projectContext.setMemoryStatus({
+        projectId: coordProjectId,
+        memoryId: addedMemory.id,
+        status: "archived",
+        actor: { kind: "user" },
+      });
+      const done5 = yield* waitForRunCompleted(5);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-5"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-5"),
+        text: "第五轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done5).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 5 timed out"),
+        }),
+      );
+      expect(startedTurns[4]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[4]?.text).toContain("<project_context>");
+      expect(startedTurns[4]?.text).toContain("Project instructions were cleared.");
+      expect(startedTurns[4]?.text).toContain(
+        "All active project memories were archived or cleared.",
+      );
+
+      // Turn 6 sends raw user text again without repeating the removal notices.
+      const done6 = yield* waitForRunCompleted(6);
+      yield* threadManagement.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("cmd-ctx-turn-6"),
+        threadId: coordThreadId,
+        messageId: MessageId.make("msg-ctx-6"),
+        text: "第六轮任务",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* Fiber.join(done6).pipe(
+        Effect.timeoutOrElse({
+          duration: "3 seconds",
+          orElse: () => Effect.die("run 6 timed out"),
+        }),
+      );
+      expect(startedTurns[5]?.nativeThreadId).toBe(startedTurns[0]?.nativeThreadId);
+      expect(startedTurns[5]?.text).toBe("第六轮任务");
+      expect(startedTurns[5]?.inlineContextLength).toBeUndefined();
     }).pipe(Effect.provide(runtimeLayer), Effect.runPromise);
+  });
+
+  it("checks coordinator eligibility and rollover enablement before loading full thread history", async () => {
+    const ordinaryRecords = makeRecords({
+      title: "Ordinary bugfix chat",
+      instanceId: "codex",
+      driver: "codex",
+    });
+    const coordinatorRecords = makeRecords({
+      title: "[Coordinator] Hub",
+      instanceId: "antigravity-coordinator",
+      driver: "antigravity",
+    });
+    const ordinaryThreadId = ThreadId.make("thread-ordinary-fast-path");
+    const disabledCoordThreadId = ThreadId.make("thread-coord-disabled-fast-path");
+    const ordinaryThreadRecords: CoordinatorRolloverRecords = {
+      ...ordinaryRecords,
+      thread: { ...ordinaryRecords.thread, id: ordinaryThreadId },
+    };
+    const disabledCoordRecords: CoordinatorRolloverRecords = {
+      ...coordinatorRecords,
+      thread: { ...coordinatorRecords.thread, id: disabledCoordThreadId },
+    };
+
+    const recordedReads: Array<{
+      readonly threadId: ThreadId;
+      readonly fields: ReadonlyArray<string>;
+    }> = [];
+    const completionSignal = Deferred.makeUnsafe<void>();
+
+    const sqliteLayer = Layer.effectDiscard(runMigrations()).pipe(
+      Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+    );
+
+    await Effect.scoped(
+      Effect.gen(function* () {
+        const domainEvents = yield* Queue.unbounded<{
+          readonly type: string;
+          readonly threadId: ThreadId;
+          readonly payload: { readonly status: string };
+        }>();
+        const serviceLayer = CoordinatorRolloverService.layer.pipe(
+          Layer.provideMerge(sqliteLayer),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(Orchestrator.OrchestratorV2, {
+                streamDomainEvents: Stream.fromQueue(domainEvents),
+              } as unknown as Orchestrator.OrchestratorV2["Service"]),
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+                getThreadRecords: (requestedThreadId: ThreadId, fields: ReadonlyArray<string>) =>
+                  Effect.sync(() => {
+                    recordedReads.push({ threadId: requestedThreadId, fields: [...fields] });
+                    const source =
+                      requestedThreadId === ordinaryThreadId
+                        ? ordinaryThreadRecords
+                        : disabledCoordRecords;
+                    return Object.fromEntries([
+                      ["thread", source.thread],
+                      ...fields.map((field) => [field, source[field as keyof typeof source]]),
+                    ]) as never;
+                  }).pipe(
+                    Effect.tap(() =>
+                      recordedReads.length >= 5
+                        ? Deferred.succeed(completionSignal, undefined)
+                        : Effect.void,
+                    ),
+                  ),
+              } as unknown as ProjectionStore.ProjectionStoreV2["Service"]),
+              ServerSettings.layerTest({
+                coordinatorRollover: {
+                  ...DEFAULT_SERVER_SETTINGS.coordinatorRollover,
+                  enabled: false,
+                },
+                providerInstances: {
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    enabled: true,
+                    config: {},
+                  },
+                  [ProviderInstanceId.make("antigravity-coordinator")]: {
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                    config: {},
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          const rollover = yield* CoordinatorRolloverService.CoordinatorRolloverService;
+          yield* rollover.start();
+
+          // 1. Ordinary thread dispatch does not load full history.
+          const ordinaryPrepared = yield* rollover.prepareDispatchRollover({
+            threadId: ordinaryThreadId,
+            messageId: MessageId.make("msg-ordinary-1"),
+            text: "hello",
+            createdBy: "user",
+          });
+          expect(ordinaryPrepared).toBeNull();
+
+          // 2. Disabled Coordinator thread without pending manual rollover does not load full history.
+          const disabledCoordPrepared = yield* rollover.prepareDispatchRollover({
+            threadId: disabledCoordThreadId,
+            messageId: MessageId.make("msg-coord-disabled-1"),
+            text: "hello",
+            createdBy: "user",
+          });
+          expect(disabledCoordPrepared).toBeNull();
+
+          // 3. refreshSummary on an ordinary thread does not load full history.
+          const refreshedOrdinary = yield* rollover.refreshSummary(ordinaryThreadId);
+          expect(refreshedOrdinary).toEqual({ summary: null, refreshed: false });
+
+          // 4. Background run.updated(completed) on ordinary and disabled-coordinator threads skips full history.
+          yield* Queue.offer(domainEvents, {
+            type: "run.updated",
+            threadId: ordinaryThreadId,
+            payload: { status: "completed" },
+          });
+          yield* Queue.offer(domainEvents, {
+            type: "run.updated",
+            threadId: disabledCoordThreadId,
+            payload: { status: "completed" },
+          });
+          yield* Deferred.await(completionSignal).pipe(
+            Effect.timeoutOrElse({
+              duration: "3 seconds",
+              orElse: () => Effect.die("background eligibility check timed out"),
+            }),
+          );
+
+          expect(recordedReads).toEqual([
+            { threadId: ordinaryThreadId, fields: [] },
+            { threadId: disabledCoordThreadId, fields: [] },
+            { threadId: ordinaryThreadId, fields: [] },
+            { threadId: ordinaryThreadId, fields: [] },
+            { threadId: disabledCoordThreadId, fields: [] },
+          ]);
+        }).pipe(Effect.provide(serviceLayer));
+      }),
+    ).pipe(Effect.runPromise);
   });
 });
