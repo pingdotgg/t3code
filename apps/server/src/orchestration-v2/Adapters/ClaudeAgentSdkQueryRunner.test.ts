@@ -33,7 +33,7 @@ import {
   makeLayerQueryRunner,
   selectMarkedMacOsDescendants,
   spawnClaudeProcessGroup,
-} from "./ClaudeAdapterV2.ts";
+} from "./ClaudeAdapter.ts";
 
 const FORK_SESSION_ID = "11111111-1111-4111-8111-111111111111";
 
@@ -187,82 +187,149 @@ it.effect("resumes a session whose history exceeds the status-probe output limit
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("reopens a stalled MCP registration before delivering the resumed prompt", () =>
-  Effect.gen(function* () {
-    const registrationStarted = Promise.withResolvers<void>();
-    const disposalStarted = Promise.withResolvers<void>();
-    const finishDisposal = Promise.withResolvers<void>();
-    const prompts: AsyncIterable<ClaudeSdk.SDKUserMessage>[] = [];
-    const queryCalls: Array<Parameters<typeof ClaudeSdk.query>[0]> = [];
-    let firstCloseCalls = 0;
-    let secondCloseCalls = 0;
-    const secondRegistrationCalls: Array<Record<string, ClaudeSdk.McpServerConfig>> = [];
-    const firstRegistration = () => {
-      registrationStarted.resolve();
-      return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
-    };
-    const secondRegistration = async (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
-      secondRegistrationCalls.push(servers);
-      return {
-        added: ["t3-code"],
-        removed: [],
-        errors: {},
+it.effect(
+  "reopens a stalled MCP registration with every server before delivering the resumed prompt",
+  () =>
+    Effect.gen(function* () {
+      const input = {
+        ...resumedMcpQueryInput,
+        options: {
+          ...resumedMcpQueryInput.options,
+          mcpServers: {
+            tracker: { type: "http", url: "http://localhost:3900/mcp/" },
+            offline: { type: "http", url: "http://10.255.255.1:3900/mcp/" },
+            ...resumedMcpQueryInput.options.mcpServers,
+          },
+        },
+      } satisfies ClaudeAgentSdkQueryOpenInput;
+      const registrationStarted = Promise.withResolvers<void>();
+      const disposalStarted = Promise.withResolvers<void>();
+      const finishDisposal = Promise.withResolvers<void>();
+      const prompts: AsyncIterable<ClaudeSdk.SDKUserMessage>[] = [];
+      const queryCalls: Array<Parameters<typeof ClaudeSdk.query>[0]> = [];
+      let firstCloseCalls = 0;
+      let secondCloseCalls = 0;
+      const secondRegistrationCalls: Array<Record<string, ClaudeSdk.McpServerConfig>> = [];
+      const firstRegistration = () => {
+        registrationStarted.resolve();
+        return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
       };
-    };
+      const secondRegistration = async (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
+        secondRegistrationCalls.push(servers);
+        return {
+          added: ["tracker", "offline", "t3-code"],
+          removed: [],
+          errors: { offline: "connection timed out" },
+        };
+      };
+      const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+        Effect.provide(
+          makeTestQueryRunner({
+            query: (input) => {
+              queryCalls.push(input);
+              const { prompt } = input;
+              assert.notTypeOf(prompt, "string");
+              if (typeof prompt === "string") throw new Error("Expected streaming input");
+              prompts.push(prompt);
+              return {
+                initializationResult: async () => ({}),
+                setMcpServers: prompts.length === 1 ? firstRegistration : secondRegistration,
+                close: () => {
+                  if (prompts.length === 1) firstCloseCalls += 1;
+                  else secondCloseCalls += 1;
+                },
+                [Symbol.asyncDispose]: async () => {
+                  firstCloseCalls += 1;
+                  disposalStarted.resolve();
+                  await finishDisposal.promise;
+                },
+              } as unknown as ClaudeSdk.Query;
+            },
+          }),
+        ),
+      );
+      const opening = yield* runner.open(input).pipe(Effect.forkChild);
+      yield* Effect.promise(() => registrationStarted.promise);
+      yield* TestClock.adjust("90 seconds");
+      yield* Effect.promise(() => disposalStarted.promise);
+      assert.equal(queryCalls.length, 1);
+      finishDisposal.resolve();
+      const session = yield* Fiber.join(opening);
+      yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
+
+      assert.equal(firstCloseCalls, 1);
+      assert.equal(secondCloseCalls, 0);
+      assert.equal(queryCalls.length, 2);
+      for (const call of queryCalls) {
+        assert.equal(call.options?.resume, FORK_SESSION_ID);
+        assert.isUndefined(call.options?.mcpServers);
+      }
+      assert.deepEqual(secondRegistrationCalls, [input.options.mcpServers]);
+      assert.isUndefined(session.unavailableMcpServers);
+      const message = {
+        type: "user",
+        message: { role: "user", content: "Continue where you left off." },
+        parent_tool_use_id: null,
+        session_id: FORK_SESSION_ID,
+      } satisfies ClaudeSdk.SDKUserMessage;
+      yield* session.offer(message);
+      assert.isTrue((yield* Effect.promise(() => prompts[0]![Symbol.asyncIterator]().next())).done);
+      const delivered = yield* Effect.promise(() => prompts[1]![Symbol.asyncIterator]().next());
+      assert.deepEqual(delivered.value, message);
+      assert.isFalse(delivered.done);
+    }),
+);
+
+it.effect("drops the user's MCP servers when registration stalls on the retry too", () =>
+  Effect.gen(function* () {
+    const input = {
+      ...resumedMcpQueryInput,
+      options: {
+        ...resumedMcpQueryInput.options,
+        mcpServers: {
+          offline: { type: "http", url: "http://10.255.255.1:3900/mcp/" },
+          ...resumedMcpQueryInput.options.mcpServers,
+        },
+      },
+    } satisfies ClaudeAgentSdkQueryOpenInput;
+    const stalled = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const registrations: Array<Record<string, ClaudeSdk.McpServerConfig>> = [];
     const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
       Effect.provide(
         makeTestQueryRunner({
-          query: (input) => {
-            queryCalls.push(input);
-            const { prompt } = input;
-            assert.notTypeOf(prompt, "string");
-            if (typeof prompt === "string") throw new Error("Expected streaming input");
-            prompts.push(prompt);
+          query: () => {
+            const attempt = registrations.length;
             return {
               initializationResult: async () => ({}),
-              setMcpServers: prompts.length === 1 ? firstRegistration : secondRegistration,
-              close: () => {
-                if (prompts.length === 1) firstCloseCalls += 1;
-                else secondCloseCalls += 1;
+              setMcpServers: (servers: Record<string, ClaudeSdk.McpServerConfig>) => {
+                registrations.push(servers);
+                if (attempt === 2) {
+                  return Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
+                }
+                stalled[attempt]!.resolve();
+                return new Promise<ClaudeSdk.McpSetServersResult>(() => {});
               },
-              [Symbol.asyncDispose]: async () => {
-                firstCloseCalls += 1;
-                disposalStarted.resolve();
-                await finishDisposal.promise;
-              },
+              close: () => {},
+              [Symbol.asyncDispose]: async () => {},
             } as unknown as ClaudeSdk.Query;
           },
         }),
       ),
     );
-    const opening = yield* runner.open(resumedMcpQueryInput).pipe(Effect.forkChild);
-    yield* Effect.promise(() => registrationStarted.promise);
-    yield* TestClock.adjust("90 seconds");
-    yield* Effect.promise(() => disposalStarted.promise);
-    assert.equal(queryCalls.length, 1);
-    finishDisposal.resolve();
+    const opening = yield* runner.open(input).pipe(Effect.forkChild);
+    for (const attempt of stalled) {
+      yield* Effect.promise(() => attempt.promise);
+      yield* TestClock.adjust("90 seconds");
+    }
     const session = yield* Fiber.join(opening);
     yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
 
-    assert.equal(firstCloseCalls, 1);
-    assert.equal(secondCloseCalls, 0);
-    assert.equal(queryCalls.length, 2);
-    for (const call of queryCalls) {
-      assert.equal(call.options?.resume, FORK_SESSION_ID);
-      assert.isUndefined(call.options?.mcpServers);
-    }
-    assert.deepEqual(secondRegistrationCalls, [resumedMcpQueryInput.options.mcpServers]);
-    const message = {
-      type: "user",
-      message: { role: "user", content: "Continue where you left off." },
-      parent_tool_use_id: null,
-      session_id: FORK_SESSION_ID,
-    } satisfies ClaudeSdk.SDKUserMessage;
-    yield* session.offer(message);
-    assert.isTrue((yield* Effect.promise(() => prompts[0]![Symbol.asyncIterator]().next())).done);
-    const delivered = yield* Effect.promise(() => prompts[1]![Symbol.asyncIterator]().next());
-    assert.deepEqual(delivered.value, message);
-    assert.isFalse(delivered.done);
+    assert.deepEqual(registrations, [
+      input.options.mcpServers,
+      input.options.mcpServers,
+      resumedMcpQueryInput.options.mcpServers,
+    ]);
+    assert.deepEqual(session.unavailableMcpServers, ["offline"]);
   }),
 );
 

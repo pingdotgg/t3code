@@ -156,6 +156,34 @@ describe("bounded binary previews", () => {
     }
   });
 
+  it("lays out right-to-left archive entry names right to left", async () => {
+    const src = URL.createObjectURL(
+      await new JSZip()
+        .file("דוח שנתי מפורט לשנה הקודמת.txt", "שלום")
+        .file("readme.txt", "hello")
+        .generateAsync({ type: "blob" }),
+    );
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="docs.zip" kind="archive" />);
+      const names = () => [
+        ...screen.container.querySelectorAll<HTMLSpanElement>("tbody button > span"),
+      ];
+      await vi.waitFor(() => expect(names()).toHaveLength(2), 10_000);
+      const hebrew = names().find((name) => name.textContent?.startsWith("דוח"))!;
+      expect(hebrew.getAttribute("dir")).toBe("rtl");
+      await act(() => hebrew.closest("button")!.click());
+      await vi.waitFor(() =>
+        expect(screen.container.querySelector("pre")?.textContent).toBe("שלום"),
+      );
+      const heading = [...screen.container.querySelectorAll("span")].find(
+        (span) => span.textContent === "דוח שנתי מפורט לשנה הקודמת.txt",
+      );
+      expect(heading?.getAttribute("dir")).toBe("rtl");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
   it("cancels an in-flight disk image member read when leaving it", async () => {
     const transform = async (bytes: Uint8Array<ArrayBuffer>, stream: GenericTransformStream) =>
       new Uint8Array(

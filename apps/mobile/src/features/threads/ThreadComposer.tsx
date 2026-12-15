@@ -611,7 +611,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     !modelUnavailable;
   const canSend = canSendAfterDictation && hasContent && !isSubmissionLocked;
   const canTapSend = isRecordingDictation
-    ? canSendAfterDictation && !voiceInput.sendPending && !voiceInput.rawAudio
+    ? canSendAfterDictation && !voiceInput.sendPending
     : canSend;
 
   // A pending sheet presentation or focus restore has no composer left to act on.
@@ -725,7 +725,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const sendAfterDictation = useEffectEvent((followUp?: ActiveTurnComposerAction) => {
     if (canSend) void handleSend(followUp);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends from the render where the voice session has committed the transcript to the draft and released its lock
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- send from the render that holds the recording or transcript after the voice session releases its lock
   useEffect(() => {
     if (
       !releasedDictationSend ||
