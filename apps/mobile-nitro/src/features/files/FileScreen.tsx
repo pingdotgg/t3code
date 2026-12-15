@@ -3,13 +3,20 @@ import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  buildReviewCommentTarget,
+  FILE_COMMENT_SECTION_TITLE,
+  formatReviewSelectedRangeLabel,
+  getSelectedReviewCommentLines,
+} from "@t3tools/shared/reviewCommentFormat";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
-import { useMemo, useState } from "react";
+import { msg, part, plural } from "gt-i18n";
+import { useEffect, useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import {
@@ -25,11 +32,21 @@ import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { addReviewComment } from "../../state/reviewComments.ts";
+import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
+import {
+  EMPTY_REVIEW_COMMENT_SELECTION,
+  isSameReviewCommentSelectionScope,
+  reviewCommentSelectionAtom,
+} from "../review/reviewCommentSelection.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -38,7 +55,12 @@ import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
 import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
-import { SourceView } from "./SourceView.tsx";
+import {
+  buildSourceCommentLines,
+  sourceLineRowId,
+  SourceView,
+  splitSourceFileLines,
+} from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
@@ -265,7 +287,8 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
 function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: number }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const insets = useSafeArea("bottom", "left", "right");
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(props.line === undefined);
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
@@ -295,6 +318,92 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const hasRenderedView =
     props.kind === "markdown" || props.kind === "svg" || props.kind === "html" || table !== null;
   const showsSource = !hasRenderedView || !rendered;
+  const sourceCommentLines = useMemo(
+    () =>
+      file !== null && showsSource
+        ? buildSourceCommentLines(splitSourceFileLines(file.contents))
+        : [],
+    [file, showsSource],
+  );
+  const selectionScope =
+    file !== null && showsSource
+      ? {
+          key: JSON.stringify([threadRef.environmentId, threadRef.threadId, `file:${path}`]),
+          content: file.contents,
+        }
+      : null;
+  const storedSelection = useAtomValue(reviewCommentSelectionAtom);
+  const selection = isSameReviewCommentSelectionScope(storedSelection.scope, selectionScope)
+    ? storedSelection
+    : EMPTY_REVIEW_COMMENT_SELECTION;
+  const activeTarget = selection.target;
+  const selectedRowIds = activeTarget
+    ? getSelectedReviewCommentLines(activeTarget).map((line) => line.id)
+    : selection.pending
+      ? [selection.pending.rowId]
+      : [];
+  const [quotedCount, setQuotedCount] = useState(0);
+  useEffect(() => {
+    if (quotedCount === 0) return;
+    const timer = setTimeout(() => setQuotedCount(0), 2200);
+    return () => clearTimeout(timer);
+  }, [quotedCount]);
+  const clearSelection = () =>
+    appAtomRegistry.set(reviewCommentSelectionAtom, EMPTY_REVIEW_COMMENT_SELECTION);
+  const onPressSourceLine = (rowId: string, gesture: "tap" | "longPress") => {
+    if (selectionScope === null || sourceCommentLines.length === 0) return;
+    const match = /^source-line:(\d+)$/.exec(rowId);
+    if (!match) return;
+    const lineIndex = Number(match[1]);
+    if (lineIndex < 0 || lineIndex >= sourceCommentLines.length) return;
+    const anchor = {
+      sectionId: `file:${path}`,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      filePath: path,
+      lines: sourceCommentLines,
+      lineIndex,
+      rowId: sourceLineRowId(lineIndex),
+    };
+    const pendingRange = selection.pending;
+    if (gesture === "longPress" || pendingRange === null || pendingRange.filePath !== path) {
+      appAtomRegistry.set(reviewCommentSelectionAtom, {
+        scope: selectionScope,
+        target: buildReviewCommentTarget(anchor, lineIndex, lineIndex),
+        pending: anchor,
+      });
+      return;
+    }
+    if (
+      activeTarget !== null &&
+      activeTarget.startIndex === lineIndex &&
+      activeTarget.endIndex === lineIndex
+    ) {
+      clearSelection();
+      return;
+    }
+    appAtomRegistry.set(reviewCommentSelectionAtom, {
+      scope: selectionScope,
+      target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, lineIndex),
+      pending: pendingRange,
+    });
+  };
+  const quoteSelection = () => {
+    if (activeTarget === null) return;
+    if (!addReviewComment(threadRef, activeTarget, "")) {
+      alert(
+        m(msg("Too many context items")),
+        m(msg("Remove some context from the draft and try again.")),
+      );
+      return;
+    }
+    clearSelection();
+    setQuotedCount((count) => count + 1);
+  };
+  const commentSelection = () => {
+    if (activeTarget === null) return;
+    navigation.push("ThreadReviewComment", { ...threadRef });
+  };
+  const quoteIcon = Platform.OS === "ios" ? "quote.bubble" : "text.bubble";
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
   const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
   const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
@@ -402,6 +511,9 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
             : {})}
           {...(props.line === undefined ? {} : { initialLine: props.line })}
+          selectedRowIds={selectedRowIds}
+          onPressLine={onPressSourceLine}
+          extraBottomInset={activeTarget !== null ? 120 : 0}
           refreshing={fileResult.waiting}
           onRefresh={refresh}
         />
@@ -427,6 +539,104 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         menu={{ title: m(msg("File actions")), items: menu }}
       />
       {body}
+      {showsSource && activeTarget !== null ? (
+        <View
+          layout={{
+            position: "absolute",
+            left: insets.left + 16,
+            right: insets.right + 16,
+            bottom: insets.bottom + 12,
+            gap: 10,
+            paddingLeft: 14,
+            paddingRight: 14,
+            paddingTop: 10,
+            paddingBottom: 12,
+          }}
+          style={{ background: theme.groupedCard, cornerRadius: 24 }}
+        >
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Text
+              fontSize={13}
+              fontWeight="semibold"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
+              {formatReviewSelectedRangeLabel(activeTarget)}
+            </Text>
+            <Text
+              fontSize={13}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={{ flex: 1 }}
+            >
+              {activeTarget.startIndex === activeTarget.endIndex
+                ? m(msg("Tap another line to select a range"))
+                : m(
+                    msg`${plural(
+                      { count: activeTarget.endIndex - activeTarget.startIndex + 1 },
+                      {
+                        one: part`${{ count: activeTarget.endIndex - activeTarget.startIndex + 1 }} line`,
+                        other: part`${{ count: activeTarget.endIndex - activeTarget.startIndex + 1 }} lines`,
+                      },
+                    )}`,
+                  )}
+            </Text>
+            <Pressable
+              onPress={clearSelection}
+              layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+            >
+              <Icon name="xmark" size={14} color={theme.secondary} />
+            </Pressable>
+          </View>
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            <View layout={{ flex: 1 }}>
+              <Button
+                label={m(msg({ context: "verb, quotes selected code into the prompt" })`Quote`)}
+                icon={quoteIcon}
+                tone="primary"
+                compact
+                fullWidth
+                onPress={quoteSelection}
+              />
+            </View>
+            <View layout={{ flex: 1 }}>
+              <Button
+                label={m(msg({ context: "verb, adds a comment on selected code" })`Comment`)}
+                icon="text.bubble"
+                tone="secondary"
+                compact
+                fullWidth
+                onPress={commentSelection}
+              />
+            </View>
+          </View>
+        </View>
+      ) : quotedCount > 0 ? (
+        <View
+          layout={{
+            position: "absolute",
+            left: insets.left + 24,
+            right: insets.right + 24,
+            bottom: insets.bottom + 16,
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 8,
+            paddingLeft: 16,
+            paddingRight: 16,
+            paddingTop: 10,
+            paddingBottom: 10,
+          }}
+          style={{ background: theme.groupedCard, cornerRadius: 22 }}
+        >
+          <Icon name="checkmark.circle" size={16} color={theme.foreground} />
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground} iosRenderer="label">
+            {m(msg("Quoted in draft"))}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
