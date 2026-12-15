@@ -219,9 +219,9 @@ export interface Preferences {
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
   /** The pipeline last started from an issue, by name: ids differ per machine. */
-  readonly linearLastPipelineName?: string;
-  /** The project picked for launches from an unbound team's issues, by `launchProjectChoiceKey`. */
-  readonly linearLaunchProjects?: Readonly<Record<string, string>>;
+  readonly issueLastPipelineName?: string;
+  /** The project picked for launches from an unbound scope's issues, by `launchProjectChoiceKey`. */
+  readonly issueLaunchProjects?: Readonly<Record<string, string>>;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -267,7 +267,13 @@ const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
-function sanitizePreferences(parsed: Preferences): Preferences {
+/** Names saved before launches came from other trackers than Linear. */
+interface LegacyPreferences {
+  readonly linearLastPipelineName?: unknown;
+  readonly linearLaunchProjects?: unknown;
+}
+
+function sanitizePreferences(parsed: Preferences & LegacyPreferences): Preferences {
   const preferences: {
     readAloud?: ReadAloudSettings;
     navigationTabOrder?: readonly string[];
@@ -335,8 +341,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workspaceSelections?: WorkspaceSelections;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
-    linearLastPipelineName?: string;
-    linearLaunchProjects?: Readonly<Record<string, string>>;
+    issueLastPipelineName?: string;
+    issueLaunchProjects?: Readonly<Record<string, string>>;
   } = {};
 
   if (isReadAloudSettings(parsed.readAloud)) preferences.readAloud = parsed.readAloud;
@@ -595,16 +601,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (Array.isArray(parsed.issueSavedViews)) {
     preferences.issueSavedViews = parsed.issueSavedViews.filter(isIssueSavedView);
   }
-  if (typeof parsed.linearLastPipelineName === "string") {
-    preferences.linearLastPipelineName = parsed.linearLastPipelineName;
-  }
-  if (typeof parsed.linearLaunchProjects === "object" && parsed.linearLaunchProjects !== null) {
-    preferences.linearLaunchProjects = Object.fromEntries(
-      Object.entries(parsed.linearLaunchProjects).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string",
-      ),
-    );
-  }
+  const lastPipelineName = parsed.issueLastPipelineName ?? parsed.linearLastPipelineName;
+  if (typeof lastPipelineName === "string") preferences.issueLastPipelineName = lastPipelineName;
+  const launchProjects = Object.fromEntries(
+    [parsed.linearLaunchProjects, parsed.issueLaunchProjects].flatMap((saved) =>
+      typeof saved === "object" && saved !== null
+        ? Object.entries(saved).filter(
+            (entry): entry is [string, string] => typeof entry[1] === "string",
+          )
+        : [],
+    ),
+  );
+  if (Object.keys(launchProjects).length > 0) preferences.issueLaunchProjects = launchProjects;
   return preferences;
 }
 

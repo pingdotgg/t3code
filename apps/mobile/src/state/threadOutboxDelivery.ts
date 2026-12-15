@@ -1,4 +1,4 @@
-import { issueLinkInput } from "@t3tools/client-runtime/linear/launch";
+import { issueLinkInput } from "@t3tools/client-runtime/issue-launch";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -563,8 +563,8 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
                   ? { repositories: queuedMessage.creation.repositories }
                   : {}),
               },
-              ...(queuedMessage.creation.linearIssue
-                ? { linearIssue: queuedMessage.creation.linearIssue }
+              ...(queuedMessage.creation.launchIssue
+                ? { launchIssue: queuedMessage.creation.launchIssue }
                 : {}),
             }
           : {}),
@@ -743,7 +743,7 @@ const deliveryCommand = <W, A, E>(
 /** The thread now exists, so a task started from an issue links to it. Never blocks delivery. */
 function linkCreatedThreadIssue(
   queuedMessage: QueuedThreadMessage,
-  issue: NonNullable<QueuedThreadCreation["linearIssue"]>,
+  issue: NonNullable<QueuedThreadCreation["launchIssue"]>,
 ) {
   void runAtomCommand(
     appAtomRegistry,
@@ -1280,7 +1280,7 @@ export function createThreadOutboxDelivery(): {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
     }
     recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
-    if (creation.linearIssue) linkCreatedThreadIssue(queuedMessage, creation.linearIssue);
+    if (creation.launchIssue) linkCreatedThreadIssue(queuedMessage, creation.launchIssue);
     const outcome = yield* completeQueuedMessageDelivery(
       persistedMessage,
       deliveryRevision,

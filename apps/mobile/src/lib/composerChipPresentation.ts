@@ -1,6 +1,6 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { imageMimeType } from "@t3tools/shared/image";
-import { linearIssueExtrasSummary } from "@t3tools/shared/linearLaunch";
+import { issueExtrasSummary } from "@t3tools/shared/issueLaunch";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-react-native";
 
@@ -54,7 +54,15 @@ const CONTEXT_CHIP_PRESENTATIONS = {
   // An earlier response the message replies to. Mobile shows it as a plain labelled chip.
   response: { accent: "#7f8793", icon: null },
   "linear-issue": { accent: "#7079e4", icon: "linear" },
+  issue: { accent: "#7079e4", icon: "circle-dot" },
 } as const satisfies Record<string, ContextChipPresentation>;
+
+// An issue chip wears its tracker's logo where one is bundled.
+const ISSUE_TRACKER_CHIP_ICONS: Readonly<Record<string, ContextChipIcon>> = {
+  linear: "linear",
+  github: "github",
+  jira: "jira",
+};
 
 const CHIP_CONTRAST = 5;
 
@@ -120,10 +128,10 @@ export function composerChipSizeSuffix(
   resolve: MessageResolver = m,
   locale?: string,
 ): string {
-  if (record?.kind === "linear-issue") {
+  if (record?.kind === "linear-issue" || record?.kind === "issue") {
     return (
-      linearIssueExtrasSummary({
-        subIssues: record.subIssues ?? [],
+      issueExtrasSummary({
+        subIssues: record.kind === "linear-issue" ? (record.subIssues ?? []) : record.subIssues,
         comments: record.comments ?? [],
       }) ?? ""
     );
@@ -148,6 +156,7 @@ export function contextChipPresentation(
     readonly name?: string;
     readonly mimeType?: string;
     readonly sectionId?: string;
+    readonly tracker?: string;
     readonly pullRequest?: {
       readonly state?: string;
       readonly isDraft?: boolean;
@@ -175,6 +184,12 @@ export function contextChipPresentation(
         : (pullRequest?.state ?? "");
     if (Object.hasOwn(PULL_REQUEST_CHIP_PRESENTATIONS, state)) {
       return PULL_REQUEST_CHIP_PRESENTATIONS[state as keyof typeof PULL_REQUEST_CHIP_PRESENTATIONS];
+    }
+  }
+  if (presentationKind === "issue") {
+    const tracker = record?.tracker ?? "";
+    if (Object.hasOwn(ISSUE_TRACKER_CHIP_ICONS, tracker)) {
+      return { ...CONTEXT_CHIP_PRESENTATIONS.issue, icon: ISSUE_TRACKER_CHIP_ICONS[tracker]! };
     }
   }
   return Object.hasOwn(CONTEXT_CHIP_PRESENTATIONS, presentationKind)

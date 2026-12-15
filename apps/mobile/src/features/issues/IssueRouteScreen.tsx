@@ -42,6 +42,7 @@ import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { issueEnvironment, refreshIssueLists } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
@@ -63,7 +64,8 @@ import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueRelations } from "./IssueRelations";
-import { LinearIssueLaunchBar } from "./LinearIssueLaunchBar";
+import { IssueLaunchBar } from "./IssueLaunchBar";
+import { LinkedThreadRow } from "./LinkedThreadRow";
 import { issueIdentity, issueParamsKey, issueTarget, type IssueParams } from "./issueParams";
 import {
   IssueLabelPill,
@@ -311,19 +313,13 @@ function LinkedPullRequests(props: {
 
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
-  const gt = useGT();
   const openThread = useOpenThread();
   const { environmentId, input } = issueTarget(props.params);
   const listsThreads =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-  const relations = useEnvironmentQuery(
-    listsThreads
-      ? issueEnvironment.linkedThreads({
-          environmentId,
-          input: { tracker: input.tracker, host: props.host, scope: input.scope, key: input.key },
-        })
-      : null,
-  );
+  const issueKey = { tracker: input.tracker, host: props.host, scope: input.scope, key: input.key };
+  const relationsAtom = issueEnvironment.linkedThreads({ environmentId, input: issueKey });
+  const relations = useEnvironmentQuery(listsThreads ? relationsAtom : null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
   const hidingAnywhere = useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
   const loadedThreadRefs = useAtomValue(
@@ -342,33 +338,18 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
       <PullRequestSectionHeading>
         <T>Linked threads</T>
       </PullRequestSectionHeading>
-      {threads.map((thread) => {
-        const title = thread.title || gt`Untitled thread`;
-        return (
-          <Pressable
-            key={thread.id}
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open thread ${{ title }}`}
-            onPress={() =>
-              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <SymbolView name="bubble.left" size={15} tintColorClassName="accent-icon-muted" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {title}
-              </Text>
-              {thread.archivedAt !== null ? (
-                <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-                  <T>Archived thread</T>
-                </Text>
-              ) : null}
-            </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+      {threads.map((thread) => (
+        <LinkedThreadRow
+          key={thread.id}
+          environmentId={environmentId}
+          issueKey={issueKey}
+          onUnlinked={() => appAtomRegistry.refresh(relationsAtom)}
+          thread={thread}
+          onOpen={() =>
+            openThread({ environmentId: props.params.environmentId, threadId: thread.id })
+          }
+        />
+      ))}
     </View>
   );
 }
@@ -747,7 +728,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   )
                 ) : (
                   <>
-                    <LinearIssueLaunchBar
+                    <IssueLaunchBar
                       environmentId={target.environmentId}
                       identity={identity}
                       detail={detail}

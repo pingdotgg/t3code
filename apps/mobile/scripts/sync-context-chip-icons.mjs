@@ -46,9 +46,20 @@ if (!linearLogoPath) {
 
 const linearSvg = `<svg viewBox="0 0 100 100" fill="currentColor"><path d="${linearLogoPath}"/></svg>`;
 
+// Tracker logos for issue chips; a tracker without one takes the generic `circle-dot`.
+function webLogoSvg(name) {
+  const path = webIconsSource
+    .slice(webIconsSource.indexOf(`export const ${name}`))
+    .match(/\bd="([^"]+)"/)?.[1];
+  if (!path) throw new Error(`Could not read ${name} from apps/web/src/components/Icons.tsx`);
+  return `<svg viewBox="0 0 24 24" fill="currentColor"><path d="${path}"/></svg>`;
+}
+const trackerLogos = { github: webLogoSvg("GitHubIcon"), jira: webLogoSvg("JiraIcon") };
+
 const lucideIcons = [
   "bot",
   "circle-dashed",
+  "circle-dot",
   "film",
   "git-merge",
   "git-pull-request-arrow",
@@ -99,6 +110,9 @@ for (const name of lucideIcons) {
 }
 await renderIcon("skill", skillSvg);
 await renderIcon("linear", linearSvg);
+for (const [token, svg] of Object.entries(trackerLogos)) {
+  await renderIcon(token, svg);
+}
 
 // Provider logos, so a model chip can show what the model menu shows. Native chips take images,
 // not SVG. Logos that swap between black and white per theme take the text color, like the chip;
@@ -172,7 +186,7 @@ for (const { driverKind, svg } of providerLogos) {
   await renderIcon(`provider-${driverKind}`, svg);
 }
 
-const tokens = [...lucideIcons, "skill", "linear"].sort();
+const tokens = [...lucideIcons, "skill", "linear", ...Object.keys(trackerLogos)].sort();
 const generatedSource = `import type { ImageSourcePropType } from "react-native";\n\nexport const CONTEXT_CHIP_ICON_SOURCES = {\n${tokens
   .map(
     (token) =>

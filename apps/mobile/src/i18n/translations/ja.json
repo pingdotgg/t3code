@@ -7680,7 +7680,13 @@
   "82aeb2358dc16045": [["groups"], " を待っています"],
   "1bd9dfcadea4c554": [["groups"], " を実行中"],
   "5caab9cd43475707": ["あなたの操作待ち · ", ["kind"]],
-  "ece450a743ee54dc": ["あなたの操作待ち · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "あなたの操作待ち · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "対応待ち",
   "94d9357656f20c22": ["あなたの操作待ち · ", ["tasks"]],
   "d0a56145cb89b208": "サブエージェントを待っています",
@@ -13928,7 +13934,6 @@
   "763eb654162c0189": [["team"], " has no projects yet."],
   "f87367a001c4edad": "Browse projects",
   "807c762a53c7ce9f": [["size"], " · the first step receives this as text"],
-  "d22b4d6374a64e2a": "Open in Linear",
   "43aa34b36c281a80": "Failed to start the pipeline.",
   "77c0f975e83753fb": "Issues",
   "f7551c16659295e4": ["Comments (", ["count"], ")"],
@@ -14014,7 +14019,6 @@
   "b302c6f4d9ec586a": "Couldn't load pipelines.",
   "bbe587776ce9ef4f": "Couldn't load teams",
   "c28130820438d2c2": ["Could not link ", ["issue"]],
-  "73186cd41aeecc56": "Snapshot taken when attached; later edits in Linear are not included.",
   "e7fa4b36cd271dda": "Auto balance",
   "e4e28c517cf1d4c2": "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
   "f2cb766e2d55b749": "host capacity",
@@ -14099,5 +14103,30 @@
   "280f5129804c69ed": [["label"], "（任意）"],
   "025dcc42eb22e58a": "スレッドを最後のメッセージから開く",
   "3b2d9ef9d4799c03": "スレッドを開くとき",
-  "a4b4399b75cd2179": "末尾に移動する代わりに、最後に送ったメッセージを上部に表示し、その下に返信を表示します。"
+  "a4b4399b75cd2179": "末尾に移動する代わりに、最後に送ったメッセージを上部に表示し、その下に返信を表示します。",
+  "0497eeb02d7b7044": "Couldn't start a chat",
+  "773fa227d5e16fb5": "Add a project on this environment to start a chat from this issue.",
+  "acc2d4b21c72ac14": "Start the chat in",
+  "5d5f7a573ae83135": "The issue could not be attached.",
+  "8fafb32f62603e6b": ["Unlink ", ["issue"], "?"],
+  "8cf416ac7aba865d": [["thread"], " stays as it is; it is no longer linked to this issue."],
+  "70788621712023ad": "Unlink",
+  "85da5e5141fa2893": "Could not unlink the issue",
+  "8430a0bd7decb20e": ["Actions for ", ["thread"]],
+  "64c6e97b37989c33": ["Sub-issues and blockers aren't available from ", ["tracker"], "."],
+  "c8720b2f4bdbd308": ["Sub-issues aren't available from ", ["tracker"], "."],
+  "1dd3c4e82e402fb8": ["Blockers aren't available from ", ["tracker"], "."],
+  "9bfb06fb47f757bb": ["and ", ["count"], " more"],
+  "85522ef116d12751": "Unknown",
+  "872fc271c93a323a": ["Open in ", ["tracker"]],
+  "41bac1a94e190990": [
+    "Snapshot taken when attached; later edits in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " are not included."
+  ],
+  "dc9c09e98f12f93b": "Long press to unlink it from this issue",
+  "b73ae841244396dc": "Unlink from issue"
 }

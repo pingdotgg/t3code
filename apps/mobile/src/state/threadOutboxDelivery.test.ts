@@ -398,7 +398,7 @@ describe("thread outbox recovery rollback", () => {
           workspaceMode: "local",
           branch: null,
           worktreePath: null,
-          linearIssue: {
+          launchIssue: {
             issueId: "ATT-612",
             identifier: "ATT-612",
             title: "Fix retries",
@@ -421,7 +421,7 @@ describe("thread outbox recovery rollback", () => {
         text: message.text,
         attachments: message.attachments,
         modelSelection: message.modelSelection,
-        linearIssue: message.creation!.linearIssue,
+        launchIssue: message.creation!.launchIssue,
         project: {
           environmentId: message.environmentId,
           projectId: message.creation!.projectId,

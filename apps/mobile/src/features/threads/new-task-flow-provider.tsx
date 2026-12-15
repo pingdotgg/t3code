@@ -101,7 +101,7 @@ import {
   resolveEnvironmentProjectMatch,
   workspaceFolderName,
 } from "./new-task-project-selection";
-import { linearThreadCreationFields } from "../issues/linearLaunchHelpers";
+import { issueThreadCreationFields } from "../issues/issueLaunchHelpers";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
 import { resolveNewThreadRuntimeMode } from "./thread-settings-options";
 import { resolveProjectThreadCreationBranch } from "./projectThreadCreationValidation";
@@ -892,7 +892,7 @@ export function NewTaskFlowProvider(
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }
           : {}),
-        ...linearThreadCreationFields(draft, mode),
+        ...issueThreadCreationFields(draft, mode),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
       },
       createdAt: metadata.createdAt,
