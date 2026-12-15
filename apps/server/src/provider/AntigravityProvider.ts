@@ -64,10 +64,15 @@ const AUTH_UNCHECKED_MESSAGE =
   "Antigravity is installed. Google account access is not checked yet.";
 // Each read launches agy, which unpacks about 1 GB, so minute-long health checks read less often.
 const USAGE_REFRESH_INTERVAL_MS = 5 * 60_000;
-// Never relabel existing windows when the profile gains or loses an address.
-const isOtherAccount = (draft: ServerProviderDraft, email: string | undefined) =>
+// Never relabel existing windows or a refusal when the profile gains or loses an address.
+const isOtherAccount = (
+  { draft, ineligible }: AntigravityProviderState,
+  email: string | undefined,
+) =>
   draft.auth.email?.toLowerCase() !== email?.toLowerCase() &&
-  (draft.auth.email !== undefined || !!draft.usageLimits?.windows.length);
+  (draft.auth.email !== undefined ||
+    !!draft.usageLimits?.windows.length ||
+    ineligible !== undefined);
 
 const PublishingUsage = Context.Reference<boolean>("t3/provider/AntigravityPublishingUsage", {
   defaultValue: () => false,
@@ -536,7 +541,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
     const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
+    const accountChanged = isOtherAccount(before, email);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
@@ -572,7 +577,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           checkedAt: updatedAt,
           usageLimits:
             missingInstallation ||
-            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
+            (draft.usageLimits?.windows.length && isOtherAccount(state, email))
               ? undefined
               : draft.usageLimits,
           ...(missingInstallation
@@ -672,7 +677,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
+    const accountChanged = isOtherAccount(before, sessionEmail);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -712,7 +717,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
           supportedRuntimeModes,
           supportsTextGeneration,
-          ...(isOtherAccount(draft, email) ? { usageLimits: undefined } : {}),
+          ...(isOtherAccount(state, email) ? { usageLimits: undefined } : {}),
           ...(cwd
             ? {
                 workspaceSnapshots: [
