@@ -12,6 +12,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
+import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -227,9 +228,10 @@ const make = Effect.gen(function* () {
       unreadProfiles.add(yield* profileDirectory(instanceId));
     // Profiles of removed or renamed instances keep their history on disk; keep counting it.
     const profilesDir = path.join(host.paths.stateDir, "providers", "antigravity");
-    const profiles = yield* fileSystem
-      .readDirectory(profilesDir)
-      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const profiles = yield* fileSystem.readDirectoryEntries(profilesDir).pipe(
+      Effect.map(directoryCandidateNames),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
       if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));

@@ -1007,6 +1007,47 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
   }),
 );
 
+it.effect("shows a detail read's merge verdict in loaded list rows of the same branches", () =>
+  Effect.gen(function* () {
+    let detail: PullRequestListEntry = {
+      ...actionListEntry,
+      mergeability: "conflicting",
+      observedAt: 300,
+    };
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsDetail]: () => Effect.sync(() => detail),
+      [WS_METHODS.pullRequestsList]: () =>
+        Effect.succeed({
+          entries: [{ ...actionListEntry, observedAt: 100 }],
+          viewers: {},
+          providers: [],
+          errors: [],
+          truncated: false,
+          nextCursors: {},
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client, undefined, false);
+    const list = atoms.list({ environmentId: TARGET.environmentId, input: { state: "open" } });
+    const detailAtom = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: actionReference,
+    });
+    registry.mount(list);
+    registry.mount(detailAtom);
+    yield* Effect.promise(() => executeAtomQuery(registry, list));
+    const mergeability = () =>
+      Option.getOrThrow(AsyncResult.value(registry.get(list))).entries[0]?.mergeability;
+
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
+    expect(mergeability()).toBe("conflicting");
+
+    // A retargeted pull request's verdict is not this row's.
+    detail = { ...detail, baseBranch: "release", mergeability: "mergeable", observedAt: 400 };
+    yield* Effect.promise(() => executeAtomQuery(registry, detailAtom, { refresh: true }));
+    expect(mergeability()).toBe("conflicting");
+  }),
+);
+
 it.effect("keeps an action's reply when a refresh started before the action answers late", () =>
   Effect.gen(function* () {
     let state: "open" | "merged" = "open";
@@ -1105,6 +1146,46 @@ it.effect("shares one refresh stream between independently created pull request 
     yield* SubscriptionRef.update(revision, (value) => value + 1);
     for (const { ready } of changed) yield* ready.await;
     expect(subscriptions).toBe(1);
+  }),
+);
+
+it.effect("shows an open detail a description edited on the host, of a merged PR too", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    let body = "Old description";
+    let reads = 0;
+    const client = {
+      [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.never,
+      [WS_METHODS.pullRequestsDetail]: () =>
+        Effect.sync(() => {
+          reads++;
+          return { body, state: "merged" };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const detail = atoms.detail({
+      environmentId: TARGET.environmentId,
+      input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
+    });
+    const unmount = registry.mount(detail);
+    yield* Effect.addFinalizer(() => Effect.sync(unmount));
+    expect((yield* AtomRegistry.getResult(registry, detail)).body).toBe("Old description");
+
+    const changed = Latch.makeUnsafe();
+    const stop = registry.subscribe(detail, (result) => {
+      if (AsyncResult.isSuccess(result) && result.value.body === "New description") {
+        changed.openUnsafe();
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(stop));
+    body = "New description";
+    // Not at 60 s, where the re-read would race the server's detail cache expiring.
+    vi.advanceTimersByTime(60_000);
+    expect(reads).toBe(1);
+    vi.advanceTimersByTime(5_000);
+    yield* changed.await;
+    expect(reads).toBe(2);
   }),
 );
 

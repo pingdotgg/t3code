@@ -8,6 +8,7 @@ import {
   getEnvironmentSpeechStatus,
   installEnvironmentSpeechModel,
   prewarmEnvironmentSpeech,
+  removeEnvironmentSpeechModel,
   requireCloudSpeechKey,
   selectEnvironmentSpeechModel,
   setCloudSpeechKey,
@@ -39,10 +40,12 @@ import {
   type VoiceGrant,
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
-import { m } from "../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
+import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
+import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, sessionHasScope } from "./server.ts";
 
@@ -133,8 +136,34 @@ export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
 
+function refreshOnActive(refresh: () => void) {
+  return onAppStateChange((state) => {
+    if (state === "active") refresh();
+  });
+}
+
+export const dictationEnabledAtom = Atom.make((get) => {
+  if (!get(preferencesAtom).dictationEnabled) return false;
+  const destination = get(voiceGrantAtom)?.destination;
+  if (!destination) return true;
+  if (destination.kind === "cloud") {
+    const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
+    const keys = get(keysAtom);
+    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    if (!keys.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(keysAtom)));
+    return false;
+  }
+  const statusAtom = voiceStatusAtom(destination.environmentId);
+  const result = get(statusAtom);
+  const status = AsyncResult.getOrElse(result, () => null);
+  if (!status?.supported || status.state !== "missing-model") return status?.supported ?? true;
+  if (!result.waiting) get.addFinalizer(refreshOnActive(() => get.refresh(statusAtom)));
+  return false;
+});
+
 /** The granted environment's connection while it can load a local speech model. */
 export const voicePrewarmConnectionAtom = Atom.make((get) => {
+  if (!get(dictationEnabledAtom)) return null;
   const grant = get(voiceGrantAtom);
   return grant?.destination.kind === "environment"
     ? get(voiceConnectionAtom(grant.destination.environmentId))
@@ -143,7 +172,11 @@ export const voicePrewarmConnectionAtom = Atom.make((get) => {
 
 /** Loads the granted environment's model while a composer's mic is on screen. */
 export function prewarmVoiceDestination(prepared: PreparedConnection) {
-  prewarmEnvironmentSpeech(prepared, (effect) => runSpeech(effect));
+  prewarmEnvironmentSpeech(
+    prepared,
+    (effect) => runSpeech(effect),
+    () => appAtomRegistry.get(voicePrewarmConnectionAtom) === prepared,
+  );
 }
 
 export function runSpeech<A, E>(
@@ -159,7 +192,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend()) {
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: m(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             }
             return platformFetch(url, { ...options, redirect: "error" });
@@ -193,7 +226,7 @@ function makeEnvironmentTranscriber(
       if (status.state === "missing-model") {
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),
@@ -317,6 +350,11 @@ export const installVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
 export const selectVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:voice:select-model",
   execute: ({ prepared, modelId }: ModelTarget) => selectEnvironmentSpeechModel(prepared, modelId),
+});
+
+export const removeVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:remove-model",
+  execute: ({ prepared, modelId }: ModelTarget) => removeEnvironmentSpeechModel(prepared, modelId),
 });
 
 export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRuntime, {
