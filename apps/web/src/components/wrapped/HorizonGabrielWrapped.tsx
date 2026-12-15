@@ -329,10 +329,39 @@ function CoverBeat({ model, vp }: BeatProps) {
       </div>
 
       <div
+        className="hz-abs hz-in"
+        style={{
+          left: m,
+          top: hy,
+          width: markW + 12,
+          height: depth,
+          overflow: "hidden",
+          WebkitMaskImage:
+            "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
+          maskImage:
+            "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
+          ...d(300),
+        }}
+      >
+        <svg
+          style={{ position: "absolute", left: 0, top: 0 }}
+          width={markW}
+          height={markH}
+          aria-hidden="true"
+        >
+          <path
+            d={T3_PATH}
+            fill="#E8E4F8"
+            transform={`translate(${-T3_BOX.x * scale} ${(T3_BOX.y + T3_BOX.h) * scale}) scale(${scale} ${-scale})`}
+          />
+        </svg>
+      </div>
+
+      <div
         className="hz-abs hz-growx"
         style={{
           left: 0,
-          top: hy,
+          top: hy - Math.round(rule / 2),
           width: w,
           height: rule,
           background: NIGHT_HORIZON_RULE,
@@ -348,26 +377,12 @@ function CoverBeat({ model, vp }: BeatProps) {
             left: 0,
             top: hy + y,
             width: w,
-            height: t,
+            height: Math.max(1.5, t * 0.55),
             background: NIGHT_BANDS[Math.min(idx, NIGHT_BANDS.length - 1)],
-            opacity: Math.max(0.28, 0.92 - idx * 0.1),
-            overflow: "hidden",
+            opacity: Math.max(0.22, 0.72 - idx * 0.08),
             ...d(delay),
           }}
-        >
-          <svg
-            style={{ position: "absolute", left: m, top: rule - y }}
-            width={markW}
-            height={markH}
-            aria-hidden="true"
-          >
-            <path
-              d={T3_PATH}
-              fill="#F4EFE6"
-              transform={`translate(${-T3_BOX.x * scale} ${(T3_BOX.y + T3_BOX.h) * scale}) scale(${scale} ${-scale})`}
-            />
-          </svg>
-        </div>
+        />
       ))}
 
       <div
@@ -430,9 +445,9 @@ function OriginBeat({ model, vp }: BeatProps) {
           className="hz-statement hz-gap hz-fade"
           style={{
             fontSize: portrait
-              ? "clamp(19px, 5.4cqw, 28px)"
-              : "clamp(26px, min(3cqw, 4.6cqh), 48px)",
-            marginTop: "clamp(14px, 2.2cqh, 28px)",
+              ? "clamp(20px, 5.6cqw, 30px)"
+              : "clamp(28px, min(3.4cqw, 5.2cqh), 52px)",
+            marginTop: "clamp(16px, 2.5cqh, 30px)",
             ...d(320),
           }}
         >
@@ -669,7 +684,20 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage }: BeatProps) {
               right: 0,
               top: 0,
               bottom: 0,
-              background: "rgba(124,243,194,0.05)",
+              backgroundImage:
+                "radial-gradient(circle, rgba(124,243,194,0.32) 1.35px, transparent 1.35px), linear-gradient(90deg, rgba(124,243,194,0.22) 0%, rgba(124,243,194,0.06) 35%, rgba(124,243,194,0.11) 100%)",
+              backgroundSize: "12px 12px, 100% 100%",
+              backgroundPosition: "6px 6px, 0 0",
+            }}
+          />
+          <div
+            className="hz-abs"
+            style={{
+              left: solid,
+              top: 0,
+              bottom: 0,
+              width: 2,
+              background: "rgba(244,242,236,0.7)",
             }}
           />
         </div>
@@ -1556,17 +1584,6 @@ function ModelsBeat({ model, vp, onOpenUsage }: BeatProps) {
         className="hz-abs"
         style={{ left: m, right: m, top: portrait ? Math.round(top + 8) : Math.round(top + 4) }}
       >
-        <div
-          className="hz-mono hz-fade"
-          style={{
-            fontSize: portrait ? "12px" : "clamp(12px, 1cqw, 15px)",
-            color: topAccent,
-            marginBottom: portrait ? 10 : 14,
-            ...d(80),
-          }}
-        >
-          {topModel ? "Most-used model" : "Model telemetry"}
-        </div>
         {topModel ? (
           <div
             style={{

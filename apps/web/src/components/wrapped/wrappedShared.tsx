@@ -48,7 +48,7 @@ export const HZ_CSS = `
 .hz-mono b{font-weight:500;color:rgba(245,246,248,.92)}
 .hz-copy{position:absolute;left:var(--hz-m);right:var(--hz-m);top:clamp(58px,12.5cqh,150px)}
 .hz-hero{font-weight:600;letter-spacing:-.05em;line-height:1;font-size:clamp(84px,min(21cqw,33cqh),400px);white-space:nowrap}
-.hz-headline{font-weight:600;letter-spacing:-.045em;line-height:1;font-size:clamp(52px,min(12.2cqw,25cqh),300px);white-space:nowrap}
+.hz-headline{font-weight:600;letter-spacing:-.045em;line-height:1;font-size:clamp(52px,min(12.2cqw,25cqh),300px);margin-left:-.045em;white-space:nowrap}
 .hz-statement{font-weight:500;letter-spacing:-.022em;line-height:1.14;font-size:clamp(19px,min(2.7cqw,4.6cqh),52px);color:rgba(245,246,248,.62);margin:0}
 .hz-statement b{font-weight:500;color:#F5F6F8}
 .hz-gap{margin-top:clamp(6px,1.6cqh,18px)}
@@ -96,7 +96,7 @@ export const HZ_CSS = `
 .hz-root .hz-ver button{height:20px;padding:0 9px;border-radius:999px;display:inline-flex;align-items:center;font-size:11.5px;font-weight:500;letter-spacing:-.005em;line-height:1;color:rgba(245,246,248,.62);transition:background-color 140ms ease,color 140ms ease}
 .hz-root .hz-ver button:hover{color:#fff}
 .hz-root .hz-ver button[aria-pressed="true"]{background:rgba(255,255,255,.16);color:#fff}
-.hz-root .hz-close{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:rgba(245,246,248,.84);background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 140ms ease,color 140ms ease,transform 140ms ease}
+.hz-root .hz-close{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:rgba(245,246,248,.84);background:rgba(19,20,24,.62);border:1px solid rgba(255,255,255,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(18px) saturate(160%);-webkit-backdrop-filter:blur(18px) saturate(160%);transition:background-color 140ms ease,color 140ms ease,transform 140ms ease}
 .hz-root .hz-close:hover{background:rgba(38,40,48,.78);color:#fff}
 .hz-root .hz-close:active{transform:scale(.94)}
 .hz-head-year-short{display:none}
@@ -864,7 +864,7 @@ export function WrappedHead({
           aria-label="Close Wrapped"
           onClick={onClose}
         >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path
               d="M6 6l12 12M18 6 6 18"
               stroke="currentColor"
