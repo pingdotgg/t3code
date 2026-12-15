@@ -1743,6 +1743,42 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each([
+    { excess: 0, expected: "2 minutes" as const },
+    { excess: 999, expected: "completed" as const },
+  ])("checks a silent planner at the inactivity cutoff plus $excess ms", ({ excess, expected }) =>
+    Effect.gen(function* () {
+      const start = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-12-14T12:00:00Z"));
+      yield* TestClock.setTime(start + excess);
+      const profile = yield* makeAgyProfile();
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        { profileDirectory: profile.dir },
+      );
+      const turn = yield* agy.thread.startTurn("run checks");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("14 minutes");
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.send(u.msg("Checking."));
+      assert.equal((yield* Queue.takeAll(agy.scheduledFinalizes)).at(-1), "2 minutes");
+
+      // At 12:16:00.000 this step is exactly 15 minutes old.
+      yield* profile.writeTranscript(SESSION_ID, [
+        tStep(1, "PLANNER_RESPONSE", undefined, {
+          source: "MODEL",
+          status: "RUNNING",
+          created_at: "2026-12-14T12:01:00Z",
+        }),
+      ]);
+      yield* TestClock.adjust("2 minutes");
+      const outcome = yield* Effect.raceFirst(
+        turn.awaitTerminal().pipe(Effect.map((event) => event.status)),
+        Queue.take(agy.scheduledFinalizes),
+      );
+      assert.equal(outcome, expected);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends the run when t3_background_wait releases a running command", () =>
     Effect.gen(function* () {
       const agy = yield* openRunningCommand({ WaitMsBeforeAsync: 10000 });

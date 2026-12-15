@@ -447,14 +447,12 @@ export function acpPerTurnPromptUsage(
   };
 }
 
-/**
- * Passed when the deferred finalize asks about a settled prompt. Native evidence counts only
- * when it falls in `[since, now]`: after the turn started and within the inactivity window.
- */
+/** The provider can match the turn start to its timestamp precision. The inactivity cutoff is exact. */
 export interface AcpDeferredReplyCheck {
   /** The previous wait already resumed the reply; extend it only on evidence in the window. */
   readonly replyOpen: boolean;
-  readonly since: number;
+  readonly turnStartedAt: number;
+  readonly inactivityCutoff: number;
   readonly now: number;
 }
 
@@ -11628,13 +11626,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
             const now = yield* Clock.currentTimeMillis;
-            const since = Math.max(
-              DateTime.toEpochMillis(context.startedAt),
-              now - (promptInactivityTimeoutMillis ?? 0),
-            );
             const pendingReply =
               flavor.hasPendingReply !== undefined
-                ? yield* flavor.hasPendingReply(context.nativeThreadId, { replyOpen, since, now })
+                ? yield* flavor.hasPendingReply(context.nativeThreadId, {
+                    replyOpen,
+                    turnStartedAt: DateTime.toEpochMillis(context.startedAt),
+                    inactivityCutoff: now - (promptInactivityTimeoutMillis ?? 0),
+                    now,
+                  })
                 : false;
             if (!stillCurrent()) return;
             if (pendingReply) {

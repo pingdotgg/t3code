@@ -1914,8 +1914,11 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
       if (deferred !== undefined) {
         const created = parseTranscriptTimestamp(lastStep.created_at);
         const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
-        // `agy` records whole seconds, so a step from the turn's first second can predate `since`.
-        const since = Math.floor(deferred.since / 1000) * 1000;
+        // A whole-second timestamp can predate the turn by up to 999 ms.
+        const since = Math.max(
+          Math.floor(deferred.turnStartedAt / 1000) * 1000,
+          deferred.inactivityCutoff,
+        );
         if (at !== undefined && at >= since && at <= deferred.now) {
           if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
             return isRunningStep(lastStep);
