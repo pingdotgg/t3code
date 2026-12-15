@@ -84,6 +84,7 @@ type ThinkingConfig = Omit<RawThinkingConfig, "currentValue"> & {
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
+  if (config === undefined) return null;
   const descriptor = config
     ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
     : undefined;
@@ -174,8 +175,9 @@ export function buildAntigravityModelsFromSession(
         ...(entry.value === defaultModel
           ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
           : {}),
-        // Levels differ per model. The registry keeps cached levels for a model reported without
-        // any, and a cached default for one learned from a live session.
+        // Levels differ per model. The registry keeps cached levels for a model nothing has
+        // selected yet (`null`), drops them for one that reported none, and keeps a cached
+        // default for one learned from a live session.
         capabilities: thinkingCapabilities(observed),
       },
     ];

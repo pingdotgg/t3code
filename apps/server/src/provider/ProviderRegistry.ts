@@ -346,8 +346,14 @@ const mergeProviderModels = (
     if (!previousModel) {
       return model;
     }
+    // `null` says the options were not observed, and so does an empty list from a model the
+    // user typed in or from a snapshot that does not speak for its models. Cached options stay
+    // then; an empty list from a completed listing clears them.
+    const optionsUnobserved =
+      model.capabilities === null ||
+      ((shouldRetainMissingModels || model.isCustom) && !hasModelCapabilities(model));
     const capabilities =
-      !hasModelCapabilities(model) && hasModelCapabilities(previousModel)
+      optionsUnobserved && previousModel.capabilities !== null
         ? previousModel.capabilities
         : retainSelectDefaults(model.capabilities, previousModel.capabilities);
     const retainDefault = preserveDefault && previousModel.isDefault === true;

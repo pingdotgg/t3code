@@ -159,7 +159,6 @@ export function updateAcpRegistryEnrichmentCache(input: {
     },
   };
 }
-const EMPTY_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAINTENANCE = makeManualOnlyProviderMaintenanceCapabilities({
   provider: DRIVER_KIND,
   packageName: null,
@@ -176,9 +175,11 @@ function modelsFromDiscovery(
   previousModels: ReadonlyArray<ServerProviderModel> = [],
 ): ReadonlyArray<ServerProviderModel> {
   const discovered = discovery?.models ?? [];
+  // Setup may omit `configOptions`, so a report without options is not a statement that the
+  // model has none: it is `null`, and the registry keeps the cached ones.
   const capabilities =
     discovery === undefined || discovery.configOptions.length === 0
-      ? EMPTY_CAPABILITIES
+      ? null
       : createModelCapabilities({ optionDescriptors: discovery.configOptions });
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
@@ -200,9 +201,7 @@ function modelsFromDiscovery(
           descriptor.role !== "reasoning"),
     );
     const optionDescriptors = [...shared, ...own, ...(reasoningEffort ? [reasoningEffort] : [])];
-    return optionDescriptors.length === 0
-      ? EMPTY_CAPABILITIES
-      : createModelCapabilities({ optionDescriptors });
+    return optionDescriptors.length === 0 ? null : createModelCapabilities({ optionDescriptors });
   };
   const builtInModels: ReadonlyArray<ServerProviderModel> =
     discovered.length === 0
