@@ -465,7 +465,7 @@ function trackSwitchMove(
 }
 
 export interface UpdateEverythingSteps<Providers, Servers> {
-  readonly downloadLocal?: () => Promise<boolean>;
+  readonly prepareLocal: () => Promise<string | null>;
   readonly updateProviders: () => Promise<Providers>;
   readonly stageServers?: () => ReadonlyMap<EnvironmentId, Promise<unknown>>;
   readonly updateServers: (
@@ -473,26 +473,25 @@ export interface UpdateEverythingSteps<Providers, Servers> {
   ) => Promise<Servers>;
 }
 
-/** Finish provider installs before server restarts; servers stage meanwhile and each server's
- * update waits only on its own stage. Install this app last when localReady; failed downloads skip
- * only that install. */
+/** Providers finish before server restarts. Keep the prepared desktop version through
+ * server handoff so a later poll cannot substitute another build during the countdown. */
 export async function runUpdateEverything<Providers, Servers>(
   steps: UpdateEverythingSteps<Providers, Servers>,
 ): Promise<{
-  readonly localReady: boolean;
+  readonly localVersion: string | null;
   readonly providers: Providers;
   readonly servers: Servers;
 }> {
   const staged = new Map(
     Array.from(steps.stageServers?.() ?? [], ([id, stage]) => [id, stage.catch(() => undefined)]),
   );
-  const [localReady, remote] = await Promise.all([
-    steps.downloadLocal?.() ?? Promise.resolve(true),
+  const [localVersion, remote] = await Promise.all([
+    steps.prepareLocal(),
     steps
       .updateProviders()
       .then(async (providers) => ({ providers, servers: await steps.updateServers(staged) })),
   ]);
-  return { localReady, ...remote };
+  return { localVersion, ...remote };
 }
 
 export type UpdateRunMachineStatus =
