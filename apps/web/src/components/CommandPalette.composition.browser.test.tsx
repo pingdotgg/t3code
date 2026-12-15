@@ -13,6 +13,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import { teamRelayChatEnvironmentIdAtom } from "./teamRelay/teamRelayAvailability";
 
 const createdProject = {
   _tag: "Success",
@@ -56,8 +57,13 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
+  // No environment here has a Team Relay, so no Messaging server either.
   useAtomValue: (atom: unknown) =>
-    atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
+    atom === primaryServerKeybindingsAtom
+      ? DEFAULT_RESOLVED_KEYBINDINGS
+      : atom === teamRelayChatEnvironmentIdAtom
+        ? null
+        : [],
 }));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",

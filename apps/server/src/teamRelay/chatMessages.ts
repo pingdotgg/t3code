@@ -216,5 +216,16 @@ export const makeChatMessages = (connection: RelayConnection) => {
     return [...changed].map((entry) => render(entry, connection.pubkey));
   };
 
-  return { project, update };
+  /**
+   * Who wrote a thread's first message and its replies, when that message is still cached;
+   * undefined when it isn't (the caller asks the relay).
+   */
+  const threadAuthors = (rootId: string): ReadonlySet<string> | undefined => {
+    const entry = recent.get(rootId);
+    return entry === undefined
+      ? undefined
+      : new Set([entry.message.author, ...entry.replies.values()]);
+  };
+
+  return { project, update, threadAuthors };
 };

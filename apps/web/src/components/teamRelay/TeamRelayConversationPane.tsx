@@ -13,7 +13,7 @@ import {
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { ArchiveIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { cn } from "~/lib/utils";
@@ -37,6 +37,8 @@ import {
   type RelayDrafts,
   type TeamRelayComposerSubmit,
 } from "./TeamRelayComposer";
+import { WorkspacePaneContext } from "../split/splitViewContext";
+import { markMessagingConversationOnScreen } from "./messagingOnScreen";
 import { TeamRelayConversationHeader } from "./TeamRelayConversationHeader";
 import { TeamRelayConversationIntro } from "./TeamRelayConversationIntro";
 import type { TeamRelayMessageCapabilities, TeamRelayMessageHandlers } from "./TeamRelayMessageRow";
@@ -103,6 +105,13 @@ export function TeamRelayConversationPane({
   });
   const { act, failure, busy } = useTeamRelayChatAction(environmentId);
   const reader = useTeamRelayChatAction(environmentId);
+  const conversationKey = teamRelayConversationKey(conversation);
+  const inSplitPane = useContext(WorkspacePaneContext)?.isSplit === true;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Messaging notifications skip the conversation this pane shows while it is mounted.
+  useEffect(
+    () => markMessagingConversationOnScreen(conversationKey, inSplitPane),
+    [conversationKey, inSplitPane],
+  );
   const [older, setOlder] = useState<ReadonlyArray<TeamRelayChatHistory>>(
     jump?.page ? [jump.page] : [],
   );

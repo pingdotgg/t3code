@@ -151,8 +151,33 @@ function applyTeamRelayChatEvent(
     case "ping":
       return { ...state, pings: { ...state.pings, [event.key]: event.at } };
     case "overviewChanged":
+    case "incoming":
       return state;
   }
+}
+
+/** The newest `incoming` events, numbered so a listener can tell which it has not seen. */
+export interface TeamRelayIncomingState {
+  readonly sequence: number;
+  readonly events: ReadonlyArray<{
+    readonly sequence: number;
+    readonly key: string;
+    readonly message: TeamRelayChatMessage;
+    readonly inThread: boolean;
+  }>;
+}
+
+const EMPTY_INCOMING: TeamRelayIncomingState = { sequence: 0, events: [] };
+const INCOMING_LIMIT = 50;
+
+function applyIncoming(
+  state: TeamRelayIncomingState,
+  event: TeamRelayChatEvent,
+): TeamRelayIncomingState {
+  if (event._tag !== "incoming") return state;
+  const sequence = state.sequence + 1;
+  const entry = { sequence, key: event.key, message: event.message, inThread: event.inThread };
+  return { sequence, events: [...state.events, entry].slice(-INCOMING_LIMIT) };
 }
 
 function createTeamRelayChatAtoms<R, E>(
@@ -194,6 +219,12 @@ function createTeamRelayChatAtoms<R, E>(
       label: "environment-data:team-relay:chat-live",
       tag: WS_METHODS.teamRelayChatSubscribe,
       transform: (stream) => stream.pipe(Stream.scan(() => EMPTY_LIVE, applyTeamRelayChatEvent)),
+    }),
+    /** New messages from other conversations, for notifications. Subscribe with `incoming: true`. */
+    chatIncoming: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:team-relay:chat-incoming",
+      tag: WS_METHODS.teamRelayChatSubscribe,
+      transform: (stream) => stream.pipe(Stream.scan(() => EMPTY_INCOMING, applyIncoming)),
     }),
     chatAction: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team-relay:chat-action",

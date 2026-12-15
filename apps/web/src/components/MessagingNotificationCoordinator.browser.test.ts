@@ -1,0 +1,179 @@
+import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
+import {
+  EnvironmentId,
+  type TeamRelayChatMessage,
+  type TeamRelayChatOverview,
+} from "@t3tools/contracts";
+import type { AnyRouter } from "@tanstack/react-router";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
+
+import { stubGlobal } from "../../test/render";
+
+import { useSidebarModeStore } from "../sidebarModeStore";
+import {
+  startMessagingNotifications,
+  type MessagingNotifierDeps,
+} from "./MessagingNotificationCoordinator";
+import { markMessagingConversationOnScreen } from "./teamRelay/messagingOnScreen";
+
+const key = (char: string) => char.repeat(64);
+const ME = key("a");
+const ANN = key("b");
+const NOW = 1_800_000_000;
+
+const environmentIdAtom = Atom.make<EnvironmentId | null>(EnvironmentId.make("one"));
+const statusAtom = Atom.make(AsyncResult.success({ state: "connected" }));
+const overview: TeamRelayChatOverview = {
+  me: ME,
+  confidentialMode: false,
+  people: [
+    { pubkey: ME, displayName: "Me" },
+    { pubkey: ANN, displayName: "Ann" },
+  ],
+  confidentialPeers: [],
+  channels: [
+    {
+      groupId: "general",
+      name: "general",
+      kind: "public",
+      member: true,
+      members: [ME, ANN],
+      lastActivityAt: NOW - 60,
+    },
+    {
+      groupId: "ann",
+      name: "ann",
+      kind: "dm",
+      member: true,
+      members: [ME, ANN],
+      lastActivityAt: NOW - 60,
+      unreadCount: 2,
+    },
+  ],
+};
+const overviewAtom = Atom.make(AsyncResult.success(overview));
+const incomingAtom = Atom.make(
+  AsyncResult.success<TeamRelayIncomingState>({ sequence: 0, events: [] }),
+);
+
+class TestNotification extends EventTarget {
+  static permission = "granted";
+  static sent: TestNotification[] = [];
+  close = vi.fn();
+  constructor(
+    readonly title: string,
+    readonly options: NotificationOptions,
+  ) {
+    super();
+    TestNotification.sent.push(this);
+  }
+}
+
+function message(id: string, extra: Partial<TeamRelayChatMessage> = {}): TeamRelayChatMessage {
+  return {
+    id,
+    author: ANN,
+    createdAt: NOW,
+    content: "Lunch?",
+    edited: false,
+    attachments: [],
+    ...extra,
+  };
+}
+
+function setup() {
+  const stack = new AsyncDisposableStack();
+  const registry = AtomRegistry.make();
+  stack.defer(() => registry.dispose());
+  TestNotification.sent = [];
+  stack.use(stubGlobal("Notification", TestNotification));
+  stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
+  stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => true));
+  stack.use(vi.spyOn(document, "visibilityState", "get").mockImplementation(() => "visible"));
+  useSidebarModeStore.getState().setMode("messaging");
+  const navigate = vi.fn();
+  const badge = vi.fn();
+  const deps: MessagingNotifierDeps = {
+    getSettings: () => ({
+      notificationMode: "notifications",
+      inAppNotificationsEnabled: false,
+      messagingNotifications: "dms-and-mentions",
+      messagingConversationNotify: {},
+    }),
+    subscribeSettings: () => () => undefined,
+    environmentIdAtom,
+    status: () => statusAtom as never,
+    overview: () => overviewAtom,
+    incoming: () => incomingAtom,
+    setBadge: badge,
+    playSound: () => undefined,
+    toast: { add: vi.fn(), close: vi.fn() } as never,
+    now: () => NOW,
+  };
+  const router = { navigate } as unknown as AnyRouter;
+  let sequence = 0;
+  const events: Array<TeamRelayIncomingState["events"][number]> = [];
+  return {
+    navigate,
+    badge,
+    start: () => stack.defer(startMessagingNotifications(registry, router, deps)),
+    show: (conversationKey: string) =>
+      stack.defer(markMessagingConversationOnScreen(conversationKey, false)),
+    receive: (conversationKey: string, incoming: TeamRelayChatMessage) => {
+      sequence += 1;
+      events.push({ sequence, key: conversationKey, message: incoming, inThread: false });
+      registry.set(incomingAtom, AsyncResult.success({ sequence, events: [...events] }));
+    },
+    [Symbol.asyncDispose]: () => stack.disposeAsync(),
+  };
+}
+
+it("notifies for a DM while another conversation is on screen, and opens it on click", async () => {
+  await using app = setup();
+  app.start();
+  app.show("g:general");
+
+  app.receive("g:ann", message(key("1")));
+  expect(TestNotification.sent.map(({ title, options }) => [title, options.body])).toEqual([
+    ["Ann", "Lunch?"],
+  ]);
+  // The overview's two unread plus the one that just arrived.
+  expect(app.badge).toHaveBeenLastCalledWith(3);
+
+  // A burst in the same conversation replaces the notification and counts.
+  app.receive("g:ann", message(key("2"), { content: "", attachments: [image] }));
+  const [first, second] = TestNotification.sent;
+  expect(first!.close).toHaveBeenCalled();
+  expect([second!.title, second!.options.body]).toEqual(["Ann (2)", "Sent an image"]);
+
+  second!.dispatchEvent(new Event("click"));
+  expect(app.navigate).toHaveBeenCalledWith({
+    to: "/messaging/chat",
+    search: { c: "g:ann", m: key("2") },
+  });
+  expect(useSidebarModeStore.getState().mode).toBe("messaging");
+});
+
+it("stays quiet for the conversation on screen and for plain channel messages", async () => {
+  await using app = setup();
+  app.start();
+  app.show("g:ann");
+  app.receive("g:ann", message(key("1")));
+  app.receive("g:general", message(key("2")));
+  expect(TestNotification.sent).toEqual([]);
+
+  app.receive("g:general", message(key("3"), { mentions: [ME] }));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Ann · #general"]);
+});
+
+it("notifies for the conversation on screen once the sidebar shows another mode", async () => {
+  await using app = setup();
+  app.start();
+  app.show("g:ann");
+  useSidebarModeStore.getState().setMode("code");
+  app.receive("g:ann", message(key("1")));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Ann"]);
+});
+
+const image = { sha256: key("9"), name: "photo.png", mime: "image/png", size: 10 };

@@ -1,7 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
-import { useEnvironments } from "~/state/environments";
 import { environmentPresentations } from "~/state/presentation";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 
@@ -9,15 +9,19 @@ import { teamRelayEnvironment } from "~/state/teamRelay";
  * The environment whose server talks to the Team Relay for this client: the first connected one
  * with a relay URL. Chat and sharing go through that server's own key.
  */
+export const teamRelayChatEnvironmentIdAtom = Atom.make((get): EnvironmentId | null => {
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    if (
+      presentation.connection.phase === "connected" &&
+      (presentation.serverConfig?.settings.teamRelayUrl?.trim() ?? "") !== ""
+    )
+      return environmentId;
+  }
+  return null;
+}).pipe(Atom.withLabel("team-relay:chat-environment-id"));
+
 export function useTeamRelayChatEnvironmentId(): EnvironmentId | null {
-  const { environments } = useEnvironments();
-  return (
-    environments.find(
-      (environment) =>
-        environment.connection.phase === "connected" &&
-        (environment.serverConfig?.settings.teamRelayUrl?.trim() ?? "") !== "",
-    )?.environmentId ?? null
-  );
+  return useAtomValue(teamRelayChatEnvironmentIdAtom);
 }
 
 /** Whether a thread on this environment can be shared on the Team Relay by this client. */

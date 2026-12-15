@@ -1,0 +1,386 @@
+import {
+  displayName,
+  messagingConversationLevel,
+  messagingNotificationPreview,
+  messagingNotifyReason,
+  parseConversationKey,
+  type MessagingAttachmentSummary,
+} from "@t3tools/client-runtime/state/team-relay-messaging";
+import type { TeamRelayIncomingState } from "@t3tools/client-runtime/state/team-relay";
+import type {
+  EnvironmentId,
+  TeamRelayChatMessage,
+  TeamRelayChatOverview,
+  TeamRelayStatus,
+} from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { AnyRouter } from "@tanstack/react-router";
+import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
+import { msg, type Msg } from "gt-react";
+import { MessageSquareIcon } from "lucide-react";
+
+import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+import { m } from "../i18n/messages";
+import { isWindowsPlatform } from "../lib/utils";
+import { syncSidebarModeForSection } from "../sidebarModeStore";
+import { teamRelayEnvironment } from "../state/teamRelay";
+import {
+  hasDesktopNotifications,
+  hasNotificationSound,
+  playNotificationSound,
+  notificationTag,
+  setNotificationBadge,
+} from "../threadNotifications";
+import {
+  isMessagingConversationOnScreen,
+  onMessagingConversationShown,
+} from "./teamRelay/messagingOnScreen";
+import { teamRelayChatEnvironmentIdAtom } from "./teamRelay/teamRelayAvailability";
+import { toastManager } from "./ui/toast";
+
+const ATTACHMENT_LINES = {
+  image: msg("Sent an image"),
+  video: msg("Sent a video"),
+  audio: msg("Sent an audio file"),
+  file: msg("Sent a file"),
+  files: msg("Sent files"),
+} satisfies Record<MessagingAttachmentSummary, string | Msg>;
+
+const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
+  AsyncResult.isSuccess(result) ? result.value : null;
+
+/** The notification for one conversation: bursts replace it, and its count grows. */
+interface PendingConversation {
+  readonly notification: Notification | null;
+  readonly count: number;
+  /** The newest message it announces, in seconds, for closing it once read elsewhere. */
+  readonly at: number;
+}
+
+/** Opens a conversation, scrolled to (or into the thread of) one message. */
+function openMessagingConversation(router: AnyRouter, key: string, messageId: string) {
+  syncSidebarModeForSection("messaging");
+  void router.navigate({ to: "/messaging/chat", search: { c: key, m: messageId } });
+}
+
+/** What the notification says: who, where, and the message or what it carried. */
+function messagingNotificationContent(
+  overview: TeamRelayChatOverview,
+  key: string,
+  message: TeamRelayChatMessage,
+  count: number,
+): { readonly title: string; readonly body: string } {
+  const sender = displayName(message.author, overview.people);
+  const conversation = parseConversationKey(key);
+  const channel =
+    conversation?._tag === "group"
+      ? overview.channels.find((candidate) => candidate.groupId === conversation.groupId)
+      : undefined;
+  const where =
+    channel !== undefined && (channel.kind === "public" || channel.kind === "private")
+      ? ` · #${channel.name}`
+      : channel?.kind === "t3_thread"
+        ? ` · ${channel.name}`
+        : "";
+  const title = `${sender}${where}${count > 1 ? ` (${count})` : ""}`;
+  // Confidential DMs are end-to-end encrypted; their text stays out of the OS notification log.
+  if (conversation?._tag === "confidential")
+    return { title, body: m(msg("New end-to-end encrypted message")) };
+  const preview = messagingNotificationPreview(message);
+  return {
+    title,
+    body: preview._tag === "text" ? preview.text : m(ATTACHMENT_LINES[preview.summary]),
+  };
+}
+
+/**
+ * Turns new Messaging messages into the same sounds, toasts and system notifications threads
+ * use, and adds Messaging's unread count to the dock badge. Message text is never logged.
+ */
+type Result<A> = AsyncResult.AsyncResult<A, unknown>;
+
+/** What the notifier reads and drives; tests pass their own instead of mocking modules. */
+export interface MessagingNotifierDeps {
+  readonly getSettings: () => Pick<
+    ClientSettings,
+    | "notificationMode"
+    | "inAppNotificationsEnabled"
+    | "messagingNotifications"
+    | "messagingConversationNotify"
+  >;
+  readonly subscribeSettings: (listener: () => void) => () => void;
+  readonly environmentIdAtom: Atom.Atom<EnvironmentId | null>;
+  readonly status: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayStatus>>;
+  readonly overview: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayChatOverview>>;
+  readonly incoming: (environmentId: EnvironmentId) => Atom.Atom<Result<TeamRelayIncomingState>>;
+  readonly setBadge: (count: number) => void;
+  readonly playSound: () => void;
+  readonly toast: Pick<typeof toastManager, "add" | "close">;
+  /** Seconds since the epoch. */
+  readonly now: () => number;
+}
+
+const defaultDeps: MessagingNotifierDeps = {
+  getSettings: getClientSettings,
+  subscribeSettings: subscribeClientSettings,
+  environmentIdAtom: teamRelayChatEnvironmentIdAtom,
+  status: (environmentId) => teamRelayEnvironment.status({ environmentId, input: {} }),
+  overview: (environmentId) => teamRelayEnvironment.chatOverview({ environmentId, input: {} }),
+  incoming: (environmentId) =>
+    teamRelayEnvironment.chatIncoming({
+      environmentId,
+      input: { conversation: null, incoming: true },
+    }),
+  setBadge: (count) => setNotificationBadge(count, "messaging"),
+  playSound: () =>
+    void playNotificationSound("input", () =>
+      hasNotificationSound(getClientSettings().notificationMode),
+    ),
+  toast: toastManager,
+  now: () => Date.now() / 1000,
+};
+
+export function startMessagingNotifications(
+  registry: AtomRegistry.AtomRegistry,
+  router: AnyRouter,
+  deps: MessagingNotifierDeps = defaultDeps,
+): () => void {
+  const getSettings = deps.getSettings;
+  const pending = new Map<string, PendingConversation>();
+  let notificationSequence = 0;
+  let watching: { environmentId: EnvironmentId; stop: () => void } | null = null;
+  let overview: TeamRelayChatOverview | null = null;
+  /**
+   * Messages that notified after the overview counted unread: conversation key → message id →
+   * sent at. The overview's next count covers those up to its newest activity.
+   */
+  const arrivedSinceCount = new Map<string, Map<string, number>>();
+  let lastSequence = 0;
+
+  const enabled = () => {
+    const settings = getSettings();
+    return (
+      settings.messagingNotifications !== "off" &&
+      (settings.notificationMode !== "off" || settings.inAppNotificationsEnabled)
+    );
+  };
+
+  const updateBadge = () => {
+    const settings = getSettings();
+    if (
+      overview === null ||
+      !hasDesktopNotifications(settings.notificationMode) ||
+      settings.messagingNotifications === "off"
+    ) {
+      deps.setBadge(0);
+      return;
+    }
+    let total = 0;
+    for (const channel of overview.channels) {
+      if (!channel.member || channel.archived === true) continue;
+      const key = `g:${channel.groupId}`;
+      const level = messagingConversationLevel({
+        key,
+        kind: channel.kind,
+        global: settings.messagingNotifications,
+        overrides: settings.messagingConversationNotify,
+      });
+      if (level === "nothing") continue;
+      total += (channel.unreadCount ?? 0) + (arrivedSinceCount.get(key)?.size ?? 0);
+    }
+    for (const [key, ids] of arrivedSinceCount) if (key.startsWith("c:")) total += ids.size;
+    deps.setBadge(total);
+  };
+
+  const close = (key: string) => {
+    const entry = pending.get(key);
+    if (entry === undefined) return;
+    entry.notification?.close();
+    pending.delete(key);
+  };
+
+  // Read on another device, or in this one: its notification is stale.
+  const closeRead = () => {
+    if (overview === null) return;
+    for (const [key, entry] of pending) {
+      const conversation = parseConversationKey(key);
+      if (conversation?._tag !== "group") continue;
+      const channel = overview.channels.find((c) => c.groupId === conversation.groupId);
+      if (channel?.readCursor !== undefined && channel.readCursor.at >= entry.at) close(key);
+    }
+  };
+
+  const present = (key: string, message: TeamRelayChatMessage) => {
+    if (overview === null) return;
+    const settings = getSettings();
+    const mode = settings.notificationMode;
+    if (hasNotificationSound(mode)) deps.playSound();
+    const count = (pending.get(key)?.count ?? 0) + 1;
+    const { title, body } = messagingNotificationContent(overview, key, message, count);
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+    if (focused && settings.inAppNotificationsEnabled) {
+      const toastId = deps.toast.add({
+        type: "info",
+        title,
+        description: body,
+        data: {
+          hideCopyButton: true,
+          leadingIcon: <MessageSquareIcon aria-hidden className="size-4 text-info-foreground" />,
+        },
+        actionProps: {
+          children: m(msg({ context: "open a Messaging conversation" })`Open`),
+          onClick: () => {
+            deps.toast.close(toastId);
+            openMessagingConversation(router, key, message.id);
+          },
+        },
+      });
+      return;
+    }
+    if (
+      !hasDesktopNotifications(mode) ||
+      typeof Notification === "undefined" ||
+      Notification.permission !== "granted"
+    )
+      return;
+    const windows = isWindowsPlatform(navigator.platform);
+    const tag = notificationTag(`messaging:${key}`);
+    try {
+      // One notification per conversation: a burst replaces it with the newest and a count.
+      pending.get(key)?.notification?.close();
+      const notification = new Notification(title, {
+        body,
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires.
+        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
+        silent: true,
+      });
+      pending.set(key, { notification, count, at: message.createdAt });
+      notification.addEventListener("click", () => {
+        notification.close();
+        pending.delete(key);
+        window.focus();
+        void window.desktopBridge?.revealWindow().catch(() => undefined);
+        openMessagingConversation(router, key, message.id);
+      });
+    } catch {
+      // Some browsers expose Notification but reject desktop presentation.
+    }
+  };
+
+  const onIncoming = (state: TeamRelayIncomingState) => {
+    // A new subscription after a reconnect numbers from zero again.
+    if (state.sequence < lastSequence) lastSequence = 0;
+    const settings = getSettings();
+    for (const event of state.events) {
+      if (event.sequence <= lastSequence) continue;
+      lastSequence = event.sequence;
+      if (overview === null || !enabled()) continue;
+      const reason = messagingNotifyReason({
+        overview,
+        key: event.key,
+        message: event.message,
+        inThread: event.inThread,
+        global: settings.messagingNotifications,
+        overrides: settings.messagingConversationNotify,
+        now: deps.now(),
+      });
+      if (reason === null || isMessagingConversationOnScreen(event.key)) continue;
+      const counted = overview.channels.find((c) => `g:${c.groupId}` === event.key);
+      if (counted === undefined || event.message.createdAt > counted.lastActivityAt) {
+        const arrived = arrivedSinceCount.get(event.key) ?? new Map<string, number>();
+        arrived.set(event.message.id, event.message.createdAt);
+        arrivedSinceCount.set(event.key, arrived);
+      }
+      present(event.key, event.message);
+    }
+    updateBadge();
+  };
+
+  const onOverview = (next: TeamRelayChatOverview) => {
+    overview = next;
+    // The overview's counts now include whatever arrived before its newest activity.
+    for (const channel of next.channels) {
+      const arrived = arrivedSinceCount.get(`g:${channel.groupId}`);
+      if (arrived === undefined) continue;
+      for (const [id, at] of arrived) if (at <= channel.lastActivityAt) arrived.delete(id);
+      if (arrived.size === 0) arrivedSinceCount.delete(`g:${channel.groupId}`);
+    }
+    closeRead();
+    updateBadge();
+  };
+
+  const watch = (environmentId: EnvironmentId) => {
+    const stops: Array<() => void> = [];
+    let subscribed = false;
+    stops.push(
+      registry.subscribe(
+        deps.status(environmentId),
+        (result) => {
+          const connected = valueOf(result)?.state === "connected";
+          if (!connected || subscribed) return;
+          subscribed = true;
+          stops.push(
+            registry.subscribe(
+              deps.overview(environmentId),
+              (overviewResult) => {
+                const value = valueOf(overviewResult);
+                if (value !== null) onOverview(value);
+              },
+              { immediate: true },
+            ),
+            registry.subscribe(
+              deps.incoming(environmentId),
+              (incomingResult) => {
+                const value = valueOf(incomingResult);
+                if (value !== null) onIncoming(value);
+              },
+              { immediate: true },
+            ),
+          );
+        },
+        { immediate: true },
+      ),
+    );
+    return () => {
+      for (const stop of stops) stop();
+    };
+  };
+
+  const clearAll = () => {
+    for (const key of pending.keys()) close(key);
+    arrivedSinceCount.clear();
+    overview = null;
+    lastSequence = 0;
+    deps.setBadge(0);
+  };
+
+  const sync = () => {
+    const environmentId = enabled() ? registry.get(deps.environmentIdAtom) : null;
+    if (watching?.environmentId === environmentId) {
+      updateBadge();
+      return;
+    }
+    watching?.stop();
+    watching = null;
+    clearAll();
+    if (environmentId !== null) watching = { environmentId, stop: watch(environmentId) };
+  };
+
+  const unsubscribeShown = onMessagingConversationShown((key) => {
+    close(key);
+    arrivedSinceCount.delete(key);
+    updateBadge();
+  });
+  const unsubscribeSettings = deps.subscribeSettings(sync);
+  const unsubscribeEnvironment = registry.subscribe(deps.environmentIdAtom, sync);
+  sync();
+
+  return () => {
+    unsubscribeShown();
+    unsubscribeSettings();
+    unsubscribeEnvironment();
+    watching?.stop();
+    watching = null;
+    clearAll();
+  };
+}
