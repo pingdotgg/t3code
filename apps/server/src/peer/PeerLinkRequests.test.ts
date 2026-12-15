@@ -780,6 +780,37 @@ it.effect("a code the box refuses fails the request with its reason, and links n
   ),
 );
 
+it.effect("a refused pairing code leaves the card open, so a corrected code links from it", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      yield* a.call({ url: b.url });
+      const card = yield* pendingCard(a);
+      yield* Effect.exit(
+        a.requests.answer({
+          threadId,
+          turnItemId: card.id,
+          answer: { type: "link", urls: [b.url], access: "auto", pairingCode: "not-a-real-code" },
+        }),
+      );
+      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "pending" });
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.requests.answer({
+        threadId,
+        turnItemId: card.id,
+        answer: { type: "link", urls: [b.url], access: "auto", pairingCode: pairing.credential },
+      });
+      expect(yield* cardOf(a)).toMatchObject({
+        linkStatus: "linked",
+        linkedEnvironmentId: box.environmentId,
+      });
+      const { messages } = yield* outcomeMessages(a);
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({ notification: { outcome: "completed" } });
+    }),
+  ),
+);
+
 it.effect("an agent below full access may not ask, and no card is shown", () =>
   Effect.gen(function* () {
     const a = yield* makeLaptop;
