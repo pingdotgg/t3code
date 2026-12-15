@@ -721,7 +721,8 @@ export const layerWithOptions = (
       };
       // Persists across idle closes; a confirmed archive stays archived on disk until resumed.
       const archivedNativeThreads = new Set<string>();
-      const inFlightArchiveTokens = new Map<string, Set<symbol>>();
+      // A resume during an archive drops its token, so the stale archive is not recorded.
+      const inFlightArchives = new Map<string, symbol>();
       const isProviderThreadArchived = (
         providerInstanceId: ProviderInstanceId,
         providerThread: Pick<OrchestrationV2ProviderThread, "nativeThreadRef">,
@@ -737,7 +738,7 @@ export const layerWithOptions = (
           const key = archivedNativeThreadKey(providerInstanceId, providerThread);
           if (key === undefined) return;
           archivedNativeThreads.delete(key);
-          inFlightArchiveTokens.delete(key);
+          inFlightArchives.delete(key);
         });
       const withConfirmedArchive = <A, E, R>(
         providerInstanceId: ProviderInstanceId,
@@ -746,34 +747,19 @@ export const layerWithOptions = (
       ): Effect.Effect<A, E, R> => {
         const key = archivedNativeThreadKey(providerInstanceId, providerThread);
         if (key === undefined) return effect;
-        return Effect.acquireUseRelease(
-          Effect.sync(() => {
-            const token = Symbol("provider-thread-archive");
-            let tokens = inFlightArchiveTokens.get(key);
-            if (tokens === undefined) {
-              tokens = new Set();
-              inFlightArchiveTokens.set(key, tokens);
-            }
-            tokens.add(token);
-            return token;
-          }),
-          (token) =>
-            effect.pipe(
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (inFlightArchiveTokens.get(key)?.has(token) === true) {
-                    archivedNativeThreads.add(key);
-                  }
-                }),
-              ),
-            ),
-          (token) =>
+        const token = Symbol("provider-thread-archive");
+        return Effect.sync(() => inFlightArchives.set(key, token)).pipe(
+          Effect.andThen(effect),
+          Effect.tap(() =>
             Effect.sync(() => {
-              const tokens = inFlightArchiveTokens.get(key);
-              if (tokens === undefined) return;
-              tokens.delete(token);
-              if (tokens.size === 0) inFlightArchiveTokens.delete(key);
+              if (inFlightArchives.get(key) === token) archivedNativeThreads.add(key);
             }),
+          ),
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlightArchives.get(key) === token) inFlightArchives.delete(key);
+            }),
+          ),
         );
       };
       const isViewed = (entry: LiveSessionEntry, providerThreadId?: ProviderThreadId) => {

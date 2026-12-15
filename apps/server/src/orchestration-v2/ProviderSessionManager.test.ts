@@ -54,7 +54,13 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as CodexAdapter from "./Adapters/CodexAdapter.ts";
+import {
+  CODEX_DEFAULT_INSTANCE_ID,
+  codexViewedIdlePolicy,
+  CodexProviderCapabilities,
+  makeCodexAdapter,
+  normalizeCodexThreadLoadModelSelection,
+} from "./Adapters/CodexAdapter.ts";
 import {
   codexRpcError,
   makeFakeCodexClient,
@@ -275,8 +281,7 @@ const layerGatedToolCallSweepProjectionStore = (sweeps: ToolCallSweepGate) =>
   ).pipe(Layer.provide(layerTestStores));
 
 const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
-const CodexCapabilities: OrchestrationV2ProviderCapabilities =
-  CodexAdapter.CodexProviderCapabilities;
+const CodexCapabilities: OrchestrationV2ProviderCapabilities = CodexProviderCapabilities;
 const ExclusiveCapabilities: OrchestrationV2ProviderCapabilities = {
   ...CodexCapabilities,
   sessions: {
@@ -505,7 +510,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: ProviderInstanceId.make("codex"),
     driver: CODEX_DRIVER,
-    viewedIdlePolicy: CodexAdapter.codexViewedIdlePolicy,
+    viewedIdlePolicy: codexViewedIdlePolicy,
     requiresInstallationWhileRunning: true,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
@@ -2077,7 +2082,7 @@ it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {
     name: "Codex load key",
-    normalizeThreadLoadModelSelection: CodexAdapter.normalizeCodexThreadLoadModelSelection,
+    normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
   },
 ])(
   "ProviderSessionManagerV2 opens one shared runtime, broadcasts events, and detaches threads independently ($name)",
@@ -2703,8 +2708,8 @@ it.effect(
             const serverConfig = yield* ProviderReplayHarness.makeReplayServerConfig(
               "codex-child-archive",
             ).pipe(Effect.orDie);
-            const adapter = yield* CodexAdapter.makeCodexAdapter({
-              instanceId: CodexAdapter.CODEX_DEFAULT_INSTANCE_ID,
+            const adapter = yield* makeCodexAdapter({
+              instanceId: CODEX_DEFAULT_INSTANCE_ID,
               settings: DEFAULT_CODEX_SETTINGS,
               environment: {},
               clientFactory: { open: () => Effect.succeed(fake.client) },
