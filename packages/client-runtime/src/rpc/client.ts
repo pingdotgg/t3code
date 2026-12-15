@@ -75,6 +75,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.moorageProductsSubscribe
   | typeof WS_METHODS.moorageWorkSubscribe
   | typeof WS_METHODS.scheduledTasksSubscribe
+  | typeof WS_METHODS.homeWidgetsSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport
