@@ -35,6 +35,10 @@ inputs:
     description: Release key password.
     required: false
     default: ""
+  google-services-json:
+    description: Firebase config for com.t3tools.nitrotrial. Empty builds without push.
+    required: false
+    default: ""
 
 outputs:
   apk:
@@ -97,6 +101,13 @@ runs:
     - name: Prepare native Android project
       shell: bash
       run: vp run --filter @t3tools/mobile-nitro prepare:native
+
+    - name: Write the Firebase config
+      if: inputs.google-services-json != ''
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.google-services-json }}
+      run: printf '%s' "$CONFIG" > apps/mobile-nitro/android/app/google-services.json
 
     - name: Build Android release APK
       id: build

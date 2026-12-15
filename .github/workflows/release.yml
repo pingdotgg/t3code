@@ -880,6 +880,7 @@ jobs:
           keystore-password: ${{ secrets.NITRO_ANDROID_KEYSTORE_PASSWORD }}
           key-alias: ${{ secrets.NITRO_ANDROID_KEY_ALIAS }}
           key-password: ${{ secrets.NITRO_ANDROID_KEY_PASSWORD }}
+          google-services-json: ${{ secrets.NITRO_ANDROID_GOOGLE_SERVICES_JSON }}
 
       - name: Name the APK
         id: apk
