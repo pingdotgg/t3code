@@ -93,7 +93,13 @@ Each listed person is a **User** or an **Operator**:
 
 An operator can run any command the bot's host account can run, so list only people you'd trust with that. Every operator turn is recorded in the audit log with who asked.
 
-**Unattended writes** is off by default. While it's off, the bot asks the operator before every file write or command in their turns. Turn it on and operator turns run in the bot's own mode without asking. A mistake, or instructions hidden in something the bot reads, then takes effect before anyone sees it. Your routines don't need this switch. They always run in the bot's own mode.
+**The bot asks before it writes for anyone but you.** Whatever the bot's mode, it asks the person who asked before every file write, command or other change in their turn, including changes to its own notes. Only that person can answer. You are never asked, and neither are your routines.
+
+When it asks an operator, they can also choose **Allow for 15 min**, **1 hour**, **4 hours** or **until end of day**. Until that window ends, their further writes on this bot run without asking, and each one is recorded in the audit log with the window and who asked. The window covers only that operator on that bot. Users always get a plain Yes or No.
+
+- **Longest write window** in the bot's editor caps the windows operators can choose. It's 4 hours unless you change it. Choose **None** to have the bot ask before every write. "End of day" is midnight on the computer the bot runs on.
+- The operator sees the open window above their message box, with the time left and **End now**. You see every open window in the bot's editor, under **Who can use it**, and can end any of them.
+- A window also ends straight away if the person stops being an operator or is removed from the list, or if the bot is turned off, killed or deleted. Restarting T3 Code ends every window. Asking resumes either way.
 
 ### Bot safety
 

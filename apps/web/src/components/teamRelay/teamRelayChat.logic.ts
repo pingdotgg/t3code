@@ -112,6 +112,30 @@ export function pendingRequests(items: ReadonlyArray<TeamRelayTimelineItem>) {
   return [...latest.values()].filter((request) => request.status === "pending");
 }
 
+/**
+ * This person's open write windows on bots in this conversation, from the bots' notices: each
+ * window's latest notice wins, and one past `expiresAt` (seconds) or ended is gone.
+ */
+export function activeWriteWindows(
+  items: ReadonlyArray<TeamRelayTimelineItem>,
+  me: string,
+  nowSeconds: number,
+) {
+  const latest = new Map<string, NonNullable<TeamRelayChatMessage["writeWindow"]>>();
+  for (const item of items) {
+    const window = item.kind === "message" ? item.message.writeWindow : undefined;
+    if (window !== undefined) latest.set(window.grantId, window);
+  }
+  return [...latest.values()].flatMap((window) =>
+    window.ended !== true &&
+    window.expiresAt !== undefined &&
+    window.expiresAt > nowSeconds &&
+    window.holders.includes(me)
+      ? [{ groupId: window.groupId, grantId: window.grantId, expiresAt: window.expiresAt }]
+      : [],
+  );
+}
+
 export function displayName(pubkey: string, people: ReadonlyArray<TeamRelayChatPerson>) {
   return people.find((person) => person.pubkey === pubkey)?.displayName ?? pubkey.slice(0, 8);
 }

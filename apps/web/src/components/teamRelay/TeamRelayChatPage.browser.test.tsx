@@ -413,6 +413,81 @@ describe("TeamRelayChatPage", () => {
   });
 });
 
+describe("Messaging write windows", () => {
+  it("offers an operator windows on a bot's question, and shows an open one with End now", async () => {
+    const HELPER = "c".repeat(64);
+    // On the minute, so the bar's whole minutes left are exact.
+    const now = 1_765_000_020_000;
+    vi.setSystemTime(now);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const expiresAt = now / 1000 + 90 * 60;
+    const messages = [
+      {
+        id: "m2",
+        author: HELPER,
+        createdAt: 1_765_000_000,
+        content: "Me, may I go ahead?",
+        edited: false,
+        attachments: [],
+        approval: {
+          groupId: "t3-bot",
+          requestId: "request-1",
+          askers: [ME],
+          writeWindows: ["once" as const, "15m" as const, "1h" as const],
+        },
+      },
+      {
+        id: "m3",
+        author: HELPER,
+        createdAt: 1_765_000_010,
+        content: "Me, I'll make your writes here without asking for an hour.",
+        edited: false,
+        attachments: [],
+        writeWindow: { groupId: "t3-bot", grantId: "ww_1", holders: [ME], expiresAt },
+      },
+    ];
+    setup({
+      overview: overview({
+        people: [
+          { pubkey: ME, displayName: "Me" },
+          { pubkey: HELPER, displayName: "Helper", bot: true as const },
+        ],
+      }),
+      history: { messages, activity: [], hasMore: false },
+    });
+    await using _ = await renderAt("g:general");
+    await expect.element(page.getByRole("button", { name: "Allow once" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Allow for 15 min" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Yes" })).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Allow for 1 hour" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "threadAction",
+        groupId: "t3-bot",
+        action: "answer_approval",
+        requestId: "request-1",
+        decision: "accept",
+        writeWindow: "1h",
+      },
+    });
+
+    await expect.element(page.getByRole("status").getByText(/1 h 3[01] min left/)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "End now" }));
+    expect(state.run).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        _tag: "threadAction",
+        groupId: "t3-bot",
+        action: "answer_approval",
+        endWriteWindow: "ww_1",
+      },
+    });
+  });
+});
+
 describe("Messaging collaboration", () => {
   const mine = (id: string, content: string, extra: Record<string, unknown> = {}) => ({
     id,

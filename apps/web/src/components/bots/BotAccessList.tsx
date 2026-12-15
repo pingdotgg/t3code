@@ -1,11 +1,16 @@
-import type { TeamRelayPeopleCandidates } from "@t3tools/contracts";
+import {
+  BOT_WRITE_WINDOW_CHOICES,
+  DEFAULT_BOT_MAX_WRITE_WINDOW,
+  type TeamRelayPeopleCandidates,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Switch } from "../ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
+import { useWriteWindowLabels } from "./writeWindowLabels";
 import {
   addAccessPerson,
   removeAccessPerson,
@@ -14,8 +19,8 @@ import {
 } from "./botEditor.logic";
 
 /**
- * Who a team bot serves: everyone in the org, or only the people listed here. Operators drive it
- * like its owner for their turn; Unattended writes lets their turns stop asking before each write.
+ * Who a team bot serves: everyone in the org, or only the people listed here. Everyone but the
+ * owner is asked before each write; an operator's Yes may open a window up to the owner's cap.
  */
 export function BotAccessList({
   candidates,
@@ -23,6 +28,7 @@ export function BotAccessList({
   draft,
   set,
   canOperate,
+  openWindows,
 }: {
   /** People who can be listed, from Team Relay; null while loading. */
   readonly candidates: TeamRelayPeopleCandidates["people"] | null;
@@ -30,8 +36,12 @@ export function BotAccessList({
   readonly draft: BotDraft;
   readonly set: (patch: Partial<BotDraft>) => void;
   readonly canOperate: boolean;
+  /** The bot's open write windows, once it is saved. */
+  readonly openWindows?: ReactNode;
 }) {
   const gt = useGT();
+  const labels = useWriteWindowLabels();
+  const maxWindow = draft.access.maxWriteWindow ?? DEFAULT_BOT_MAX_WRITE_WINDOW;
   const access = draft.access;
   const listed = access.mode === "listed";
   const unlisted = (candidates ?? []).filter(
@@ -148,10 +158,10 @@ export function BotAccessList({
         </div>
       ) : null}
 
-      <label className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-4">
         <span className="min-w-0 space-y-1">
           <span className="block text-sm text-foreground">
-            <T>Unattended writes</T>
+            <T>Longest write window</T>
           </span>
           <span className="flex max-w-2xl items-start gap-1.5 text-pretty text-xs leading-normal text-muted-foreground">
             <TriangleAlertIcon
@@ -159,21 +169,34 @@ export function BotAccessList({
               className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
             />
             <T>
-              When off, the bot asks an operator before every write and command in their turns. When
-              on, it runs them in the bot's own mode without asking, so a mistake, or instructions
-              hidden in what it reads, takes effect before anyone sees it.
+              The bot asks anyone but you before each write and command. When it asks an operator,
+              they can also allow their writes for a while, up to this long. Until the window ends,
+              a mistake, or instructions hidden in what the bot reads, takes effect before anyone
+              sees it.
             </T>
           </span>
         </span>
-        <Switch
-          checked={access.unattendedWrites}
+        <Select
           disabled={!canOperate}
-          onCheckedChange={(checked) =>
-            set({ access: { ...access, unattendedWrites: Boolean(checked) } })
-          }
-          aria-label={gt`Unattended writes`}
-        />
-      </label>
+          value={maxWindow}
+          onValueChange={(next) => {
+            const choice = BOT_WRITE_WINDOW_CHOICES.find((candidate) => candidate === next);
+            if (choice !== undefined) set({ access: { ...access, maxWriteWindow: choice } });
+          }}
+        >
+          <SelectTrigger aria-label={gt`Longest write window`} className="w-auto shrink-0">
+            <SelectValue>{labels.max(maxWindow)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {BOT_WRITE_WINDOW_CHOICES.map((choice) => (
+              <SelectItem key={choice} value={choice} label={labels.max(choice)}>
+                {labels.max(choice)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </div>
+      {openWindows}
     </div>
   );
 }

@@ -52,9 +52,12 @@ and permission claims match what the protocol can enforce.
 - **Bot tool fences are native or absent.** Declare `toolPolicy: native` only when the adapter keeps
   tools outside a bot's policy from the model and refuses any it still calls, and asks for every
   write even where the user's own provider settings would allow it. The bot's own runtime mode
-  still decides which allowed calls run unasked, except that `bot.askEveryWrite` (an operator's
-  turn on a team bot whose Unattended writes is off) turns off every unasked path, brain writes
-  included. `bot.askerOperator` lifts only the shell and brain-folder fences; routine changes stay
+  still decides which allowed calls run unasked, except that `bot.askEveryWrite` (any turn on a
+  team bot but its owner's) turns off every unasked path, brain writes included. An operator's
+  open write window (`bot.writeWindow`, `bots/BotWriteWindows.ts`) restores those paths per call,
+  not per turn, because a window opens, runs out or ends mid-turn; the adapter must ask the store
+  on each call and let it through only after the store has audited it. `bot.askerOperator` lifts
+  only the shell and brain-folder fences; routine changes stay
   proposals, and NEVER_FOR_BOTS and the hard nos apply to every asker. Team bots require that fence,
   and personal bots use it wherever available. Without it, only a personal bot acting for its owner
   (T3, a verified owner DM, or its own routines) may run or delegate.

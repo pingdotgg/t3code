@@ -41,6 +41,7 @@ import {
 import { summarizeBotCapabilities } from "./botGuardrails.logic";
 import { BotGatewayAbilities } from "./BotGatewayAbilities";
 import { BotAccessList } from "./BotAccessList";
+import { BotWriteGrants } from "./BotWriteWindows";
 import { BotOwnerGateway } from "./BotOwnerGateway";
 import {
   BotApprovalPolicySelect,
@@ -336,8 +337,9 @@ function Abilities({
 
 function Access({
   environmentId,
+  savedBot,
   ...props
-}: SectionProps & { readonly environmentId: EnvironmentId }) {
+}: SectionProps & { readonly environmentId: EnvironmentId; readonly savedBot: Bot | undefined }) {
   const gt = useGT();
   const messages = useMessages();
   const listed = props.draft.access.mode === "listed";
@@ -362,6 +364,11 @@ function Access({
       <BotAccessList
         candidates={candidates.data?.people ?? null}
         candidatesFailed={candidates.error !== null}
+        openWindows={
+          savedBot?.kind === "team" ? (
+            <BotWriteGrants environmentId={environmentId} botId={savedBot.id} />
+          ) : null
+        }
         {...props}
       />
     </Section>
@@ -820,7 +827,9 @@ export function BotEditorSections({
         tools={tools}
         ownerGateway={{ ownerGatewayServers, environmentId, savedBot }}
       />
-      {props.draft.kind === "team" ? <Access {...props} environmentId={environmentId} /> : null}
+      {props.draft.kind === "team" ? (
+        <Access {...props} environmentId={environmentId} savedBot={savedBot} />
+      ) : null}
       <Wake {...props} />
       <Safety {...props} />
       <Workspace {...props} projects={projects} selectedProject={selectedProject} />

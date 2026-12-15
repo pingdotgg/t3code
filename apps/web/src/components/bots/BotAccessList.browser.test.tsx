@@ -33,26 +33,27 @@ function Harness() {
 }
 
 describe("BotAccessList", () => {
-  it("lists people, makes one an operator, and keeps Unattended writes off until asked", async () => {
+  it("lists people, makes one an operator, and caps their write windows at 4 hours until changed", async () => {
     await using _ = await render(<Harness />);
     await expect
       .element(page.getByText("Only you can use the shell.", { exact: false }))
       .toBeVisible();
-    const unattended = page.getByRole("switch", { name: "Unattended writes" });
-    await expect.element(unattended).not.toBeChecked();
+    const longest = page.getByRole("combobox", { name: "Longest write window" });
+    await expect.element(longest).toHaveTextContent("4 hours");
 
     await page.getByRole("button", { name: "Only people I list" }).click();
     await expect.element(page.getByText("Nobody else is listed yet.")).toBeVisible();
     await page.getByRole("combobox", { name: "Add a person" }).click();
     await page.getByRole("option", { name: "Bryant" }).click();
     await page.getByRole("button", { name: "Operator" }).click();
-    await unattended.click();
+    await longest.click();
+    await page.getByRole("option", { name: "1 hour" }).click();
 
     expect(saved.at(-1)).toEqual({
       ...DEFAULT_BOT_ACCESS,
       mode: "listed",
       people: [{ personId: "p-bryant", displayName: "Bryant", level: "operator" }],
-      unattendedWrites: true,
+      maxWriteWindow: "1h",
     });
     await page.getByRole("button", { name: "Remove Bryant" }).click();
     expect(saved.at(-1)?.people).toEqual([]);

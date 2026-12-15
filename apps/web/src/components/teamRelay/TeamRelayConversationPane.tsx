@@ -61,7 +61,9 @@ import {
   nextReadCursor,
   pendingRequests,
   saveBase64File,
+  activeWriteWindows,
 } from "./teamRelayChat.logic";
+import { TeamRelayWriteWindowBar } from "./TeamRelayWriteWindowBar";
 import {
   cachedTeamRelayImagePreview,
   loadTeamRelayImagePreview,
@@ -388,13 +390,14 @@ export function TeamRelayConversationPane({
     },
     onDownload: (attachment) => void download(attachment),
     imagePreviews,
-    onAnswer: (approval, decision) =>
+    onAnswer: (approval, decision, writeWindow) =>
       void act({
         _tag: "threadAction",
         groupId: approval.groupId,
         action: "answer_approval",
         requestId: approval.requestId,
         decision,
+        ...(writeWindow === undefined ? {} : { writeWindow }),
       }),
     renderPerson: (pubkey, children) => (
       <TeamRelayPersonPopover
@@ -423,6 +426,7 @@ export function TeamRelayConversationPane({
   };
 
   const requests = thread ? pendingRequests(items) : [];
+  const writeWindows = activeWriteWindows(items, overview.me, Math.floor(presenceNow / 1000));
 
   const header = (
     <TeamRelayConversationHeader
@@ -595,6 +599,21 @@ export function TeamRelayConversationPane({
               ))}
             </div>
           ) : null}
+          {writeWindows.map((window) => (
+            <TeamRelayWriteWindowBar
+              key={window.grantId}
+              expiresAt={window.expiresAt}
+              busy={busy}
+              onEnd={() =>
+                void act({
+                  _tag: "threadAction",
+                  groupId: window.groupId,
+                  action: "answer_approval",
+                  endWriteWindow: window.grantId,
+                })
+              }
+            />
+          ))}
           <div className="w-full px-3 pt-2 pb-3 @md/pane:px-5">
             <div className="chat-content-lane">
               {archived ? (

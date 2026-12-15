@@ -177,7 +177,7 @@ describe("team bot access", () => {
     expect(removeAccessPerson(operator, "p-bryant").people).toEqual([]);
   });
 
-  it("sends the access list for team bots only, Unattended writes off by default", () => {
+  it("sends the access list for team bots only, with no window cap until the owner picks one", () => {
     const access = {
       ...addAccessPerson(DEFAULT_BOT_ACCESS, bryant),
       mode: "listed" as const,
@@ -186,7 +186,8 @@ describe("team bot access", () => {
       { ...EMPTY_BOT_DRAFT, name: "Sync", kind: "team", access },
       selection,
     );
-    expect(team.access).toEqual({ ...access, unattendedWrites: false });
+    expect(team.access).toEqual(access);
+    expect(team.access?.maxWriteWindow).toBeUndefined();
     const personal = botUpsertInput({ ...EMPTY_BOT_DRAFT, name: "Pal", access }, selection);
     expect(personal.access).toBeUndefined();
   });

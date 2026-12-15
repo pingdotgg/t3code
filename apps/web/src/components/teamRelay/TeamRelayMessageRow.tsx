@@ -1,4 +1,5 @@
 import {
+  type BotWriteWindowChoice,
   EnvironmentId,
   ThreadId,
   type TeamRelayAttachment,
@@ -37,6 +38,7 @@ import { m } from "~/i18n/messages";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
+import { useWriteWindowLabels } from "../bots/writeWindowLabels";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -131,6 +133,8 @@ export interface TeamRelayMessageHandlers {
   readonly onAnswer: (
     approval: NonNullable<TeamRelayChatMessage["approval"]>,
     decision: "accept" | "decline",
+    /** An operator's Yes that also lets their further writes on the bot skip asking for a while. */
+    writeWindow?: BotWriteWindowChoice,
   ) => void;
   readonly onOpenThread: (groupId: string) => void;
 }
@@ -142,6 +146,61 @@ function AgentBadge() {
         <T context="label on a chat message an AI agent sent for a person">Sent by agent</T>
       </span>
     </Badge>
+  );
+}
+
+/** Yes/No, or for a team bot's operator, Allow once, a few write windows, and No. */
+function TeamRelayApprovalButtons({
+  approval,
+  disabled,
+  onAnswer,
+}: {
+  readonly approval: NonNullable<TeamRelayChatMessage["approval"]>;
+  readonly disabled: boolean;
+  readonly onAnswer: TeamRelayMessageHandlers["onAnswer"];
+}) {
+  const gt = useGT();
+  const labels = useWriteWindowLabels();
+  const windows = approval.writeWindows ?? [];
+  if (windows.length === 0) {
+    return (
+      <div className="mt-1 flex gap-1">
+        {(["accept", "decline"] as const).map((decision) => (
+          <Button
+            key={decision}
+            size="xs"
+            variant={decision === "accept" ? "default" : "outline"}
+            disabled={disabled}
+            onClick={() => onAnswer(approval, decision)}
+          >
+            {decision === "accept" ? gt`Yes` : gt`No`}
+          </Button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap gap-1" role="group" aria-label={gt`Answer the bot`}>
+      {windows.map((choice) => (
+        <Button
+          key={choice}
+          size="xs"
+          variant={choice === "once" ? "default" : "outline"}
+          disabled={disabled}
+          onClick={() => onAnswer(approval, "accept", choice === "once" ? undefined : choice)}
+        >
+          {labels.choice(choice)}
+        </Button>
+      ))}
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={disabled}
+        onClick={() => onAnswer(approval, "decline")}
+      >
+        {gt`No`}
+      </Button>
+    </div>
   );
 }
 
@@ -400,19 +459,11 @@ export function TeamRelayMessageRow({
           <div className="flex items-center gap-2">{meta}</div>
         ) : null}
         {!item.removed && message.approval !== undefined ? (
-          <div className="mt-1 flex gap-1">
-            {(["accept", "decline"] as const).map((decision) => (
-              <Button
-                key={decision}
-                size="xs"
-                variant={decision === "accept" ? "default" : "outline"}
-                disabled={busy || !asker}
-                onClick={() => handlers.onAnswer(message.approval!, decision)}
-              >
-                {decision === "accept" ? gt`Yes` : gt`No`}
-              </Button>
-            ))}
-          </div>
+          <TeamRelayApprovalButtons
+            approval={message.approval}
+            disabled={busy || !asker}
+            onAnswer={handlers.onAnswer}
+          />
         ) : null}
         {!item.removed && canOpenBotThread ? (
           <div>

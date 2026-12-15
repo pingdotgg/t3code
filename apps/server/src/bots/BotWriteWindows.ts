@@ -38,7 +38,7 @@ export const offeredWriteWindows = (
   );
 
 /** When a window chosen at `nowMillis` ends; `end-of-day` is the next midnight on this host. */
-export const writeWindowEnd = (choice: BotWriteWindowChoice, nowMillis: number) => {
+const writeWindowEnd = (choice: BotWriteWindowChoice, nowMillis: number) => {
   const fixed = FIXED_MILLIS[choice];
   if (fixed !== undefined) return nowMillis + fixed;
   if (choice !== "end-of-day") return nowMillis;
