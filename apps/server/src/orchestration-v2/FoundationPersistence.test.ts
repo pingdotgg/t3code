@@ -1123,11 +1123,10 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         live.map((stored) => stored.sequence),
         [completed!.sequence],
       );
-      // Both subscribers get one shared projection, so the live budget sizes it once.
+      // Both subscribers share one projected copy and the live budget estimates size without JSON.stringify.
       assert.strictEqual(otherLive[0], live[0]);
-      assert.lengthOf(
+      assert.isEmpty(
         stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-        1,
       );
       assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
       for (const stored of [...replay, ...live]) {
