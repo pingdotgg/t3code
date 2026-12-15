@@ -1328,6 +1328,9 @@ export function absoluteFilePathMatches(
   text: string,
   windowsDrivePaths?: boolean,
 ): Array<{ index: number; path: string }> {
+  if (!text.includes("/") && (windowsDrivePaths === false || !text.includes("\\"))) {
+    return [];
+  }
   const paths: Array<{ index: number; path: string }> = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
