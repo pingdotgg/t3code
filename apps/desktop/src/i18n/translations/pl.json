@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "Nie udało się uruchomić T3 Code",
   "eb7a98801da6a8d7": "Ten katalog domowy T3 jest niedostępny",
+  "16d8ef819cd71e68": [
+    "Aby ten serwer dalej działał, wybierz „Użyj działającego serwera”. T3 Code uruchomi się ponownie bez własnego serwera. Następnie wykonaj `t3 pair --base-dir ",
+    ["home"],
+    "` i otwórz wyświetlony link, aby się połączyć."
+  ],
+  "c22c72ab0f1db325": "Użyj działającego serwera",
   "a296e790f9a214aa": ["Przełączyć na ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Przełączenie zamknie ",

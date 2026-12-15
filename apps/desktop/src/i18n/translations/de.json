@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "T3 Code konnte nicht gestartet werden",
   "eb7a98801da6a8d7": "Dieses T3-Home ist nicht verfügbar",
+  "16d8ef819cd71e68": [
+    "Damit dieser Server weiterläuft, wähle „Laufenden Server verwenden“. T3 Code startet dann ohne eigenen Server neu. Führe danach `t3 pair --base-dir ",
+    ["home"],
+    "` aus und öffne den ausgegebenen Link, um dich zu verbinden."
+  ],
+  "c22c72ab0f1db325": "Laufenden Server verwenden",
   "a296e790f9a214aa": ["Zu ", ["requestedApp"], " wechseln?"],
   "0ce4afa127b42905": [
     "Beim Wechsel wird ",

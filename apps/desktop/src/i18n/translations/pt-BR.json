@@ -1,6 +1,12 @@
 {
   "eb8939d7f18bd058": "O T3 Code não conseguiu iniciar",
   "eb7a98801da6a8d7": "Este T3 home não está disponível",
+  "16d8ef819cd71e68": [
+    "Para manter esse servidor em execução, escolha Usar o servidor em execução. O T3 Code reinicia sem o próprio servidor. Depois, execute `t3 pair --base-dir ",
+    ["home"],
+    "` e abra o link exibido para conectar."
+  ],
+  "c22c72ab0f1db325": "Usar o servidor em execução",
   "a296e790f9a214aa": ["Mudar para ", ["requestedApp"], "?"],
   "0ce4afa127b42905": [
     "Ao mudar, ",
