@@ -12,7 +12,7 @@ import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import { gitBool } from "./checkpointCaptureIndex.ts";
+import { isPartialCloneConfig, partialCloneConfig } from "./gitPartialClone.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 
 export interface CheckpointShadowRepo {
@@ -305,21 +305,9 @@ export const make = (options: {
     const config = yield* execute({
       operation,
       cwd: repo.repoDir,
-      args: [
-        ...gitDirArgs(path.dirname(repo.commonObjectsDir)),
-        "config",
-        "-z",
-        "--get-regexp",
-        "^(extensions\\.partialclone|remote\\..+\\.promisor)$",
-      ],
-      allowNonZeroExit: true,
+      ...partialCloneConfig(path.dirname(repo.commonObjectsDir)),
     });
-    const partial = config.stdout.split("\0").some((record) => {
-      const newline = record.indexOf("\n");
-      const key = newline === -1 ? record : record.slice(0, newline);
-      const value = newline === -1 ? null : record.slice(newline + 1);
-      return key === "extensions.partialclone" ? Boolean(value) : key !== "" && gitBool(value);
-    });
+    const partial = isPartialCloneConfig(config.stdout);
     partialSources.set(repo.repoDir, partial);
     return partial;
   });

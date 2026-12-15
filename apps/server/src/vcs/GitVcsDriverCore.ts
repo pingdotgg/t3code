@@ -53,6 +53,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.ts";
+import { isPartialCloneConfig, partialCloneConfig } from "./gitPartialClone.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -187,6 +188,7 @@ const FETCHED_OBJECTS_REPACK_INTERVAL = Duration.hours(1);
 // As long as Git itself waits after a failed `gc --auto` (`gc.logExpiry`).
 const FETCHED_OBJECTS_REPACK_FAILURE_COOLDOWN = Duration.days(1);
 const FETCHED_OBJECTS_REPACK_TIMEOUT = Duration.minutes(5);
+const FETCHED_OBJECTS_GC_TIMEOUT = Duration.minutes(10);
 // Git's defaults for `gc.autoPackLimit` and `gc.auto`.
 const FETCHED_OBJECTS_PACK_LIMIT = 50;
 export const FETCHED_OBJECTS_LOOSE_LIMIT = 6_700;
@@ -291,7 +293,7 @@ interface ExecuteGitOptions {
   stdin?: string | Uint8Array | undefined;
   timeoutMs?: number | null | undefined;
   allowNonZeroExit?: boolean | undefined;
-  fallbackErrorDetail?: string | undefined;
+  fallbackErrorDetail?: string | ((stderr: string) => string | undefined) | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   maxOutputBytes?: number | undefined;
   appendTruncationMarker?: boolean | undefined;
@@ -812,6 +814,20 @@ function checkoutFailureDetail(stderr: string): string {
   return CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)
     ? "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
     : "git checkout failed";
+}
+
+function repackFailureDetail(stderr: string): string | undefined {
+  const diagnostics = stderr
+    .trimEnd()
+    .split(/\r?\n/)
+    .slice(-4)
+    .filter(
+      (line) =>
+        line === "fatal: cannot use internal rev list with --stdin-packs" ||
+        line === "fatal: failed to run repack" ||
+        /^fatal: bad (?:tree |commit |blob |tag )?object [0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(line),
+    );
+  return diagnostics.join("\n") || undefined;
 }
 
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
@@ -1956,11 +1972,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return Effect.succeed(result);
         }
         const reason = classifyGitFailure(result.stderr);
+        const detail =
+          typeof options.fallbackErrorDetail === "function"
+            ? options.fallbackErrorDetail(result.stderr)
+            : options.fallbackErrorDetail;
         return Effect.fail(
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail: detail ?? gitFailureDetail(reason),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -2261,13 +2281,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const packs = Number(/^packs: (\d+)$/m.exec(counts)?.[1] ?? 0);
     const loose = Number(/^count: (\d+)$/m.exec(counts)?.[1] ?? 0);
     if (packs <= FETCHED_OBJECTS_PACK_LIMIT && loose <= FETCHED_OBJECTS_LOOSE_LIMIT) return;
-    if (!(yield* supportsGitVersion(cwd, 41))) return;
-    yield* runGit(
-      "GitVcsDriver.repackFetchedObjects",
-      cwd,
-      ["--git-dir", gitCommonDir, "repack", "-d", "-l", "-q", "--geometric=2"],
-      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT) },
-    );
+    const operation = "GitVcsDriver.repackFetchedObjects";
+    const useAutoGc =
+      !(yield* supportsGitVersion(cwd, 53)) &&
+      isPartialCloneConfig(
+        (yield* execute({ operation, cwd, ...partialCloneConfig(gitCommonDir) })).stdout,
+      );
+    if (!useAutoGc && !(yield* supportsGitVersion(cwd, 41))) return;
+    const args = useAutoGc
+      ? [
+          "-c",
+          `gc.auto=${FETCHED_OBJECTS_LOOSE_LIMIT}`,
+          "-c",
+          `gc.autoPackLimit=${FETCHED_OBJECTS_PACK_LIMIT}`,
+          "-c",
+          "gc.autoDetach=false",
+          "gc",
+          "--auto",
+          "--quiet",
+        ]
+      : ["repack", "-d", "-l", "-q", "--geometric=2"];
+    yield* executeGitWithStableDiagnostics(operation, cwd, ["--git-dir", gitCommonDir, ...args], {
+      env: { ...STATUS_UPSTREAM_REFRESH_ENV, GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+      timeoutMs: Duration.toMillis(
+        useAutoGc ? FETCHED_OBJECTS_GC_TIMEOUT : FETCHED_OBJECTS_REPACK_TIMEOUT,
+      ),
+      fallbackErrorDetail: repackFailureDetail,
+    }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
   });
 
   // Runs apart from the status that schedules it, which only needs the fetched refs. A repack

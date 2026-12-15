@@ -6417,6 +6417,78 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    const makeRepackDriver = Effect.fnUntraced(function* (cwd: string) {
+      const packCount = git(cwd, ["count-objects", "-v"]).pipe(
+        Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
+      );
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const repackStarted = yield* Deferred.make<"gc" | "geometric">();
+      const releaseRepack = yield* Deferred.make<void>();
+      const repackExits = yield* Queue.unbounded<number>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (
+            !ChildProcess.isStandardCommand(command) ||
+            (!command.args.includes("--geometric=2") && !command.args.includes("gc"))
+          ) {
+            return yield* delegate.spawn(command);
+          }
+          yield* Deferred.succeed(repackStarted, command.args.includes("gc") ? "gc" : "geometric");
+          yield* Deferred.await(releaseRepack);
+          const handle = yield* delegate.spawn(command);
+          return ChildProcessSpawner.makeHandle({
+            ...handle,
+            exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
+          });
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      return { driver, packCount, repackStarted, releaseRepack, repackExits };
+    });
+
+    it.effect("consolidates a partial clone's fetched packs without running repository hooks", () =>
+      Effect.gen(function* () {
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const cwd = yield* makeTmpDir();
+        const files = Array.from({ length: 51 }, (_, index) => `file-${index}`);
+        for (const file of files) yield* writeTextFile(remote, file, file);
+        yield* initRepoWithCommit(remote);
+        yield* git(remote, ["config", "uploadpack.allowFilter", "true"]);
+        yield* git(cwd, [
+          "clone",
+          "--filter=blob:none",
+          "--no-checkout",
+          NodeURL.pathToFileURL(remote).href,
+          ".",
+        ]);
+        // Git fetches each missing blob into its own promisor pack.
+        yield* gitWithStdin(
+          cwd,
+          ["cat-file", "--batch"],
+          files.map((file) => `HEAD:${file}\n`).join(""),
+        );
+        const hooks = yield* makeTmpDir();
+        NodeFS.writeFileSync(NodePath.join(hooks, "pre-auto-gc"), "#!/bin/sh\nexit 1\n", {
+          mode: 0o755,
+        });
+        yield* git(cwd, ["config", "core.hooksPath", hooks]);
+        const { driver, packCount, repackStarted, releaseRepack, repackExits } =
+          yield* makeRepackDriver(cwd);
+        const before = yield* packCount;
+        assert.isAbove(before, 50);
+
+        yield* Deferred.succeed(releaseRepack, undefined);
+        yield* driver.statusDetailsRemote(cwd);
+        const exitCode = yield* Queue.take(repackExits);
+        assert.isBelow(yield* packCount, before);
+        assert.equal(yield* Deferred.await(repackStarted), gitAtLeast(53) ? "geometric" : "gc");
+        assert.equal(exitCode, 0);
+        yield* git(cwd, ["fsck", "--strict"]);
+      }),
+    );
+
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
@@ -6433,33 +6505,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             Effect.andThen(git(cwd, ["repack", "-d", "-q"])),
           ),
         );
-        const packCount = git(cwd, ["count-objects", "-v"]).pipe(
-          Effect.map((stdout) => Number(stdout.match(/^packs: (\d+)$/m)?.[1])),
-        );
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const repackStarted = yield* Deferred.make<void>();
-        const releaseRepack = yield* Deferred.make<void>();
-        const repackExits = yield* Queue.unbounded<number>();
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (
-              !ChildProcess.isStandardCommand(command) ||
-              !command.args.includes("--geometric=2")
-            ) {
-              return yield* delegate.spawn(command);
-            }
-            yield* Deferred.succeed(repackStarted, undefined);
-            yield* Deferred.await(releaseRepack);
-            const handle = yield* delegate.spawn(command);
-            return ChildProcessSpawner.makeHandle({
-              ...handle,
-              exitCode: handle.exitCode.pipe(Effect.tap((code) => Queue.offer(repackExits, code))),
-            });
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
+        const { driver, packCount, repackStarted, releaseRepack, repackExits } =
+          yield* makeRepackDriver(cwd);
 
         yield* pileUpPacks;
         yield* git(cwd, ["push", "origin", "HEAD"]);
@@ -6467,7 +6514,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
 
         const status = yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
-        yield* Deferred.await(repackStarted);
+        assert.equal(yield* Deferred.await(repackStarted), "geometric");
         assert.equal((yield* Fiber.join(status)).behindCount, 1);
         yield* Deferred.succeed(releaseRepack, undefined);
         assert.equal(yield* Queue.take(repackExits), 0);
