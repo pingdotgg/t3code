@@ -1865,6 +1865,33 @@ describe("buildThreadFeed", () => {
     expect(present(finalAnswer, { ...run, runId: RunId.make("run-later") }).at(-1)).toBe(
       "thinking",
     );
+    // A child still running behind later parent work means the run is not done.
+    const child: OrchestrationV2TurnItem = {
+      ...base("item-child", "2026-06-20T00:00:02.000Z", 1),
+      status: "running",
+      completedAt: null,
+      type: "subagent",
+      subagentId: NodeId.make("item-child"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: sourceThreadId,
+      prompt: "Inspect",
+      result: null,
+    };
+    expect(
+      deriveThreadFeedPresentation(
+        buildThreadFeed(
+          [userMessage(), child, command(), finalAnswer].map((item, index) =>
+            projected(item, index),
+          ),
+        ),
+        run,
+        new Set(),
+        new Set(),
+        startedAt,
+      ).at(-1)?.type,
+    ).toBe("thinking");
   });
   it("hides tool calls or everything but the final answer", () => {
     const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;

@@ -2628,7 +2628,14 @@ export function deriveThreadFeedPresentation(
         lastFeedEntry.message.id === latestReply.id &&
         latestReplyItem?.phase === "final_answer" &&
         latestReplyItem.delivery !== "async" &&
-        runningSubagentsAtRunTail(feed, activeRunId) === 0));
+        !feed.some(
+          (entry) =>
+            entry.type === "activity-group" &&
+            entry.runId === activeRunId &&
+            entry.activities.some(({ projectedItem }) =>
+              isLiveSubagentTurnItem(projectedItem.item),
+            ),
+        )));
   if (
     isWorking &&
     activeWorkStartedAt !== null &&

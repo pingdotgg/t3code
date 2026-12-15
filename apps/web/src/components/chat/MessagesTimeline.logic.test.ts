@@ -740,11 +740,15 @@ describe("deriveMessagesTimelineRows", () => {
     expect(streamingReply.at(-1)?.id).toBe("assistant-entry");
     expect(streamingReply.some((row) => row.kind === "thinking")).toBe(false);
 
-    const completedReply = (phase?: "final_answer") =>
+    const completedReply = (
+      phase?: "final_answer",
+      earlier: Parameters<typeof deriveMessagesTimelineRows>[0]["timelineEntries"] = [],
+    ) =>
       deriveMessagesTimelineRows({
         ...input,
         timelineEntries: [
           ...input.timelineEntries,
+          ...earlier,
           {
             id: "assistant-entry",
             kind: "message" as const,
@@ -765,6 +769,30 @@ describe("deriveMessagesTimelineRows", () => {
     expect(completedReply("final_answer").some((row) => row.kind === "thinking")).toBe(false);
     // Untagged replies may be narration before a slow tool call, so Thinking stays.
     expect(completedReply().at(-1)?.kind).toBe("thinking");
+    // A child still running behind later parent work means the run is not done.
+    const childThenCommand = completedReply("final_answer", [
+      {
+        kind: "event",
+        id: "child",
+        createdAt: "2026-01-01T00:00:02Z",
+        projectedItem: {
+          item: { type: "subagent", status: "running", runId: "turn-1" },
+        } as never,
+      },
+      {
+        kind: "work",
+        id: "command",
+        createdAt: "2026-01-01T00:00:03Z",
+        entry: {
+          id: "command",
+          createdAt: "2026-01-01T00:00:03Z",
+          runId: "turn-1" as never,
+          label: "Ran command",
+          tone: "tool",
+        },
+      },
+    ]);
+    expect(childThenCommand.some((row) => row.kind === "thinking")).toBe(true);
   });
 
   it("keeps an actually running tool in the shared activity row", () => {
