@@ -1604,7 +1604,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         if (phase === "after_usage") {
           phase = "in_tools";
           pendingSteerAnswer = false;
-          return hasPendingSteers ? "mark_step_complete" : "none";
+          if (hasPendingSteers) return "mark_step_complete";
+          // Text before a same-step plan is narration, also after the steer was read.
+          return answeringSteer ? "discard_step_text" : "none";
         }
         if (phase === "in_tools") {
           return hasPendingSteers && !hasCompletedPreSteerReply ? "mark_step_complete" : "none";

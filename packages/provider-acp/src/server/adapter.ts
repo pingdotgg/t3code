@@ -2111,6 +2111,7 @@ export interface AcpPromptSteerBoundary {
   }) =>
     | "mark_reply_complete"
     | "mark_step_complete"
+    | "discard_step_text"
     | "release_deferred"
     | "finalize_reply"
     | "none";
@@ -4709,8 +4710,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             context.completedPreSteerStep = {
               reply: reply !== null && reply.text.trim().length > 0 ? reply : null,
             };
-          } else if (action === "mark_step_complete") {
-            context.completedPreSteerStep = { reply: null };
+          } else if (action === "mark_step_complete" || action === "discard_step_text") {
+            if (action === "mark_step_complete") context.completedPreSteerStep = { reply: null };
             if (
               update.sessionUpdate === "plan" ||
               update.sessionUpdate === "plan_update" ||

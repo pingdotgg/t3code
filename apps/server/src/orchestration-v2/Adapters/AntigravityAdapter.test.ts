@@ -2124,9 +2124,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     it.effect.each([
       {
         label:
-          "keeps pre- and post-steer narration out of final_answer around usage_update -> tool_call",
+          "keeps pre- and post-steer narration out of final_answer around same-step tools and plans",
         preToolText: "Let me inspect the handler first.",
-        postToolText: "Got it, running the follow-up tool.",
+        postToolText: "Got it, recording the remaining checks.",
         run: Effect.fn("case.narrationTools")(function* (agy: SteerHarness, steer: SendSteer) {
           yield* agy.send(u.thought("Planning step 1."));
           yield* agy.send(u.msg("Let me inspect the handler first."));
@@ -2139,10 +2139,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           yield* agy.send(u.tc("call_1", "read handler", "read", "in_progress"));
           yield* agy.send(u.tcu("call_1", "completed"));
           yield* agy.send(u.thought("Reading the steer."));
-          yield* agy.send(u.msg("Got it, running the follow-up tool."));
+          yield* agy.send(u.msg("Got it, recording the remaining checks."));
           yield* agy.send(AGY_USAGE);
-          yield* agy.send(u.tc("call_2", "read retry", "read", "in_progress"));
-          yield* agy.send(u.tcu("call_2", "completed"));
+          yield* agy.send(AGY_PLAN);
           yield* agy.send(u.msg("Both paths look good."));
           yield* agy.send(AGY_USAGE);
         }),
