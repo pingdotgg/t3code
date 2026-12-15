@@ -10749,6 +10749,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND n.kind = 'root_turn' AND n.run_id IS NULL
     `;
 
+    const latestUserMessage = (authored: boolean) => sql`(
+      SELECT message.updated_at
+      FROM orchestration_v2_projection_messages message
+      WHERE message.thread_id = t.thread_id
+        AND message.role = 'user'
+        ${authored ? sql`AND json_extract(message.payload_json, '$.createdBy') = 'user'` : sql``}
+        AND NOT ${isIdleCompactionMessage("message")}
+      ORDER BY message.updated_at DESC, message.message_id DESC
+      LIMIT 1
+    )`;
+    const latestUserMessageAt = latestUserMessage(false);
+    const latestUserAuthoredMessageAt = latestUserMessage(true);
+    const linkReplyAt = sql`CASE WHEN EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items link
+        INDEXED BY orchestration_v2_projection_turn_items_waiting_link_idx
+      WHERE link.thread_id = t.thread_id
+        AND link.type = 'link_request' AND link.status = 'waiting'
+    ) THEN ${latestUserAuthoredMessageAt} END`;
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -10760,7 +10779,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         worktreePath,
         threadIds,
         listedOnly = false,
-      }: ShellSnapshotOptions & { readonly listedOnly?: boolean } = {},
+        awarenessOnly = false,
+      }: ShellSnapshotOptions & {
+        readonly listedOnly?: boolean;
+        readonly awarenessOnly?: boolean;
+      } = {},
     ) =>
       sql<ShellThreadRow>`
             SELECT
@@ -10878,25 +10901,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY link.updated_at DESC, link.turn_item_id DESC
                 LIMIT 1
               ) AS pending_link_request_payload_json,
-              (
-                SELECT message.updated_at
-                FROM orchestration_v2_projection_messages message
-                WHERE message.thread_id = t.thread_id
-                  AND message.role = 'user'
-                  AND NOT ${isIdleCompactionMessage("message")}
-                ORDER BY message.updated_at DESC, message.message_id DESC
-                LIMIT 1
-              ) AS latest_user_message_at,
-              (
-                SELECT message.updated_at
-                FROM orchestration_v2_projection_messages message
-                WHERE message.thread_id = t.thread_id
-                  AND message.role = 'user'
-                  AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND NOT ${isIdleCompactionMessage("message")}
-                ORDER BY message.updated_at DESC, message.message_id DESC
-                LIMIT 1
-              ) AS latest_user_authored_message_at,
+              ${awarenessOnly ? sql`NULL` : latestUserMessageAt} AS latest_user_message_at,
+              ${awarenessOnly ? linkReplyAt : latestUserAuthoredMessageAt} AS latest_user_authored_message_at,
               EXISTS (
                 SELECT 1
                 FROM orchestration_v2_projection_plans plan
@@ -11943,7 +11949,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             Effect.gen(function* () {
               const threadRows = yield* selectShellThreadRows(
                 threadId,
-                threadId === undefined ? { location: "active", listedOnly: true } : {},
+                threadId === undefined
+                  ? { location: "active", listedOnly: true, awarenessOnly: true }
+                  : { awarenessOnly: true },
               );
               const ids = threadRows.map((row) => ThreadId.make(row.thread_id));
               const providerThreadRows =
