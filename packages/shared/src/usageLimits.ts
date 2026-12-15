@@ -58,14 +58,17 @@ export function exhaustedUsageWindow(
   if (model === null) {
     const limits = exhausted
       .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => Date.parse(b.resetsAt ?? "") - Date.parse(a.resetsAt ?? ""));
+      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
     switch (provider?.driver) {
       case "claudeAgent":
         return limits.find((window) => !window.id.startsWith("seven_day_"));
       case "opencode":
         return limits.find((window) => !window.id.startsWith("go_"));
       case "cursor":
-        if (!windows.some(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed"))
+        if (
+          !windows.some(({ id }) => id === "apiPercentUsed") ||
+          !windows.some(({ id }) => id === "autoPercentUsed")
+        )
           return limits.find(({ id }) => id === "totalPercentUsed");
         return limits.filter(({ id }) => id === "apiPercentUsed" || id === "autoPercentUsed")[1];
       case "antigravity": {

@@ -146,7 +146,7 @@ it.effect(
       assert.deepEqual(started, []);
       yield* TestClock.adjust(1);
       assert.deepEqual(started, [0]);
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("65 seconds");
       assert.deepEqual(started, [0]);
       yield* Deferred.succeed(first, undefined);
       yield* TestClock.adjust(1);
