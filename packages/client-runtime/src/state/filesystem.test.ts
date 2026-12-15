@@ -198,5 +198,17 @@ describe("browse entry filtering", () => {
     expect(names("t3c")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("tcd")).toEqual(["t3code", "T3Code-old", "my-t3code"]);
     expect(names("xyz")).toEqual([]);
+    const unicodeEntries = [
+      { name: "cafe\u0301", fullPath: "~/code/cafe-nfd" },
+      { name: "\u212Aelvin", fullPath: "~/code/kelvin" },
+    ];
+    expect(filterFilesystemBrowseEntries(unicodeEntries, "caf\u00e9").exactEntry?.name).toBe(
+      "cafe\u0301",
+    );
+    expect(
+      filterFilesystemBrowseEntries(unicodeEntries, "kel").visibleEntries.map(
+        (entry) => entry.name,
+      ),
+    ).toEqual(["\u212Aelvin"]);
   });
 });

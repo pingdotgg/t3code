@@ -1,5 +1,5 @@
 import {
-  insertRankedSearchResult,
+  compareRankedSearchResults,
   normalizeSearchQuery,
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
@@ -99,21 +99,18 @@ export function searchSlashCommandItems(
       continue;
     }
 
-    insertRankedSearchResult(
-      ranked,
-      {
-        item,
-        score,
-        tieBreaker:
-          item.type === "slash-command"
-            ? `0\u0000${item.command}`
-            : item.type === "provider-slash-command"
-              ? `1\u0000${item.command.name}\u0000${item.provider}`
-              : `2\u0000${item.skill.name}\u0000${item.provider}`,
-      },
-      Number.POSITIVE_INFINITY,
-    );
+    ranked.push({
+      item,
+      score,
+      tieBreaker:
+        item.type === "slash-command"
+          ? `0\u0000${item.command}`
+          : item.type === "provider-slash-command"
+            ? `1\u0000${item.command.name}\u0000${item.provider}`
+            : `2\u0000${item.skill.name}\u0000${item.provider}`,
+    });
   }
 
+  ranked.sort(compareRankedSearchResults);
   return ranked.map((entry) => entry.item);
 }

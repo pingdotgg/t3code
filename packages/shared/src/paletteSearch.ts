@@ -1851,73 +1851,174 @@ export interface RankedSearchItem<T, M> {
   readonly match: M;
 }
 
+type SearchGroupMatch = {
+  readonly score: number;
+  readonly quality: number;
+  readonly strong: boolean;
+  readonly pickedAt?: number;
+  readonly pickedExactly?: boolean;
+  readonly groupQuality?: number;
+  readonly wholeWords?: boolean;
+  readonly settled?: boolean;
+  readonly use?: number;
+  readonly linked?: boolean;
+};
+
+// Linked threads lead; picks reorder word matches without passing whole-name matches.
+// Use reorders equal match classes without crossing classes or lifting prefixes over whole words.
+function compareSearchGroupMatches(left: SearchGroupMatch, right: SearchGroupMatch): number {
+  let delta = Number(right.linked ?? false) - Number(left.linked ?? false);
+  if (delta) return delta;
+  const rightClass = matchClass(right.quality);
+  const leftClass = matchClass(left.quality);
+  delta = (rightClass > 2 ? 2 : rightClass) - (leftClass > 2 ? 2 : leftClass);
+  if (delta) return delta;
+  delta =
+    (right.pickedExactly ? (right.pickedAt ?? 0) : 0) -
+    (left.pickedExactly ? (left.pickedAt ?? 0) : 0);
+  if (delta) return delta;
+  delta = rightClass - leftClass;
+  if (delta) return delta;
+  delta = (right.pickedAt ?? 0) - (left.pickedAt ?? 0);
+  if (delta) return delta;
+  delta =
+    Number(right.wholeWords ?? right.quality >= WHOLE_WORD) -
+    Number(left.wholeWords ?? left.quality >= WHOLE_WORD);
+  if (delta) return delta;
+  delta = right.score - left.score;
+  if (delta) return delta;
+  delta = Number(left.settled ?? false) - Number(right.settled ?? false);
+  if (delta) return delta;
+  return (right.use ?? 0) - (left.use ?? 0);
+}
+
+interface IndexedRankedSearchItem<T, M> {
+  readonly item: T;
+  readonly match: M;
+  readonly order: number;
+}
+
+function compareIndexedSearchItems<T, M extends SearchGroupMatch>(
+  left: IndexedRankedSearchItem<T, M>,
+  right: IndexedRankedSearchItem<T, M>,
+): number {
+  return compareSearchGroupMatches(left.match, right.match) || left.order - right.order;
+}
+
+function siftDownWorstHeap<T, M extends SearchGroupMatch>(
+  heap: IndexedRankedSearchItem<T, M>[],
+  startIndex: number,
+): void {
+  const length = heap.length;
+  let index = startIndex;
+  const target = heap[index]!;
+  while (true) {
+    const leftChild = index * 2 + 1;
+    if (leftChild >= length) break;
+    const rightChild = leftChild + 1;
+    let worstChild = leftChild;
+    if (rightChild < length && compareIndexedSearchItems(heap[rightChild]!, heap[leftChild]!) > 0) {
+      worstChild = rightChild;
+    }
+    if (compareIndexedSearchItems(heap[worstChild]!, target) <= 0) break;
+    heap[index] = heap[worstChild]!;
+    index = worstChild;
+  }
+  heap[index] = target;
+}
+
 /**
  * Rank groups by match class to keep typing stable and thread use from outweighing equal commands.
  * Try typos only without word-start matches: they add noise beside real matches and cost per key.
  */
-export function rankSearchGroups<
-  G,
-  T,
-  M extends {
-    readonly score: number;
-    readonly quality: number;
-    readonly strong: boolean;
-    readonly pickedAt?: number;
-    readonly pickedExactly?: boolean;
-    readonly groupQuality?: number;
-    readonly wholeWords?: boolean;
-    readonly settled?: boolean;
-    readonly use?: number;
-    readonly linked?: boolean;
-  },
->(
-  groups: ReadonlyArray<{ readonly group: G; readonly items: ReadonlyArray<T> }>,
+export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
+  groups: ReadonlyArray<{
+    readonly group: G;
+    readonly items: ReadonlyArray<T>;
+    readonly limit?: number;
+  }>,
   score: (item: T, options: { readonly typos: boolean }, group: G) => M | null,
 ): Array<{ readonly group: G; readonly ranked: ReadonlyArray<RankedSearchItem<T, M>> }> {
-  const rank = (typos: boolean) =>
-    groups.map(({ group, items }) => {
-      const options = { typos };
-      const ranked: Array<RankedSearchItem<T, M>> = [];
-      for (const item of items) {
-        const match = score(item, options, group);
-        if (match !== null) ranked.push({ item, match });
+  const rank = (typos: boolean) => {
+    const options = { typos };
+    let hasStrong = false;
+    const matchedGroups: Array<{
+      readonly group: G;
+      readonly items: ReadonlyArray<RankedSearchItem<T, M>>;
+      readonly best: number;
+      readonly order: number;
+    }> = [];
+
+    for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+      const { group, items, limit } = groups[groupIndex]!;
+      const boundedLimit =
+        limit !== undefined && Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : undefined;
+      let best = -1;
+
+      if (boundedLimit !== undefined && boundedLimit < items.length) {
+        const heap: Array<IndexedRankedSearchItem<T, M>> = [];
+        let heapBuilt = false;
+        let matchCount = 0;
+        for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+          const item = items[itemIndex]!;
+          const match = score(item, options, group);
+          if (match === null) continue;
+          matchCount += 1;
+          if (!hasStrong && match.strong) hasStrong = true;
+          const groupClass = matchClass(match.groupQuality ?? match.quality);
+          if (groupClass > best) best = groupClass;
+          if (boundedLimit === 0) continue;
+
+          if (heap.length < boundedLimit) {
+            heap.push({ item, match, order: itemIndex });
+            continue;
+          }
+          if (!heapBuilt) {
+            for (let index = (heap.length >>> 1) - 1; index >= 0; index -= 1) {
+              siftDownWorstHeap(heap, index);
+            }
+            heapBuilt = true;
+          }
+          // `itemIndex` strictly increases, so equal matches lose to earlier entries.
+          if (compareSearchGroupMatches(match, heap[0]!.match) < 0) {
+            heap[0] = { item, match, order: itemIndex };
+            siftDownWorstHeap(heap, 0);
+          }
+        }
+        if (matchCount === 0) continue;
+        heap.sort(compareIndexedSearchItems);
+        matchedGroups.push({
+          group,
+          items: heap.map(({ item, match }) => ({ item, match })),
+          best,
+          order: groupIndex,
+        });
+      } else {
+        const collected: Array<RankedSearchItem<T, M>> = [];
+        for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
+          const item = items[itemIndex]!;
+          const match = score(item, options, group);
+          if (match === null) continue;
+          if (!hasStrong && match.strong) hasStrong = true;
+          const groupClass = matchClass(match.groupQuality ?? match.quality);
+          if (groupClass > best) best = groupClass;
+          collected.push({ item, match });
+        }
+        if (collected.length === 0) continue;
+        collected.sort((left, right) => compareSearchGroupMatches(left.match, right.match));
+        matchedGroups.push({ group, items: collected, best, order: groupIndex });
       }
-      return { group, ranked };
-    });
-  let ranked = rank(false);
-  if (!ranked.some((entry) => entry.ranked.some(({ match }) => match.strong))) {
-    ranked = rank(true);
+    }
+
+    return { hasStrong, matchedGroups };
+  };
+
+  let result = rank(false);
+  if (!result.hasStrong) {
+    result = rank(true);
   }
-  return ranked
-    .flatMap(({ group, ranked: items }, order) => {
-      if (items.length === 0) return [];
-      // Use cannot lift a project-only match above a title match or cross match classes.
-      // Picks reorder word matches, keeping typos and mid-word hits below them.
-      // A longer-query pick must not pass a whole-name match for the current query.
-      const wordMatch = (match: M) => Math.min(matchClass(match.quality), 2);
-      const exactPickAt = (match: M) => (match.pickedExactly ? (match.pickedAt ?? 0) : 0);
-      // Use reorders whole words or prefixes among themselves, never a prefix above a whole word.
-      const wholeWord = (match: M) => Number(match.wholeWords ?? match.quality >= WHOLE_WORD);
-      // A thread linked to the item the query names beats titles and picks of that name.
-      const sorted = [...items].sort(
-        (left, right) =>
-          Number(right.match.linked ?? false) - Number(left.match.linked ?? false) ||
-          wordMatch(right.match) - wordMatch(left.match) ||
-          exactPickAt(right.match) - exactPickAt(left.match) ||
-          matchClass(right.match.quality) - matchClass(left.match.quality) ||
-          (right.match.pickedAt ?? 0) - (left.match.pickedAt ?? 0) ||
-          wholeWord(right.match) - wholeWord(left.match) ||
-          right.match.score - left.match.score ||
-          Number(left.match.settled ?? false) - Number(right.match.settled ?? false) ||
-          (right.match.use ?? 0) - (left.match.use ?? 0),
-      );
-      const best = Math.max(
-        ...items.map(({ match }) => matchClass(match.groupQuality ?? match.quality)),
-      );
-      return [{ group, ranked: sorted, best, order }];
-    })
-    .sort((left, right) => right.best - left.best || left.order - right.order)
-    .map(({ group, ranked: items }) => ({ group, ranked: items }));
+  result.matchedGroups.sort((left, right) => right.best - left.best || left.order - right.order);
+  return result.matchedGroups.map(({ group, items }) => ({ group, ranked: items }));
 }
 
 /** `rankSearchGroups` for a single list. */
@@ -1927,8 +2028,14 @@ export function rankSearchItems<
 >(
   items: ReadonlyArray<T>,
   score: (item: T, options: { readonly typos: boolean }) => M | null,
+  options?: { readonly limit?: number },
 ): ReadonlyArray<RankedSearchItem<T, M>> {
-  return rankSearchGroups([{ group: null, items }], score)[0]?.ranked ?? [];
+  return (
+    rankSearchGroups(
+      [{ group: null, items, ...(options?.limit !== undefined ? { limit: options.limit } : {}) }],
+      score,
+    )[0]?.ranked ?? []
+  );
 }
 
 export interface SearchTermsMatch {

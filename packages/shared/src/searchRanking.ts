@@ -148,24 +148,26 @@ export function scoreQueryMatch(input: {
   return null;
 }
 
-function compareRankedSearchResults<T>(
+export function compareRankedSearchResults<T>(
   left: RankedSearchResult<T>,
   right: RankedSearchResult<T>,
 ): number {
   const scoreDelta = left.score - right.score;
   if (scoreDelta !== 0) return scoreDelta;
+  if (left.tieBreaker === right.tieBreaker) return 0;
   return left.tieBreaker.localeCompare(right.tieBreaker);
 }
 
 function findInsertionIndex<T>(
   rankedEntries: RankedSearchResult<T>[],
   candidate: RankedSearchResult<T>,
+  highBound = rankedEntries.length,
 ): number {
   let low = 0;
-  let high = rankedEntries.length;
+  let high = highBound;
 
   while (low < high) {
-    const middle = low + Math.floor((high - low) / 2);
+    const middle = (low + high) >>> 1;
     const current = rankedEntries[middle];
     if (!current) {
       break;
@@ -190,16 +192,63 @@ export function insertRankedSearchResult<T>(
     return;
   }
 
-  const insertionIndex = findInsertionIndex(rankedEntries, candidate);
-  if (rankedEntries.length < limit) {
+  const length = rankedEntries.length;
+  if (length >= limit) {
+    const boundary = rankedEntries[limit - 1];
+    if (boundary !== undefined) {
+      const boundaryCmp = compareRankedSearchResults(candidate, boundary);
+      if (boundaryCmp >= 0) {
+        return;
+      }
+      if (boundaryCmp < 0) {
+        const insertionIndex = findInsertionIndex(rankedEntries, candidate, limit - 1);
+        if (length === limit) {
+          for (let index = limit - 1; index > insertionIndex; index -= 1) {
+            rankedEntries[index] = rankedEntries[index - 1]!;
+          }
+          rankedEntries[insertionIndex] = candidate;
+          return;
+        }
+        rankedEntries.splice(insertionIndex, 0, candidate);
+        rankedEntries.pop();
+        return;
+      }
+    }
+
+    const insertionIndex = findInsertionIndex(rankedEntries, candidate, length);
+    if (insertionIndex >= limit) {
+      return;
+    }
+
     rankedEntries.splice(insertionIndex, 0, candidate);
+    rankedEntries.pop();
     return;
   }
 
-  if (insertionIndex >= limit) {
+  if (length === 0) {
+    rankedEntries.push(candidate);
     return;
   }
 
-  rankedEntries.splice(insertionIndex, 0, candidate);
-  rankedEntries.pop();
+  const last = rankedEntries[length - 1]!;
+  const lastCmp = compareRankedSearchResults(candidate, last);
+  if (lastCmp >= 0) {
+    rankedEntries.push(candidate);
+    return;
+  }
+
+  const insertionIndex = findInsertionIndex(
+    rankedEntries,
+    candidate,
+    lastCmp < 0 ? length - 1 : length,
+  );
+  if (insertionIndex === length) {
+    rankedEntries.push(candidate);
+    return;
+  }
+  rankedEntries.push(last);
+  for (let index = length - 1; index > insertionIndex; index -= 1) {
+    rankedEntries[index] = rankedEntries[index - 1]!;
+  }
+  rankedEntries[insertionIndex] = candidate;
 }

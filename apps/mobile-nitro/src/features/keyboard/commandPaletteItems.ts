@@ -52,9 +52,28 @@ export function filterCommandPaletteItems(
   const candidates = actionsOnly ? items.filter((item) => item.kind === "action") : items;
   if (!normalizedQuery) return candidates.filter((item) => item.kind !== "project");
 
+  const phraseKeys = new Set(
+    currentMessageMatches
+      ? messageMatchKeys.filter((key) =>
+          isMessagePhraseMatch(currentMessageMatches.get(key)?.quality),
+        )
+      : [],
+  );
   const kinds = ["action", "thread", "project"] as const;
   const groups = rankSearchGroups(
-    kinds.map((kind) => ({ group: kind, items: candidates.filter((item) => item.kind === kind) })),
+    kinds.map((kind) => {
+      const kindItems = candidates.filter((item) => item.kind === kind);
+      if (kind !== "thread") return { group: kind, items: kindItems };
+      let secondaryCount = 0;
+      for (const item of kindItems) {
+        if (item.secondary) secondaryCount += 1;
+      }
+      return {
+        group: kind,
+        items: kindItems,
+        limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseKeys.size,
+      };
+    }),
     (
       item,
       options,
@@ -66,13 +85,6 @@ export function filterCommandPaletteItems(
     },
   );
   const threadsMatch = groups.some(({ group }) => group === "thread");
-  const phraseKeys = new Set(
-    currentMessageMatches
-      ? messageMatchKeys.filter((key) =>
-          isMessagePhraseMatch(currentMessageMatches.get(key)?.quality),
-        )
-      : [],
-  );
   const wholeNames: CommandPaletteResult[] = [];
   const ranked: CommandPaletteResult[] = [];
   for (const { group, ranked: entries } of groups) {

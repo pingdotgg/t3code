@@ -259,13 +259,35 @@ interface CachedRenderablePatch {
 const renderablePatchCache: CachedRenderablePatch[] = [];
 let renderablePatchCacheBytes = 0;
 
+interface CachedFileDiffEntryMeta {
+  readonly fileKey: string;
+  readonly fileVersion: number;
+}
+
+interface CachedFileDiffOrigin {
+  readonly template: FileDiffMetadata;
+  readonly prefix: string;
+}
+
+// Shallow clones handed to callers point back to their cached template so repeated renders reuse hashes.
+const cachedFileDiffOrigins = new WeakMap<FileDiffMetadata, CachedFileDiffOrigin>();
+const cachedTemplateMeta = new WeakMap<FileDiffMetadata, CachedFileDiffEntryMeta>();
+const cachedPrefixedTemplateMeta = new WeakMap<
+  FileDiffMetadata,
+  Map<string, CachedFileDiffEntryMeta>
+>();
+
 // Pierre mutates hydrated FileDiffMetadata in place, so hand callers shallow file copies.
 function cloneCachedRenderablePatch(
   result: Extract<RenderablePatch, { kind: "files" }>,
 ): Extract<RenderablePatch, { kind: "files" }> {
   return {
     kind: "files",
-    files: result.files.map((file) => ({ ...file })),
+    files: result.files.map((file) => {
+      const clone = { ...file };
+      cachedFileDiffOrigins.set(clone, { template: file, prefix: "" });
+      return clone;
+    }),
     sourceFiles: result.sourceFiles,
   };
 }
@@ -388,14 +410,22 @@ export function getRenderablePatchSections(
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
     }
     const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
-    const inFolder = (file: FileDiffMetadata): FileDiffMetadata =>
-      prefix === ""
-        ? file
-        : {
-            ...file,
-            name: `${prefix}${file.name}`,
-            ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
-          };
+    const inFolder = (file: FileDiffMetadata): FileDiffMetadata => {
+      if (prefix === "") return file;
+      const prefixed: FileDiffMetadata = {
+        ...file,
+        name: `${prefix}${file.name}`,
+        ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
+      };
+      const origin = cachedFileDiffOrigins.get(file);
+      if (origin && matchesCachedTemplate(file, origin.template, origin.prefix)) {
+        cachedFileDiffOrigins.set(prefixed, {
+          template: origin.template,
+          prefix: `${prefix}${origin.prefix}`,
+        });
+      }
+      return prefixed;
+    };
     files.push(...patch.files.map(inFolder));
     sourceFiles.push(...patch.sourceFiles.map(inFolder));
   }
@@ -451,8 +481,39 @@ function hashOptionalBoolean(hash: number, value: boolean | undefined): number {
   return mixHashWord(mixHashWord(hash, HASH_TAG_BOOLEAN), value ? 1 : 0);
 }
 
+function matchesCachedTemplate(
+  fileDiff: FileDiffMetadata,
+  template: FileDiffMetadata,
+  prefix: string,
+): boolean {
+  if (
+    fileDiff.lang !== template.lang ||
+    fileDiff.newObjectId !== template.newObjectId ||
+    fileDiff.prevObjectId !== template.prevObjectId ||
+    fileDiff.mode !== template.mode ||
+    fileDiff.prevMode !== template.prevMode ||
+    fileDiff.type !== template.type ||
+    fileDiff.isPartial !== template.isPartial ||
+    fileDiff.splitLineCount !== template.splitLineCount ||
+    fileDiff.unifiedLineCount !== template.unifiedLineCount ||
+    fileDiff.additionLines !== template.additionLines ||
+    fileDiff.deletionLines !== template.deletionLines ||
+    fileDiff.hunks !== template.hunks
+  ) {
+    return false;
+  }
+  if (prefix === "") {
+    return fileDiff.name === template.name && fileDiff.prevName === template.prevName;
+  }
+  return (
+    fileDiff.name === `${prefix}${template.name}` &&
+    fileDiff.prevName ===
+      (template.prevName === undefined ? undefined : `${prefix}${template.prevName}`)
+  );
+}
+
 // Pierre's whole-patch cache key would repaint every file when one changes.
-export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+function computeFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
   let hash = FNV_OFFSET_BASIS_32 >>> 0;
 
   hash = hashOptionalString(hash, fileDiff.name);
@@ -506,6 +567,49 @@ export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number 
   return hash;
 }
 
+function getOrComputeCachedFileMeta(fileDiff: FileDiffMetadata): CachedFileDiffEntryMeta {
+  const origin = cachedFileDiffOrigins.get(fileDiff);
+  if (origin && matchesCachedTemplate(fileDiff, origin.template, origin.prefix)) {
+    if (origin.prefix === "") {
+      let meta = cachedTemplateMeta.get(origin.template);
+      if (!meta) {
+        meta = {
+          fileKey: buildFileDiffIdentityKey(fileDiff),
+          fileVersion: computeFileDiffContentVersion(fileDiff),
+        };
+        cachedTemplateMeta.set(origin.template, meta);
+      }
+      return meta;
+    }
+    let byPrefix = cachedPrefixedTemplateMeta.get(origin.template);
+    let meta = byPrefix?.get(origin.prefix);
+    if (!meta) {
+      meta = {
+        fileKey: buildFileDiffIdentityKey(fileDiff),
+        fileVersion: computeFileDiffContentVersion(fileDiff),
+      };
+      if (!byPrefix) {
+        byPrefix = new Map();
+        cachedPrefixedTemplateMeta.set(origin.template, byPrefix);
+      }
+      byPrefix.set(origin.prefix, meta);
+    }
+    return meta;
+  }
+  return {
+    fileKey: buildFileDiffIdentityKey(fileDiff),
+    fileVersion: computeFileDiffContentVersion(fileDiff),
+  };
+}
+
+export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+  const origin = cachedFileDiffOrigins.get(fileDiff);
+  if (origin && matchesCachedTemplate(fileDiff, origin.template, origin.prefix)) {
+    return getOrComputeCachedFileMeta(fileDiff).fileVersion;
+  }
+  return computeFileDiffContentVersion(fileDiff);
+}
+
 const fileEntryCache = new WeakMap<
   FileDiffMetadata,
   { fileDiff: FileDiffMetadata; fileKey: string; fileVersion: number }
@@ -517,10 +621,11 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
   return files.map((fileDiff) => {
     let entry = fileEntryCache.get(fileDiff);
     if (!entry) {
+      const meta = getOrComputeCachedFileMeta(fileDiff);
       entry = {
         fileDiff,
-        fileKey: buildFileDiffIdentityKey(fileDiff),
-        fileVersion: buildFileDiffContentVersion(fileDiff),
+        fileKey: meta.fileKey,
+        fileVersion: meta.fileVersion,
       };
       fileEntryCache.set(fileDiff, entry);
     }
