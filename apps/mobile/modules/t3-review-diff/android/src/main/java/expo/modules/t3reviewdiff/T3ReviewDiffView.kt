@@ -120,9 +120,12 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
   }
 
   fun setCollapsedFileIdsJson(value: String) {
+    val previous = collapsedFileIds
     collapsedFileIds = parseStringSet(value)
+    val collapsedStickyFileId = canvasView.stickyFileId()
+      ?.takeIf { it in collapsedFileIds && it !in previous }
     canvasView.collapsedFileIds = collapsedFileIds
-    rebuildVisibleRows()
+    rebuildVisibleRows(collapsedStickyFileId)
   }
 
   fun setViewedFileIdsJson(value: String) {
@@ -406,7 +409,7 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
     }
   }
 
-  private fun rebuildVisibleRows() {
+  private fun rebuildVisibleRows(collapsedStickyFileId: String? = null) {
     canvasView.setViewportEventsPaused(true)
     val filtered = ArrayList<DiffRow>(rows.size)
     val indices = IntArray(rows.size)
@@ -426,6 +429,8 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
     canvasView.rows = filtered
     canvasView.viewedFileIds = viewedFileIds
     canvasView.selectedRowIds = selectedRowIds
+    // The old offset pointed into the rows this collapse removed.
+    collapsedStickyFileId?.let { scrollToFile(it, animated = false) }
     applyPendingInitialScroll()
   }
 
@@ -929,6 +934,9 @@ private class DiffCanvasView(context: Context) : View(context) {
   override fun onTouchEvent(event: MotionEvent): Boolean = gestureDetector.onTouchEvent(event)
 
   fun rowTop(index: Int): Int = rowOffsets[index.coerceIn(0, max(0, rowOffsets.size - 2))]
+
+  fun stickyFileId(): String? =
+    stickyFileHeader(firstVisibleRow())?.let { rows[it.index].resolvedFileId }
 
   fun setVerticalOffset(value: Int) {
     val maxOffset = maxVerticalOffset()
