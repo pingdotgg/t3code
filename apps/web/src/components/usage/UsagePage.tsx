@@ -294,6 +294,11 @@ export function UsagePage() {
       if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
     });
   const runUsageCommand = useEffectEvent((command: string | null) => {
+    if (isCommandPaletteOpen() || isModelPickerOpen()) return false;
+    if (command === "usage.open") {
+      modalActionsRef.current?.close();
+      return true;
+    }
     const metricOption = METRIC_OPTIONS.find((option) => option.command === command);
     const periodOption = WINDOW_OPTIONS.find((option) => option.command === command);
     if (!metricOption && !periodOption) return false;
@@ -302,23 +307,8 @@ export function UsagePage() {
     return true;
   });
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (
-      event.defaultPrevented ||
-      event.repeat ||
-      event.isComposing ||
-      isCommandPaletteOpen() ||
-      isModelPickerOpen()
-    )
-      return;
-
-    const command = resolveUsageShortcut(event, keybindings);
-    if (command === "usage.open") {
-      event.preventDefault();
-      event.stopPropagation();
-      modalActionsRef.current?.close();
-      return;
-    }
-    if (!runUsageCommand(command)) return;
+    if (event.defaultPrevented || event.repeat || event.isComposing) return;
+    if (!runUsageCommand(resolveUsageShortcut(event, keybindings))) return;
 
     event.preventDefault();
     event.stopPropagation();
@@ -327,9 +317,7 @@ export function UsagePage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window capture keydown listener for usage metric, period, and close shortcuts
   useEffect(() => {
     globalThis.window.addEventListener("keydown", onUsageKeyDown, true);
-    const unregisterRunner = registerCommandRunner(
-      (command) => !isCommandPaletteOpen() && runUsageCommand(command),
-    );
+    const unregisterRunner = registerCommandRunner(runUsageCommand);
     return () => {
       globalThis.window.removeEventListener("keydown", onUsageKeyDown, true);
       unregisterRunner();

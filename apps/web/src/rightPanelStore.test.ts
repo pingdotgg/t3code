@@ -246,9 +246,6 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("diff");
 
     store.close(refA);
-    store.open(refB, "diff");
-    store.setThreadPanelOpen(refB, "popover", true);
-    store.close(refB);
     await reloadRightPanelStore();
     expect(store.openProactive(refA, completedDiff, store.getUserActionRevision(refA))).toBe(false);
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBeNull();
@@ -383,6 +380,19 @@ describe("rightPanelStore", () => {
     await reloadRightPanelStore();
     expect(inlineOpen(refA)).toBe(false);
     expect(inlineOpen(refB)).toBe(true);
+  });
+
+  it("keeps an open details popover visible inline when the panel closes", () => {
+    const store = useRightPanelStore.getState();
+    for (const ref of [refA, refB]) {
+      store.open(ref, "diff");
+      if (ref === refA) store.setThreadPanelOpen(ref, "inline", false);
+      store.setThreadPanelOpen(ref, "popover", true);
+      store.close(ref);
+      const visibility = useRightPanelStore.getState().threadPanelVisibilityByThreadKey;
+      expect(selectThreadPanelOpen(visibility, ref, "inline", false)).toBe(true);
+      expect(selectThreadPanelOpen(visibility, ref, "popover", false)).toBe(true);
+    }
   });
 
   it("closes an open thread details popover when opening a thread tab while the panel is open", () => {
