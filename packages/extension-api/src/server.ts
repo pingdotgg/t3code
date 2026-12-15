@@ -134,7 +134,7 @@ export interface ServerExtensionContext<Rpcs extends Rpc.Any = Rpc.Any> {
   /** Installs the RPC handlers. Call it exactly once; RPCs without a handler fail the extension. */
   readonly handle: (handlers: ExtensionRpcHandlers<Rpcs>) => Effect.Effect<void>;
   /** Adds an agent tool. Call during registration only; later calls are ignored. */
-  readonly addTool: <P, A>(tool: ExtensionTool<P, A>) => Effect.Effect<void>;
+  readonly addAgentTool: <P, A>(tool: ExtensionTool<P, A>) => Effect.Effect<void>;
 }
 
 /**

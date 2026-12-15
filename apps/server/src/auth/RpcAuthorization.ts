@@ -30,6 +30,8 @@ import {
   AuthTerminalReadScope,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
+  EXTENSION_RPC_SCOPES,
+  isExtensionRpcMethod,
   RpcScopeAuthorization,
   WS_METHODS,
   WsRpcGroup,
@@ -296,6 +298,8 @@ export const RPC_REQUIRED_SCOPES = {
 } as const satisfies Readonly<Record<WsRpcMethod, AuthEnvironmentScope>>;
 
 export function requiredScopeForRpcMethod(method: string): AuthEnvironmentScope {
+  const extensionScope = EXTENSION_RPC_SCOPES[method];
+  if (isExtensionRpcMethod(method) && extensionScope !== undefined) return extensionScope;
   if (!Object.hasOwn(RPC_REQUIRED_SCOPES, method)) {
     throw new Error(`RPC method ${method} has no declared authorization scope.`);
   }

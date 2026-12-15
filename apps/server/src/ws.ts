@@ -138,6 +138,7 @@ import {
   type PullRequestRef,
   WS_METHODS,
   WsRpcGroup,
+  isExtensionRpcMethod,
 } from "@t3tools/contracts";
 import {
   HttpRouter,
@@ -149,6 +150,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
+import * as ServerExtensionHost from "./extensions/ServerExtensionHost.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -1234,10 +1236,14 @@ type SplitWsRpc = Extract<
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+  !isSplitWsRpc(rpc) && !isExtensionRpcMethod(rpc._tag);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
+// The build's extension RPCs: in the group at runtime only, served by its own handlers.
+const ExtensionWsRpcGroup = RpcGroup.make(
+  ...serverWsRpcs.filter((rpc) => isExtensionRpcMethod(rpc._tag)),
+) as unknown as RpcGroup.RpcGroup<never>;
 function toAuthAccessStreamEvent(
   change: Exclude<
     PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -2696,6 +2702,11 @@ export const layerWsRpc = (
         },
       );
 
+      // Absent in tests that build the socket layer alone: then no extension RPC is served.
+      const extensionRpcHandlers = Option.match(
+        yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
+        { onNone: () => ({}), onSome: (host) => host.rpcHandlers },
+      );
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -4807,8 +4818,11 @@ export const layerWsRpc = (
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
         handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
-        yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* OtherWsRpcGroup.toHandlers(otherHandlers),
+        ),
+        yield* ExtensionWsRpcGroup.toHandlers(extensionRpcHandlers as never),
       );
     }),
   );
@@ -4842,6 +4856,11 @@ export const layer = Layer.unwrap(
     const botSafety = yield* BotSafety.BotSafety;
     const botSecretRequests = yield* BotSecretRequests.BotSecretRequests;
     const botBundles = yield* BotBundles.BotBundles;
+    // server.ts provides it; tests that serve this layer alone run without an extension.
+    const extensionHost = Option.getOrElse(
+      yield* Effect.serviceOption(ServerExtensionHost.ServerExtensionHost),
+      () => ServerExtensionHost.none,
+    );
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4958,6 +4977,7 @@ export const layer = Layer.unwrap(
                   Layer.succeed(BotSafety.BotSafety, botSafety),
                   Layer.succeed(BotSecretRequests.BotSecretRequests, botSecretRequests),
                   Layer.succeed(BotBundles.BotBundles, botBundles),
+                  Layer.succeed(ServerExtensionHost.ServerExtensionHost, extensionHost),
                 ),
               ),
               Layer.provide(OtlpEndpointCheck.layer),
