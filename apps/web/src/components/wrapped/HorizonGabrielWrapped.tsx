@@ -1844,7 +1844,6 @@ function Chrome({
   onGo,
   onToggle,
   onRingEnd,
-  onClose,
 }: {
   readonly year: number;
   readonly index: number;
@@ -1855,7 +1854,6 @@ function Chrome({
   readonly onGo?: ((next: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
   readonly onRingEnd?: (() => void) | undefined;
-  readonly onClose?: (() => void) | undefined;
 }) {
   const slide = SLIDES[index]!;
   const isLast = index === LAST;
@@ -1863,7 +1861,7 @@ function Chrome({
 
   return (
     <div className="hg-chrome" aria-hidden={live ? undefined : "true"}>
-      <WrappedHead year={year} live={live} onClose={onClose} />
+      <WrappedHead year={year} live={live} />
 
       <div className="hz-transport" data-testid={live ? "hz-transport" : undefined}>
         <button
@@ -2156,7 +2154,6 @@ export function HorizonGabrielWrapped({
           onGo={goTo}
           onToggle={toggle}
           onRingEnd={() => goTo(cur.i + 1)}
-          onClose={onClose}
         />
 
         {curtain ? (

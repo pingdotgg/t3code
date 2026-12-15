@@ -836,13 +836,10 @@ export function FinaleStage<T extends string>({
 export function WrappedHead({
   year,
   live = true,
-  onClose,
 }: {
   readonly year: number;
   readonly live?: boolean | undefined;
-  readonly onClose?: (() => void) | undefined;
 }) {
-  const tab = live ? undefined : -1;
   return (
     <header
       className={`hz-head${isElectron ? " electron" : ""}${live ? "" : " static"}`}
@@ -857,22 +854,6 @@ export function WrappedHead({
       <div className="hz-head-right">
         <span className="hz-head-year-full">Wrapped {year}</span>
         <span className="hz-head-year-short">{year}</span>
-        <button
-          type="button"
-          className="hz-close"
-          tabIndex={tab}
-          aria-label="Close Wrapped"
-          onClick={onClose}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path
-              d="M6 6l12 12M18 6 6 18"
-              stroke="currentColor"
-              strokeWidth="2.1"
-              strokeLinecap="round"
-            />
-          </svg>
-        </button>
       </div>
     </header>
   );
