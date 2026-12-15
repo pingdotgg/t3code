@@ -1,3 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useActiveBotRoute } from "../bots/botPresentation";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { botsEnvironment } from "~/state/bots";
+import { environmentPresentations, environmentSummaries } from "~/state/presentation";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
@@ -155,6 +160,23 @@ function MessagingSwitcherBadge({ hidden }: { readonly hidden: boolean }) {
   return null;
 }
 
+// Match the single owner conversation each bot row can open. Older chats,
+// relay conversations and routine work also appear in the shell snapshot.
+const botRowByThread = Atom.make((get) => {
+  const rows = new Map<string, string>();
+  const configs = get(environmentPresentations.serverConfigsAtom);
+  for (const environmentId of get(environmentSummaries.connectedEnvironmentIdsAtom)) {
+    if (!configs.get(environmentId)?.settings.botsEnabled) continue;
+    const result = get(botsEnvironment.list({ environmentId, input: {} }));
+    for (const bot of AsyncResult.getOrElse(result, () => null)?.bots ?? []) {
+      if (bot.latestThreadId !== undefined) {
+        rows.set(scopedThreadKey(scopeThreadRef(environmentId, bot.latestThreadId)), bot.id);
+      }
+    }
+  }
+  return rows;
+});
+
 function BotsSwitcherBadge({
   botThreads,
   activeThreadKey,
@@ -183,6 +205,8 @@ function BotsSwitcherBadge({
     messages,
   );
 
+  const rows = useAtomValue(botRowByThread);
+  const activeBot = useActiveBotRoute();
   let hasAttention = (relayBots.data ?? []).some(
     (bot) => bot.kind === "team" && teamRelayBotState(bot) === "pending",
   );
@@ -190,6 +214,9 @@ function BotsSwitcherBadge({
 
   if (!hasAttention) {
     for (const shell of botThreads) {
+      const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
+      const botId = rows.get(key);
+      if (botId === undefined) continue;
       if (
         shell.hasPendingApprovals ||
         shell.hasPendingUserInput ||
@@ -199,18 +226,17 @@ function BotsSwitcherBadge({
         hasAttention = true;
         break;
       }
-      if (!hasUnread) {
-        const key = scopedThreadKey(scopeThreadRef(shell.environmentId, shell.id));
-        if (key !== activeThreadKey) {
-          const lastVisitedAt = resolveThreadLastVisitedAt(
-            shell.lastVisitedAt,
-            localLastVisitedAtById[key],
-          );
-          if (hasUnseenCompletion({ ...shell, lastVisitedAt })) {
-            hasUnread = true;
-          }
-        }
-      }
+      if (
+        hasUnread ||
+        key === activeThreadKey ||
+        (activeBot?.environmentId === shell.environmentId && activeBot.botId === botId)
+      )
+        continue;
+      const lastVisitedAt = resolveThreadLastVisitedAt(
+        shell.lastVisitedAt,
+        localLastVisitedAtById[key],
+      );
+      hasUnread = hasUnseenCompletion({ ...shell, lastVisitedAt });
     }
   }
 

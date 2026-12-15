@@ -142,6 +142,13 @@ function persistedLink(
 }
 
 describe("isAutoSettlementCandidate", () => {
+  it("keeps bot conversations open while routine runs can still settle", () => {
+    const eligible = (id: string) =>
+      ThreadSettlementService.isAutoSettlementCandidate(shell({ id: ThreadId.make(id) }), NOW_MS);
+    expect(eligible("thread:bot:owner")).toBe(false);
+    expect(eligible("thread:routine:daily")).toBe(true);
+  });
+
   it("settles a thread whose only background work is a command left running", () => {
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(
