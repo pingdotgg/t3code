@@ -167,7 +167,7 @@ const unitTestProject = {
     name: "unit",
     include: ["src/**/*.test.ts"],
     exclude: ["src/**/*.browser.test.ts"],
-    setupFiles: ["src/test-setup.ts"],
+    setupFiles: ["../../packages/shared/src/testing/i18n.ts", "src/test-setup.ts"],
   },
 } satisfies TestProjectInlineConfiguration;
 
@@ -184,7 +184,7 @@ const browserTestProject = {
   test: {
     name: "browser",
     include: ["src/**/*.browser.test.ts"],
-    setupFiles: ["src/test-browser-setup.ts"],
+    setupFiles: ["../../packages/shared/src/testing/i18n.ts", "src/test-browser-setup.ts"],
     api: { port: browserTestApiPort, strictPort: false },
     browser: {
       enabled: true,

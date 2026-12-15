@@ -23,38 +23,42 @@ const rpcWith = (overrides: Partial<T3Rpc.T3Rpc["Service"]>) =>
     Effect.map(T3Rpc.T3Rpc, (rpc) => ({ ...rpc, ...overrides })),
   ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
 
-it.effect("a linked thread asks its environment for compact turn items and deduped bodies", () =>
-  Effect.gen(function* () {
-    const inputs: Array<unknown> = [];
-    const client = {
-      [WS_METHODS.peerLinksSubscribeThread]: (input: unknown) => {
-        inputs.push(input);
-        return Stream.empty;
-      },
-    } as unknown as WsRpcProtocolClient;
-    const api = yield* LinkedThreadsApi.pipe(
-      Effect.provide(
-        linkedThreadsLayer.pipe(Layer.provide(rpcWith({ follow: (run) => run(client) }))),
-      ),
-    );
-    yield* Stream.runDrain(
-      api
-        .follow({
-          linkedEnvironmentId: EnvironmentId.make("linked"),
-          threadId: ThreadId.make("thread-1"),
-          previous: null,
-        })
-        .pipe(Stream.take(1)),
-    );
-    assert.deepStrictEqual(inputs, [
-      {
-        environmentId: "linked",
-        threadId: "thread-1",
-        acceptCompactTurnItems: true,
-        acceptDedupedBodies: true,
-      },
-    ]);
-  }),
+it.effect(
+  "a linked thread asks its environment for compact items, deduped bodies and text deltas",
+  () =>
+    Effect.gen(function* () {
+      const inputs: Array<unknown> = [];
+      const client = {
+        [WS_METHODS.peerLinksSubscribeThread]: (input: unknown) => {
+          inputs.push(input);
+          return Stream.empty;
+        },
+      } as unknown as WsRpcProtocolClient;
+      const api = yield* LinkedThreadsApi.pipe(
+        Effect.provide(
+          linkedThreadsLayer.pipe(Layer.provide(rpcWith({ follow: (run) => run(client) }))),
+        ),
+      );
+      yield* Stream.runDrain(
+        api
+          .follow({
+            linkedEnvironmentId: EnvironmentId.make("linked"),
+            threadId: ThreadId.make("thread-1"),
+            previous: null,
+          })
+          .pipe(Stream.take(1)),
+      );
+      assert.deepStrictEqual(inputs, [
+        {
+          environmentId: "linked",
+          threadId: "thread-1",
+          acceptCompactTurnItems: true,
+          acceptDedupedBodies: true,
+          acceptTextDeltas: true,
+          acceptCompactItemBodies: true,
+        },
+      ]);
+    }),
 );
 
 it.effect("the guest page reads compact ids, turn items and deduped bodies", () =>
