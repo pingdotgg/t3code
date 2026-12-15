@@ -1,6 +1,7 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
+import { useId } from "react";
 import { FolderOpenIcon, FolderPlusIcon, LayersIcon } from "lucide-react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
@@ -93,6 +94,7 @@ export function ProjectsSettings() {
 function ImportProjectsSection() {
   const gt = useGT();
   const { environments, connectedEnvironments } = useSettingsScope();
+  const id = useId();
   if (connectedEnvironments.length === 0) return null;
   const title = gt`Import projects and their threads`;
   const several = connectedEnvironments.length > 1;
@@ -100,7 +102,12 @@ function ImportProjectsSection() {
     <SettingsSection title={title} hideTitle={!several}>
       {connectedEnvironments.map((environment) => {
         const label = settingsScopeEnvironmentLabel(environment, environments);
-        const name = <span dir={textDirection(label)}>{label}</span>;
+        const nameId = `${id}-${environment.environmentId}`;
+        const name = (
+          <span id={nameId} dir={textDirection(label)}>
+            {label}
+          </span>
+        );
         return (
           <SettingsRow
             key={environment.environmentId}
@@ -110,10 +117,10 @@ function ImportProjectsSection() {
               <Button
                 size="sm"
                 variant="outline"
+                aria-describedby={nameId}
                 render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
               >
                 <T context="verb, opens a page">Open</T>
-                {several ? <span className="sr-only"> {label}</span> : null}
               </Button>
             }
           />
