@@ -18,6 +18,7 @@ import {
   HTML_RENDER_MIN_HEIGHT,
   htmlRenderFileName,
   htmlRenderResult,
+  htmlRenderShortcutsMessage,
   htmlRenderTheme,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
@@ -51,7 +52,13 @@ import { createElement, Minimize2 } from "lucide";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import * as ServerConfig from "../../services/ServerConfig.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import {
+  type HtmlRenderShortcuts,
+  htmlRenderShortcuts,
+  isHtmlRenderShortcut,
+} from "./htmlRenderShortcuts.ts";
 import { buttonClass } from "../../ui/Button.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
@@ -72,6 +79,30 @@ function showUnavailable(node: HTMLElement, text: string) {
   note.className = "flex size-full items-center justify-center text-xs text-muted-foreground";
   note.textContent = text;
   node.append(note);
+}
+
+const popoutPosters = new WeakMap<Window, (target: Window, message: unknown) => void>();
+
+/**
+ * apps/web's postMessageFrom: a page takes HTML render shortcuts only from its parent, and a
+ * message's source is the window whose code sent it. A pop-out runs no code of its own, so it gets
+ * a one-line script that posts for this page.
+ */
+function postMessageFrom(view: Window, target: Window, message: unknown) {
+  let post = view === window ? undefined : popoutPosters.get(view);
+  if (view !== window && post === undefined) {
+    const script = view.document.createElement("script");
+    script.textContent = "window.t3PostMessage=function(t,m){t.postMessage(m,'*')}";
+    view.document.head.append(script);
+    script.remove();
+    const posted: unknown = Reflect.get(view, "t3PostMessage");
+    if (typeof posted === "function") {
+      post = (to, data) => Reflect.apply(posted, undefined, [to, data]);
+      popoutPosters.set(view, post);
+    }
+  }
+  if (post === undefined) target.postMessage(message, "*");
+  else post(target, message);
 }
 
 export const HtmlRenderEvent = UiSchema.TaggedEnum({
@@ -103,9 +134,14 @@ export const MountHtmlRender = Mount.makeStream(
     },
   },
   (node: HTMLElement, initial, changes) =>
-    Stream.callback<HtmlRenderEvent, never, ThreadApi.ThreadApi | ImageLightbox>((queue) =>
+    Stream.callback<
+      HtmlRenderEvent,
+      never,
+      ThreadApi.ThreadApi | ImageLightbox | ServerConfig.ServerConfig
+    >((queue) =>
       Effect.gen(function* () {
         const api = yield* ThreadApi.ThreadApi;
+        const serverConfig = yield* ServerConfig.ServerConfig;
         const lightbox = yield* ImageLightbox;
         const runFork = Effect.runForkWith(yield* Effect.context<never>());
         const fullscreen = initial.fullscreen === true;
@@ -141,10 +177,23 @@ export const MountHtmlRender = Mount.makeStream(
         frame.src = `${url.value.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${initial.containScroll === false ? "" : HTML_RENDER_CONTAIN_SCROLL_FRAGMENT}`;
         const postTheme = () =>
           frame.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
+        // apps/web forwards app shortcuts the focused page would otherwise keep.
+        let shortcuts: HtmlRenderShortcuts = { shortcuts: [], blocked: [] };
+        const postShortcuts = () => {
+          const page = frame.contentWindow;
+          if (page !== null) {
+            postMessageFrom(
+              view,
+              page,
+              htmlRenderShortcutsMessage(shortcuts.shortcuts, shortcuts.blocked),
+            );
+          }
+        };
         frame.addEventListener("load", () => {
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (fullscreen && view.document.activeElement === frame) frame.contentWindow?.focus();
           postTheme();
+          postShortcuts();
         });
         const onMessage = (event: MessageEvent) => {
           if (event.source !== frame.contentWindow) return;
@@ -154,12 +203,26 @@ export const MountHtmlRender = Mount.makeStream(
             return;
           }
           if (view.document.activeElement !== frame) return;
+          const key = readHtmlRenderKeyDown(event.data);
           // Escape does not grant transient user activation.
-          if (readHtmlRenderKeyDown(event.data)?.key === "Escape") {
+          if (key?.key === "Escape") {
             if (fullscreen) Queue.offerUnsafe(queue, HtmlRenderEvent.PressedUnhandledEscape());
             return;
           }
           if (view.navigator.userActivation?.isActive === false) return;
+          if (key !== undefined) {
+            if (isHtmlRenderShortcut(key, shortcuts, view.navigator.platform)) {
+              frame.dispatchEvent(
+                new view.KeyboardEvent("keydown", {
+                  ...key,
+                  view,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            }
+            return;
+          }
           const link = readHtmlRenderLinkRequest(event.data);
           if (link !== undefined) {
             view.open(link.url, "_blank", "noopener,noreferrer");
@@ -188,6 +251,12 @@ export const MountHtmlRender = Mount.makeStream(
         );
         node.replaceChildren(frame);
         if (fullscreen) frame.focus();
+        yield* Stream.runForEach(serverConfig.config, (config) =>
+          Effect.sync(() => {
+            shortcuts = htmlRenderShortcuts(config.keybindings, view.navigator.platform);
+            postShortcuts();
+          }),
+        ).pipe(Effect.forkScoped);
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             theme = renderTheme(next.theme);
