@@ -58,6 +58,7 @@ import {
   standardColors,
   themeColorsFor,
   themeIdFromName,
+  withInstalledThemeId,
   themeMergeTarget,
   themeModes,
   findTheme,
@@ -690,12 +691,13 @@ function installThemes(
   themes: ReadonlyArray<CoreThemeDefinition>,
 ): CoreThemeStatePatch {
   const custom = new Map(state.customThemes.map((theme) => [theme.id, theme]));
-  for (const theme of themes) {
+  for (const parsed of themes) {
+    const theme = withInstalledThemeId(parsed, state.customThemes);
     const builtIn = findTheme(state, theme.id) !== null && !custom.has(theme.id);
     if (builtIn) throw new Error(asText(msg`The theme id "${{ id: theme.id }}" is reserved.`));
     custom.set(theme.id, theme);
   }
-  const first = themes[0]!;
+  const first = withInstalledThemeId(themes[0]!, state.customThemes);
   return {
     customThemes: [...custom.values()],
     preference: first.id,
