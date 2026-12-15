@@ -81,6 +81,7 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       for (const attribute of Array.from(element.attributes)) {
         if (
           (attribute.name === "id" && element.namespaceURI !== "http://www.w3.org/2000/svg") ||
+          attribute.name === "aria-current" ||
           attribute.name === "data-thread-item" ||
           attribute.name === "data-thread-selection-safe" ||
           attribute.name === "data-testid"
@@ -217,6 +218,32 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
       const movedDelta = new Map<HTMLElement, number>();
       const nextOrder = [...next.keys()];
       const oldOrder = positions === null ? [] : [...positions.keys()];
+      const followActiveRow = () => {
+        const prev = positions;
+        if (!scroller || !prev || scroller.clientHeight === 0) return shift;
+        let row: Element | null = parent.querySelector('[aria-current="page"]');
+        while (row && row.parentElement !== parent) row = row.parentElement;
+        if (!(row instanceof HTMLElement)) return shift;
+        const oldPos = prev.get(row);
+        const nextPos = next.get(row);
+        if (!oldPos?.height || !nextPos?.height || crossed.has(row)) return shift;
+        const { scrollTop: curTop, clientHeight: viewH } = scroller;
+        const beforeTop = shift !== 0 ? scrollTop : curTop;
+        const listTop =
+          parent.getBoundingClientRect().top - scroller.getBoundingClientRect().top + curTop;
+        const oldTop = listTop + oldPos.top;
+        if (oldTop + oldPos.height <= beforeTop + 1 || oldTop >= beforeTop + viewH - 1)
+          return shift;
+        const top = listTop + nextPos.top;
+        const bottom = top + nextPos.height;
+        if (top >= curTop && bottom <= curTop + viewH) return shift;
+        const prior = new Set(oldOrder.slice(0, oldOrder.indexOf(row)).filter((n) => next.has(n)));
+        const after = nextOrder.slice(0, nextOrder.indexOf(row)).filter((n) => prev.has(n));
+        if (after.length === prior.size && after.every((n) => prior.has(n))) return shift;
+        scroller.scrollTop = top < curTop || nextPos.height > viewH ? top : bottom - viewH;
+        return scroller.scrollTop - beforeTop;
+      };
+      if (animate && released === null) shift = followActiveRow();
       const ridingDelta = (
         order: readonly HTMLElement[],
         index: number,
