@@ -59,8 +59,8 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<Tur
     const at = DateTime.toEpochMillis(item.updatedAt);
     return { at, reset: Date.parse(item.resetAt), until: at };
   }
-  const previous = timedRetries?.get(item.id);
-  timedRetries?.delete(item.id);
+  // A failed retry row and its terminal can report the same attempt twice.
+  if (item.status !== "failed") timedRetries?.delete(item.id);
   if (item.status !== "failed" && !(item.status === "running" && item.retry)) return;
   const { failure } = item;
   if (
@@ -81,7 +81,7 @@ function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<Tur
       timedRetries?.set(item.id, item.retry.attempt);
       return { at, reset, until: at + item.retry.retryDelayMs };
     }
-    if (previous === item.retry.attempt) return { at, reset, until: at };
+    if (timedRetries?.get(item.id) === item.retry.attempt) return { at, reset, until: at };
   }
   return { at, reset, until: reset > at ? at : at + BACKOFF_MS };
 }
@@ -164,40 +164,38 @@ function checkedAt(provider: ServerProvider) {
 
 function reconcileQuota(
   hold: QuotaHold,
-  provider: ServerProvider,
+  reports: readonly ServerProvider[],
   now: number,
 ): QuotaHold | undefined {
-  const { auth, usageLimits } = provider;
-  if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
-  if (!usageLimits || Date.parse(usageLimits.checkedAt) <= hold.at || !usageLimits.windows.length)
-    return hold;
-  // A failed probe can still have newer, incremental window updates. They can
-  // establish exhaustion but cannot prove that every allowance has recovered.
   const { model } = hold;
-  const exhausted =
-    model === undefined
-      ? exhaustedUsageWindow(provider, now, null)
-      : usageLimits.windows.find((window) =>
-          typeof model === "string"
-            ? !windowLimitsModel(window, null) && windowLimitsModel(window, model)
-            : window.id === model.id,
-        );
-  if (model !== undefined) {
-    // A gateway cooldown has no subscription window. Only a matching
-    // allowance or a new login can release it before its own deadline.
-    if (!exhausted) return hold;
-    if (exhausted.usedPercent < 100 || Date.parse(exhausted.resetsAt ?? "") <= now)
-      return usageLimits.unavailable ? hold : undefined;
+  for (const provider of reports) {
+    const { auth, usageLimits } = provider;
+    if (hold.auth && checkedAt(provider) > hold.at && loginChanged(hold.auth, auth)) return;
+    if (!usageLimits?.windows.length || Date.parse(usageLimits.checkedAt) <= hold.at) continue;
+    const window =
+      model === undefined
+        ? exhaustedUsageWindow(provider, now, null)
+        : usageLimits.windows.find((candidate) =>
+            typeof model === "string"
+              ? !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model)
+              : candidate.id === model.id,
+          );
+    // Only a matching allowance can lift a gateway's model cooldown.
+    if (model !== undefined && !window) continue;
+    const reset = Date.parse(window?.resetsAt ?? "");
+    if (!window || window.usedPercent < 100 || reset <= now) {
+      if (usageLimits.unavailable) continue;
+      return;
+    }
+    if (!Number.isFinite(reset) || (usageLimits.unavailable && reset <= hold.reset)) return hold;
+    return {
+      at: Date.parse(usageLimits.checkedAt),
+      auth,
+      reset,
+      ...(model !== undefined && { model }),
+    };
   }
-  if (!exhausted) return usageLimits.unavailable ? hold : undefined;
-  const reset = Date.parse(exhausted.resetsAt ?? "");
-  if (!Number.isFinite(reset) || (usageLimits.unavailable && reset <= hold.reset)) return hold;
-  return {
-    at: Date.parse(usageLimits.checkedAt),
-    auth,
-    reset,
-    ...(model !== undefined && { model }),
-  };
+  return hold;
 }
 
 interface Account {
@@ -328,71 +326,62 @@ const make = Effect.gen(function* () {
     return account;
   };
 
-  // Several instances can share a login. Reconcile it once so an older
-  // alias cannot undo a newer usage report in the same registry update.
   const accountSnapshots = Effect.fn("DelegateLaunches.accountSnapshots")(function* (
     snapshots: readonly ServerProvider[],
   ) {
     const keys = new Map<ProviderInstanceId, string>();
-    const latest = new Map<string, ServerProvider>();
-    const logins = new Map<string, ServerProvider>();
-    for (const snapshot of snapshots) {
-      const key = yield* accountKey(snapshot.instanceId, snapshot);
-      keys.set(snapshot.instanceId, key);
-      const login = logins.get(key);
-      if (
-        snapshot.auth.status === "authenticated" &&
-        (!login || checkedAt(snapshot) > checkedAt(login))
-      )
-        logins.set(key, snapshot);
-      const usage = snapshot.usageLimits;
-      if (
-        usage?.windows.length &&
-        usage.checkedAt > (latest.get(key)?.usageLimits?.checkedAt ?? "")
-      )
-        latest.set(key, snapshot);
-    }
-    // A failed alias probe has no allowance evidence. It can still report
-    // a switch away from the login that owns an existing hold.
-    for (const [key, login] of logins) {
-      const report = latest.get(key);
-      const account = accounts.get(key);
-      const auth = account?.quota?.auth ?? account?.modelResets.values().next().value?.auth;
-      if (
-        !report ||
-        (checkedAt(login) > checkedAt(report) && loginChanged(auth ?? report.auth, login.auth))
-      )
-        latest.set(key, login);
+    for (const snapshot of snapshots)
+      keys.set(snapshot.instanceId, yield* accountKey(snapshot.instanceId, snapshot));
+    const latest = Map.groupBy(snapshots, (snapshot) => keys.get(snapshot.instanceId)!);
+    for (const [key, reports] of latest) {
+      if (reports.length === 1) continue;
+      const login = reports
+        .filter((p) => p.auth.status === "authenticated")
+        .sort((a, b) => checkedAt(b) - checkedAt(a))[0];
+      // Newer partial reports can prove exhaustion but cannot hide a full
+      // refill on another instance. Ignore older reports once we have a full one.
+      const current = reports
+        .filter((p) => !login || !loginChanged(p.auth, login.auth))
+        .sort((a, b) =>
+          (b.usageLimits?.checkedAt ?? "").localeCompare(a.usageLimits?.checkedAt ?? ""),
+        );
+      const full = current.findIndex(
+        (p) => p.usageLimits?.windows.length && !p.usageLimits.unavailable,
+      );
+      if (full >= 0) current.length = full + 1;
+      latest.set(key, current);
     }
     return { keys, latest };
   });
 
   const reconcileModels = (
     account: Account,
-    provider: ServerProvider,
+    reports: readonly ServerProvider[],
     now: number,
     since: number,
   ) => {
     const { modelResets } = account;
     for (const [key, hold] of modelResets) {
-      const next = reconcileQuota(hold, provider, now);
+      const next = reconcileQuota(hold, reports, now);
       if (next) modelResets.set(key, next);
       else modelResets.delete(key);
     }
     // Startup has the failed instance and deadline but no reliable model.
     // Recover the actual scope from the current login's named allowances.
-    const { usageLimits } = provider;
-    if (!usageLimits || Date.parse(usageLimits.checkedAt) <= since) return;
-    for (const window of usageLimits.windows) {
-      if (windowLimitsModel(window, null) || window.usedPercent < 100) continue;
-      const reset = Date.parse(window.resetsAt ?? "");
-      if (!(reset > now) || modelResets.has(window.id)) continue;
-      modelResets.set(window.id, {
-        model: { id: window.id },
-        auth: provider.auth,
-        at: Date.parse(usageLimits.checkedAt),
-        reset,
-      });
+    for (const provider of reports) {
+      const { usageLimits } = provider;
+      if (!usageLimits || Date.parse(usageLimits.checkedAt) <= since) continue;
+      for (const window of usageLimits.windows) {
+        if (windowLimitsModel(window, null) || window.usedPercent < 100) continue;
+        const reset = Date.parse(window.resetsAt ?? "");
+        if (!(reset > now) || modelResets.has(window.id)) continue;
+        modelResets.set(window.id, {
+          model: { id: window.id },
+          auth: provider.auth,
+          at: Date.parse(usageLimits.checkedAt),
+          reset,
+        });
+      }
     }
   };
 
@@ -418,13 +407,13 @@ const make = Effect.gen(function* () {
               if (!jobs.size) account.pending.delete(parent);
             }
           }
-          for (const [key, provider] of latest) {
+          for (const [key, reports] of latest) {
             const account = accounts.get(key);
             if (!account) continue;
             const hold = account.quota;
-            reconcileModels(account, provider, now, hold?.at ?? Infinity);
+            reconcileModels(account, reports, now, hold?.at ?? Infinity);
             if (!hold) continue;
-            const quota = reconcileQuota(hold, provider, now);
+            const quota = reconcileQuota(hold, reports, now);
             if (quota === hold) continue;
             if (quota) {
               account.quota = quota;

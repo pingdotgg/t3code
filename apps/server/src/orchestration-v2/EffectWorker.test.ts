@@ -150,15 +150,10 @@ it.effect(
         { concurrency: "unbounded" },
       ).pipe(Effect.forkScoped);
       yield* TestClock.adjust(9_999);
-      yield* launches.observe(
-        instance,
-        {
-          ...limit,
-          status: "failed",
-          updatedAt: yield* DateTime.now,
-        },
-        context,
-      );
+      // A failed continuation emits both a failed retry item and the turn terminal.
+      const failed = { ...limit, status: "failed", updatedAt: yield* DateTime.now } as const;
+      yield* launches.observe(instance, failed, context);
+      yield* launches.observe(instance, failed, context);
       yield* launches
         .acquire(ProviderInstanceId.make("other"), threadId, RunAttemptId.make("other"), slot)
         .pipe(Effect.scoped);

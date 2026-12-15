@@ -8508,7 +8508,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const attempt = (context.turnRetryAttempts?.[reason] ?? 0) + 1;
               const backoff = Math.min(2_000 * 2 ** (attempt - 1), 30_000);
               const retryDelayMs =
-                reason === "capacity" && isDelegatedAppThread(context.input.appThread)
+                reason === "capacity" &&
+                context.input.message.createdBy === "agent" &&
+                isDelegatedAppThread(context.input.appThread)
                   ? Math.min(30_000, backoff + (yield* Random.nextIntBetween(0, 1_000)))
                   : backoff;
               const now = yield* DateTime.now;
