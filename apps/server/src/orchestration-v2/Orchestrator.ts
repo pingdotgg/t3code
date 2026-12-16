@@ -1929,14 +1929,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const backgroundCompactions = yield* BackgroundCompactions;
   const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
-  // Detaching stops the agent scope, killing a dev server the agent started. The idle timer keeps
-  // such a session while the server listens.
-  const hasListeningAgentServer = (threadId: ThreadId) =>
-    Option.isNone(portDiscovery)
-      ? Effect.succeed(false)
-      : portDiscovery.value
-          .hasAgentServerForThreads(new Set([threadId]))
-          .pipe(Effect.orElseSucceed(() => false));
+  // Finished delegates whose session the release kept for a dev server they started. Auto-settle
+  // reads this instead of scanning ports inside a command decision.
+  const delegatesServingDevServers = new Set<ThreadId>();
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -6709,11 +6704,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              ((yield* backgroundCompactions.forFollowUp(
-                session.id,
-                thread.activeProviderThreadId,
-              )) ||
-                (yield* hasListeningAgentServer(command.threadId)))
+              (delegatesServingDevServers.has(command.threadId) ||
+                (yield* backgroundCompactions.forFollowUp(
+                  session.id,
+                  thread.activeProviderThreadId,
+                )))
             )
               return;
             yield* emit(
@@ -17208,12 +17203,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // timer keeps their process pinned.
           if (
             progress.state !== "result_available" ||
-            child.providerThreads.some(
-              (thread) => (thread.pendingBackgroundTasks ?? []).length > 0,
-            ) ||
-            (yield* hasListeningAgentServer(childThreadId))
+            child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
           )
             return;
+          // Detaching stops the agent scope, killing a dev server the child started. The idle timer
+          // keeps such a session while the server listens.
+          if (
+            Option.isSome(portDiscovery) &&
+            (yield* portDiscovery.value
+              .hasAgentServerForThreads(new Set([childThreadId]))
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            delegatesServingDevServers.add(childThreadId);
+            return;
+          }
+          delegatesServingDevServers.delete(childThreadId);
           const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
             "providerSessions",
           ]);
