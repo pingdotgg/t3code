@@ -1440,7 +1440,7 @@ describe("MuseAdapter", () => {
         ]);
         assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
 
-        // A turn that completes clears the monitor when task/list reports it gone BEFORE turn.terminal.
+        // A turn that completes clears the monitor BEFORE turn.terminal, even when task/list fails.
         const { turn, nativeId } = yield* startTurn(thread, fake);
         yield* fake.emit("item/updated", {
           turnId: nativeId,
@@ -1474,7 +1474,7 @@ describe("MuseAdapter", () => {
             background: true,
           },
         });
-        fake.queueResponse("task/list", { tasks: [] });
+        fake.queueResponse("task/list", new Error("task/list unavailable"));
         yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "completed" });
         assert.strictEqual((yield* turn.awaitTerminal()).status, "completed");
         assert.deepStrictEqual(
@@ -1566,6 +1566,40 @@ describe("MuseAdapter", () => {
         yield* fake.emit("turn/completed", { turnId: next.nativeId, terminal: "completed" });
         assert.strictEqual((yield* next.turn.awaitTerminal()).status, "completed");
       }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("fails Stop on a running turn when Muse cannot stop its background command", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const { harness, thread } = yield* openMuse(fake);
+      const { turn, nativeId } = yield* startTurn(thread, fake);
+      yield* fake.emit("item/updated", {
+        turnId: nativeId,
+        item: {
+          itemId: "cmd-stuck",
+          turnId: nativeId,
+          kind: "toolCall",
+          tool: "bash",
+          args: JSON.stringify({ command: "sleep 60" }),
+          revision: 1,
+          status: "inProgress",
+          background: true,
+        },
+      });
+      yield* harness.awaitEventOf("provider_thread.updated", (event) =>
+        (event.providerThread.pendingBackgroundTasks ?? []).some(
+          (task) => task.taskId === "cmd-stuck",
+        ),
+      );
+      fake.queueResponse("task/stopAll", new Error("host busy"));
+      const interrupt = yield* turn
+        .interrupt({ requestRuntimeRestart: true })
+        .pipe(Effect.forkScoped);
+      yield* fake.takeCall("task/stopAll");
+      yield* fake.emit("turn/completed", { turnId: nativeId, terminal: "cancelled" });
+      yield* assertFails(Fiber.join(interrupt));
+      assert.strictEqual((yield* turn.awaitTerminal()).status, "interrupted");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
   it.effect(

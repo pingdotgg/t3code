@@ -824,7 +824,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           Effect.option,
         );
         if (generation !== taskListGeneration || closed || broken) return;
-        if (Option.isNone(listed) || Option.isNone(listed.value)) return;
+        if (Option.isNone(listed) || Option.isNone(listed.value)) {
+          // An unreadable listing cannot confirm anything is live; holding rows would never release.
+          if (liveTasks.size > 0) {
+            liveTasks.clear();
+            yield* syncBackground();
+          }
+          return;
+        }
         const previousSize = liveTasks.size;
         const previousLabels = new Map(liveTasks);
         liveTasks.clear();
@@ -2643,6 +2650,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               Effect.mapError((cause) => protocolError("Muse did not confirm interruption", cause)),
               Effect.onError((cause) => eventPermit.withPermits(1)(failHost(cause))),
             );
+            if (shouldStopBackground && !stoppedBackground)
+              return yield* protocolError("Muse did not stop its background work");
             if (stoppedBackground) {
               yield* eventPermit.withPermits(1)(settleObservedChildren("interrupted"));
             }
