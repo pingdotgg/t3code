@@ -918,41 +918,37 @@ private object AndroidStartupPrefetch {
 private object StartupCacheFiles {
   private const val TTL_MS = 30_000L
 
-  private val files = ConcurrentHashMap<String, String>()
-  private val invalidated = ConcurrentHashMap.newKeySet<String>()
-  @Volatile private var loading = true
+  private val lock = Any()
+  private val files = HashMap<String, String>()
+  // Bumped by every load and invalidate so an in-flight read never publishes stale contents.
+  private var generation = 0L
+  private var latestLoad = 0L
 
   fun load(base: File, paths: List<String>) {
-    try {
-      for (path in paths) {
-        val contents = runCatching {
-          File(base, path).takeIf(File::isFile)?.readText(Charsets.UTF_8)
-        }.getOrNull() ?: continue
-        if (isInvalidated(path)) continue
-        files[path] = contents
-        // A write may have landed between the read and the put.
-        if (isInvalidated(path)) files.remove(path)
+    val startGen = synchronized(lock) { (++generation).also { latestLoad = it } }
+    for (path in paths) {
+      val contents = runCatching {
+        File(base, path).takeIf(File::isFile)?.readText(Charsets.UTF_8)
+      }.getOrNull() ?: continue
+      val current = synchronized(lock) {
+        (generation == startGen).also { if (it) files[normalize(path)] = contents }
       }
-    } finally {
-      loading = false
-      invalidated.clear()
+      if (!current) break
     }
-    Handler(Looper.getMainLooper()).postDelayed({ files.clear() }, TTL_MS)
+    Handler(Looper.getMainLooper()).postDelayed({
+      synchronized(lock) { if (latestLoad == startGen) files.clear() }
+    }, TTL_MS)
   }
 
-  fun take(path: String): String? {
-    if (files.isEmpty()) return null
-    return files.remove(normalize(path))
-  }
+  fun take(path: String): String? = synchronized(lock) { files.remove(normalize(path)) }
 
   fun invalidate(path: String) {
     val key = normalize(path)
-    if (loading) invalidated.add(key)
-    if (files.isEmpty()) return
-    files.keys.removeIf { covers(key, it) }
+    synchronized(lock) {
+      generation++
+      files.keys.removeIf { covers(key, it) }
+    }
   }
-
-  private fun isInvalidated(path: String) = invalidated.any { covers(it, path) }
 
   private fun covers(prefix: String, path: String) = path == prefix || path.startsWith("$prefix/")
 
