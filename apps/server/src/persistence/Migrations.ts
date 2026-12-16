@@ -364,9 +364,10 @@ const migrationEntries = [
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 
-// Tag migrations that rebuild large indexes so desktop startup waits patiently before warning.
+// Each of these scans or rewrites every turn item, event, or message: 162 took 38s on a 10 GB
+// database while the rest took milliseconds. Startup screens warn before these, so tag new ones.
 const LONG_MIGRATION_IDS: ReadonlySet<number> = new Set([
-  60, 62, 64, 66, 68, 69, 72, 92, 93, 99, 108, 151, 154,
+  60, 62, 64, 66, 68, 69, 72, 80, 92, 93, 96, 97, 99, 104, 106, 108, 112, 151, 154, 157, 162,
 ]);
 
 const makeMigrationLoader = (throughId?: number) =>

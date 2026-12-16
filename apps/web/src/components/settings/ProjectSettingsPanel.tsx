@@ -398,7 +398,7 @@ function ProjectDetail({
               appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
             ),
         },
-        resolveMessage,
+        t,
       );
     const confirmed = await settlePromise(() =>
       api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),

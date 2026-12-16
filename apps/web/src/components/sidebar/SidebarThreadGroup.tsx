@@ -16,6 +16,7 @@ import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   pickSnoozePreset,
@@ -267,6 +268,7 @@ export function SidebarThreadGroup(props: {
   // Pinning promotes snoozed and settled threads, so those sections do not offer it.
   const pinnable = !settled && !snoozed;
   const m = useMessages();
+  const t = useUiTranslation();
   const [presets, setPresets] = useState<readonly SnoozePreset[]>([]);
   const [destinations, setDestinations] = useState<readonly ThreadGroupDestination[]>([]);
   const { environmentId } = members[0]!;
@@ -276,7 +278,7 @@ export function SidebarThreadGroup(props: {
   const prepareMenu = () => {
     setDestinations(props.newThreadDestinations());
     if (!snoozed)
-      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, m));
+      setPresets(resolveSnoozePresets(new Date(), props.timestampFormat, environmentId, t));
   };
   const sharedWake = props.outline.sharedWakeAt
     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)

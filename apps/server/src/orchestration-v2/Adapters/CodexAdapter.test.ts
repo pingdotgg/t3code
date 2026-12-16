@@ -53,7 +53,7 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
-import { resolveAttachmentPathById } from "../../attachmentStore.ts";
+import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
@@ -2377,6 +2377,85 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         );
       assert.isTrue(notices.some((notice) => notice.includes("Test hook warning")));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  const audioBudget = 50 * 1024 * 1024;
+  const mp3 = Buffer.alloc(417);
+  mp3.writeUInt32BE(0xfffb9000);
+  const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
+  const box = (type: string, data = "") =>
+    "\0\0\0" + String.fromCharCode(8 + data.length) + type + data;
+  const track = (type: string) => box("trak", box("mdia", box("hdlr", "\0".repeat(8) + type)));
+  const m4a = (tracks: string) =>
+    Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
+
+  it.effect.each([
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1, noAudio: false },
+    { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
+    { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
+    {
+      name: "video.m4a",
+      bytes: m4a(track("soun") + track("vide")),
+      wavSize: 46,
+      native: 1,
+      noAudio: false,
+    },
+    {
+      name: "chapters.m4a",
+      bytes: m4a(track("soun") + track("text")),
+      wavSize: 46,
+      native: 2,
+      noAudio: false,
+    },
+  ])(
+    "sends $native native audio items for a WAV and $name",
+    ({ name, bytes, wavSize, native, noAudio }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        const wav = {
+          type: "file",
+          id: "voice",
+          name: "note.WAV",
+          mimeType: "application/octet-stream",
+          sizeBytes: wavSize,
+        } as const;
+        const file = { ...wav, id: "other", name, sizeBytes: bytes.length };
+        const wavPath = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
+        const otherPath = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
+        const header = Buffer.from(
+          "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+          "hex",
+        );
+        header.writeUInt32LE(wavSize - 8, 4);
+        header.writeUInt32LE(wavSize - 44, 40);
+        yield* fs.writeFile(wavPath, header);
+        yield* fs.truncate(wavPath, wavSize);
+        yield* fs.writeFile(otherPath, bytes);
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: `codex-wav-${name}`,
+          attachmentsDir,
+          models: Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: noAudio ? undefined : true,
+            },
+          ]),
+        });
+        yield* thread.turn("", { attachments: [wav, file] });
+        const turnStart = controller.requests().find((request) => request.method === "turn/start")
+          ?.params as {
+          readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
+        };
+        const audioItems = (turnStart?.input ?? []).filter((item) => item.type === "localAudio");
+        assert.deepEqual(
+          audioItems.map((item) => item.path),
+          [wavPath, otherPath].slice(0, native),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #45895 with no effort selected, Codex fell back to config.toml's effort (`none`)
