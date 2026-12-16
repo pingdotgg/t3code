@@ -673,7 +673,6 @@ describe("document preview contents", () => {
   });
 
   it("keeps the blank lines of empty ODT paragraphs", async () => {
-    // Writer saves each blank line as an empty paragraph; an empty <p> would collapse into the margins around it.
     const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p text:style-name="Standard">Dear team,</text:p><text:p text:style-name="Standard"/><text:p text:style-name="Standard"/><text:p text:style-name="Standard">Thanks</text:p><text:h text:outline-level="1"/></office:text></office:body></office:document-content>',
