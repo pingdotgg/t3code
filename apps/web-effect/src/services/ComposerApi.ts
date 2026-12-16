@@ -379,6 +379,11 @@ export class ComposerApi extends Context.Service<
       }>,
       /** Hears how it ended: null once sent, else the failure's text. */
       settle: (failure: string | null) => Effect.Effect<void>,
+      /**
+       * apps/web's sendingDraftsByThreadKey: the sent draft, which a page that goes away before
+       * the send lands saves under `key` in place of an empty one, so a reload keeps the message.
+       */
+      keepSaved?: { readonly key: string; readonly draft: StoredDraft },
     ) => Effect.Effect<void>;
     /**
      * `orchestration.launchThread`: creates the thread and its first run in one commit. The id is
@@ -621,6 +626,37 @@ export const readStoredDraft = (key: string): StoredDraft | null => {
   importAppsWebComposerDrafts();
   return Option.getOrNull(draftStore(key).read());
 };
+
+/**
+ * Until the returned release runs, a page that goes away saves `saved.draft` under `saved.key`,
+ * unless a newer draft is stored there. A page kept for back navigation drops the copy on release.
+ */
+const saveOnPageHide = (saved: { readonly key: string; readonly draft: StoredDraft }) =>
+  Effect.sync(() => {
+    if (typeof window === "undefined") return Effect.void;
+    const store = draftStore(saved.key);
+    let wrote = false;
+    const onHide = () => {
+      if (Option.isSome(store.read())) return;
+      store.write(saved.draft);
+      // A draft whose images' bytes don't fit is kept without them.
+      if (Option.isNone(store.read())) {
+        store.write({
+          ...saved.draft,
+          files: (saved.draft.files ?? []).map(({ dataUrl: _, ...file }) => file),
+        });
+      }
+      wrote = true;
+    };
+    window.addEventListener("pagehide", onHide);
+    return Effect.gen(function* () {
+      window.removeEventListener("pagehide", onHide);
+      const stored = store.read();
+      if (wrote && Option.isSome(stored) && stored.value.text === saved.draft.text) {
+        yield* store.remove;
+      }
+    });
+  });
 
 const isRuntimeMode = (mode: string): mode is RuntimeModeValue => KNOWN_RUNTIME_MODES.has(mode);
 
@@ -1346,6 +1382,7 @@ const make = Effect.gen(function* () {
       readonly replaces: ReadonlyArray<string>;
     }>,
     settle: (failure: string | null) => Effect.Effect<void>,
+    keepSaved?: { readonly key: string; readonly draft: StoredDraft },
   ) {
     const send = Effect.gen(function* () {
       const landed = yield* Effect.forEach(waitFor, (held) =>
@@ -1373,8 +1410,10 @@ const make = Effect.gen(function* () {
       );
       yield* sendPrompt({ ...input, text, attachments: [...input.attachments, ...landed] });
     });
+    const release = keepSaved === undefined ? Effect.void : yield* saveOnPageHide(keepSaved);
     yield* send.pipe(
       Effect.match({ onSuccess: () => null, onFailure: composerErrorText }),
+      Effect.ensuring(release),
       Effect.flatMap(settle),
       Effect.forkIn(scope),
     );

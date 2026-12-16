@@ -906,6 +906,8 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     owner: Schema.optional(Schema.String),
     /** The pictures a held send shows in the timeline until its images land. */
     heldPreviews: Schema.optional(Schema.Array(Schema.String)),
+    /** A held send's draft, which a reload before it lands finds saved, as apps/web's. */
+    keepSaved: Schema.optional(Schema.Struct({ key: Schema.String, draft: StoredDraft })),
     /**
      * apps/web's sendStandaloneCommand: the message shows as sent in thread key `queuedKey` until
      * the server answers, and a failure is the thread's (`failureMessage`), not the draft's.
@@ -928,6 +930,7 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
         waitFor,
         owner,
         heldPreviews,
+        keepSaved,
         standalone,
       }) {
         if (standalone !== undefined) {
@@ -975,22 +978,26 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
                 : { held: true, previews: [...(heldPreviews ?? [])] }),
             },
           ]);
-          yield* api.sendWhenUploaded(input, waitFor, (failure) =>
-            Effect.sync(() => {
-              registry.update(rows, (list) => list.filter((pending) => pending.id !== id));
-              if (failure === null) return;
-              registry.update(HeldSendFailures.family(owner), (list) => [
-                ...list,
-                {
-                  id,
-                  message: failure,
-                  text: input.text,
-                  attachments: [...input.attachments],
-                  previews: previews ?? {},
-                  waiting: [...waitFor],
-                },
-              ]);
-            }),
+          yield* api.sendWhenUploaded(
+            input,
+            waitFor,
+            (failure) =>
+              Effect.sync(() => {
+                registry.update(rows, (list) => list.filter((pending) => pending.id !== id));
+                if (failure === null) return;
+                registry.update(HeldSendFailures.family(owner), (list) => [
+                  ...list,
+                  {
+                    id,
+                    message: failure,
+                    text: input.text,
+                    attachments: [...input.attachments],
+                    previews: previews ?? {},
+                    waiting: [...waitFor],
+                  },
+                ]);
+              }),
+            keepSaved,
           );
           return Component.noop;
         }
@@ -7327,6 +7334,20 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
               ? {
                   waitFor,
                   owner: uploadOwner($.props),
+                  ...(key === null
+                    ? {}
+                    : {
+                        keepSaved: {
+                          key,
+                          draft: storedDraft(
+                            $.model.draft,
+                            $.model.attachments,
+                            $.model.previews,
+                            $.model.imageBytes,
+                            draftFiles($.model, $.model.draft),
+                          ),
+                        },
+                      }),
                   heldPreviews: [
                     ...attachments.flatMap((attachment) =>
                       attachment.type === "image" && previews[attachment.id] !== undefined

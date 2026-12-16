@@ -23,12 +23,15 @@ import {
 } from "@t3tools/contracts";
 import { assert, expect, it, vi } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AtomRegistry } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
@@ -44,6 +47,7 @@ import * as T3Rpc from "./T3Rpc.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
 import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
+import * as AttachmentUploads from "./AttachmentUploads.ts";
 import * as AttachmentUploadsFixtures from "./AttachmentUploads.test-fixtures.ts";
 
 const sourceThreadId = ThreadId.make("thread-1");
@@ -65,6 +69,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
   http?: HttpClient.HttpClient,
   /** Message sends close the socket after the server accepted them while this returns true. */
   losesMessages: () => boolean = () => false,
+  uploads: Layer.Layer<AttachmentUploads.AttachmentUploads> = AttachmentUploadsFixtures.layerMemory,
 ) {
   const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
   const dispatched: Array<OrchestrationV2Command> = [];
@@ -135,34 +140,34 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
         ),
     })),
   ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
-  const composer = yield* Effect.service(ComposerApi.ComposerApi).pipe(
-    Effect.provide(
-      ComposerApi.layer.pipe(
-        Layer.provide([
-          rpc,
-          EnvironmentsFixtures.makeMemory([]),
-          // Each fork's side chat reaches this client at once, as its shell row arrives.
-          Layer.mock(EnvironmentShells.EnvironmentShells, {
-            changes: () =>
-              Stream.sync(() => ({
-                ...EMPTY_SHELL_STATE,
-                snapshot: Option.some({
-                  threads: forks.map((fork) => ({
-                    id: fork.targetThreadId,
-                    runtimeMode: "full-access",
-                    latestRunId: null,
-                    latestUserMessageAt: null,
-                  })),
-                } as unknown as OrchestrationV2ShellSnapshot),
-              })),
-          }),
-          Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
-          ThreadOpens.layer,
-          AttachmentUploadsFixtures.layerMemory,
-        ]),
-      ),
+  // Built in the test's scope: held sends fork into the service's scope, which must stay open.
+  const services = yield* Layer.build(
+    ComposerApi.layer.pipe(
+      Layer.provide([
+        rpc,
+        EnvironmentsFixtures.makeMemory([]),
+        // Each fork's side chat reaches this client at once, as its shell row arrives.
+        Layer.mock(EnvironmentShells.EnvironmentShells, {
+          changes: () =>
+            Stream.sync(() => ({
+              ...EMPTY_SHELL_STATE,
+              snapshot: Option.some({
+                threads: forks.map((fork) => ({
+                  id: fork.targetThreadId,
+                  runtimeMode: "full-access",
+                  latestRunId: null,
+                  latestUserMessageAt: null,
+                })),
+              } as unknown as OrchestrationV2ShellSnapshot),
+            })),
+        }),
+        Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
+        ThreadOpens.layer,
+        uploads,
+      ]),
     ),
   );
+  const composer = Context.get(services, ComposerApi.ComposerApi);
   return { composer, forks, dispatched };
 });
 
@@ -508,6 +513,65 @@ it.effect("a cloud recording goes to the provider's transcribe route with the ch
     expect(refused.message).toBe(
       "OpenRouter reached a usage limit. Check the account's quota or try again later.",
     );
+  }),
+);
+
+it.effect("a reload while a held send uploads keeps its message saved, as apps/web (#56406)", () =>
+  Effect.gen(function* () {
+    const { storage } = memoryStorage();
+    const page = Object.assign(new EventTarget(), { localStorage: storage });
+    vi.stubGlobal("window", page);
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+    const uploads = Context.get(
+      yield* Layer.build(
+        AttachmentUploadsFixtures.makeMemory({
+          transfer: () => Effect.never,
+        }).pipe(Layer.provide(AtomRegistry.layer)),
+      ),
+      AttachmentUploads.AttachmentUploads,
+    );
+    const { composer } = yield* makeComposer(
+      () => false,
+      undefined,
+      undefined,
+      Layer.succeed(AttachmentUploads.AttachmentUploads, uploads),
+    );
+    yield* uploads.start({
+      id: "upload-1",
+      owner: "draft",
+      environmentId: memoryEnvironmentId,
+      type: "file",
+      name: "notes.txt",
+      mimeType: "text/plain",
+      file: new Blob(["notes"]),
+    });
+    const settled = yield* Deferred.make<string | null>();
+    const draft = { text: "Read my notes", attachments: [], previews: {}, imageBytes: {} };
+    yield* composer.sendWhenUploaded(
+      {
+        threadId: sourceThreadId,
+        text: "Read my notes",
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        modelOptions: [],
+        attachments: [],
+        dispatchMode: "auto",
+        freshContext: false,
+        threadMentions: [],
+        compactFirst: false,
+      },
+      [{ id: "upload-1", type: "file", replaces: [] }],
+      (failure) => Deferred.succeed(settled, failure),
+      { key: "draft", draft },
+    );
+
+    page.dispatchEvent(new Event("pagehide"));
+    assert.strictEqual(ComposerApi.readStoredDraft("draft")?.text, "Read my notes");
+
+    // A page kept for back navigation drops the copy once the send is over.
+    yield* uploads.release("upload-1");
+    assert.isString(yield* Deferred.await(settled));
+    assert.isNull(ComposerApi.readStoredDraft("draft"));
   }),
 );
 
