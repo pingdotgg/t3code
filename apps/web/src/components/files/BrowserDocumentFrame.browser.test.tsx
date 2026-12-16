@@ -59,9 +59,14 @@ describe("HtmlRenderDocument", () => {
       signal: listener.signal,
     });
     const html =
-      injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
+      injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <div style="height:3000px"></div><p id="results">Results</p><script>
       parent.postMessage("Preview loaded", "*");
       document.addEventListener("keydown", (event) => {
+        if (event.key === "s") {
+          document.getElementById("results").scrollIntoView();
+          parent.postMessage("Preview scrolled", "*");
+        }
         if (event.key !== "Escape" || document.body.dataset.escaped) return;
         event.preventDefault();
         document.body.dataset.escaped = "true";
@@ -86,6 +91,18 @@ describe("HtmlRenderDocument", () => {
     await expect.element(frame).toHaveFocus();
     expect(frame.element()).toBe(inlineFrame);
     expect(document.querySelectorAll("iframe")).toHaveLength(1);
+
+    // The card scrolls in full screen, so the page's own scrollIntoView has to reach it.
+    await userEvent.keyboard("s");
+    await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview scrolled"));
+    await vi.waitFor(() =>
+      expect(inlineFrame.closest(".overflow-y-auto")?.scrollTop).toBeGreaterThan(0),
+    );
+
+    page.getByRole("button", { name: "Zoom in" }).element().focus();
+    await userEvent.tab();
+    await expect.element(page.getByRole("button", { name: "Close" })).toHaveFocus();
+    (inlineFrame as HTMLElement).focus();
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));

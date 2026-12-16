@@ -12,6 +12,7 @@ import {
   SHORTCUTS_METHOD,
   KEY_DOWN_METHOD,
   OPEN_IMAGE_METHOD,
+  SCROLL_INTO_VIEW_METHOD,
   THEME_FRAGMENT_KEY,
   CONTAIN_SCROLL_FRAGMENT_KEY,
   FILE_PREVIEW_SCROLL_METHOD,
@@ -448,6 +449,43 @@ export function htmlRenderThemeFragment(theme: HtmlRenderTheme): string {
 
 /** Appended after the theme fragment for a frame whose page must not scroll the host. */
 export const HTML_RENDER_CONTAIN_SCROLL_FRAGMENT = `&${CONTAIN_SCROLL_FRAGMENT_KEY}`;
+
+export interface HtmlRenderScrollIntoView {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+  readonly options: ScrollIntoViewOptions;
+}
+
+const SCROLL_ALIGNMENTS = ["start", "center", "end", "nearest"] as const;
+const SCROLL_BEHAVIORS = ["auto", "instant", "smooth"] as const;
+
+/** Where in its viewport a page's scrollIntoView target ended up, for a host that scrolls around the frame. */
+export function readHtmlRenderScrollIntoView(data: unknown): HtmlRenderScrollIntoView | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== SCROLL_INTO_VIEW_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { top, left, width, height, block, inline, behavior } = params as Record<string, unknown>;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  if (!finite(top) || !finite(left) || !finite(width) || !finite(height)) return undefined;
+  const block_ = SCROLL_ALIGNMENTS.find((value) => value === block);
+  const inline_ = SCROLL_ALIGNMENTS.find((value) => value === inline);
+  const behavior_ = SCROLL_BEHAVIORS.find((value) => value === behavior);
+  return {
+    top,
+    left,
+    width,
+    height,
+    options: {
+      ...(block_ ? { block: block_ } : {}),
+      ...(inline_ ? { inline: inline_ } : {}),
+      ...(behavior_ ? { behavior: behavior_ } : {}),
+    },
+  };
+}
 
 export function htmlRenderThemeMessage(theme: HtmlRenderTheme) {
   return {

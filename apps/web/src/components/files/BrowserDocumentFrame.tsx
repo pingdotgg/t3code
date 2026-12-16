@@ -11,6 +11,7 @@ import {
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
+  type HtmlRenderScrollIntoView,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
@@ -21,6 +22,7 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderScrollIntoView,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -353,6 +355,8 @@ export function HtmlRenderDocument(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
   readonly onUnhandledEscape?: () => void;
+  /** For a host that scrolls around the frame: the page scrolled a target into its own viewport. */
+  readonly onScrollIntoView?: (target: HtmlRenderScrollIntoView) => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
@@ -465,6 +469,11 @@ export function HtmlRenderDocument(props: {
     const height = readHtmlRenderContentHeight(event.data);
     if (height !== undefined) {
       props.onContentHeight?.(height);
+      return;
+    }
+    const scrollTarget = readHtmlRenderScrollIntoView(event.data);
+    if (scrollTarget !== undefined) {
+      props.onScrollIntoView?.(scrollTarget);
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;

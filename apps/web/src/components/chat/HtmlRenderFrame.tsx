@@ -5,6 +5,7 @@ import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
+  type HtmlRenderScrollIntoView,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
@@ -129,6 +130,29 @@ export function HtmlRenderFrame(props: {
   };
   // The box is in the top layer exactly while the close button is mounted, so
   // every way out of full screen, an unmount included, also leaves the top layer.
+  // The page's scrollIntoView is contained to its frame, which full screen fits to the page, so the
+  // card around it is what has to scroll. A stand-in for the target lets the browser do it.
+  const scrollCardTo = ({ options, ...rect }: HtmlRenderScrollIntoView) => {
+    const frame = frameRef.current;
+    if (frame === null) return;
+    const target = frame.ownerDocument.createElement("div");
+    Object.assign(target.style, {
+      position: "absolute",
+      top: `${rect.top}px`,
+      left: `${rect.left}px`,
+      width: `${rect.width}px`,
+      height: `${rect.height}px`,
+    });
+    frame.after(target);
+    target.scrollIntoView(options);
+    target.remove();
+  };
+  const viewerRef = useRef<HTMLDivElement>(null);
+  // A popover does not hold focus the way a modal dialog does, so Tab wraps at these.
+  const wrapFocus = (to: "first" | "last") => () => {
+    const buttons = viewerRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled)");
+    buttons?.[to === "first" ? 0 : buttons.length - 1]?.focus();
+  };
   const attachExpanded = (button: HTMLButtonElement) => {
     const popover = popoverSupported ? button.closest<HTMLElement>("[popover]") : null;
     if (popover !== null && !popover.matches(":popover-open")) popover.showPopover();
@@ -185,7 +209,13 @@ export function HtmlRenderFrame(props: {
             }}
           >
             {/* 1144px is the widest the server measures a page; pages are written for the reply column and stretch badly beyond it. */}
-            <div className={expanded ? "relative w-[min(92vw,1176px)]" : "size-full"}>
+            {expanded ? (
+              <span tabIndex={0} className="fixed size-0" onFocus={wrapFocus("last")} />
+            ) : null}
+            <div
+              ref={viewerRef}
+              className={expanded ? "relative w-[min(92vw,1176px)]" : "size-full"}
+            >
               {expanded ? (
                 <Button
                   ref={attachExpanded}
@@ -211,7 +241,7 @@ export function HtmlRenderFrame(props: {
                   className={expanded ? undefined : "size-full"}
                 >
                   <div
-                    className={expanded ? undefined : "size-full"}
+                    className={expanded ? "relative" : "size-full"}
                     style={expanded ? { zoom, height: expandedHeight } : undefined}
                   >
                     <PortalContainerContext
@@ -228,8 +258,11 @@ export function HtmlRenderFrame(props: {
                           if (!expanded) rememberContentHeight(attachmentId, reported);
                           setContentHeight(reported);
                         }}
-                        {...(expanded ? { onUnhandledEscape: collapse } : {})}
-                        onFullscreenChange={onFullscreenChange}
+                        {...(expanded
+                          ? { onUnhandledEscape: collapse, onScrollIntoView: scrollCardTo }
+                          : {})}
+                        // Expanded, this frame holds the row's pin itself; the image viewer closing must not release it.
+                        onFullscreenChange={expanded ? undefined : onFullscreenChange}
                       />
                     </PortalContainerContext>
                   </div>
@@ -271,6 +304,9 @@ export function HtmlRenderFrame(props: {
                 </div>
               ) : null}
             </div>
+            {expanded ? (
+              <span tabIndex={0} className="fixed size-0" onFocus={wrapFocus("first")} />
+            ) : null}
           </div>
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
             <SharedTooltipTrigger
