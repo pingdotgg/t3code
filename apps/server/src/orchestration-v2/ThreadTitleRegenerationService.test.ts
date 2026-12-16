@@ -684,26 +684,47 @@ describe("ThreadTitleRegenerationService", () => {
       yield* Effect.gen(function* () {
         const threads = yield* ThreadManagement.ThreadManagementService;
         const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
-        const threadId = yield* createThread({
-          command: "command:title:hang:create",
-          thread: "thread:title:hang",
-        });
-        yield* dispatchUserMessage({
-          command: "command:title:hang:message",
-          threadId,
-          text: "Fix the flaky login test",
-        });
-        const requestId = yield* armRegeneration({ command: "command:title:hang", threadId });
-        const messageId = MessageId.make("command:title:hang:message:message");
+        // An audio-only opener first waits for a reply that never comes.
+        const openers = [
+          { text: "Fix the flaky login test", attachments: [] },
+          {
+            text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+            attachments: [
+              {
+                type: "file" as const,
+                id: "clip",
+                name: "recording.wav",
+                mimeType: "audio/wav",
+                sizeBytes: 42,
+              },
+            ],
+          },
+        ];
+        for (const [index, opener] of openers.entries()) {
+          const threadId = yield* createThread({
+            command: `command:title:hang:create:${index}`,
+            thread: `thread:title:hang:${index}`,
+          });
+          yield* dispatchUserMessage({
+            command: `command:title:hang:message:${index}`,
+            threadId,
+            ...opener,
+          });
+          const requestId = yield* armRegeneration({
+            command: `command:title:hang:${index}`,
+            threadId,
+          });
+          const messageId = MessageId.make(`command:title:hang:message:${index}:message`);
 
-        const fiber = yield* Effect.forkChild(
-          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
-        );
-        yield* TestClock.adjust("1 minute");
-        const projection = yield* threads.getThreadProjection(threadId);
-        yield* Fiber.interrupt(fiber);
+          const fiber = yield* Effect.forkChild(
+            service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+          );
+          yield* TestClock.adjust("1 minute");
+          const projection = yield* threads.getThreadProjection(threadId);
+          yield* Fiber.interrupt(fiber);
 
-        assert.isNotOk(projection.thread.titleRegeneration);
+          assert.isNotOk(projection.thread.titleRegeneration);
+        }
       }).pipe(Effect.provide(harness.layer));
     }),
   );
