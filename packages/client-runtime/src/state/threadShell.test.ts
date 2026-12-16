@@ -16,7 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { EnvironmentShellState } from "./shell.ts";
+import { type EnvironmentShellState, ShellSyncError } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
@@ -42,8 +42,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
   const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<Pick<EnvironmentShellState, "status" | "removedAt">>({
+    Atom.make<Pick<EnvironmentShellState, "status" | "error" | "removedAt">>({
       status: "live",
+      error: Option.none(),
       removedAt: new Map(),
     }),
   );
@@ -183,19 +184,31 @@ describe("v2 thread shell lists", () => {
 
       // The live shell removed it, so the copy stays hidden despite the cut.
       registry.set(snapshotAtom(remoteEnvironmentId), destination([]));
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "live",
+        error: Option.none(),
+        removedAt: removal,
+      });
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
       // Unreachable, the destination cannot say, so the copy is reachable again.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "cached",
+        error: Option.none(),
+        removedAt: removal,
+      });
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "offline");
       expectListed(["thread-left-behind"]);
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
 
       // A new generation forgets removals: missing from a cut snapshot means settled or deleted,
       // and only the continuation's family read without it removes the copy everywhere.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "live",
+        error: Option.none(),
+        removedAt: new Map(),
+      });
       expectListed(["thread-left-behind"]);
       family([]);
       expectListed([]);
@@ -312,16 +325,31 @@ describe("v2 thread shell lists", () => {
 
       // A cached shell is as complete as a live one, so a reload keeps the copy hidden while the
       // destination connects; once an attempt fails it can no longer say, so the copy comes back.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: new Map() });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "cached",
+        error: Option.none(),
+        removedAt: new Map(),
+      });
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "connecting");
       expect(listed()).toEqual([]);
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "reconnecting");
       expect(listed()).toEqual(["thread-left-behind"]);
       registry.set(connectionPhaseAtom(remoteEnvironmentId), "connected");
+      // A connected socket whose shell subscription failed cannot say either.
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        status: "cached",
+        error: Option.some(new ShellSyncError({ cause: new Error("subscription failed") })),
+        removedAt: new Map(),
+      });
+      expect(listed()).toEqual(["thread-left-behind"]);
+      expect(listed(new Set([here, `${remoteEnvironmentId}:${otherProjectId}`]))).toEqual([
+        "thread-left-behind",
+      ]);
       // Synchronizing before its first snapshot, the destination has accounted for nothing.
       registry.set(snapshotAtom(remoteEnvironmentId), null);
       registry.set(shellStateAtom(remoteEnvironmentId), {
         status: "synchronizing",
+        error: Option.none(),
         removedAt: new Map(),
       });
       expect(listed()).toEqual(["thread-left-behind"]);

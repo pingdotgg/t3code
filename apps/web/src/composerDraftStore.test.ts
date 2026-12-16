@@ -1311,7 +1311,8 @@ function modelReconciliationHarness(
     catalogValueAtom,
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => visibleSnapshotAtom,
-    shellStateAtom: () => Atom.make({ status: "live" as const, removedAt: new Map() }),
+    shellStateAtom: () =>
+      Atom.make({ status: "live" as const, error: Option.none(), removedAt: new Map() }),
     threadFamilyAtom: () => Atom.make(AsyncResult.initial()),
     hiddenThreadTagsAtom: () => Atom.make(null),
     threadGroupsEnabledAtom: () => Atom.make(true),

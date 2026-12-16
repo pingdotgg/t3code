@@ -493,10 +493,10 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
-  /** Whether the environment's shell is live, and the threads it saw removed this generation. */
+  /** Whether the environment's shell is live or failing, and the threads it saw removed this generation. */
   readonly shellStateAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "removedAt">>;
+  ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "error" | "removedAt">>;
   /** The current shell generation's family read for a thread (`createThreadFamilyAtoms`). */
   readonly threadFamilyAtom: (
     environmentId: EnvironmentId,
@@ -1055,7 +1055,8 @@ export function createEnvironmentThreadShellAtoms(input: {
       const snapshot = get(input.snapshotAtom(environmentId));
       if (shell.status === "empty" || snapshot === null) return null;
       if (shell.status !== "live") {
-        // A first connect is `connecting`; `reconnecting` means an attempt already failed.
+        // A first connect is `connecting`; `reconnecting` or a sync error means an attempt failed.
+        if (Option.isSome(shell.error)) return null;
         const phase = get(input.connectionPhaseAtom(environmentId));
         if (
           phase === "offline" ||
