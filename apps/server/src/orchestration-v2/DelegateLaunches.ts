@@ -615,7 +615,7 @@ const make = Effect.gen(function* () {
         if (until > now) deadline = Math.min(deadline, until);
         if (acceptedAt === undefined) {
           if (until > now) occupied++;
-          else if (launch.phase === "granted") launch.phase = "stale";
+          else if (launch.phase === "granted") continue;
           if (launch.phase === "stale") continue;
           starting.set(account, (starting.get(account) ?? 0) + 1);
         } else if (until <= now) {
@@ -751,10 +751,22 @@ const make = Effect.gen(function* () {
             (pressure.nextAt > now || recentLaunches(account) >= pressure.limit)
           )
             return false;
-          // A grant reserves worker capacity. Only charge the recovery window once git releases the checkout.
+          // Checkout waits can outlast their worker reservation. When git releases
+          // several waiters, charge capacity in lease order, even for older grants.
+          let occupied = 0;
+          let local = 0;
+          for (const owner of accounts.values()) {
+            for (const other of owner.launches.values()) {
+              if (other.acceptedAt !== undefined || other.phase === "granted") continue;
+              if (other.launchedAt + OBSERVATION_MS > now) occupied++;
+              if (owner === account && other.phase === "starting") local++;
+            }
+          }
+          if (occupied >= slot.capacity || local >= slot.capacity) return false;
           launch.launchedAt = now;
           launch.phase = "starting";
           account.pressure = transition(pressure, now, { type: "launch" });
+          yield* signal;
           return true;
         });
       },
