@@ -1786,31 +1786,35 @@ export const SidebarNoDeps = SidebarDef.make({
         () => scanUnsentDrafts(draftKeys),
       ),
       model.reentryRename !== null &&
-        HtmlSubscription.onDocument(
-          "keydown",
-          (press) =>
-            press.key === "F2" && !press.defaultPrevented
-              ? SidebarMessage.PressedReentryRename()
-              : undefined,
-          { capture: true, preventDefault: true },
-        ),
-      model.reentryRename !== null &&
-        HtmlSubscription.onDocument(
-          "keydown",
-          (press) => (press.key === "F2" ? undefined : SidebarMessage.DisarmedReentryRename()),
-          { capture: true },
-        ),
-      model.reentryRename !== null &&
         HtmlSubscription.onDocument("mousedown", () => SidebarMessage.DisarmedReentryRename(), {
           capture: true,
         }),
       // apps/web: thread traversal runs before a focused editor can consume its key. Jumps and
       // the rest wait for the bubble phase, because focused widgets claim them.
-      props.shortcutsDisabled !== true &&
+      // One capture keydown listener per instance (effect/ui keys it by event and phase): the
+      // open switcher takes every key, then F2 after a click on the open row, then traversal.
+      (props.shortcutsDisabled !== true ||
+        model.recentSwitcher !== null ||
+        model.reentryRename !== null) &&
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
-            if (press.composing || press.defaultPrevented || model.recentSwitcher !== null) {
+            if (model.recentSwitcher !== null) {
+              return SidebarMessage.PressedRecentSwitcherKey({
+                key: press.key,
+                ctrl: press.ctrl,
+                shift: press.shift,
+                command: resolveHandledCommand(press, RECENT_THREAD_COMMANDS, {
+                  keybindings,
+                  context: threadPanelsContext(model.shortcutContext),
+                }),
+              });
+            }
+            if (model.reentryRename !== null && press.key === "F2" && !press.defaultPrevented) {
+              return SidebarMessage.PressedReentryRename();
+            }
+            if (props.shortcutsDisabled === true) return undefined;
+            if (press.composing || press.defaultPrevented) {
               return undefined;
             }
             // apps/web: a held undo key's repeats can't fall through to a field's own undo.
@@ -1852,22 +1856,6 @@ export const SidebarNoDeps = SidebarDef.make({
             });
             return command === null ? undefined : SidebarMessage.PressedShortcut({ command });
           },
-          { preventDefault: true, capture: true },
-        ),
-      // apps/web's switcher takes every key while its list lasts, as long as Ctrl is held.
-      model.recentSwitcher !== null &&
-        HtmlSubscription.onDocument(
-          "keydown",
-          (press) =>
-            SidebarMessage.PressedRecentSwitcherKey({
-              key: press.key,
-              ctrl: press.ctrl,
-              shift: press.shift,
-              command: resolveHandledCommand(press, RECENT_THREAD_COMMANDS, {
-                keybindings,
-                context: threadPanelsContext(model.shortcutContext),
-              }),
-            }),
           { preventDefault: true, capture: true },
         ),
       model.recentSwitcher !== null &&
@@ -1939,11 +1927,15 @@ export const SidebarNoDeps = SidebarDef.make({
         HtmlSubscription.onCustomEvent("input", () => SidebarMessage.ReleasedUndoShortcut(), {
           capture: true,
         }),
-      model.jumpHints &&
+      // Bubble keyup: the jump modifier let go, or any key but F2 ends F2-after-click, without
+      // cancelling that key as a keydown listener returning a message would.
+      (model.jumpHints || model.reentryRename !== null) &&
         HtmlSubscription.onDocument("keyup", (press) =>
-          press.key === "Meta" || press.key === "Control"
+          model.jumpHints && (press.key === "Meta" || press.key === "Control")
             ? SidebarMessage.ReleasedJumpModifier()
-            : undefined,
+            : model.reentryRename !== null && press.key !== "F2"
+              ? SidebarMessage.DisarmedReentryRename()
+              : undefined,
         ),
       model.jumpHints &&
         HtmlSubscription.onWindow("blur", () => SidebarMessage.ReleasedJumpModifier()),
