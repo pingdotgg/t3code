@@ -610,6 +610,8 @@ export const ComposerModel = Schema.Struct({
   promptFocused: Schema.Boolean,
   /** apps/web's isMobileViewport: the window is narrower than the `sm` breakpoint. */
   mobileViewport: Schema.Boolean,
+  /** apps/web's useHasSoftwareKeyboard: a touch-first browser, never the desktop app. */
+  softwareKeyboard: Schema.Boolean,
   /**
    * apps/web's citation comment editor: the quote at `start` in the draft, the comment being
    * written, and the spaces a fresh Cite added, which Cancel takes out with the quote.
@@ -1133,6 +1135,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** Focus went from the composer to somewhere outside it. */
   BlurredComposer: {},
   ChangedMobileViewport: { mobile: Schema.Boolean },
+  ChangedPrimaryPointer: { coarse: Schema.Boolean },
   /** apps/web's expandMobileComposer: the resting row was pressed. */
   PressedRestingPrompt: {},
   ToggledRuntimeMenu: {},

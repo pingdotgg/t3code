@@ -671,6 +671,8 @@ export function composerRequiresModifier(
 /**
  * A software keyboard's Enter has no physical key behind it, so its `code` is empty; it inserts a
  * newline. Android resizes both viewports for the keyboard, so a viewport check cannot see it.
+ * Dictation and macro tools on a computer inject Enter with an empty `code` too, and theirs sends,
+ * so callers only ask this where the client has a software keyboard.
  */
 export const isSoftwareKeyboardEnter = (key: {
   readonly key: string;

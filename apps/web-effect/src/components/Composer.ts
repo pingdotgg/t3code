@@ -377,6 +377,7 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { nextId, nextMessageId } from "../lib/clientIds.ts";
+import { isElectron } from "../lib/desktop.ts";
 import { PendingQueuedSends, pendingQueuedSendOf } from "./composer/pendingQueuedSends.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import {
@@ -8118,6 +8119,7 @@ export const ComposerNoDeps = ComposerDef.make({
       composerFocused: false,
       promptFocused: false,
       mobileViewport: false,
+      softwareKeyboard: false,
       citationComment: null,
       citationAnchor: null,
       contextDetails: null,
@@ -9550,6 +9552,12 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.composerFocused ? $.evolve({ composerFocused: false }) : $.model,
     ChangedMobileViewport: ($, { mobile }) =>
       $.model.mobileViewport === mobile ? $.model : $.evolve({ mobileViewport: mobile }),
+    ChangedPrimaryPointer: ($, { coarse }) => {
+      const softwareKeyboard = coarse && !isElectron;
+      return $.model.softwareKeyboard === softwareKeyboard
+        ? $.model
+        : $.evolve({ softwareKeyboard });
+    },
     PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
     ArrivedQuestion: ($, { requestId, stored }) => {
       // apps/web's onThreadRequestsResolved: answered questions' files go with them.
@@ -10903,6 +10911,12 @@ export const ComposerNoDeps = ComposerDef.make({
         HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
           ComposerMessage.ChangedMobileViewport({ mobile }),
         ),
+      // apps/web useHasSoftwareKeyboard: a touchscreen laptop's primary pointer stays fine, and
+      // Android's stays coarse in desktop-site mode.
+      onScreen &&
+        HtmlSubscription.onMediaQuery("(pointer: coarse)", (coarse) =>
+          ComposerMessage.ChangedPrimaryPointer({ coarse }),
+        ),
       // A window has one blur listener per instance, so a held restore key, dictation chord and
       // alternate modifier all let go through one message.
       (model.holdingRestoreKey || model.voicePress !== null || model.alternateHeld) &&
@@ -11169,7 +11183,7 @@ export const ComposerNoDeps = ComposerDef.make({
       ) {
         return ComposerMessage.AcceptedPromptSuggestion();
       }
-      if (isSoftwareKeyboardEnter(p)) return undefined;
+      if (model.softwareKeyboard && isSoftwareKeyboardEnter(p)) return undefined;
       const send = sendKeyMessage(p);
       if (send !== undefined) return send;
       const history = props.promptHistory ?? [];
