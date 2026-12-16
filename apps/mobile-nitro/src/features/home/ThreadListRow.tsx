@@ -112,30 +112,46 @@ const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
 const TITLE_INSET = PROJECT_ICON_SIZE + 8;
 
-const CARD_CONTAINER_LAYOUT = {
-  paddingLeft: 20,
-  paddingRight: 20,
-  paddingTop: 10,
-  paddingBottom: 10,
-} as const;
+// apps/mobile's sidebar pane (thread-list-row-appearance) draws rows as rounded cards inset 8 pt
+// from the column's edges, with no dividers. Its Android file draws every row that way, 2 pt
+// apart, and pads a screen row 0.75 by 0.625 rem (10.5 by 8.75 pt).
+const CARD_ROWS_EVERYWHERE = Platform.OS === "android";
+export const CARD_CONTAINER_LAYOUT = CARD_ROWS_EVERYWHERE
+  ? { paddingLeft: 10.5, paddingRight: 10.5, paddingTop: 8.75, paddingBottom: 8.75 }
+  : { paddingLeft: 20, paddingRight: 20, paddingTop: 10, paddingBottom: 10 };
 const SLIM_CONTAINER_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   gap: 8,
-  paddingLeft: 20,
-  paddingRight: 20,
+  paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft,
+  paddingRight: CARD_CONTAINER_LAYOUT.paddingRight,
   paddingTop: 8,
   paddingBottom: 8,
 };
-// apps/mobile's sidebar pane (thread-list-row-appearance): rows are rounded cards inset 8 pt
-// from the column edges with 12 pt of their own padding, and no dividers.
-const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
-const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
-const SIDEBAR_CARD_CONTAINER_LAYOUT = {
-  ...CARD_CONTAINER_LAYOUT,
+const CARD_ROW_RADIUS = CARD_ROWS_EVERYWHERE ? 20 : 12;
+const CARD_ROW_FRAME = {
+  layout: CARD_ROWS_EVERYWHERE
+    ? { marginLeft: 8, marginRight: 8, marginTop: 2, marginBottom: 2 }
+    : { marginLeft: 8, marginRight: 8 },
+  // The swipe view clips only while a swipe is open; this rounds that clip.
+  style: { cornerRadius: CARD_ROW_RADIUS },
+} as const;
+
+/** The margins and swipe clip of a row drawn as a card; a full-bleed row takes neither. */
+export function cardRowFrame(sidebarPane: boolean) {
+  return sidebarPane || CARD_ROWS_EVERYWHERE ? CARD_ROW_FRAME : undefined;
+}
+
+/** How far a screen row's content sits from the list's edge, for the headers between rows. */
+export const SCREEN_ROW_EDGE_INSET =
+  (CARD_ROWS_EVERYWHERE ? CARD_ROW_FRAME.layout.marginLeft : 0) + CARD_CONTAINER_LAYOUT.paddingLeft;
+
+export const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   paddingLeft: 12,
   paddingRight: 12,
+  paddingTop: 10,
+  paddingBottom: 10,
 };
 const GROUP_ROW_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CARD_CONTAINER_LAYOUT = {
@@ -202,7 +218,7 @@ const FOLDER_ROW_LAYOUT = {
   minHeight: 38,
   paddingTop: 6,
   paddingBottom: 6,
-  paddingLeft: 48,
+  paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft + TITLE_INSET,
 } as const;
 const SIDEBAR_FOLDER_ROW_LAYOUT = {
   ...FOLDER_ROW_LAYOUT,
@@ -334,15 +350,14 @@ function buildThemeRowStyles(theme: Theme) {
     time: theme.threadSelectedForeground,
     status: theme.threadSelectedForeground,
   };
+  const screenCorner = CARD_ROWS_EVERYWHERE ? { cornerRadius: CARD_ROW_RADIUS } : {};
   return {
-    screenBg: { background: theme.screen },
-    selectedBg: { background: theme.splitSelection },
+    screenBg: { background: theme.screen, ...screenCorner },
+    selectedBg: { background: theme.splitSelection, ...screenCorner },
     dividerBg: { background: theme.borderSubtle },
     // A fill with a corner radius and no clipping, so a row costs no offscreen pass.
-    sidebarBg: { background: theme.drawer, cornerRadius: SIDEBAR_ROW_RADIUS },
-    sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: SIDEBAR_ROW_RADIUS },
-    // The swipe view clips only while a swipe is open; this rounds that clip.
-    sidebarSwipe: { cornerRadius: SIDEBAR_ROW_RADIUS },
+    sidebarBg: { background: theme.drawer, cornerRadius: CARD_ROW_RADIUS },
+    sidebarSelectedBg: { background: theme.threadSelected, cornerRadius: CARD_ROW_RADIUS },
     screenTone,
     sidebarTone,
     sidebarSelectedTone,
@@ -1843,6 +1858,7 @@ function ThreadListRowView(props: ThreadRowData) {
     : rowSelected
       ? rowStyles.selectedBg
       : rowStyles.screenBg;
+  const frame = cardRowFrame(sidebarPane);
   const rowContent = (
     <>
       {grouped ? (
@@ -1856,14 +1872,14 @@ function ThreadListRowView(props: ThreadRowData) {
       {bodyWithSelection}
       {((variant === "card" && !grouped) || item.item.groupEnd === true) &&
       item.showTrailingDivider &&
-      !sidebarPane ? (
+      frame === undefined ? (
         <View layout={DIVIDER_LAYOUT} style={rowStyles.dividerBg} />
       ) : null}
     </>
   );
   if (selectionMode) {
     return (
-      <View style={background} {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT } : {})}>
+      <View style={background} {...(frame === undefined ? {} : { layout: frame.layout })}>
         <View isUserInteractionEnabled={false}>{rowContent}</View>
         <MenuOverlay
           items={[]}
@@ -1895,7 +1911,7 @@ function ThreadListRowView(props: ThreadRowData) {
       background={
         sidebarPane ? theme.drawer : context.selected ? theme.splitSelection : theme.screen
       }
-      {...(sidebarPane ? { layout: SIDEBAR_ROW_LAYOUT, style: rowStyles.sidebarSwipe } : {})}
+      {...frame}
       onAction={(id) => {
         // A full swipe slides the row offscreen. Only the triage actions remove it.
         return handleAction(id) ?? Promise.resolve(false);

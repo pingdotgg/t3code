@@ -20,6 +20,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { renameThreadGroup, ungroupThreadGroup } from "./threadGroupActions.ts";
+import { SCREEN_ROW_EDGE_INSET } from "./ThreadListRow.tsx";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -51,8 +52,8 @@ export function ShelfHeader(props: {
         alignItems: "center",
         gap: 8,
         minHeight: SHELF_MIN_HEIGHT,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
       }}
     >
       <Text
@@ -156,7 +157,7 @@ export function ThreadGroupHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         marginTop: 4,
-        paddingLeft: 20,
+        paddingLeft: sidebarPane ? 20 : SCREEN_ROW_EDGE_INSET,
         paddingRight: sidebarPane ? 12 : 4,
       }}
     >
@@ -246,7 +247,7 @@ export function ProjectFolderHeader(props: {
         flexDirection: "row",
         alignItems: "center",
         marginTop: 8,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
         paddingRight: sidebarPane ? 10 : 12,
       }}
     >
@@ -332,8 +333,8 @@ export function ProjectFolderMoreRow(props: {
         alignItems: "center",
         gap: 8,
         minHeight: 36,
-        paddingLeft: sidebarPane ? SIDEBAR_EDGE_INSET + 28 : 48,
-        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : 20,
+        paddingLeft: (sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET) + 28,
+        paddingRight: sidebarPane ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
       }}
     >
       <Icon name={count === 0 ? "chevron.up" : "chevron.down"} size={13} color={color} />
@@ -370,8 +371,8 @@ export function ShowMoreRow(props: {
         alignItems: "center",
         gap: 10,
         minHeight: 36,
-        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
-        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : SCREEN_ROW_EDGE_INSET,
       }}
     >
       <Icon name="chevron.down" size={14} color={color} />

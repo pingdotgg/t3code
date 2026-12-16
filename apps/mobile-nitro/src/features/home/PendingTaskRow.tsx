@@ -19,7 +19,14 @@ import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
-import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
+import {
+  CARD_CONTAINER_LAYOUT,
+  cardRowFrame,
+  ENVIRONMENT_MACHINE_SYMBOLS,
+  SCREEN_ROW_EDGE_INSET,
+  SIDEBAR_CARD_CONTAINER_LAYOUT,
+  themeRowStyles,
+} from "./ThreadListRow.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -87,8 +94,8 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
         gap: 10,
         marginTop: 8,
         marginBottom: 2,
-        paddingLeft: 20,
-        paddingRight: 20,
+        paddingLeft: props.sidebarPane ? 20 : SCREEN_ROW_EDGE_INSET,
+        paddingRight: props.sidebarPane ? 20 : SCREEN_ROW_EDGE_INSET,
       }}
     >
       <Text
@@ -151,14 +158,7 @@ export function PendingTaskRow(props: {
       onPress={() => void openTask(task, props.environmentLabel)}
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
-      <View
-        layout={{
-          paddingLeft: sidebarPane ? 12 : 20,
-          paddingRight: sidebarPane ? 12 : 20,
-          paddingTop: 10,
-          paddingBottom: 10,
-        }}
-      >
+      <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           {project === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
@@ -256,9 +256,7 @@ export function PendingTaskRow(props: {
         ]}
         resetKey={`${task.key}:${task.failure ?? ""}`}
         background={sidebarPane ? theme.drawer : theme.screen}
-        {...(sidebarPane
-          ? { layout: { marginLeft: 8, marginRight: 8 }, style: rowStyles.sidebarSwipe }
-          : {})}
+        {...cardRowFrame(sidebarPane)}
         onAction={handleAction}
       >
         <ContextMenu items={menu} onSelect={(id) => void handleAction(id)}>

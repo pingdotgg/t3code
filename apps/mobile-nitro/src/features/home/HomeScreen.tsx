@@ -1342,8 +1342,11 @@ function ChatsContent() {
     noticeClearance,
     Platform.OS === "android" ? verticalInsets.bottom + 88 : 16,
   );
+  // apps/mobile's Android list starts 16 pt below its bar (ANDROID_LIST_TOP_SPACER_HEIGHT).
+  const listTopPadding = Platform.OS === "android" && !inSidebar ? 16 : 0;
   const listHeight =
     height -
+    listTopPadding -
     listBottomPadding -
     (Platform.OS === "ios" ? verticalInsets.top + verticalInsets.bottom : 0);
   const [shelfGap, setShelfGap] = useState(0);
@@ -1365,13 +1368,20 @@ function ChatsContent() {
         contentPadding={{
           left: horizontalInsets.left,
           right: horizontalInsets.right,
-          top: 0,
+          top: listTopPadding,
           bottom: listBottomPadding,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, renderers, horizontalInsets.left, horizontalInsets.right, listBottomPadding],
+    [
+      rows,
+      renderers,
+      horizontalInsets.left,
+      horizontalInsets.right,
+      listTopPadding,
+      listBottomPadding,
+    ],
   );
 
   const hasAnyThreads =
