@@ -3515,16 +3515,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   writes,
                   sql<PayloadRow>`
                 SELECT payload_json
-                  FROM orchestration_v2_projection_threads
-                  WHERE thread_id = ${event.payload.appThreadId}
-                    AND (${event.backgroundRosterOnly === true ? 1 : 0} = 0
-                      OR active_provider_thread_id = ${event.payload.id})
-                  LIMIT 1
+                FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${event.payload.appThreadId}
+                LIMIT 1
               `,
                 );
                 const threadRow = threadRows[0];
-                if (threadRow !== undefined) {
-                  const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                const thread =
+                  threadRow === undefined
+                    ? undefined
+                    : yield* decodeThreadPayload(threadRow.payload_json);
+                if (
+                  thread !== undefined &&
+                  (event.backgroundRosterOnly !== true ||
+                    thread.activeProviderThreadId === event.payload.id)
+                ) {
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
