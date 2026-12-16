@@ -13,7 +13,10 @@ export function extractFenceLanguage(className: string | undefined): string {
 
 export function highlighterLanguageOf(language: string): string {
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
-  return language === "gitignore" ? "ini" : language;
+  if (language === "gitignore") return "ini";
+  // Highlights has no Mojo lexer; Mojo's syntax extends Python's.
+  if (language === "mojo" || language === "🔥") return "python";
+  return language;
 }
 
 const FENCE_TITLE_ATTR_REGEX =

@@ -14,6 +14,10 @@ setCustomExtension("luau", "lua");
 setCustomExtension("xsl", "xml");
 setCustomExtension("xslt", "xml");
 
+// Pierre maps Mojo sources to "mojo", which Highlights has no lexer for. Mojo's syntax extends Python's.
+setCustomExtension("mojo", "python");
+setCustomExtension("🔥", "python");
+
 // Pierre has no mapping for CUDA sources, but Highlights bundles a cuda lexer.
 setCustomExtension("cu", "cuda");
 setCustomExtension("cuh", "cuda");
