@@ -15,7 +15,7 @@ export function highlighterLanguageOf(language: string): string {
   // Shiki doesn't bundle a gitignore grammar; ini is a close match.
   if (language === "gitignore") return "ini";
   // Highlights has no Mojo lexer; Mojo's syntax extends Python's.
-  if (language === "mojo" || language === "🔥") return "python";
+  if (language.toLowerCase() === "mojo" || language === "🔥") return "python";
   return language;
 }
 
