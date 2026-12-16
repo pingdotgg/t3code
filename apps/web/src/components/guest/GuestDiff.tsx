@@ -24,7 +24,7 @@ export default function GuestDiff({
   if (item?.type !== "file_change")
     return detail.error ?? gt`No patch available for this selection.`;
   const preview = toolCallDiff(item, undefined, m);
-  const patch = getRenderablePatch(preview.patch, "guest", undefined, m);
+  const patch = getRenderablePatch(preview.patch, `guest:${theme}`, undefined, m);
   return (
     <div className="space-y-2 text-xs">
       {preview.truncated ? (

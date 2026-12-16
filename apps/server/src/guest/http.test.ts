@@ -258,7 +258,9 @@ it.effect(
                 check: (session) =>
                   session === token
                     ? Effect.succeed({ permission: "full" as const, expiresAt: null })
-                    : Effect.fail(new GuestShareAccessError({ reason: "invalid" })),
+                    : session === "trusted-session"
+                      ? Effect.succeed({ permission: "trusted" as const, expiresAt: null })
+                      : Effect.fail(new GuestShareAccessError({ reason: "invalid" })),
                 submit: (_, fields) =>
                   fields.text.length > 120_000
                     ? Effect.fail(new GuestShareAccessError({ reason: "too_long" }))
@@ -337,7 +339,7 @@ it.effect(
         assert.equal((yield* send(path, { shareId, text })).status, 204);
         assert.equal((yield* send(path, { shareId: "other", text })).status, 400);
         assert.equal((yield* send(path, {}, false)).status, 403);
-        const oversized = "x".repeat(16 * 1024 * 1024);
+        const oversized = "x".repeat(1024 * 1024);
         yield* expectTooLarge(yield* send(path, { shareId, text: oversized }));
         yield* expectTooLarge(
           yield* send(GUEST_ACTION_ROUTE, {
@@ -346,6 +348,30 @@ it.effect(
             runId: "run",
             text: oversized,
           }),
+        );
+        const nonFullAction = yield* Effect.promise(() =>
+          handler(
+            new Request(`http://localhost${GUEST_ACTION_ROUTE}?share=${shareId}`, {
+              method: "POST",
+              headers: {
+                cookie: `${guestSessionCookieName(shareId)}=trusted-session`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({
+                shareId,
+                type: "queued_run.edit",
+                runId: "run",
+                text: oversized,
+              }),
+            }),
+            context,
+          ),
+        );
+        assert.equal(nonFullAction.status, 403);
+        assert.propertyVal(
+          yield* Effect.promise(() => nonFullAction.json()),
+          "reason",
+          "forbidden",
         );
         const data = new FormData();
         data.set("shareId", shareId);

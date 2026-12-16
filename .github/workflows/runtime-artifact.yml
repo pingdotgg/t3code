@@ -42,7 +42,7 @@ jobs:
           T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
           T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.CLERK_JWT_TEMPLATE }}
           T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.CLERK_CLI_OAUTH_CLIENT_ID }}
-          T3CODE_RELAY_URL: ${{ vars.T3CODE_RELAY_URL }}
+          RELAY_DOMAIN: ${{ vars.RELAY_DOMAIN }}
           RELAY_API_ZONE_NAME: ${{ vars.RELAY_API_ZONE_NAME }}
         run: |
           set -euo pipefail
@@ -50,14 +50,15 @@ jobs:
           export T3CODE_CLERK_PUBLISHABLE_KEY="${T3CODE_CLERK_PUBLISHABLE_KEY:-$(env_example CLERK_PUBLISHABLE_KEY)}"
           export T3CODE_CLERK_JWT_TEMPLATE="${T3CODE_CLERK_JWT_TEMPLATE:-$(env_example CLERK_JWT_TEMPLATE)}"
           export T3CODE_CLERK_CLI_OAUTH_CLIENT_ID="${T3CODE_CLERK_CLI_OAUTH_CLIENT_ID:-$(env_example CLERK_CLI_OAUTH_CLIENT_ID)}"
-          if [ -z "$T3CODE_RELAY_URL" ]; then
+          relay_domain="${RELAY_DOMAIN:-}"
+          if [ -z "$relay_domain" ]; then
             if [ -n "$RELAY_API_ZONE_NAME" ]; then
-              T3CODE_RELAY_URL="https://relay.$RELAY_API_ZONE_NAME"
+              relay_domain="relay.$RELAY_API_ZONE_NAME"
             else
-              T3CODE_RELAY_URL="$(env_example RELAY_URL)"
+              relay_domain="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example)"
             fi
           fi
-          export T3CODE_RELAY_URL
+          export T3CODE_RELAY_URL="${relay_domain:+https://$relay_domain}"
           for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
             test -n "${!name}" || { echo "Missing required public T3 Connect config: $name" >&2; exit 1; }
           done

@@ -956,7 +956,13 @@ function GuestComposer({
         </ComposerControl>
         {skills.button}
         <GuestThreadControls view={view} thread={thread} onAction={onAction} />
-        <p className="min-w-0 flex-1 text-xs text-muted-foreground max-sm:order-last max-sm:flex-[0_0_100%]">
+        <p
+          className={
+            permission === "full"
+              ? "order-last flex-[0_0_100%] text-xs text-muted-foreground"
+              : "min-w-0 flex-1 text-xs text-muted-foreground max-sm:order-last max-sm:flex-[0_0_100%]"
+          }
+        >
           {permission === "approval" ? (
             <T>The owner approves each message</T>
           ) : (
@@ -967,7 +973,6 @@ function GuestComposer({
           {activeRunId !== null && hasContent ? (
             <Button
               type="button"
-              size="sm"
               variant="outline"
               disabled={sending}
               onClick={() => void send(true)}
@@ -986,19 +991,25 @@ function GuestComposer({
             </button>
           ) : null}
           {activeRunId !== null ? (
-            <Button
+            <button
               type="button"
-              size="icon-sm-pill"
               aria-label={gt`Stop`}
               disabled={stopping}
-              onClick={async () => {
+              onClick={() => {
                 setStopping(true);
-                await onAction({ type: "run.interrupt", runId: activeRunId, holdQueue: true });
-                setStopping(false);
+                void onAction({
+                  type: "run.interrupt",
+                  runId: activeRunId,
+                  holdQueue: true,
+                }).then(
+                  () => setStopping(false),
+                  () => setStopping(false),
+                );
               }}
+              className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 transition-colors duration-150 hover:bg-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-64"
             >
               <SquareIcon aria-hidden className="size-3 fill-current" />
-            </Button>
+            </button>
           ) : null}
         </div>
       </div>

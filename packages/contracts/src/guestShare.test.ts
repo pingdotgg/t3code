@@ -45,7 +45,11 @@ it("keeps legacy shares approval-only and preserves their expiry across JSON rou
   expect(isGuestShareExpired(share, Date.parse(legacy.expiresAt))).toBe(true);
   expect(encodeShareJson(share)).toEqual(legacy);
   const full = { ...share, permission: "full" as const, expiresAt: null };
-  expect(decodeShare(encodeShareJson(full))).toEqual(full);
+  const encodedFull = encodeShareJson(full) as Record<string, unknown>;
+  expect(typeof encodedFull.expiresAt).toBe("string");
+  expect(encodedFull.noExpiry).toBe(true);
+  expect(decodeShare(encodedFull)).toEqual(full);
+  expect(decodeShare({ ...legacy, expiresAt: null })).toEqual({ ...share, expiresAt: null });
   expect(isGuestShareExpired(full, Date.parse(legacy.expiresAt))).toBe(false);
 });
 

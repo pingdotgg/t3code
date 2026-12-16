@@ -111,7 +111,7 @@ const itemParam = Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
 );
 
 const REDEEM_JSON_MAX_BODY_BYTES = 64 * 1024;
-const MESSAGE_TEXT_MAX_BYTES = 16 * 1024 * 1024;
+const MESSAGE_TEXT_MAX_BYTES = 1024 * 1024;
 const GUEST_SESSION_COOKIE_MAX_AGE = Duration.days(400);
 const readJson = Effect.fn("GuestHttp.readJson")(function* (maxBytes: number) {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -264,7 +264,10 @@ const actionRoute = HttpRouter.add(
     const guestShares = yield* GuestShareService;
     const shareId = requestedShareId(request);
     const session = sessionFor(request, shareId);
-    yield* guestShares.check(session);
+    const { permission } = yield* guestShares.check(session);
+    if (permission !== "full") {
+      return yield* new GuestShareAccessError({ reason: "forbidden" });
+    }
     const fields = decodeAction(yield* readJson(MESSAGE_TEXT_MAX_BYTES));
     if (fields._tag === "None" || fields.value.shareId !== shareId) return yield* badRequest;
     yield* guestShares.act(session, fields.value);

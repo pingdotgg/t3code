@@ -69,6 +69,7 @@ import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { buildBoundedThreadProjection } from "../orchestration-v2/threadHistoryPaging.ts";
 import { coalesceThreadLiveStream } from "../orchestration-v2/ThreadLiveEventCoalescer.ts";
 import { boundedSnapshotResponseFields } from "../orchestration-v2/ThreadStream.ts";
@@ -152,9 +153,13 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
 }
 
 function guestFailureReason(
-  error: Orchestrator.OrchestratorV2Error,
+  error:
+    | Orchestrator.OrchestratorV2Error
+    | ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
 ): GuestShareAccessError["reason"] {
   switch (error._tag) {
+    case "ThreadManagementProviderInstanceDisabledError":
+      return "unavailable";
     case "OrchestratorRuntimeModeAboveCeilingError":
     case "OrchestratorThreadAboveModeLimitError":
       return "policy_blocked";
@@ -298,6 +303,7 @@ const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const commandOutputs = yield* CommandOutputHub.CommandOutputHub;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const projects = yield* ProjectService;
@@ -371,9 +377,9 @@ const make = Effect.gen(function* () {
   );
 
   const dispatchGuestCommand = (
-    command: Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0],
+    command: Parameters<ThreadManagementService.ThreadManagementService["Service"]["dispatch"]>[0],
   ) =>
-    orchestrator.dispatch(command).pipe(
+    threadManagement.dispatch(command).pipe(
       Effect.mapError(
         (error) =>
           new GuestShareAccessError({
@@ -435,7 +441,7 @@ const make = Effect.gen(function* () {
       return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
     }
     const shareId = GuestShareId.make(base64UrlEncode(yield* random.randomBytes(SHARE_ID_BYTES)));
-    yield* orchestrator
+    yield* threadManagement
       .dispatch({
         type: "thread.guest-share.open",
         permission: input.permission ?? "approval",

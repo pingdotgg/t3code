@@ -16,6 +16,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -44,6 +45,7 @@ import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -51,6 +53,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ResourceCleanupService from "../orchestration-v2/ResourceCleanupService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -71,6 +74,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestration = Layer.mergeAll(
   layerDatabase,
+  CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase)),
   ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
   EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
@@ -251,26 +255,41 @@ const layerAnalytics = Layer.succeed(
     recordOwners: () => Effect.void,
   }),
 );
-const makeLayerTest = (getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test")) =>
-  GuestShareService.layer.pipe(
-    Layer.provideMerge(
-      CommandOutputHub.layer.pipe(
-        Layer.provideMerge(layerOrchestration.pipe(Layer.provide(layerCleanup))),
-      ),
-    ),
+const makeLayerTest = (
+  getHostname: Effect.Effect<string | null> = Effect.succeed("env.t3.test"),
+  localAgentRuns = true,
+) => {
+  const configLayer = localAgentRuns
+    ? layerConfig
+    : Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, localAgentRuns: false })),
+      ).pipe(Layer.provide(layerConfig));
+  const settingsLayer = ServerSettings.layerTest({
+    guestSharingEnabled: true,
+    disabledSkills: ["BLOCKED"],
+  });
+  const orchestrationLayer = layerOrchestration.pipe(Layer.provide(layerCleanup));
+  const threadManagementLayer = ThreadManagementService.layer.pipe(
+    Layer.provide(orchestrationLayer),
+    Layer.provide(settingsLayer),
+    Layer.provide(configLayer),
+  );
+  return GuestShareService.layer.pipe(
+    Layer.provide(threadManagementLayer),
+    Layer.provideMerge(CommandOutputHub.layer.pipe(Layer.provideMerge(orchestrationLayer))),
     Layer.provide(layerProviders),
     Layer.provide(layerProjects),
     Layer.provide(layerEnvironmentControl),
-    Layer.provideMerge(
-      ServerSettings.layerTest({ guestSharingEnabled: true, disabledSkills: ["BLOCKED"] }),
-    ),
+    Layer.provideMerge(settingsLayer),
     Layer.provide(layerConnect(getHostname)),
     Layer.provide(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(DocumentText.layer),
-    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(configLayer),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+};
 const layerTest = makeLayerTest();
 
 const threadId = ThreadId.make("thread:guest-share-service");
@@ -1773,4 +1792,105 @@ it.effect(
         "unavailable",
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
+
+it.effect("refuses local guest runs and runtime-request answers on a cloud-only host", () =>
+  Effect.gen(function* () {
+    const full = yield* shareThreadFor(ThreadId.make("thread:cloud-full"), "full");
+    const fullSession = yield* full.guestShares.redeem({
+      credential: full.credential,
+      name: "Sam",
+    });
+    assert.equal(
+      (yield* Effect.flip(
+        full.guestShares.submit(fullSession.token, { shareId: full.share.id, text: "Run" }, []),
+      )).reason,
+      "rejected",
+    );
+    assert.equal(
+      (yield* Effect.flip(
+        full.guestShares.act(fullSession.token, {
+          shareId: full.share.id,
+          type: "approval.respond",
+          requestId: RuntimeRequestId.make("req-1"),
+          decision: "accept",
+        }),
+      )).reason,
+      "rejected",
+    );
+    const trusted = yield* shareThreadFor(ThreadId.make("thread:cloud-trusted"), "trusted");
+    const trustedSession = yield* trusted.guestShares.redeem({
+      credential: trusted.credential,
+      name: "Sam",
+    });
+    assert.equal(
+      (yield* Effect.flip(
+        trusted.guestShares.submit(
+          trustedSession.token,
+          { shareId: trusted.share.id, text: "Run" },
+          [],
+        ),
+      )).reason,
+      "rejected",
+    );
+    const approval = yield* shareThreadFor(ThreadId.make("thread:cloud-approval"), "approval");
+    const approvalSession = yield* approval.guestShares.redeem({
+      credential: approval.credential,
+      name: "Sam",
+    });
+    yield* approval.guestShares.submit(
+      approvalSession.token,
+      { shareId: approval.share.id, text: "Please review" },
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(makeLayerTest(undefined, false))),
+);
+
+it.effect("refuses direct and trusted guest sends when the project disables the provider", () =>
+  Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({
+      projectSettingsOverrides: {
+        [ProjectId.make("project:guest-share-service")]: {
+          providerInstances: { [instanceId]: { enabled: false } },
+        },
+      },
+    });
+    const full = yield* shareThreadFor(ThreadId.make("thread:disabled-full"), "full");
+    const fullSession = yield* full.guestShares.redeem({
+      credential: full.credential,
+      name: "Sam",
+    });
+    assert.equal(
+      (yield* Effect.flip(
+        full.guestShares.submit(fullSession.token, { shareId: full.share.id, text: "Run" }, []),
+      )).reason,
+      "unavailable",
+    );
+    const trusted = yield* shareThreadFor(ThreadId.make("thread:disabled-trusted"), "trusted");
+    const trustedSession = yield* trusted.guestShares.redeem({
+      credential: trusted.credential,
+      name: "Sam",
+    });
+    assert.equal(
+      (yield* Effect.flip(
+        trusted.guestShares.submit(
+          trustedSession.token,
+          { shareId: trusted.share.id, text: "Run" },
+          [],
+        ),
+      )).reason,
+      "unavailable",
+    );
+    const approval = yield* shareThreadFor(ThreadId.make("thread:disabled-approval"), "approval");
+    const approvalSession = yield* approval.guestShares.redeem({
+      credential: approval.credential,
+      name: "Sam",
+    });
+    yield* approval.guestShares.submit(
+      approvalSession.token,
+      { shareId: approval.share.id, text: "Still allowed" },
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );

@@ -5084,6 +5084,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           text: "",
           attachments: command.attachments ?? [],
           dispatchMode: { type: "queue_after_active" },
+          ...(command.modelSelection === undefined
+            ? {}
+            : { modelSelection: command.modelSelection }),
           createdBy: "user",
           creationSource: "web",
         },
@@ -19365,7 +19368,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     pendingRestartStop?: PendingRestartStop,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Verify under the thread lock before replay or queue work. The inner command then uses
-    // the same policy checks, receipt and post-commit work as an owner's command.
+    // the same orchestrator checks, receipt and post-commit work as an owner's command.
     const isFullGuest =
       input.type === "thread.guest-share.act" || input.type === "thread.guest-message.send-direct";
     let command: DispatchCommand = input;
@@ -19785,7 +19788,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     if (
-      command.type === "thread.guest-message.submit" ||
+      (command.type === "thread.guest-message.submit" &&
+        (yield* projectionStore.getThreadRecords(command.threadId, []).pipe(
+          Effect.map(
+            ({ thread }) =>
+              thread.guestShare?.id === command.shareId &&
+              thread.guestShare.permission === "trusted",
+          ),
+          Effect.orElseSucceed(() => false),
+        ))) ||
       ((command.type === "message.dispatch" ||
         command.type === "thread.guest-message.send-direct") &&
         (command.dispatchMode.type === "start_immediately" ||

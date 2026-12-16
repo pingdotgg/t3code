@@ -5,11 +5,15 @@ import * as Schema from "effect/Schema";
 import {
   COMPOSER_CONTEXT_KINDS,
   ComposerContextRecord,
+  GuestMessageAttribution,
   OrchestrationMessageContext,
 } from "./composerContext.ts";
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const attributionJson = Schema.toCodecJson(GuestMessageAttribution);
+const encodeAttributionJson = Schema.encodeSync(attributionJson);
+const decodeAttributionJson = Schema.decodeSync(attributionJson);
 
 const base = { version: 1, contextId: "ctx_1" } as const;
 
@@ -170,6 +174,27 @@ describe("OrchestrationMessageContext", () => {
       ],
     });
     expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
+  });
+});
+
+describe("GuestMessageAttribution", () => {
+  it("caps legacy wire text at 4,000 code units without splitting surrogates and restores fullText", () => {
+    const short = decodeAttributionJson({ guestMessageId: "m1", name: "Sam", text: "Hello" });
+    expect(encodeAttributionJson(short)).toEqual({
+      guestMessageId: "m1",
+      name: "Sam",
+      text: "Hello",
+    });
+    const text = `${"a".repeat(3_999)}😀tail`;
+    const long = decodeAttributionJson({ guestMessageId: "m2", name: "Sam", text });
+    const encoded = encodeAttributionJson(long);
+    expect(encoded).toEqual({
+      guestMessageId: "m2",
+      name: "Sam",
+      text: "a".repeat(3_999),
+      fullText: text,
+    });
+    expect(decodeAttributionJson(encoded)).toEqual(long);
   });
 });
 

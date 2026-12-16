@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { ModelSelection } from "./modelSelection.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
@@ -38,7 +39,11 @@ export type ThreadGuestMessage = typeof ThreadGuestMessage.Type;
 export const GuestSharePermission = Schema.Literals(["view", "approval", "trusted", "full"]);
 export type GuestSharePermission = typeof GuestSharePermission.Type;
 
-export const ThreadGuestShare = Schema.Struct({
+// Older clients require a non-null ISO timestamp for `expiresAt` and fail the whole thread, so
+// non-expiring shares encode a sentinel timestamp paired with `noExpiry: true`.
+const LEGACY_NO_EXPIRY_ISO = "9999-12-31T23:59:59.000Z";
+
+const threadGuestShareFields = {
   /** Older links always require approval. */
   permission: Schema.optional(GuestSharePermission),
   id: GuestShareId,
@@ -49,7 +54,26 @@ export const ThreadGuestShare = Schema.Struct({
   /** Set once, when the guest redeems the link. */
   guestName: Schema.NullOr(TrimmedNonEmptyString),
   messages: Schema.Array(ThreadGuestMessage),
-});
+};
+
+export const ThreadGuestShare = Schema.Struct({
+  ...threadGuestShareFields,
+  noExpiry: Schema.optionalKey(Schema.Literal(true)),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(Schema.Struct(threadGuestShareFields)),
+    SchemaTransformation.transform({
+      decode: ({ noExpiry, ...share }) => ({
+        ...share,
+        expiresAt: noExpiry === true ? null : share.expiresAt,
+      }),
+      encode: (share) =>
+        share.expiresAt === null
+          ? { ...share, expiresAt: LEGACY_NO_EXPIRY_ISO, noExpiry: true as const }
+          : share,
+    }),
+  ),
+);
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
 export const guestSharePermission = (share: {
