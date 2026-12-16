@@ -11,6 +11,7 @@ import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
+  markdownFlowLineLookup,
   prepareMarkdownChunk,
   splitMarkdown,
   withMarkdownDefinitions,
@@ -353,6 +354,24 @@ describe("splitMarkdown", () => {
     expect(splitMarkdown(unbalanced.join("\n")).definitions).toBe(
       "[balanced]: /docs/example(a(b))\n[escaped]: /docs/example\\)\n[angle]: </docs/example)>",
     );
+  });
+});
+
+describe("markdownFlowLineLookup", () => {
+  it("ends nested code on its last line with any line ending", () => {
+    for (const eol of ["\n", "\r\n", "\r"]) {
+      const lookup = markdownFlowLineLookup(
+        ["- ```", "  a", "  b", "  ```", "", "after"].join(eol),
+      );
+      expect([1, 2, 3, 4, 5, 6].map(lookup)).toEqual([
+        undefined,
+        "indented-code",
+        "indented-code",
+        "code-end",
+        undefined,
+        "paragraph",
+      ]);
+    }
   });
 });
 
