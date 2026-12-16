@@ -122,6 +122,42 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
   };
 }
 
+/** Above this many thread rows, the list draws the contents of only the rows near its viewport. */
+export const SIDEBAR_WINDOWED_ROW_COUNT = 60;
+/** Rows a long list draws before the first intersection report, counted from the top. */
+export const SIDEBAR_WINDOWED_INITIAL_ROWS = 30;
+// Most of a viewport, so a wheel or key scroll reaches rows that are already drawn.
+const SIDEBAR_ROW_CONTENTS_OVERSCAN_PX = 600;
+
+/**
+ * How a row in a long list starts: `near` draws its contents at once, `far` waits until the row
+ * comes close to the viewport. Undefined in a short list, whose rows always draw.
+ */
+export type SidebarRowWindowing = "near" | "far" | undefined;
+
+/**
+ * Whether a row draws its contents. A far row keeps its item and its focusable surface at the
+ * height the contents take, so the list's geometry, Tab order, drag rects and motion stay as
+ * they are with every row drawn.
+ */
+export function useSidebarRowContents(windowing: SidebarRowWindowing): {
+  readonly near: boolean;
+  readonly rowRef: (row: HTMLElement | null) => (() => void) | undefined;
+} {
+  const [near, setNear] = React.useState(windowing !== "far");
+  const observes = windowing !== undefined && typeof IntersectionObserver !== "undefined";
+  return {
+    near: near || !observes,
+    rowRef: (row) => {
+      if (row === null || !observes) return undefined;
+      return observeIntersection(row, (entry) => setNear(entry.isIntersecting), {
+        root: row.closest('[data-slot="scroll-area-viewport"]'),
+        rootMargin: `${SIDEBAR_ROW_CONTENTS_OVERSCAN_PX}px 0px`,
+      });
+    },
+  };
+}
+
 const fileDragClears = new Set<(active: false) => void>();
 function clearFileDrags() {
   const clears = [...fileDragClears];

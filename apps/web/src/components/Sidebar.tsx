@@ -230,6 +230,9 @@ import {
   useThreadJumpHintsVisible,
   type SidebarListItem,
   type SidebarSection,
+  SIDEBAR_WINDOWED_INITIAL_ROWS,
+  SIDEBAR_WINDOWED_ROW_COUNT,
+  type SidebarRowWindowing,
 } from "./Sidebar.logic";
 import {
   createSidebarCollisionDetection,
@@ -3897,7 +3900,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       thread: EnvironmentThreadShell,
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
-                      folderRow?: string,
+                      folderRow: string | undefined,
+                      windowing: SidebarRowWindowing,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
@@ -4024,8 +4028,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
                           onFileDropThreads={handleFileDrop}
+                          windowing={windowing}
                         />
                       );
+                    };
+                    // Drawn after the loop, once the number of rows says whether the list is long.
+                    const threadRows: Array<{
+                      at: number;
+                      thread: EnvironmentThreadShell;
+                      section: SidebarSection;
+                      folderRow: string | undefined;
+                    }> = [];
+                    const pushThreadRow = (
+                      thread: EnvironmentThreadShell,
+                      section: SidebarSection,
+                      folderRow?: string,
+                    ) => {
+                      threadRows.push({ at: items.length, thread, section, folderRow });
+                      items.push(null);
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
@@ -4135,8 +4155,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       if (item.kind === "thread") {
                         // Folders draw active rows in their own place below.
                         if (projectFolders !== null && item.section === "active") continue;
-                        if (!item.hidden)
-                          items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
+                        if (!item.hidden) pushThreadRow(threadByKey.get(item.key)!, item.section);
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
@@ -4158,7 +4177,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
+                            pushThreadRow(thread, "active", folderRow);
                           }
                           if (showMore || folder.canShowLess) {
                             items.push(
@@ -4305,6 +4324,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           break;
                       }
                     }
+                    const windowed = threadRows.length > SIDEBAR_WINDOWED_ROW_COUNT;
+                    threadRows.forEach((row, index) => {
+                      items[row.at] = renderThreadRow(
+                        row.thread,
+                        row.section,
+                        row.folderRow,
+                        // Shift+Tab from the footer lands on the last row's last control, so that
+                        // row keeps its contents.
+                        !windowed || index === threadRows.length - 1
+                          ? undefined
+                          : index < SIDEBAR_WINDOWED_INITIAL_ROWS
+                            ? "near"
+                            : "far",
+                      );
+                    });
                     return items;
                   })()}
                   {settledShelfExpanded && hiddenSettledCount > 0 ? (
