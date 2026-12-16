@@ -1687,6 +1687,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ...base,
                 type: "file_change",
                 fileName: cursorToolFileName(toolCall),
+                ...(toolCall.type === "edit" || toolCall.type === "delete"
+                  ? { operation: toolCall.type }
+                  : {}),
                 ...(toolCall.type === "edit" &&
                 toolCall.result?.status === "success" &&
                 toolCall.result.value.linesAdded !== undefined

@@ -1,4 +1,4 @@
-import type { ToolLifecycleItemType } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem, ToolLifecycleItemType } from "@t3tools/contracts";
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -17,6 +17,26 @@ function asTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function fileChangeOperation(
+  item: Extract<OrchestrationV2TurnItem, { type: "file_change" }>,
+) {
+  if (!item.changes?.length) return item.operation;
+  if (item.changes.length !== 1) return undefined;
+  const change = item.changes[0]!;
+  switch (change.operation) {
+    case "add":
+    case "create":
+      return "create";
+    case "modify":
+    case "update":
+    case "edit":
+      return change.oldPath && change.oldPath !== change.path ? "move" : "edit";
+    case "delete":
+    case "move":
+      return change.operation;
+  }
 }
 
 export function claudeSkillInvocation(
