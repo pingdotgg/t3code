@@ -245,6 +245,16 @@ it.effect(
     }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: the Summary tab's checks line opens the checks, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.expect(Locator.text("Looks super clean!")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Checks: All checks have passed" }));
+    yield* play.expect(Locator.attr("data-check-status", "success")).toHaveCount(2);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: approve from the header in two presses, as apps/web (#53235)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

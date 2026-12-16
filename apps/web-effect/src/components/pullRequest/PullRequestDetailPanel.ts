@@ -48,6 +48,7 @@ import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "luci
 
 import { Button, Empty, LucideIcon, SegmentedControl, Toast } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
+import { ChecksPopover } from "./PullRequestChecksPopover.ts";
 import { Composer, FinishedStatusRef, SummaryTab } from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
 import {
@@ -79,13 +80,7 @@ import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
 import { ThreadLinkPickerDialog } from "../issue/ThreadLinkPicker.ts";
 import { PullRequestDetailGhost } from "./PullRequestDetailGhost.ts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab.ts";
-import {
-  changeRequestTerm,
-  ChecksStateGlyph,
-  checksSummary,
-  CopyToClipboard,
-  TEXT_2XS,
-} from "./presentation.ts";
+import { changeRequestTerm, checksSummary, CopyToClipboard, TEXT_2XS } from "./presentation.ts";
 import {
   BODY_REACTION_SUBJECT,
   PullRequestDetailPanelEvents,
@@ -1507,7 +1502,11 @@ export const PullRequestDetailPanel = Html.component({
                 .children(
                   checks.state === null
                     ? LucideIcon(h, CircleDot, { size: 14 })
-                    : ChecksStateGlyph(h, checks.state, m),
+                    : ChecksPopover(h, {
+                        key: "checks",
+                        checksState: checks.state,
+                        checks: detail.checks,
+                      }),
                   h.span.class("whitespace-nowrap").children(checks.summary),
                 )
             : tab === "timeline" && activity
