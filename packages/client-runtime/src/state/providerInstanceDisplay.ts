@@ -165,6 +165,14 @@ export function providerInstanceTabMetrics(iconSize: number) {
   } as const;
 }
 
+/** The registry agent an ACP instance runs; a local agent has none. Its logo follows it. */
+export function acpRegistryAgentIdFromConfig(config: unknown): string | undefined {
+  if (config === null || typeof config !== "object") return undefined;
+  if ("source" in config && config.source === "local") return undefined;
+  const agentId = "agentId" in config ? config.agentId : undefined;
+  return typeof agentId === "string" ? agentId.trim() || undefined : undefined;
+}
+
 interface ProviderInstanceBadgeEntry {
   readonly driverKind: ProviderDriverKind;
   readonly acpRegistryAgentId?: string | undefined;

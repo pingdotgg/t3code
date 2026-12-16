@@ -240,7 +240,7 @@ import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
-import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+import { deriveProviderEntriesByEnvironment, threadProviderEntries } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   resolveSidebarRouteReveal,
@@ -3792,7 +3792,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
                         providerEntryByInstanceId={
-                          providerEntriesByEnvironment.get(thread.environmentId) ??
+                          threadProviderEntries(providerEntriesByEnvironment, thread) ??
                           EMPTY_PROVIDER_ENTRIES
                         }
                         isHighlighted={isHighlighted}
@@ -4030,7 +4030,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             ) ?? null
                           }
                           providerEntryByInstanceId={
-                            providerEntriesByEnvironment.get(thread.environmentId) ??
+                            threadProviderEntries(providerEntriesByEnvironment, thread) ??
                             EMPTY_PROVIDER_ENTRIES
                           }
                           timestampFormat={timestampFormat}

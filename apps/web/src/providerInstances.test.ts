@@ -1,13 +1,20 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyProviderInstanceSettings,
+  deriveProviderEntriesByEnvironment,
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
+  threadProviderEntries,
 } from "./providerInstances";
 
 function provider(input: {
@@ -341,6 +348,47 @@ describe("resolveDefaultProviderModelSelection", () => {
         null,
       ),
     ).toBeNull();
+  });
+});
+
+describe("threadProviderEntries", () => {
+  it("leaves an account its project disables out of the row's badge siblings", () => {
+    const claude = ProviderDriverKind.make("claudeAgent");
+    const projectId = ProjectId.make("project-a");
+    const instance = (instanceId: string, displayName: string) =>
+      provider({ provider: claude, instanceId, displayName });
+    const byKey = deriveProviderEntriesByEnvironment([
+      [
+        "env",
+        [
+          instance("claude_work", "Claude Work"),
+          instance("claude_web", "Claude Web"),
+          instance("claude_west", "Client West"),
+        ],
+        {
+          providerInstances: Object.fromEntries(
+            ["claude_work", "claude_web", "claude_west"].map((instanceId) => [
+              instanceId,
+              { driver: claude, enabled: true },
+            ]),
+          ),
+          projectSettingsOverrides: {
+            [projectId]: {
+              providerInstances: { [ProviderInstanceId.make("claude_west")]: { enabled: false } },
+            },
+          },
+        },
+      ],
+    ]);
+    const badges = (thread: { environmentId: string; projectId: string }) => {
+      const entries = [...threadProviderEntries(byKey, thread)!.values()];
+      return entries
+        .filter((entry) => entry.enabled)
+        .map((entry) => resolveProviderInstanceInitials(entry, entries));
+    };
+
+    expect(badges({ environmentId: "env", projectId })).toEqual(["WO", "WE"]);
+    expect(badges({ environmentId: "env", projectId: "project-b" })).toEqual(["CW", "CW", "CW"]);
   });
 });
 

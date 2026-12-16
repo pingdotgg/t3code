@@ -4,7 +4,7 @@ import {
   defaultInstanceIdForDriver,
   resolveReportedProviderEnabled,
   type ModelSelection,
-  type ProjectId,
+  ProjectId,
   type ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
@@ -114,7 +114,25 @@ export function deriveProviderInstanceEntries(
   });
 }
 
-/** Instance ids repeat across environments; lookups must stay scoped. */
+const projectProviderEntriesKey = (environmentId: string, projectId: string) =>
+  `${environmentId}:${projectId}`;
+
+/** A thread's entries, enabled as its project's model picker has them. */
+export function threadProviderEntries<Entry>(
+  entriesByKey: ReadonlyMap<string, ReadonlyMap<string, Entry>>,
+  thread: { readonly environmentId: string; readonly projectId: string },
+): ReadonlyMap<string, Entry> | undefined {
+  return (
+    entriesByKey.get(projectProviderEntriesKey(thread.environmentId, thread.projectId)) ??
+    entriesByKey.get(thread.environmentId)
+  );
+}
+
+/**
+ * Instance ids repeat across environments; lookups must stay scoped. Each environment's entries
+ * follow machine settings, and a project that enables or disables instances gets its own under
+ * its key: read them through threadProviderEntries.
+ */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
     readonly [
@@ -127,11 +145,24 @@ export function deriveProviderEntriesByEnvironment(
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
   for (const [environmentId, providers, settings] of providersByEnvironment) {
     const derived = deriveProviderInstanceEntries(providers);
-    const entries = settings ? brandProviderInstanceEntries(derived, settings) : derived;
+    const byInstanceId = (entries: ReadonlyArray<ProviderInstanceEntry>) =>
+      new Map(entries.map((entry) => [entry.instanceId as string, entry] as const));
+    if (!settings) {
+      byEnvironment.set(environmentId, byInstanceId(derived));
+      continue;
+    }
     byEnvironment.set(
       environmentId,
-      new Map(entries.map((entry) => [entry.instanceId as string, entry] as const)),
+      byInstanceId(applyProviderInstanceSettings(derived, settings, null)),
     );
+    for (const [projectId, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+      const instances = Object.values(overrides.providerInstances ?? {});
+      if (instances.every((instance) => instance?.enabled === undefined)) continue;
+      byEnvironment.set(
+        projectProviderEntriesKey(environmentId, projectId),
+        byInstanceId(applyProviderInstanceSettings(derived, settings, ProjectId.make(projectId))),
+      );
+    }
   }
   return byEnvironment;
 }

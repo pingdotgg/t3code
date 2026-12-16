@@ -37,14 +37,20 @@ export function resolveThreadProviderInstance(
     displayName: resolveProviderInstanceDisplayName(snapshot),
     accentColor: normalizeProviderAccentColor(snapshot.accentColor),
   };
-  const own = { ...entry, instanceId: snapshot.instanceId, enabled: snapshot.enabled };
-  const siblings = providers.map((provider) => ({
+  const withIdentity = (provider: ThreadListProvider) => ({
     instanceId: provider.instanceId,
     driverKind: provider.driver,
     displayName: resolveProviderInstanceDisplayName(provider),
     enabled: provider.enabled,
-  }));
-  const showBadge = shouldShowInstanceBadge(own, siblings);
+    acpRegistryAgentId: provider.acpRegistryAgentId,
+  });
+  const own = withIdentity(snapshot);
+  const siblings = providers.map(withIdentity);
+  // Whether a row shows a badge stays per driver; only its letters follow the agent's logo.
+  const showBadge = shouldShowInstanceBadge(
+    { ...entry, enabled: snapshot.enabled },
+    providers.map((provider) => ({ driverKind: provider.driver, enabled: provider.enabled })),
+  );
   return {
     ...entry,
     showBadge,

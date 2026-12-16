@@ -7,10 +7,29 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+import { acpRegistryAgentIdFromConfig } from "./providerInstanceDisplay.ts";
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
->;
+> & { readonly acpRegistryAgentId?: string | undefined };
+
+function threadListProviders(config: ServerConfig): ReadonlyArray<ThreadListProvider> {
+  return config.providers.map(
+    ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
+      instanceId,
+      driver,
+      enabled,
+      displayName,
+      accentColor,
+      iconUrl,
+      acpRegistryAgentId:
+        driver === "acpRegistry"
+          ? acpRegistryAgentIdFromConfig(config.settings.providerInstances[instanceId]?.config)
+          : undefined,
+    }),
+  );
+}
 
 interface ListEnvironment {
   readonly config: ServerConfig;
@@ -35,7 +54,8 @@ function sameProviders(
         provider.enabled === other.enabled &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
-        provider.iconUrl === other.iconUrl
+        provider.iconUrl === other.iconUrl &&
+        provider.acpRegistryAgentId === other.acpRegistryAgentId
       );
     })
   );
@@ -80,19 +100,11 @@ function selectEnvironment(
   if (prior !== undefined && prior.config === config) {
     return prior.isConnected === isConnected ? prior : { ...prior, isConnected };
   }
+  const nextProviders = threadListProviders(config);
   const providers =
-    prior !== undefined && sameProviders(prior.providers, config.providers)
+    prior !== undefined && sameProviders(prior.providers, nextProviders)
       ? prior.providers
-      : config.providers.map(
-          ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
-            instanceId,
-            driver,
-            enabled,
-            displayName,
-            accentColor,
-            iconUrl,
-          }),
-        );
+      : nextProviders;
   const machineKind = resolveEnvironmentMachineKind(config);
   const threadAutoSettleOptOut = config.environment.capabilities.threadAutoSettleOptOut === true;
   const snoozePresets =

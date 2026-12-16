@@ -38,6 +38,7 @@ import {
 import { useUiStateStore } from "../../uiStateStore";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { threadProviderEntries } from "../../providerInstances";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { resolveThreadLastVisitedAt, threadShortcutContext } from "../Sidebar.logic";
 import {
@@ -429,7 +430,7 @@ function RecentThreadRow(props: {
             <SidebarProviderStack
               thread={thread}
               providerEntryByInstanceId={
-                props.providerEntriesByEnvironment.get(thread.environmentId) ??
+                threadProviderEntries(props.providerEntriesByEnvironment, thread) ??
                 EMPTY_PROVIDER_ENTRIES
               }
             />
