@@ -469,6 +469,21 @@ export function extractTerminalLinks(
     [...line.matchAll(REQUEST_ROUTE_PATTERN), ...schemes],
     (match) => ({ start: match.index, end: match.index + match[0].length }),
   );
+  if (line.includes(".py::")) {
+    let end = 0;
+    for (const match of line.matchAll(/(?<=\.py)::[\p{L}\p{M}\p{N}_:]+\[/gu)) {
+      if (match.index < end) continue;
+      const start = match.index + match[0].length;
+      end = start;
+      let depth = 1;
+      while (end < line.length && depth > 0) {
+        if (line[end] === "[") depth++;
+        if (line[end] === "]") depth--;
+        end++;
+      }
+      nonPathRanges.push({ start, end });
+    }
+  }
   const remoteTails = Array.from(line.matchAll(SCP_REMOTE_PATTERN), (match) => ({
     start: match.index + match[0].indexOf(":") + 1,
     end: match.index + match[0].length,
