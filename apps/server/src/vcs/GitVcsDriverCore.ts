@@ -4321,7 +4321,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             catch: saveFailed,
           });
           if (copied.mtimeNs > original.mtimeNs) return;
-          yield* executeGit(
+          const refreshResult = yield* executeGit(
             "GitVcsDriver.statusDetails.refreshIndex",
             cwd,
             [
@@ -4338,9 +4338,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "--ignore-submodules",
               "--refresh",
             ],
-            // The status poll times the whole refresh, so a timeout here cannot be swallowed.
-            { allowNonZeroExit: true, timeoutMs: null, env: { ...env, GIT_INDEX_FILE: copyPath } },
-          );
+            { allowNonZeroExit: true, env: { ...env, GIT_INDEX_FILE: copyPath } },
+          ).pipe(Effect.result);
+          // A refresh that fails, e.g. times out on a stuck clean filter, would fail the readers
+          // after it the same way, so it is returned to fail the poll; save failures stay ignored.
+          if (Result.isFailure(refreshResult)) return refreshResult.failure;
           const refreshed = yield* Effect.try({ try: () => stamp(copyPath), catch: saveFailed });
           // A size change can mean Git dropped an extension.
           if (refreshed.key === copied.key || refreshed.size !== original.size) return;
@@ -4365,7 +4367,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           });
         }),
       ({ copyPath }) => fileSystem.remove(copyPath, { force: true }).pipe(Effect.ignore),
-    ).pipe(Effect.ignore({ log: "Debug" }));
+    ).pipe(
+      Effect.tapCause((cause) => Effect.logDebug(cause)),
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((refreshFailure) =>
+        refreshFailure ? Effect.fail(refreshFailure) : Effect.void,
+      ),
+    );
   };
 
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
@@ -4546,34 +4554,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // Status and diff-index each re-hash stat-stale files, so they read the index only after the
-    // refresh saved them. A refresh that times out is stuck on the same files the readers would
-    // hash, so it fails the poll instead of making them wait out their own timeouts too.
-    const refreshArgs = ["update-index", "-q", "--ignore-submodules", "--refresh"];
-    const refreshIndex = (env: NodeJS.ProcessEnv | undefined) =>
-      indexPath
-        ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env).pipe(
-            Effect.timeoutOption(DEFAULT_TIMEOUT_MS),
-            Effect.flatMap((refreshed) =>
-              Effect.fromOption(
-                refreshed,
-                () =>
-                  new GitCommandError({
-                    ...gitCommandContext({
-                      operation: "GitVcsDriver.statusDetails.refreshIndex",
-                      cwd,
-                      args: refreshArgs,
-                    }),
-                    detail: "Git command timed out.",
-                  }),
-              ),
-            ),
-          )
-        : Effect.void;
+    // refresh saved them. diff-index does not read status output; a non-repository discards it.
     const [[statusResult, numstatResult], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
-            refreshIndex(env).pipe(
+            (indexPath
+              ? saveIndexRefresh(cwd, path.resolve(cwd, indexPath), env)
+              : Effect.void
+            ).pipe(
               Effect.andThen(
                 Effect.all(
                   [
