@@ -403,8 +403,11 @@ function matchToken(
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   const prefixEnd = (at: number, end: number, text: string) => {
+    // Skipped marks only lengthen a match, so a longer prefix cannot fit; checking first
+    // keeps a long query from being walked against every word of a decomposed title.
+    if (text.length > end - at) return -1;
     if (!field.accented) {
-      return text.length <= end - at && field.text.startsWith(text, at) ? at + text.length : -1;
+      return field.text.startsWith(text, at) ? at + text.length : -1;
     }
     const matchEnd = wordEndAt(field.text, text, at);
     return matchEnd !== -1 && matchEnd <= end ? matchEnd : -1;
