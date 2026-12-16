@@ -460,6 +460,8 @@ export function ArchivedThreadsPanel() {
               {/* Native search inputs clear on Escape even during IME composition. */}
               <InputGroupInput
                 ref={searchInputRef}
+                data-settings-page-search=""
+                autoFocus={!window.matchMedia("(pointer: coarse)").matches}
                 type="text"
                 role="searchbox"
                 enterKeyHint="search"
