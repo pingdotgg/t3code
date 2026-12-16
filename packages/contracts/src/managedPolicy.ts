@@ -78,7 +78,7 @@ export const ManagedPolicyLimits = Schema.Struct({
   /** `false` turns T3 Connect off and unlinks this machine. */
   connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
-  /** `false` also blocks the Linear agent, which needs a public webhook. */
+  /** `false` turns the Linear agent off: its webhook answers 403 and its setup is refused. */
   linearAgent: Schema.optionalKey(Schema.Boolean),
   /** Can only turn product analytics off, never force it on. */
   telemetry: Schema.optionalKey(Schema.Boolean),
@@ -101,7 +101,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   /** `false` also when `clients` leaves out `remote`, since Connect is remote access. */
   connect: Schema.optionalKey(Schema.Boolean),
   webhookTasks: Schema.optionalKey(Schema.Boolean),
-  /** `false` also blocks the Linear agent, which needs a public webhook. */
+  /** `false` turns the Linear agent off: its webhook answers 403 and its setup is refused. */
   linearAgent: Schema.optionalKey(Schema.Boolean),
   telemetry: Schema.optionalKey(Schema.Boolean),
   browserCookieImport: Schema.optionalKey(Schema.Boolean),

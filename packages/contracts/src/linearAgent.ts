@@ -16,7 +16,6 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
-import { PublicAccessStatus } from "./publicAccess.ts";
 
 /** Path (under the public base URL) a Linear webhook is delivered to; a secret token follows. */
 export const LINEAR_AGENT_HOOK_PREFIX = "linear-agent";
@@ -165,7 +164,6 @@ export const LinearAgentStatus = Schema.Struct({
   enabled: Schema.Boolean,
   /** `PublicAccess.effectiveUrl`: the one public address, edited in Public access settings. */
   publicUrl: Schema.NullOr(Schema.String),
-  tunnel: PublicAccessStatus,
   /** The URL the Linear app was last set up with; differs from `publicUrl` after a tunnel restart. */
   appUrl: Schema.NullOr(Schema.String),
   publicUrlChanged: Schema.Boolean,
@@ -209,14 +207,11 @@ export const LinearAgentSaveAppInput = Schema.Struct({
   clientId: Schema.optional(Schema.String),
   clientSecret: Schema.optional(Schema.String),
   webhookSecret: Schema.optional(Schema.String),
-  /** A new path token invalidates the webhook URL registered with Linear. */
-  rotateWebhookToken: Schema.optional(Schema.Boolean),
 });
 export type LinearAgentSaveAppInput = typeof LinearAgentSaveAppInput.Type;
 
-export const LinearAgentCheckPublicUrlInput = Schema.Struct({
-  url: Schema.optional(Schema.String),
-});
+/** Always checks the effective public URL; clients cannot name another origin. */
+export const LinearAgentCheckPublicUrlInput = Schema.Struct({});
 export type LinearAgentCheckPublicUrlInput = typeof LinearAgentCheckPublicUrlInput.Type;
 
 export const LinearAgentStartInstallInput = Schema.Struct({

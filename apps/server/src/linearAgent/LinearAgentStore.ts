@@ -7,6 +7,7 @@ import type {
   LinearAgentTestProgress,
   RuntimeMode,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -192,10 +193,12 @@ export class LinearAgentStore extends Context.Service<
   LinearAgentStore,
   {
     /**
-     * Signals writes that change what clients see (config, installs, routes, session state).
-     * Coalesced: a subscriber that is busy sees one signal for a burst of writes.
+     * Signals writes to config, installs and routes. Coalesced: a subscriber that is busy sees
+     * one signal for a burst of writes.
      */
     readonly subscribeChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
+    /** Signals session writes clients see (new sessions, state, kind, work), coalesced the same way. */
+    readonly subscribeSessionChanges: Effect.Effect<PubSub.Subscription<void>, never, Scope.Scope>;
     /** For changes stored elsewhere, such as secrets and server settings. */
     readonly notifyChanged: Effect.Effect<void>;
     readonly getConfig: (key: string) => Effect.Effect<string | null>;
@@ -235,6 +238,7 @@ export class LinearAgentStore extends Context.Service<
         readonly threadId?: string | null;
         readonly pipelineRunId?: string | null;
         readonly kind?: "thread" | "pipeline";
+        readonly teamId?: string;
         readonly pending?: ReadonlyArray<PendingElicitation>;
         readonly prUrls?: ReadonlyArray<string>;
         readonly lastActivityAt?: string;
@@ -286,6 +290,11 @@ export class LinearAgentStore extends Context.Service<
       ReadonlyArray<{ readonly deliveryId: string; readonly payloadJson: string }>
     >;
     readonly pruneDeliveries: (before: number) => Effect.Effect<void>;
+    /** Deletes outbox rows finished before `outboxBefore`, and mirror keys of sessions ended before `sessionsBefore`. */
+    readonly pruneFinished: (input: {
+      readonly outboxBefore: number;
+      readonly sessionsBefore: string;
+    }) => Effect.Effect<void>;
 
     readonly putOAuthState: (input: {
       readonly state: string;
@@ -327,6 +336,9 @@ const make = Effect.gen(function* () {
   const changes = yield* PubSub.sliding<void>(1);
   const notifyChanged = PubSub.publish(changes, undefined).pipe(Effect.asVoid);
   const subscribeChanges = PubSub.subscribe(changes);
+  const sessionChanges = yield* PubSub.sliding<void>(1);
+  const notifySessionsChanged = PubSub.publish(sessionChanges, undefined).pipe(Effect.asVoid);
+  const subscribeSessionChanges = PubSub.subscribe(sessionChanges);
 
   const getConfig: LinearAgentStore["Service"]["getConfig"] = Effect.fn(
     "LinearAgentStore.getConfig",
@@ -444,7 +456,7 @@ const make = Effect.gen(function* () {
       ON CONFLICT(session_id) DO NOTHING
       RETURNING session_id
     `);
-    if (rows.length > 0) yield* notifyChanged;
+    if (rows.length > 0) yield* notifySessionsChanged;
     return rows.length > 0;
   });
   const getSession: LinearAgentStore["Service"]["getSession"] = Effect.fn(
@@ -505,6 +517,7 @@ const make = Effect.gen(function* () {
       UPDATE linear_agent_sessions SET
         state = COALESCE(${patch.state ?? null}, state),
         kind = COALESCE(${patch.kind ?? null}, kind),
+        team_id = COALESCE(${patch.teamId ?? null}, team_id),
         thread_id = CASE WHEN ${patch.threadId === undefined ? 0 : 1} = 1
           THEN ${patch.threadId ?? null} ELSE thread_id END,
         pipeline_run_id = CASE WHEN ${patch.pipelineRunId === undefined ? 0 : 1} = 1
@@ -517,7 +530,7 @@ const make = Effect.gen(function* () {
         updated_at = CASE WHEN ${visible ? 1 : 0} = 1 THEN ${now} ELSE updated_at END
       WHERE session_id = ${sessionId}
     `);
-    if (visible) yield* notifyChanged;
+    if (visible) yield* notifySessionsChanged;
   });
 
   const markMirrored: LinearAgentStore["Service"]["markMirrored"] = Effect.fn(
@@ -612,9 +625,10 @@ const make = Effect.gen(function* () {
   const markOutboxDone: LinearAgentStore["Service"]["markOutboxDone"] = Effect.fn(
     "LinearAgentStore.markOutboxDone",
   )(function* (sessionId, seq, activityId) {
+    const now = yield* Clock.currentTimeMillis;
     yield* run(
-      sql`UPDATE linear_agent_outbox SET status = 'done', activity_id = ${activityId}
-        WHERE session_id = ${sessionId} AND seq = ${seq}`,
+      sql`UPDATE linear_agent_outbox SET status = 'done', activity_id = ${activityId},
+        next_attempt_at = ${now} WHERE session_id = ${sessionId} AND seq = ${seq}`,
     );
   });
   const rescheduleOutbox: LinearAgentStore["Service"]["rescheduleOutbox"] = Effect.fn(
@@ -637,8 +651,10 @@ const make = Effect.gen(function* () {
   const dropOutbox: LinearAgentStore["Service"]["dropOutbox"] = Effect.fn(
     "LinearAgentStore.dropOutbox",
   )(function* (sessionId) {
+    const now = yield* Clock.currentTimeMillis;
     yield* run(
-      sql`UPDATE linear_agent_outbox SET status = 'dropped' WHERE session_id = ${sessionId} AND status = 'pending'`,
+      sql`UPDATE linear_agent_outbox SET status = 'dropped', next_attempt_at = ${now}
+        WHERE session_id = ${sessionId} AND status = 'pending'`,
     );
   });
 
@@ -675,6 +691,16 @@ const make = Effect.gen(function* () {
   )(function* (before) {
     yield* run(sql`DELETE FROM linear_agent_deliveries WHERE received_at < ${before}`);
     yield* run(sql`DELETE FROM linear_agent_oauth_states WHERE expires_at < ${before}`);
+  });
+  const pruneFinished: LinearAgentStore["Service"]["pruneFinished"] = Effect.fn(
+    "LinearAgentStore.pruneFinished",
+  )(function* (input) {
+    yield* run(sql`DELETE FROM linear_agent_outbox
+      WHERE status IN ('done', 'dropped') AND next_attempt_at < ${input.outboxBefore}`);
+    yield* run(sql`DELETE FROM linear_agent_mirrored WHERE session_id IN (
+      SELECT session_id FROM linear_agent_sessions
+      WHERE state IN ('ended', 'done', 'stopped', 'error') AND updated_at < ${input.sessionsBefore}
+    )`);
   });
 
   const putOAuthState: LinearAgentStore["Service"]["putOAuthState"] = Effect.fn(
@@ -742,6 +768,7 @@ const make = Effect.gen(function* () {
 
   return LinearAgentStore.of({
     subscribeChanges,
+    subscribeSessionChanges,
     notifyChanged,
     getConfig,
     setConfig,
@@ -774,6 +801,7 @@ const make = Effect.gen(function* () {
     markDeliveryProcessed,
     unprocessedDeliveries,
     pruneDeliveries,
+    pruneFinished,
     putOAuthState,
     consumeOAuthState,
     listMirroredKeys,

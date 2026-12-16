@@ -27,7 +27,7 @@ export const armTestProgress = Effect.fn("LinearAgent.armTestProgress")(function
 
 /**
  * Updates the test checklist when it follows `sessionId`, or when it waits for a mention and
- * `adopt` is set, in which case it starts following that session.
+ * `adopt` is set, in which case it starts following that session. Writes only a real change.
  */
 export const patchTestProgress = Effect.fn("LinearAgent.patchTestProgress")(function* (
   store: LinearAgentStore["Service"],
@@ -35,16 +35,15 @@ export const patchTestProgress = Effect.fn("LinearAgent.patchTestProgress")(func
   patch: Partial<LinearAgentTestProgress>,
   adopt = false,
 ) {
-  const current = yield* readTestProgress(store);
-  const armed = (yield* store.getConfig(KEY)) !== null;
-  if (!armed) return;
+  const raw = yield* store.getConfig(KEY);
+  if (raw === null) return;
+  const current = { ...emptyTestProgress, ...parseJson<Partial<LinearAgentTestProgress>>(raw, {}) };
   if (current.sessionId !== null && current.sessionId !== sessionId) return;
-  if (current.sessionId === null && sessionId !== null && !adopt) {
-    yield* store.setConfig(KEY, stringify({ ...current, ...patch }));
-    return;
-  }
-  yield* store.setConfig(
-    KEY,
-    stringify({ ...current, ...patch, sessionId: sessionId ?? current.sessionId }),
-  );
+  const follows = current.sessionId === null && sessionId !== null && !adopt;
+  const next = stringify({
+    ...current,
+    ...patch,
+    sessionId: follows ? current.sessionId : (sessionId ?? current.sessionId),
+  });
+  if (next !== stringify(current)) yield* store.setConfig(KEY, next);
 });

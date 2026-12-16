@@ -46,8 +46,12 @@ const startReactors = Effect.gen(function* () {
 
   // Subscribed before the first check, so a switch-on in between is not missed.
   const subscription = yield* store.subscribeChanges;
+  const sessionSubscription = yield* store.subscribeSessionChanges;
   if (yield* startOnce) return;
-  yield* Stream.fromSubscription(subscription).pipe(
+  yield* Stream.merge(
+    Stream.fromSubscription(subscription),
+    Stream.fromSubscription(sessionSubscription),
+  ).pipe(
     Stream.mapEffect(() => startOnce),
     Stream.takeUntil((done) => done),
     Stream.runDrain,

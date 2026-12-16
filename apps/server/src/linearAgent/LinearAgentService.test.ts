@@ -4,6 +4,7 @@ import { LinearAgentError, type ManagedPolicyDocument } from "@t3tools/contracts
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -58,7 +59,7 @@ describe("LinearAgentService policy", () => {
       assert.strictEqual(status.blockedReasonCode, code);
       const attempts: ReadonlyArray<Effect.Effect<unknown, LinearAgentError>> = [
         service.saveApp({ clientId: "x" }),
-        service.checkPublicUrl({ url: "https://example.com" }),
+        service.checkPublicUrl({}),
         service.startInstall({ callback: "loopback" }),
         service.setEnabled(true),
         service.listTeams("org-1"),
@@ -82,7 +83,7 @@ describe("LinearAgentService policy", () => {
   it.effect("the public URL check needs this server's proof of the nonce", () =>
     Effect.gen(function* () {
       const service = yield* LinearAgentService.LinearAgentService;
-      const ok = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      const ok = yield* service.checkPublicUrl({});
       assert.isTrue(ok.ok);
       assert.strictEqual(ok.failure, null);
     }).pipe(
@@ -97,17 +98,15 @@ describe("LinearAgentService policy", () => {
   it.effect("another J4 server answering the ping is reported as another host", () =>
     Effect.gen(function* () {
       const service = yield* LinearAgentService.LinearAgentService;
-      const result = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      const result = yield* service.checkPublicUrl({});
       assert.strictEqual(result.failure, "other-host");
-      const invalid = yield* service.checkPublicUrl({ url: "ftp://x" });
-      assert.strictEqual(invalid.failure, "invalid");
     }).pipe(Effect.provide(harness(undefined, () => Response.json({ proof: "0".repeat(64) })))),
   );
 
   it.effect("a non-JSON answer is another host, not an unreachable one", () =>
     Effect.gen(function* () {
       const service = yield* LinearAgentService.LinearAgentService;
-      const result = yield* service.checkPublicUrl({ url: "https://j4.example.com" });
+      const result = yield* service.checkPublicUrl({});
       assert.strictEqual(result.failure, "other-host");
     }).pipe(Effect.provide(harness(undefined, () => new Response("some-other-host")))),
   );
@@ -119,13 +118,27 @@ describe("LinearAgentService policy", () => {
       const first = yield* service.saveApp({ clientId: "client-1" });
       assert.strictEqual(first.appUrl, "https://one.example.com");
       assert.isFalse(first.publicUrlChanged);
-      yield* publicAccess.set("https://two.example.com");
-      const moved = yield* service.status;
-      assert.isTrue(moved.publicUrlChanged);
-      assert.strictEqual(moved.publicUrl, "https://two.example.com");
-      assert.strictEqual(moved.webhookUrl?.startsWith("https://two.example.com/"), true);
-      yield* publicAccess.set(null);
-      assert.strictEqual((yield* service.status).publicUrl, null);
+      // Subscribers see the new address without any store write.
+      const pull = yield* Stream.toPull(service.watchStatus);
+      assert.strictEqual((yield* pull).at(-1)?.publicUrl, "https://one.example.com");
+      yield* publicAccess.set("https://two.example.com", {
+        state: "running",
+        provider: "ngrok",
+        url: "https://two.example.com",
+      });
+      const moved = (yield* pull).at(-1);
+      assert.isTrue(moved?.publicUrlChanged);
+      assert.strictEqual(moved?.publicUrl, "https://two.example.com");
+      assert.strictEqual(moved?.webhookUrl?.startsWith("https://two.example.com/"), true);
+      // A plain save does not hide the change; only confirming it does.
+      assert.isTrue((yield* service.saveApp({ clientId: "client-1" })).publicUrlChanged);
+      yield* publicAccess.set(null, { state: "starting", provider: "ngrok" });
+      const gone = yield* service.status;
+      assert.strictEqual(gone.publicUrl, null);
+      assert.strictEqual(gone.appUrl, "https://one.example.com");
+      assert.isTrue(gone.publicUrlChanged);
+      const unconfirmable = yield* Effect.result(service.saveApp({ appUrlUpdated: true }));
+      assert.isTrue(unconfirmable._tag === "Failure");
       yield* publicAccess.set("https://two.example.com");
       const confirmed = yield* service.saveApp({ appUrlUpdated: true });
       assert.isFalse(confirmed.publicUrlChanged);
@@ -135,8 +148,8 @@ describe("LinearAgentService policy", () => {
 
   it.effect("checking the public URL makes the webhook URL the Linear app is created with", () => {
     const minted = Ref.makeUnsafe(false);
-    const pathToken = (rotate: boolean) =>
-      rotate
+    const pathToken = (create: boolean) =>
+      create
         ? Ref.set(minted, true).pipe(Effect.as("token"))
         : Ref.get(minted).pipe(
             Effect.flatMap((done) =>

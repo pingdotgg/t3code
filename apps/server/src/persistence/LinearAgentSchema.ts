@@ -90,6 +90,7 @@ export const ensureLinearAgentSchema = Effect.gen(function* () {
       PRIMARY KEY (session_id, mirror_key)
     )
   `;
+  // `next_attempt_at`: when a pending row is due; when a done or dropped row was finished.
   yield* sql`
     CREATE TABLE IF NOT EXISTS linear_agent_outbox (
       session_id TEXT NOT NULL,

@@ -52,6 +52,32 @@ export interface ThreadMirror {
 
 const ACTIVE = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 
+/** The only item types the mirror reads; the host loads no others. */
+export const MIRRORED_ITEM_TYPES = [
+  "reasoning",
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "todo_list",
+  "proposed_plan",
+  "approval_request",
+  "user_input_request",
+  "error",
+  "assistant_message",
+] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
+
+/**
+ * Written after everything a finished run owes, so its items need not be loaded again. Last in
+ * the ops, so a pass that stops early leaves the run to be read again.
+ */
+const runMirroredKey = (runId: string) => `items:${runId}`;
+
+/** Whether the host must load a run's items: it may still owe Linear something. */
+export const runNeedsItems = (run: OrchestrationV2Run, mirrored: (key: string) => boolean) =>
+  ACTIVE.has(run.status) || !mirrored(runMirroredKey(run.id));
+
 function questionBody(item: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>) {
   return item.questions
     .map((question) =>
@@ -195,7 +221,21 @@ export function computeThreadMirror(
       emit({ key: `queued:${run.id}`, activity: thought("Queued: host is busy") });
     }
   }
-  if (snapshot.mode === "step") return { ops, activeRun, currentWork };
+  const finish = (): ThreadMirror => {
+    for (const run of runs) {
+      if (!ACTIVE.has(run.status)) emit({ key: runMirroredKey(run.id) });
+    }
+    return { ops, activeRun, currentWork };
+  };
+  if (snapshot.mode === "step") return finish();
+
+  // Each run's last non-empty final answer, in one pass over the items.
+  const finals = new Map<string, string>();
+  for (const item of snapshot.items) {
+    if (item.type !== "assistant_message" || item.streaming || item.runId === null) continue;
+    const text = item.text.trim();
+    if (text !== "") finals.set(item.runId, text);
+  }
 
   // A run withdrawn before it started, or rolled back, did no work to report or to end on.
   const counted = runs.filter(
@@ -205,13 +245,7 @@ export function computeThreadMirror(
   );
   for (const run of counted) {
     if (run.status === "completed") {
-      const final = snapshot.items
-        .filter(
-          (item): item is Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> =>
-            item.type === "assistant_message" && item.runId === run.id && !item.streaming,
-        )
-        .findLast((item) => item.text.trim() !== "");
-      emit({ key: `settle:${run.id}`, activity: response(final?.text.trim() || "Done.") });
+      emit({ key: `settle:${run.id}`, activity: response(finals.get(run.id) ?? "Done.") });
     } else if (run.status === "failed") {
       emit({
         key: `runfail:${run.id}`,
@@ -237,5 +271,5 @@ export function computeThreadMirror(
   if (latest !== undefined && ending !== undefined) {
     emit({ key: `end:${latest.id}`, state: ending });
   }
-  return { ops, activeRun, currentWork };
+  return finish();
 }

@@ -398,15 +398,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.result);
     if (linked._tag === "Success") yield* store.markMirrored(session.sessionId, "linked");
     else yield* Effect.logWarning("Could not link the thread to its Linear issue", linked.failure);
-
-    const url = yield* host.openUrl(work.threadId);
-    if (url !== null) {
-      yield* outbox.externalUrls(
-        session.sessionId,
-        { set: [{ label: "Open in J4 Code", url }] },
-        "externalUrls:open",
-      );
-    }
+    // "Open in J4 Code" is the mirror's: it follows the public address while the session runs.
     yield* markStarted(session, issue, context);
   });
 
@@ -421,8 +413,10 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** `prompter` is set when a prompt arrives for a session this host never saw created. */
   const created = Effect.fn("LinearAgentSessions.created")(function* (
     payload: LinearWebhookPayload,
+    prompter?: { readonly actorId: string | null; readonly body: string },
   ) {
     if ((yield* host.policyDenied) !== undefined) return;
     const linear = payload.agentSession;
@@ -471,11 +465,17 @@ const make = Effect.gen(function* () {
       return;
     }
 
-    const creatorId = linear.creator?.id ?? null;
-    const admitted = yield* admission(organizationId, session.teamId, creatorId);
-    if (admitted === "not-installed") return yield* setSession(linear.id, { state: "ended" });
+    // The person who asked is admitted: the creator, or whoever prompted an unknown session.
+    const actorId = prompter === undefined ? (linear.creator?.id ?? null) : prompter.actorId;
+    const admitted = yield* admission(organizationId, session.teamId, actorId);
+    if (admitted === "not-installed") {
+      // "Looking at…" would otherwise post long after, once the workspace is reconnected.
+      yield* store.dropOutbox(linear.id);
+      return yield* setSession(linear.id, { state: "ended" });
+    }
     if (admitted === "refused") return yield* refuse(linear.id, "created:disabled");
-    yield* launch(session, launchContext(payload, linear.comment?.body ?? "", creatorId), {});
+    const comment = prompter?.body ?? linear.comment?.body ?? "";
+    yield* launch(session, launchContext(payload, comment, actorId), {});
   });
 
   const act = (effect: Effect.Effect<void, LinearAgentHost.LinearAgentHostError>) =>
@@ -602,23 +602,33 @@ const make = Effect.gen(function* () {
     if ((yield* host.policyDenied) !== undefined) return;
     const id = payload.agentSession?.id;
     if (!id) return;
-    const session = yield* store.getSession(id);
-    if (session === null) return yield* created(payload);
     const activity = payload.agentActivity;
-    if (activity?.signal === "stop") return yield* stop(session);
-    // Every prompt is a fresh request: follow-ups and answers are held to the same rules.
     const actorId = activity?.user?.id ?? activity?.userId ?? null;
-    const admitted = yield* admission(session.organizationId, session.teamId, actorId);
+    const reply = activity?.body ?? activity?.content?.body ?? "";
+    const session = yield* store.getSession(id);
+    if (activity?.signal === "stop") return session === null ? undefined : yield* stop(session);
+    if (session === null) return yield* created(payload, { actorId, body: reply });
+    // Every prompt is a fresh request: follow-ups and answers are held to the same rules, for
+    // the team the issue is in now.
+    const issue = payload.agentSession?.issue;
+    const teamId = issue?.team?.id ?? issue?.teamId ?? session.teamId;
+    if (teamId !== null && teamId !== session.teamId) {
+      yield* store.updateSession(session.sessionId, { teamId }, yield* now);
+    }
+    const admitted = yield* admission(session.organizationId, teamId, actorId);
     if (admitted === "not-installed") return;
     if (admitted === "refused") {
       yield* outbox.activity(session.sessionId, response(DISABLED_TEXT));
       return;
     }
-    if (session.state === "ended") {
+    // A finished session whose mirror keys were pruned would mirror its whole thread again.
+    const pruned =
+      (session.state === "done" || session.state === "stopped" || session.state === "error") &&
+      !(yield* store.isMirrored(session.sessionId, "created:thought"));
+    if (session.state === "ended" || pruned) {
       yield* outbox.activity(session.sessionId, response(ENDED_TEXT));
       return;
     }
-    const reply = activity?.body ?? activity?.content?.body ?? "";
     const context = launchContext(payload, reply, actorId);
     const pending = session.pending.at(-1);
     if (pending !== undefined) return yield* resolvePending(session, pending, reply, context);

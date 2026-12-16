@@ -35,6 +35,8 @@ export interface FakeState {
   runs: Map<string, PipelineRun>;
   threads: Map<string, LinearAgentHost.HostThreadSnapshot>;
   launchError: string | null;
+  /** The public address "Open in J4 Code" links use; null when there is none. */
+  publicUrl: string | null;
 }
 
 const defaultIssue: LinearAgentIssue = {
@@ -65,6 +67,7 @@ export const makeState = (): FakeState => ({
   runs: new Map(),
   threads: new Map(),
   launchError: null,
+  publicUrl: "https://j4.example.com",
 });
 
 export const activities = (state: FakeState) =>
@@ -164,8 +167,20 @@ export const makeLayers = (state: FakeState) => {
     pipelineAction: (input) => Effect.sync(() => record("host.pipelineAction", input)),
     respondApproval: (input) => Effect.sync(() => record("host.respondApproval", input)),
     respondInput: (input) => Effect.sync(() => record("host.respondInput", input)),
-    openUrl: (threadId) => Effect.succeed(`https://j4.example.com/env-1/${threadId}`),
-    readThread: (threadId) => Effect.sync(() => state.threads.get(threadId) ?? null),
+    openUrl: (threadId) =>
+      Effect.sync(() => (state.publicUrl === null ? null : `${state.publicUrl}/env-1/${threadId}`)),
+    // Like the live host, items of runs `itemsFor` leaves out are not loaded.
+    readThread: (threadId, _issueIdentifier, itemsFor) =>
+      Effect.sync(() => {
+        const snapshot = state.threads.get(threadId);
+        if (snapshot === undefined) return null;
+        if (itemsFor === undefined) return snapshot;
+        const skipped = new Set(snapshot.runs.filter((run) => !itemsFor(run)).map((run) => run.id));
+        return {
+          ...snapshot,
+          items: snapshot.items.filter((item) => item.runId === null || !skipped.has(item.runId)),
+        };
+      }),
     readRun: (runId) => {
       const run = state.runs.get(runId);
       return run === undefined

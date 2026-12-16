@@ -58,11 +58,6 @@ it.effect("posts the thought first, launches a chat in the route project and lin
       assert.strictEqual(calls(state, "host.linkThread").length, 1);
       assert.isTrue(yield* store.isMirrored("session-1", "linked"));
 
-      const urls = state.sent.find((row) => row.kind === "externalUrls");
-      assert.deepStrictEqual(urls?.payload.kind === "externalUrls" ? urls.payload.set : null, [
-        { label: "Open in J4 Code", url: "https://j4.example.com/env-1/thread-session-1" },
-      ]);
-
       // Lowest-position started state, and the app user as delegate.
       const [update] = calls(state, "api.updateIssue");
       assert.deepStrictEqual(update?.["input"], {
@@ -358,6 +353,15 @@ it.effect("holds every prompt to the team's rules, not only the first mention", 
       );
       yield* sink.handle(promptedEvent("session-2", "approve"));
       assert.strictEqual(calls(state, "host.respondApproval").length, 1);
+
+      // A prompt on a session this host never saw admits whoever prompted, not its creator.
+      const launched = calls(state, "host.launchChat").length;
+      yield* sink.handle({
+        ...promptedEvent("session-3", "start it", undefined, "stranger"),
+        agentSession: createdEvent({ sessionId: "session-3" }).agentSession,
+      });
+      assert.strictEqual(calls(state, "host.launchChat").length, launched);
+      assert.strictEqual((yield* store.getSession("session-3"))?.state, "ended");
     }),
   );
 });

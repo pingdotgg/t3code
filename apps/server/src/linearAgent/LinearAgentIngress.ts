@@ -4,6 +4,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -23,6 +24,9 @@ import { parseJson } from "./LinearAgentStore.ts";
 
 export const TIMESTAMP_TOLERANCE_MS = 60_000;
 const DELIVERY_TTL_MS = 7 * 24 * 60 * 60_000;
+const OUTBOX_TTL_MS = 7 * 24 * 60 * 60_000;
+/** A finished session's mirror keys are dropped this long after it last changed. */
+const MIRROR_TTL_MS = 30 * 24 * 60 * 60_000;
 const PRUNE_EVERY = "6 hours";
 
 export type IngressOutcome =
@@ -128,10 +132,15 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A database error is logged and the next run tries again; it must not end the schedule.
   const prune = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     yield* store.pruneDeliveries(now - DELIVERY_TTL_MS);
-  });
+    yield* store.pruneFinished({
+      outboxBefore: now - OUTBOX_TTL_MS,
+      sessionsBefore: DateTime.formatIso(DateTime.makeUnsafe(now - MIRROR_TTL_MS)),
+    });
+  }).pipe(Effect.catchCause((cause) => Effect.logWarning("Linear agent prune failed", { cause })));
 
   const resume: LinearAgentIngress["Service"]["resume"] = Effect.gen(function* () {
     yield* prune;

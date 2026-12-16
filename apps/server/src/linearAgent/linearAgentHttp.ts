@@ -69,18 +69,24 @@ const callbackRoute = Layer.unwrap(
 );
 
 /** Answers with this process's HMAC of the nonce, so a self-test can tell this server apart. */
-const pingRoute = HttpRouter.add(
-  "GET",
-  LINEAR_AGENT_PING_PATH,
+const pingRoute = Layer.unwrap(
   Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const nonce = new URL(request.url, "http://localhost").searchParams.get("nonce") ?? "";
-    if (nonce === "" || nonce.length > 128) {
-      return HttpServerResponse.jsonUnsafe({ error: "invalid_request" }, { status: 400 });
-    }
-    return HttpServerResponse.jsonUnsafe(
-      { proof: LinearAgentService.pingProof(nonce) },
-      { headers: { "cache-control": "no-store" } },
+    const service = yield* LinearAgentService.LinearAgentService;
+    return HttpRouter.add(
+      "GET",
+      LINEAR_AGENT_PING_PATH,
+      Effect.gen(function* () {
+        if ((yield* service.blocked) !== null) return HttpServerResponse.empty({ status: 404 });
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const nonce = new URL(request.url, "http://localhost").searchParams.get("nonce") ?? "";
+        if (nonce === "" || nonce.length > 128) {
+          return HttpServerResponse.jsonUnsafe({ error: "invalid_request" }, { status: 400 });
+        }
+        return HttpServerResponse.jsonUnsafe(
+          { proof: LinearAgentService.pingProof(nonce) },
+          { headers: { "cache-control": "no-store" } },
+        );
+      }),
     );
   }),
 );

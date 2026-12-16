@@ -221,7 +221,7 @@ export function wrapUntrustedWebhookText(sections: ReadonlyArray<string>, frameI
   const tag = `webhook-data-${frameId}`;
   const body = sections
     .filter((text) => text.trim() !== "")
-    .map((text) => `<${tag}>${text.replace(MENTION, "$&⁠")}</${tag}>`)
+    .map((text) => `<${tag}>${text.replace(MENTION, "$&\u2060")}</${tag}>`)
     .join("\n\n");
   return body === ""
     ? ""

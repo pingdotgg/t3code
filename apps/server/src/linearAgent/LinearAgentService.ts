@@ -33,11 +33,13 @@ import { normalizePublicUrl } from "@t3tools/shared/publicUrl";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -49,7 +51,6 @@ import { response as responseActivity, thought as thoughtActivity } from "./acti
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { makePublicBaseUrl } from "./publicBaseUrl.ts";
 import { armTestProgress, patchTestProgress, readTestProgress } from "./testProgress.ts";
 
 const DEFAULT_APP_NAME = "J4 Code";
@@ -239,7 +240,7 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const publicAccess = yield* PublicAccess.PublicAccess;
-  const resolveBase = yield* makePublicBaseUrl;
+  const resolveBase = publicAccess.resolveUrl;
 
   const notifyChanged = store.notifyChanged;
   const blocked = Effect.sync(() => policyBlock(policy));
@@ -285,9 +286,7 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const block = policyBlock(policy);
     const enabled = yield* readEnabled();
-    const base = yield* resolveBase;
-    const publicUrl = Option.getOrNull(base);
-    const tunnel = (yield* publicAccess.status).tunnel;
+    const publicUrl = Option.getOrNull(yield* resolveBase);
     const appUrl = yield* store.getConfig(CONFIG.appUrl);
     const publicUrlChanged = appUrl !== null && appUrl !== publicUrl;
     const check = decodeCheck(yield* store.getConfig(CONFIG.publicUrlCheck));
@@ -336,13 +335,17 @@ const make = Effect.gen(function* () {
     const deadlines = [testDeadline, deliveryDeadline].filter(
       (deadline): deadline is number => deadline !== null,
     );
+    // Without a current address the notice for that applies, not a guess about the webhook.
     const webhookMaybeDisabled =
-      connected.length > 0 && deadlines.some((deadline) => now > deadline);
+      connected.length > 0 &&
+      publicUrl !== null &&
+      !publicUrlChanged &&
+      deadlines.some((deadline) => now > deadline);
     const upcoming = deadlines.filter((deadline) => deadline >= now);
     const wakeAt = connected.length > 0 && upcoming.length > 0 ? Math.min(...upcoming) + 1 : null;
 
+    // A dropped or starting tunnel is not missing setup; the address notice covers it.
     const configured =
-      publicUrl !== null &&
       clientId !== null &&
       clientSecretHint !== null &&
       webhookSecretHint !== null &&
@@ -365,7 +368,6 @@ const make = Effect.gen(function* () {
       blockedReasonCode: block?.code ?? null,
       enabled,
       publicUrl,
-      tunnel,
       appUrl,
       publicUrlChanged,
       publicUrlCheck,
@@ -394,20 +396,37 @@ const make = Effect.gen(function* () {
     Effect.map((read) => read.status),
   );
 
-  // Driven by store writes, plus one timer for the next time-based warning: no polling.
+  // Driven by store writes and address changes, plus one timer for the next time-based warning.
   const watchStatus: LinearAgentService["Service"]["watchStatus"] = Stream.unwrap(
     Effect.gen(function* () {
       const subscription = yield* store.subscribeChanges;
-      // The address and tunnel belong to PublicAccess, so a change there is not a store write.
+      // This subscriber's own wake-up: an address change is not a store write, and publishing it
+      // to the store would wake every other subscriber too.
+      const wake = yield* Queue.sliding<void>(1);
+      yield* Effect.forever(
+        PubSub.take(subscription).pipe(Effect.andThen(Queue.offer(wake, undefined))),
+      ).pipe(Effect.forkScoped);
+      // `changes` emits the current value first; only later ones are changes. The first read
+      // waits for that value, so a change between the read and the subscription is not lost.
+      const subscribed = yield* Deferred.make<void>();
       yield* publicAccess.changes.pipe(
-        Stream.runForEach(() => notifyChanged),
+        Stream.runForEach(() =>
+          Deferred.isDone(subscribed).pipe(
+            Effect.flatMap((done) =>
+              done ? Queue.offer(wake, undefined) : Deferred.succeed(subscribed, undefined),
+            ),
+          ),
+        ),
+        Effect.ensuring(Deferred.succeed(subscribed, undefined)),
         Effect.forkScoped,
       );
       let wakeAt: number | null = null;
       let first = true;
       const next = Effect.gen(function* () {
-        if (!first) {
-          const change = PubSub.take(subscription);
+        if (first) {
+          yield* Deferred.await(subscribed);
+        } else {
+          const change = Queue.take(wake);
           if (wakeAt === null) {
             yield* change;
           } else {
@@ -425,7 +444,7 @@ const make = Effect.gen(function* () {
   );
   const watchSessions: LinearAgentService["Service"]["watchSessions"] = Stream.unwrap(
     Effect.gen(function* () {
-      const subscription = yield* store.subscribeChanges;
+      const subscription = yield* store.subscribeSessionChanges;
       return Stream.concat(
         Stream.fromEffect(sessions),
         Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => sessions)),
@@ -462,20 +481,29 @@ const make = Effect.gen(function* () {
     function* (input) {
       return yield* mutateStatus(
         Effect.gen(function* () {
+          const base = yield* resolveBase;
+          if (input.appUrlUpdated === true && Option.isNone(base)) {
+            return yield* fail(
+              "not-configured",
+              "This host has no public address to put in the Linear app. Set one in Public access first.",
+            );
+          }
+          // Made on a write, never on a status read; first, so a secret-store failure saves nothing.
+          yield* oauth.pathToken(true);
           const appName = input.appName?.trim();
           if (appName !== undefined)
             yield* store.setConfig(CONFIG.appName, appName === "" ? null : appName);
           const clientId = input.clientId?.trim();
           if (clientId !== undefined)
             yield* store.setConfig(CONFIG.clientId, clientId === "" ? null : clientId);
-          const base = yield* resolveBase;
-          const appUrl = yield* store.getConfig(CONFIG.appUrl);
-          // The first save records the URL the Linear app is set up with; after that the user confirms.
-          if (
-            Option.isSome(base) &&
-            (input.appUrlUpdated === true || (appUrl === null && clientId))
-          ) {
-            yield* store.setConfig(CONFIG.appUrl, base.value);
+          // The first address seen with an app is the one it is set up with; after that the user
+          // confirms each change, so a plain save never hides one.
+          if (Option.isSome(base)) {
+            const recorded = (yield* store.getConfig(CONFIG.appUrl)) !== null;
+            const hasApp = (yield* store.getConfig(CONFIG.clientId)) !== null;
+            if (input.appUrlUpdated === true || (!recorded && hasApp)) {
+              yield* store.setConfig(CONFIG.appUrl, base.value);
+            }
           }
           const clientSecret = input.clientSecret?.trim();
           if (clientSecret !== undefined && clientSecret !== "") {
@@ -484,11 +512,6 @@ const make = Effect.gen(function* () {
           const webhookSecret = input.webhookSecret?.trim();
           if (webhookSecret !== undefined && webhookSecret !== "") {
             yield* oauth.writeSecret(LinearAgentOAuth.WEBHOOK_SECRET, webhookSecret);
-          }
-          // Made on a write, never on a status read.
-          const token = yield* oauth.pathToken(false).pipe(Effect.option);
-          if (input.rotateWebhookToken === true || Option.isNone(token)) {
-            yield* oauth.pathToken(true);
           }
           if ((yield* store.getConfig(CONFIG.enabled)) === null) {
             yield* store.setConfig(CONFIG.enabled, "1");
@@ -500,18 +523,14 @@ const make = Effect.gen(function* () {
 
   const checkPublicUrl: LinearAgentService["Service"]["checkPublicUrl"] = Effect.fn(
     "LinearAgentService.checkPublicUrl",
-  )(function* (input) {
+  )(function* (_input) {
     yield* allowed();
     // The webhook URL is needed to create the Linear app, before any credentials can be saved.
-    if (Option.isNone(yield* oauth.pathToken(false).pipe(Effect.option))) {
-      yield* oauth.pathToken(true);
-      yield* notifyChanged;
-    }
-    const requested = input.url?.trim();
-    const target =
-      requested !== undefined && requested !== ""
-        ? requested
-        : Option.getOrElse(yield* resolveBase, () => "");
+    const hadToken = Option.isSome(yield* oauth.pathToken(false).pipe(Effect.option));
+    yield* oauth.pathToken(true);
+    if (!hadToken) yield* notifyChanged;
+    // Only the effective address: a client never makes this server fetch an origin it names.
+    const target = Option.getOrElse(yield* resolveBase, () => "");
     const startedAt = yield* Clock.currentTimeMillis;
     const checkedAt = isoNow(startedAt) as LinearAgentPublicUrlCheckResult["checkedAt"];
     const result = (
@@ -570,10 +589,9 @@ const make = Effect.gen(function* () {
             Option.exists(decodePing(response.success), (body) => body.proof === pingProof(nonce))
           ? result({ url: normalized.url, ok: true, failure: null, warning, latencyMs })
           : result({ url: normalized.url, ok: false, failure: "other-host", warning, latencyMs });
-    // Only a check of the saved URL is kept for the wizard; a trial of another address is not.
+    // The address may have changed while the check ran; a check of the old one is not kept.
     if (Option.getOrNull(yield* resolveBase) === normalized.url) {
       yield* store.setConfig(CONFIG.publicUrlCheck, encodeCheck(checked));
-      yield* notifyChanged;
     }
     return checked;
   });
@@ -687,6 +705,20 @@ const make = Effect.gen(function* () {
     return yield* mutateStatus(
       Effect.gen(function* () {
         yield* requireInstall(input.organizationId);
+        const base = Option.getOrNull(yield* resolveBase);
+        if (base === null) {
+          return yield* fail(
+            "not-configured",
+            "This host has no public address, so Linear cannot send the test. Set one in Public access first.",
+          );
+        }
+        const appUrl = yield* store.getConfig(CONFIG.appUrl);
+        if (appUrl !== null && appUrl !== base) {
+          return yield* fail(
+            "not-configured",
+            "The public address changed. Put the new URLs in the Linear app and confirm it before testing.",
+          );
+        }
         const now = yield* Clock.currentTimeMillis;
         yield* armTestProgress(store, null);
         yield* store.setConfig(CONFIG.testStartedAt, String(now));
@@ -769,7 +801,6 @@ const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     yield* store.setConfig(CONFIG.lastDeliveryAt, isoNow(now));
     yield* patchTestProgress(store, null, { webhookReceived: true, signatureOk: true });
-    yield* notifyChanged;
   });
 
   return LinearAgentService.of({

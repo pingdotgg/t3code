@@ -40,12 +40,13 @@ import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PipelineService from "../pipelines/PipelineService.ts";
-import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { makePublicBaseUrl } from "./publicBaseUrl.ts";
+import { policyBlock } from "./LinearAgentService.ts";
+import { MIRRORED_ITEM_TYPES } from "./threadMirror.ts";
 
 export class LinearAgentHostError extends Schema.TaggedError<LinearAgentHostError>()(
   "LinearAgentHostError",
@@ -149,9 +150,11 @@ export class LinearAgentHost extends Context.Service<
     }) => Effect.Effect<void, LinearAgentHostError>;
     /** Where a person opens the thread from outside; null without a public URL. */
     readonly openUrl: (threadId: string) => Effect.Effect<string | null>;
+    /** Loads the mirrored items of the runs `itemsFor` picks; all runs when it is omitted. */
     readonly readThread: (
       threadId: string,
       issueIdentifier: string,
+      itemsFor?: (run: OrchestrationV2Run) => boolean,
     ) => Effect.Effect<HostThreadSnapshot | null, LinearAgentHostError>;
     readonly readRun: (runId: string) => Effect.Effect<PipelineRun, LinearAgentHostError>;
     readonly events: Stream.Stream<HostEvent>;
@@ -192,16 +195,11 @@ const make = Effect.gen(function* () {
   const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const settingsService = yield* ServerSettings.ServerSettingsService;
-  const resolveBase = yield* makePublicBaseUrl;
+  const resolveBase = (yield* PublicAccess.PublicAccess).resolveUrl;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
 
-  const policyDenied = Effect.sync(
-    () =>
-      ManagedPolicy.deniedBy(policy, "linearAgent") ??
-      ManagedPolicy.deniedBy(policy, "webhookTasks") ??
-      (ManagedLimits.allowsPublicAccess(policy) ? undefined : policy.document?.organization),
-  );
+  const policyDenied = Effect.sync(() => policyBlock(policy)?.organization);
 
   const listPipelines = pipelines.list().pipe(
     Effect.map(({ pipelines: found }) => found.map(({ id, name }) => ({ id, name }))),
@@ -529,22 +527,35 @@ const make = Effect.gen(function* () {
 
   const readThread: LinearAgentHost["Service"]["readThread"] = Effect.fn(
     "LinearAgentHost.readThread",
-  )(function* (id, issueIdentifier) {
-    const records = yield* threads
-      .getThreadRecords(ThreadId.make(id), ["runs", "turnItems", "runtimeRequests"])
-      .pipe(Effect.mapError(failed("Could not read the thread")));
-    const { thread } = records;
-    return {
-      projectId: thread.projectId,
-      runs: records.runs,
-      items: records.turnItems.toSorted((a, b) => a.ordinal - b.ordinal),
-      requests: records.runtimeRequests,
-      pullRequestUrls: (thread.pullRequests ?? []).map((link) => link.url),
-      issueLinked: (thread.issues ?? []).some(
-        (link) => link.tracker === "linear" && link.key === issueIdentifier,
-      ),
-    };
-  });
+  )(
+    function* (id, issueIdentifier, itemsFor) {
+      const threadId = ThreadId.make(id);
+      const records = yield* threads.getThreadRecords(threadId, ["runs", "runtimeRequests"]);
+      const { thread } = records;
+      // Runs mirrored to the end are skipped, so a long thread does not decode its whole history.
+      const runIds = (itemsFor === undefined ? records.runs : records.runs.filter(itemsFor)).map(
+        (run) => run.id,
+      );
+      const items =
+        runIds.length === 0
+          ? []
+          : (yield* threads.getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunIds: runIds,
+              turnItemTypes: MIRRORED_ITEM_TYPES,
+            })).turnItems;
+      return {
+        projectId: thread.projectId,
+        runs: records.runs,
+        items: items.toSorted((a, b) => a.ordinal - b.ordinal),
+        requests: records.runtimeRequests,
+        pullRequestUrls: (thread.pullRequests ?? []).map((link) => link.url),
+        issueLinked: (thread.issues ?? []).some(
+          (link) => link.tracker === "linear" && link.key === issueIdentifier,
+        ),
+      };
+    },
+    Effect.mapError(failed("Could not read the thread")),
+  );
 
   const readRun: LinearAgentHost["Service"]["readRun"] = (runId) =>
     pipelines

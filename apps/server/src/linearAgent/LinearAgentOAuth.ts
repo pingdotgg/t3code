@@ -28,8 +28,8 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import * as LinearAgentStore from "./LinearAgentStore.ts";
-import { makePublicBaseUrl } from "./publicBaseUrl.ts";
 
 export const CLIENT_SECRET = "linear-agent-client-secret";
 export const WEBHOOK_SECRET = "linear-agent-webhook-secret";
@@ -118,8 +118,11 @@ export class LinearAgentOAuth extends Context.Service<
     readonly writeSecret: (name: string, value: string) => Effect.Effect<void, LinearAgentError>;
     readonly readSecret: (name: string) => Effect.Effect<string | null>;
     readonly removeSecret: (name: string) => Effect.Effect<void>;
-    /** The webhook path token. Only `rotate` writes one; a read fails while none was made. */
-    readonly pathToken: (rotate: boolean) => Effect.Effect<string, LinearAgentError>;
+    /**
+     * The webhook path token. Without `create` it fails while none was made; with it, it makes one
+     * only when none exists. A failed read fails either way, so it never replaces a token.
+     */
+    readonly pathToken: (create: boolean) => Effect.Effect<string, LinearAgentError>;
   }
 >()("t3/linearAgent/LinearAgentOAuth") {}
 
@@ -129,7 +132,7 @@ const make = Effect.gen(function* () {
   const api = yield* LinearAgentApi;
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const resolveBase = yield* makePublicBaseUrl;
+  const resolveBase = (yield* PublicAccess.PublicAccess).resolveUrl;
   const oauth = yield* OAuthConfig.pipe(Effect.orDie);
   const locks = new Map<string, Semaphore.Semaphore>();
 
@@ -167,17 +170,18 @@ const make = Effect.gen(function* () {
   });
   const pathToken: LinearAgentOAuth["Service"]["pathToken"] = Effect.fn(
     "LinearAgentOAuth.pathToken",
-  )(function* (rotate) {
-    if (!rotate) {
+  )(function* (create) {
+    if (!create) {
       const existing = yield* secrets
         .get(PATH_TOKEN)
-        .pipe(Effect.orElseSucceed(() => Option.none<Uint8Array>()));
+        .pipe(
+          Effect.mapError(() => linearError("unavailable", "The webhook token could not be read.")),
+        );
       if (Option.isNone(existing)) {
         return yield* linearError("not-configured", "No webhook token was made yet.");
       }
       return base64Url(existing.value);
     }
-    yield* removeSecret(PATH_TOKEN);
     const raw = yield* secrets
       .getOrCreateRandom(PATH_TOKEN, 24)
       .pipe(

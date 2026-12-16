@@ -29,7 +29,7 @@ import * as LinearAgentHost from "./LinearAgentHost.ts";
 import * as LinearAgentOutbox from "./LinearAgentOutbox.ts";
 import * as LinearAgentSessions from "./LinearAgentSessions.ts";
 import { LinearAgentStore, type PendingElicitation, type SessionRow } from "./LinearAgentStore.ts";
-import { computeThreadMirror, type MirrorOp } from "./threadMirror.ts";
+import { computeThreadMirror, runNeedsItems, type MirrorOp } from "./threadMirror.ts";
 
 /** Silence on an active run longer than this earns a "still working" note. */
 const STALE_AFTER_MS = 20 * 60_000;
@@ -191,10 +191,12 @@ const make = Effect.gen(function* () {
 
   const mirrorChat = Effect.fn("LinearAgentMirror.mirrorChat")(function* (session: SessionRow) {
     if (session.threadId === null) return;
-    const snapshot = yield* host.readThread(session.threadId, session.issueIdentifier);
+    const keys = yield* keysOf(session.sessionId);
+    const snapshot = yield* host.readThread(session.threadId, session.issueIdentifier, (run) =>
+      runNeedsItems(run, (key) => keys.has(key)),
+    );
     if (snapshot === null) return;
     if (yield* endIfUnlinked(session.sessionId, snapshot.issueLinked)) return;
-    const keys = yield* keysOf(session.sessionId);
     const mirror = computeThreadMirror(
       {
         threadId: session.threadId,
@@ -218,10 +220,11 @@ const make = Effect.gen(function* () {
     if (session.pipelineRunId === null) return;
     const run = yield* host.readRun(session.pipelineRunId);
     const sessionId = session.sessionId;
+    // Only the parent's links and pull requests matter; its items are the run's own business.
     const parent =
       session.threadId === null
         ? null
-        : yield* host.readThread(session.threadId, session.issueIdentifier);
+        : yield* host.readThread(session.threadId, session.issueIdentifier, () => false);
     if (parent !== null && (yield* endIfUnlinked(sessionId, parent.issueLinked))) return;
     const keys = yield* keysOf(sessionId);
     const total = run.steps.length;
@@ -246,7 +249,11 @@ const make = Effect.gen(function* () {
       if (step.childThreadId === null) continue;
       threadIds.push(step.childThreadId);
       watched.set(step.childThreadId, sessionId);
-      const snapshot = yield* host.readThread(step.childThreadId, session.issueIdentifier);
+      const snapshot = yield* host.readThread(
+        step.childThreadId,
+        session.issueIdentifier,
+        (child) => runNeedsItems(child, (key) => keys.has(key)),
+      );
       if (snapshot === null) continue;
       prUrls.push(...snapshot.pullRequestUrls);
       const mirror = computeThreadMirror(
@@ -367,6 +374,35 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * Points "Open in J4 Code" at the current address. Set at launch it can be missing (no address
+   * yet) or dead (the address changed), so each address is sent once while the session is active.
+   */
+  const syncOpenUrl = Effect.fn("LinearAgentMirror.syncOpenUrl")(function* (session: SessionRow) {
+    if (session.threadId === null) return;
+    const url = yield* host.openUrl(session.threadId);
+    if (url === null) return;
+    const keys = yield* keysOf(session.sessionId);
+    // Numbered, so a URL that comes back after another one is sent again.
+    const sent = [...keys].flatMap((entry) => {
+      const match = /^open:(\d+):(.*)$/.exec(entry);
+      return match === null ? [] : [{ seq: Number(match[1]), url: match[2] }];
+    });
+    const latest = sent.reduce<{ seq: number; url: string | undefined }>(
+      (best, entry) => (entry.seq > best.seq ? entry : best),
+      { seq: 0, url: undefined },
+    );
+    if (latest.url === url) return;
+    const key = `open:${latest.seq + 1}:${url}`;
+    // `set` replaces the whole list, so the pull requests already added go with it.
+    const set = [
+      { label: "Open in J4 Code", url },
+      ...session.prUrls.map((pr) => ({ label: "Pull request", url: pr })),
+    ];
+    yield* outbox.externalUrls(session.sessionId, { set }, key);
+    keys.add(key);
+  });
+
   // The session lock: the webhook handler rewrites the same row's `pending` from its own fiber.
   const reconcileSession: LinearAgentMirror["Service"]["reconcileSession"] = (sessionId) =>
     sessions
@@ -384,6 +420,7 @@ const make = Effect.gen(function* () {
           if (session.kind === "pipeline" && session.pipelineRunId !== null) {
             yield* watchRun(sessionId, session.pipelineRunId);
           }
+          yield* syncOpenUrl(session);
           yield* session.kind === "pipeline" ? mirrorPipeline(session) : mirrorChat(session);
         }),
       )
@@ -418,6 +455,14 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** One failed pass (the store dies on a database error) must not end the loop that repeats it. */
+  const survive = (what: string) => (effect: Effect.Effect<void>) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning(`Linear agent mirror ${what} failed`, { cause }),
+      ),
+    );
+
   // Nothing dirty and no new work started means no database work at all.
   const tick = Effect.gen(function* () {
     const revision = yield* sessions.revision;
@@ -449,11 +494,11 @@ const make = Effect.gen(function* () {
       ),
       Effect.forkScoped,
     );
-    yield* reconcileAll.pipe(
-      Effect.andThen(Effect.repeat(tick, Schedule.spaced(TICK_EVERY))),
+    yield* survive("sweep")(reconcileAll).pipe(
+      Effect.andThen(Effect.repeat(survive("tick")(tick), Schedule.spaced(TICK_EVERY))),
       Effect.forkScoped,
     );
-    yield* Effect.repeat(reconcileAll, Schedule.spaced(SWEEP_EVERY)).pipe(
+    yield* Effect.repeat(survive("sweep")(reconcileAll), Schedule.spaced(SWEEP_EVERY)).pipe(
       Effect.delay(SWEEP_EVERY),
       Effect.forkScoped,
     );

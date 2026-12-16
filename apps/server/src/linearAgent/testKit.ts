@@ -5,14 +5,15 @@ import * as NodeCrypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import type { PublicAccessStatus, ServerPublicAccess } from "@t3tools/contracts";
 import { LinearAgentApi } from "@t3tools/issue-tracker-linear/server/LinearAgentApi";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as PublicAccess from "../publicAccess/PublicAccess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as LinearAgentOAuth from "./LinearAgentOAuth.ts";
@@ -122,22 +123,45 @@ export const fakeOAuth = (overrides: Partial<LinearAgentOAuth.LinearAgentOAuth["
     }),
   );
 
-/** A `PublicAccess` whose URL a test sets; `null` is a stopped tunnel. */
-export function fakePublicAccess(initial: string | null = "https://j4.example.com") {
-  const url = Ref.makeUnsafe<string | null>(initial);
-  const status = Effect.map(Ref.get(url), (value) => ({
-    ...(value === null ? {} : { effectiveUrl: value }),
-    tunnel: { state: "off" as const },
-  }));
+/**
+ * A `PublicAccess` a test drives: `set` changes the effective URL (null: none, as with a stopped
+ * tunnel) and the tunnel state; `changes` emits the current value and then every set, like the
+ * live one. `refusedBy` is a policy that forbids public access: no URL, and `set` is refused.
+ */
+export function fakePublicAccess(
+  initial: string | null = "https://j4.example.com",
+  options: { readonly refusedBy?: string } = {},
+) {
+  const snapshot = (
+    url: string | null,
+    tunnel: PublicAccessStatus = { state: "off" },
+  ): ServerPublicAccess =>
+    options.refusedBy !== undefined
+      ? { tunnel: { state: "off" }, refusedBy: options.refusedBy }
+      : { ...(url === null ? {} : { effectiveUrl: url }), tunnel };
+  const ref = Effect.runSync(SubscriptionRef.make(snapshot(initial)));
+  const status = SubscriptionRef.get(ref);
   const layer = Layer.succeed(
     PublicAccess.PublicAccess,
     PublicAccess.PublicAccess.of({
-      resolveUrl: Effect.map(Ref.get(url), Option.fromNullishOr),
+      resolveUrl: Effect.map(status, (value) => Option.fromNullishOr(value.effectiveUrl)),
       status,
-      changes: Stream.fromEffect(status),
-      set: () => Effect.die("not used"),
+      changes: SubscriptionRef.changes(ref),
+      set: () =>
+        options.refusedBy === undefined
+          ? Effect.die("Tests change the address with the fake's own set.")
+          : Effect.fail(
+              new ManagedLimits.ManagedPolicyRefusedError({
+                organization: options.refusedBy,
+                action: "public access",
+              }),
+            ),
       supervise: () => Effect.void,
     }),
   );
-  return { layer, set: (value: string | null) => Ref.set(url, value) };
+  return {
+    layer,
+    set: (url: string | null, tunnel?: PublicAccessStatus) =>
+      SubscriptionRef.set(ref, snapshot(url, tunnel)),
+  };
 }

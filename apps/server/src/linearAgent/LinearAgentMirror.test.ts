@@ -101,8 +101,14 @@ it.effect("writes each thread activity once, also across a restart", () => {
       activities(state).map((a) => a.content["type"]),
       ["thought", "action", "elicitation"],
     );
-    const pr = state.sent.filter((row) => row.kind === "externalUrls");
-    assert.strictEqual(pr.length, 1);
+    const links = () =>
+      state.sent.flatMap((row) =>
+        row.payload.kind === "externalUrls" ? [row.payload.set ?? row.payload.added] : [],
+      );
+    assert.deepStrictEqual(links(), [
+      [{ label: "Open in J4 Code", url: "https://j4.example.com/env-1/thread-1" }],
+      [{ label: "Pull request", url: "https://github.com/a/b/pull/7" }],
+    ]);
     const afterFirst = yield* store.getSession("s1");
     assert.strictEqual(afterFirst?.state, "awaiting-input");
     assert.strictEqual(afterFirst?.pending[0]?.requestId, "req-1");
@@ -111,6 +117,27 @@ it.effect("writes each thread activity once, also across a restart", () => {
     yield* reconcileAfterRestart("s1");
     yield* reconcileAfterRestart("s1");
     assert.strictEqual(state.sent.length, first);
+
+    // A new public address replaces the dead link once, keeping the pull request.
+    state.publicUrl = "https://two.example.com";
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(links().slice(2), [
+      [
+        { label: "Open in J4 Code", url: "https://two.example.com/env-1/thread-1" },
+        { label: "Pull request", url: "https://github.com/a/b/pull/7" },
+      ],
+    ]);
+    // Back to the first address: sent again, since the live link is the second one.
+    state.publicUrl = "https://j4.example.com";
+    yield* reconcileAfterRestart("s1");
+    yield* reconcileAfterRestart("s1");
+    assert.deepStrictEqual(links().slice(3), [
+      [
+        { label: "Open in J4 Code", url: "https://j4.example.com/env-1/thread-1" },
+        { label: "Pull request", url: "https://github.com/a/b/pull/7" },
+      ],
+    ]);
 
     // Answered in J4 first: Linear's question is withdrawn once.
     const answered = snapshot({
@@ -207,7 +234,7 @@ it.effect("mirrors a pipeline's plan, steps, gate and result once, also across a
     const kinds = state.sent.map((row) =>
       row.payload.kind === "activity" ? String(row.payload.content["type"]) : row.kind,
     );
-    assert.deepStrictEqual(kinds, ["plan", "thought", "thought", "elicitation"]);
+    assert.deepStrictEqual(kinds, ["externalUrls", "plan", "thought", "thought", "elicitation"]);
     assert.include(
       activities(state).map((a) => a.content["body"]),
       "▶ Step 1/2: Plan",
