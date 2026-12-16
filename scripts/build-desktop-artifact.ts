@@ -3049,9 +3049,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.toolsets = { appimage: "1.0.3" };
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    const skipDeb =
+      (yield* Config.String("T3CODE_LINUX_SKIP_DEB").pipe(Config.withDefault("0"))) === "1";
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
-      target: target === "AppImage" ? [target, "deb"] : [target],
+      // Allow local AppImage-only builds on distros without fpm's libcrypt.so.1.
+      target: target === "AppImage" && !skipDeb ? [target, "deb"] : [target],
       executableName: "t3code",
       icon: "icons",
       category: "Development",
