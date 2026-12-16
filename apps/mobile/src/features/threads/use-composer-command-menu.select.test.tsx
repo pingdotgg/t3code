@@ -242,6 +242,11 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     threadShell("t3", "Alpha three", 30, now),
     threadShell("t4", "Alpha four", 20, now),
     threadShell("t5", "Alpha five", 10, now),
+    threadShell("t7", "Alpha seven", 9, now),
+    threadShell("t8", "Alpha eight", 8, now),
+    threadShell("t9", "Alpha nine", 7, now),
+    threadShell("t10", "Alpha ten", 6, now),
+    threadShell("t11", "Alpha eleven", 5, now),
     threadShell("t6", "Alpha six", 1, now),
   ];
   appAtomRegistry.set(visibleThreadShellsAtom, initialShells);
@@ -285,15 +290,15 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     });
     expect(renders).toBe(rendersBeforeChurn);
 
-    // With '@', the 5-result cutoff initially omits t6 (lowest opens.score).
+    // With '@', the 10-result cutoff initially omits t6 (lowest opens.score).
     await renderDraft("see @alpha");
     const idsBefore = menu?.items
       .filter((item) => item.type === "thread")
       .map((item) => item.thread.threadId);
-    expect(idsBefore).toHaveLength(5);
+    expect(idsBefore).toHaveLength(10);
     expect(idsBefore).not.toContain(ThreadId.make("t6"));
 
-    // When t6's opens.score rises while '@' is open, live shells promote it into the top 5.
+    // When t6's opens.score rises while '@' is open, live shells promote it into the top 10.
     await act(async () => {
       appAtomRegistry.set(
         visibleThreadShellsAtom,
