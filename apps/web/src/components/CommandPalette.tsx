@@ -1901,7 +1901,8 @@ function OpenCommandPaletteDialog(props: {
   if (activeThread !== null && voiceTarget !== null && !voiceOnActiveThread) {
     const voiceAvailability = resolveThreadVoiceAvailability(
       activeThread,
-      providersByEnvironment.get(activeThread.environmentId) ?? [],
+      // Read when the palette renders, not subscribed: provider pushes must not re-render it.
+      readEnvironmentProviders(activeThread.environmentId) ?? [],
       canStartVoice,
     );
     if (voiceAvailability.kind !== "unsupported") {

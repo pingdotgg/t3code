@@ -183,9 +183,10 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
   const fibers = yield* FiberSet.make();
   const recordedRequests: Array<RecordedCodexRequest> = [];
   const recordedNotifications: Array<RecordedCodexRequest> = [];
+  // Like the real client, every handler registered for a method receives its notifications.
   const notificationHandlers = new Map<
     string,
-    (params: unknown) => Effect.Effect<void, CodexError.CodexAppServerError>
+    Array<(params: unknown) => Effect.Effect<void, CodexError.CodexAppServerError>>
   >();
   const requestHandlers = new Map<
     string,
@@ -208,9 +209,9 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
       method: string,
       params: unknown,
     ) {
-      const handler = notificationHandlers.get(method);
-      if (handler !== undefined) {
-        return yield* handler(params);
+      const handlers = notificationHandlers.get(method);
+      if (handlers !== undefined) {
+        return yield* Effect.forEach(handlers, (handler) => handler(params), { discard: true });
       }
       if (unknownNotificationHandler !== undefined) {
         return yield* unknownNotificationHandler(method, params);
@@ -625,10 +626,10 @@ export const makeFakeCodexClient = Effect.fn("CodexFakeClient.make")(function* (
       }),
     handleServerNotification: (method, handler) =>
       Effect.sync(() => {
-        notificationHandlers.set(
-          method,
+        notificationHandlers.set(method, [
+          ...(notificationHandlers.get(method) ?? []),
           handler as (params: unknown) => Effect.Effect<void, CodexError.CodexAppServerError>,
-        );
+        ]);
       }),
     handleUnknownServerRequest: (handler) =>
       Effect.sync(() => {

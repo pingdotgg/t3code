@@ -3,6 +3,7 @@ import type {
   VoiceModeState,
   VoiceSessionTarget,
 } from "@t3tools/client-runtime/voice-mode";
+import { useMessages } from "gt-react-native";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { Alert } from "react-native";
 import { useNavigationState, useRoute } from "@react-navigation/native";
@@ -34,6 +35,7 @@ export function useVoiceModePhase(target: VoiceSessionTarget): VoiceModePhase {
 export function useVoiceModeThreadLifecycle(target: VoiceSessionTarget): void {
   const { environmentId, threadId } = target;
   const routeName = useRoute().name;
+  const m = useMessages();
   const isVisibleThread = useNavigationState((state) => {
     const route = state.routes.findLast(
       (route) => route.name === "Thread" || route.name === "ThreadInspectorFullscreen",
@@ -73,12 +75,12 @@ export function useVoiceModeThreadLifecycle(target: VoiceSessionTarget): void {
       if (state.target?.environmentId !== environmentId || state.target.threadId !== threadId) {
         return;
       }
-      const notice = resolveVoiceModeNotice(state);
+      const notice = resolveVoiceModeNotice(state, m);
       if (!notice) return;
       voiceMode.dismiss();
       Alert.alert(notice.title, notice.message);
     };
     report();
     return voiceMode.subscribe(report);
-  }, [environmentId, threadId]);
+  }, [environmentId, threadId, m]);
 }

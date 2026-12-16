@@ -1,5 +1,5 @@
-// @effect-diagnostics globalTimers:off - WebRTC lifecycle runs on platform callbacks, outside an Effect runtime.
-import { mFallback, msg, type M } from "gt-i18n";
+// oxlint-disable effecttsgo/global-timers -- WebRTC lifecycle runs on platform callbacks, outside an Effect runtime.
+import { mSource, msg, type M } from "gt-i18n";
 import type { ProviderVoiceSessionEvent, ProviderVoiceTranscriptRole } from "@t3tools/contracts";
 
 /** Clients own WebRTC audio; environments relay only signaling and captions.
@@ -147,7 +147,7 @@ export function finishVoiceCaption(
 }
 
 /** User-facing text for why a conversation ended without the user stopping it. */
-export function describeVoiceEnd(reason: string, resolve: M = mFallback): string {
+export function describeVoiceEnd(reason: string, resolve: M = mSource): string {
   switch (reason) {
     case "replaced":
       return resolve(msg`Voice conversation moved to another window or device.`);
@@ -158,7 +158,7 @@ export function describeVoiceEnd(reason: string, resolve: M = mFallback): string
   }
 }
 
-function describeError(cause: unknown, resolve: M = mFallback): string {
+function describeError(cause: unknown, resolve: M = mSource): string {
   if (cause && typeof cause === "object" && "name" in cause) {
     const name = String((cause as { name: unknown }).name);
     if (name === "NotAllowedError" || name === "SecurityError") {

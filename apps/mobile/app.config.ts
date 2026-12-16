@@ -422,10 +422,7 @@ const config: ExpoConfig = {
     ],
     // Voice conversations run over WebRTC. Pass both usage strings so its
     // plugin cannot fall back to generic ones.
-    [
-      "@config-plugins/react-native-webrtc",
-      { cameraPermission, microphonePermission },
-    ],
+    ["@config-plugins/react-native-webrtc", { cameraPermission, microphonePermission }],
     [
       "expo-camera",
       {

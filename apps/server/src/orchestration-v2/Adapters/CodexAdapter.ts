@@ -9600,6 +9600,88 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
          * turn configuration (approvals, sandbox, model, plan mode), since a
          * turn Codex starts on its own reuses the last turn's settings.
          */
+        const adoptCompletedVoiceTurn = Effect.fn("CodexAdapter.adoptCompletedVoiceTurn")(
+          function* (
+            turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+            completedVoice: NonNullable<ReturnType<typeof completedVoiceHandoffs.get>>,
+          ) {
+            if (completedVoice.handoff.providerThread.id !== turnInput.providerThread.id) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail: "The completed voice turn belongs to another provider thread.",
+              });
+            }
+            if (completedVoice.claimed) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail: "The completed voice turn has already been claimed for import.",
+              });
+            }
+            yield* rejectIfRetired;
+            completedVoice.claimed = true;
+            completedVoice.handoff.adoptionRunId = turnInput.runId;
+            const context = yield* registerRootTurn({
+              turnInput,
+              nativeTurnId: completedVoice.turn.id,
+              startedAt: codexTimestamp(completedVoice.turn.startedAt),
+            });
+            while (true) {
+              const notification = yield* Ref.modify(voiceResubmits, (current) => {
+                const nextNotification = completedVoice.handoff.notifications.shift();
+                if (nextNotification !== undefined) return [nextNotification, current] as const;
+                const next = new Map(current);
+                next.delete(completedVoice.turn.id);
+                return [undefined, next] as const;
+              });
+              if (notification === undefined) break;
+              yield* notification;
+            }
+            yield* finalizeCodexTurn({
+              context,
+              nativeTurnId: completedVoice.turn.id,
+              status: "completed",
+              completedAt: codexTimestamp(completedVoice.turn.completedAt),
+            });
+          },
+          Effect.uninterruptible,
+          (effect, turnInput) =>
+            Effect.mapError(
+              effect,
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: CODEX_PROVIDER,
+                  threadId: turnInput.threadId,
+                  providerThreadId: turnInput.providerThread.id,
+                  runId: turnInput.runId,
+                  cause,
+                }),
+            ),
+        );
+        const refuseUnavailableVoiceHistory = Effect.fn(
+          "CodexAdapter.refuseUnavailableVoiceHistory",
+        )(function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
+          return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: CODEX_PROVIDER,
+            threadId: turnInput.threadId,
+            providerThreadId: turnInput.providerThread.id,
+            runId: turnInput.runId,
+            cause: new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: CODEX_PROVIDER,
+              detail:
+                "Completed voice history is unavailable after reconnecting; the work was not run again.",
+            }),
+          });
+        });
+        /** Adopts a voice handoff Codex already completed instead of running its request again. */
+        const startCompletedVoiceTurn = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) => {
+          const completedVoice = completedVoiceHandoffs.get(turnInput.message.messageId);
+          if (completedVoice !== undefined)
+            return adoptCompletedVoiceTurn(turnInput, completedVoice);
+          // Persisted imports must never execute their already-completed request after a restart.
+          return turnInput.message.messageId.startsWith("voice-completed:")
+            ? refuseUnavailableVoiceHistory(turnInput)
+            : undefined;
+        };
         const runGoalCommand = Effect.fn("CodexAdapter.runGoalCommand")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
@@ -9836,6 +9918,75 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
+        const startCodexTurn = (turnInput: ProviderAdapter.ProviderAdapterTurnInput) => {
+          const continuation =
+            turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
+          const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
+          if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
+          const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
+          return Effect.gen(function* () {
+            yield* rejectIfRetired;
+            const continuesRestartGoal =
+              nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
+            const projectedGoal = turnInput.providerThread.goal;
+            if (
+              !continuation &&
+              nativeThreadId != null &&
+              projectedGoal?.status === "paused" &&
+              projectedGoal.resumeOnWake === true &&
+              !goalsByNativeThread.has(nativeThreadId)
+            ) {
+              const { goal } = yield* client
+                .request("thread/goal/get", { threadId: nativeThreadId })
+                .pipe(withAppServerDeadline("thread/goal/get"));
+              recordNativeGoal(
+                nativeThreadId,
+                goal == null ? null : providerGoalFromCodex(goal),
+                projectedGoal,
+              );
+            }
+            if (
+              !continuation &&
+              nativeThreadId != null &&
+              goalsPausedForWake.has(nativeThreadId) &&
+              goalsByNativeThread.get(nativeThreadId)?.status === "paused"
+            ) {
+              return yield* activateGoal(
+                turnInput,
+                nativeThreadId,
+                toCodexInput(turnInput.message, turnInput.modelSelection.model),
+              );
+            }
+            // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
+            if (nativeThreadId != null) {
+              yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
+            }
+            yield* startNativeTurn(
+              turnInput,
+              turnInput.resume !== true
+                ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                : [],
+              continuesRestartGoal,
+            );
+          }).pipe(
+            // Kept until the turn starts: Codex can report the turn it started on load until then.
+            Effect.tap(() =>
+              Effect.sync(() => {
+                if (nativeThreadId != null) restartLoads.delete(nativeThreadId);
+              }),
+            ),
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: CODEX_PROVIDER,
+                  threadId: turnInput.threadId,
+                  providerThreadId: turnInput.providerThread.id,
+                  runId: turnInput.runId,
+                  cause,
+                }),
+            ),
+          );
+        };
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -10155,146 +10306,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
-          startTurn: (turnInput) => {
-            const completedVoice = completedVoiceHandoffs.get(turnInput.message.messageId);
-            if (completedVoice !== undefined) {
-              return Effect.gen(function* () {
-                if (completedVoice.handoff.providerThread.id !== turnInput.providerThread.id) {
-                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CODEX_PROVIDER,
-                    detail: "The completed voice turn belongs to another provider thread.",
-                  });
-                }
-                if (completedVoice.claimed) {
-                  return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CODEX_PROVIDER,
-                    detail: "The completed voice turn has already been claimed for import.",
-                  });
-                }
-                yield* rejectIfRetired;
-                completedVoice.claimed = true;
-                completedVoice.handoff.adoptionRunId = turnInput.runId;
-                const context = yield* registerRootTurn({
-                  turnInput,
-                  nativeTurnId: completedVoice.turn.id,
-                  startedAt: codexTimestamp(completedVoice.turn.startedAt),
-                });
-                while (true) {
-                  const notification = yield* Ref.modify(voiceResubmits, (current) => {
-                    const nextNotification = completedVoice.handoff.notifications.shift();
-                    if (nextNotification !== undefined)
-                      return [nextNotification, current] as const;
-                    const next = new Map(current);
-                    next.delete(completedVoice.turn.id);
-                    return [undefined, next] as const;
-                  });
-                  if (notification === undefined) break;
-                  yield* notification;
-                }
-                yield* finalizeCodexTurn({
-                  context,
-                  nativeTurnId: completedVoice.turn.id,
-                  status: "completed",
-                  completedAt: codexTimestamp(completedVoice.turn.completedAt),
-                });
-              }).pipe(
-                Effect.uninterruptible,
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterTurnStartError({
-                      driver: CODEX_PROVIDER,
-                      threadId: turnInput.threadId,
-                      providerThreadId: turnInput.providerThread.id,
-                      runId: turnInput.runId,
-                      cause,
-                    }),
-                ),
-              );
-            }
-            // Persisted imports must never execute their already-completed request after a restart.
-            if (turnInput.message.messageId.startsWith("voice-completed:")) {
-              return Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: CODEX_PROVIDER,
-                  threadId: turnInput.threadId,
-                  providerThreadId: turnInput.providerThread.id,
-                  runId: turnInput.runId,
-                  cause: new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CODEX_PROVIDER,
-                    detail:
-                      "Completed voice history is unavailable after reconnecting; the work was not run again.",
-                  }),
-                }),
-              );
-            }
-            const continuation =
-              turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
-            if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
-            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
-            return Effect.gen(function* () {
-              yield* rejectIfRetired;
-              const continuesRestartGoal =
-                nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
-              const projectedGoal = turnInput.providerThread.goal;
-              if (
-                !continuation &&
-                nativeThreadId != null &&
-                projectedGoal?.status === "paused" &&
-                projectedGoal.resumeOnWake === true &&
-                !goalsByNativeThread.has(nativeThreadId)
-              ) {
-                const { goal } = yield* client
-                  .request("thread/goal/get", { threadId: nativeThreadId })
-                  .pipe(withAppServerDeadline("thread/goal/get"));
-                recordNativeGoal(
-                  nativeThreadId,
-                  goal == null ? null : providerGoalFromCodex(goal),
-                  projectedGoal,
-                );
-              }
-              if (
-                !continuation &&
-                nativeThreadId != null &&
-                goalsPausedForWake.has(nativeThreadId) &&
-                goalsByNativeThread.get(nativeThreadId)?.status === "paused"
-              ) {
-                return yield* activateGoal(
-                  turnInput,
-                  nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
-                );
-              }
-              // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
-              if (nativeThreadId != null) {
-                yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
-              }
-              yield* startNativeTurn(
-                turnInput,
-                turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
-                  : [],
-                continuesRestartGoal,
-              );
-            }).pipe(
-              // Kept until the turn starts: Codex can report the turn it started on load until then.
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (nativeThreadId != null) restartLoads.delete(nativeThreadId);
-                }),
-              ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
-              ),
-            );
-          },
+          startTurn: (turnInput) => startCompletedVoiceTurn(turnInput) ?? startCodexTurn(turnInput),
           steerTurn: Effect.fn("CodexAdapter.steerTurn")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);

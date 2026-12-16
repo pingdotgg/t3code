@@ -1,5 +1,4 @@
-import { msg } from "gt-react-native";
-import { m } from "../../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
 import type { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
   VoiceModeController,
@@ -54,13 +53,12 @@ function createPeerConnection(): VoicePeerConnection {
 }
 
 export const voiceMode = new VoiceModeController({
-  resolveMessage: m,
-  validateTarget: makeVoiceSessionValidator(runOnConnectionRuntime, m),
+  validateTarget: makeVoiceSessionValidator(runOnConnectionRuntime),
   createPeerConnection,
   getMicrophone: () => loadWebRTC().mediaDevices.getUserMedia({ audio: true }),
   // Native WebRTC plays remote audio tracks through its own audio device; there is nothing to attach.
   playRemoteAudio: () => () => undefined,
-  openSession: makeVoiceSessionOpener(runOnConnectionRuntime, m),
+  openSession: makeVoiceSessionOpener(runOnConnectionRuntime),
 });
 
 const KEEP_AWAKE_TAG = "voice-mode";
@@ -77,9 +75,11 @@ voiceMode.subscribe(({ phase }) => {
     setVoiceAudioActive(true, (error) => {
       voiceMode.stop();
       if (error !== undefined)
-        Alert.alert(
-          m(msg`Voice audio failed`),
-          error instanceof Error ? error.message : m(msg`Could not activate audio.`),
+        void getMessages().then((m) =>
+          Alert.alert(
+            m(msg`Voice audio failed`),
+            error instanceof Error ? error.message : m(msg`Could not activate audio.`),
+          ),
         );
     }).catch(() => undefined);
   }

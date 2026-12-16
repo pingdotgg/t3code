@@ -1,4 +1,4 @@
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 import {
   EnvironmentId,
   ThreadId,
@@ -38,7 +38,7 @@ function failureMessage(cause: Cause.Cause<unknown>, resolveMessage: M): string 
  */
 export function makeVoiceSessionOpener(
   runFork: (effect: Effect.Effect<void, never, EnvironmentRegistry>) => Fiber.Fiber<void>,
-  resolveMessage: M = mFallback,
+  resolveMessage: M = mSource,
 ): VoiceModePlatform["openSession"] {
   return ({ environmentId, threadId, offerSdp }, handlers) => {
     const fiber = runFork(
@@ -70,7 +70,7 @@ export function makeVoiceSessionOpener(
 /** Refreshes the bound provider session before requesting microphone access. */
 export function makeVoiceSessionValidator(
   runFork: (effect: Effect.Effect<void, never, EnvironmentRegistry>) => Fiber.Fiber<void>,
-  resolveMessage: M = mFallback,
+  resolveMessage: M = mSource,
 ): NonNullable<VoiceModePlatform["validateTarget"]> {
   return ({ environmentId, threadId }) =>
     new Promise((resolve, reject) => {
