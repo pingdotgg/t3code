@@ -50,3 +50,36 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
+
+it("preserves other threads' drafts when a failed read recovers", async () => {
+  const saved = { text: "Check the build" };
+  let file = JSON.stringify({ version: 1, drafts: { first: saved } });
+  let readable = false;
+  vi.useFakeTimers();
+  vi.resetModules();
+  vi.doMock("../platform/native.ts", () => ({
+    t3Platform: () => ({
+      readCacheFile: async () => {
+        if (!readable) throw new Error("Read failed");
+        return file;
+      },
+      writeCacheFile: async (_path: string, contents: string) => {
+        file = contents;
+      },
+    }),
+  }));
+  try {
+    const drafts = await import("./composerDrafts.ts");
+    drafts.setComposerDraftText("second", "Review");
+    await vi.runOnlyPendingTimersAsync();
+    expect(JSON.parse(file).drafts).toEqual({ first: saved });
+
+    readable = true;
+    drafts.setComposerDraftText("second", "Review the logs");
+    await vi.runOnlyPendingTimersAsync();
+    expect(JSON.parse(file).drafts).toEqual({ first: saved, second: { text: "Review the logs" } });
+  } finally {
+    vi.doUnmock("../platform/native.ts");
+    vi.useRealTimers();
+  }
+});

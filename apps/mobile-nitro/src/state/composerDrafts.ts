@@ -46,9 +46,9 @@ let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function load() {
-  loading ??= t3Platform()
+  if (loading !== undefined) return loading;
+  loading = t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
       const saved: Record<string, ComposerDraft> = {};
@@ -61,6 +61,10 @@ function load() {
       const current = appAtomRegistry.get(state).drafts;
       appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
     });
+  // Keep the rejection for saves and prompt links, but let the next read retry.
+  void loading.catch(() => {
+    loading = undefined;
+  });
   return loading;
 }
 
@@ -90,7 +94,7 @@ function scheduleSave() {
         );
         return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
       })
-      // A failed write leaves the draft in memory; the next edit writes again.
+      // A failed read or write leaves the draft in memory; the next edit tries again.
       .catch(() => undefined);
   }, SAVE_DELAY_MS);
 }
