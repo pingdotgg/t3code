@@ -176,7 +176,7 @@ export class ManagedEndpointAllocations extends Context.Service<
   }
 >()("t3code-relay/environments/ManagedEndpointAllocations") {}
 
-const allocationSelection = {
+export const allocationSelection = {
   userId: relayManagedEndpointAllocations.userId,
   environmentId: relayManagedEndpointAllocations.environmentId,
   hostname: relayManagedEndpointAllocations.hostname,
