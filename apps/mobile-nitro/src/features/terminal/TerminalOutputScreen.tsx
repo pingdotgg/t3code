@@ -13,6 +13,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { addComposerDraftRecord, readComposerDraft } from "../../state/composerDrafts.ts";
+import { activeComposerDraftKey } from "../../state/threadRun.ts";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -55,7 +56,7 @@ export function TerminalOutputScreen() {
       text: selectedText,
     };
     const threadRef = { environmentId: params.environmentId, threadId: params.threadId };
-    const draftKey = `${params.environmentId}:${params.threadId}`;
+    const draftKey = activeComposerDraftKey(threadRef);
     if (!addComposerDraftRecord(draftKey, record)) {
       alert(
         m(msg("Too many context items")),

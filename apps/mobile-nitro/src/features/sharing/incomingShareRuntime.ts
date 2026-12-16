@@ -13,6 +13,7 @@ import { readComposerDraft, waitForComposerDraftsLoaded } from "../../state/comp
 import { environmentCatalog } from "../../state/environments.ts";
 import { beginNewChat, newChatDraftAtom } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { activeComposerDraftKey } from "../../state/threadRun.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
@@ -46,9 +47,9 @@ async function applyShareToTarget(
   target: ScopedThreadRef,
 ): Promise<void> {
   await waitForComposerDraftsLoaded().catch(() => undefined);
-  const key = `${target.environmentId}:${target.threadId}`;
   // The user did not include this share when they pressed Send. Keep it with the transcript for review.
-  globalVoiceSession.cancelPendingSend(key);
+  globalVoiceSession.cancelPendingSend(`${target.environmentId}:${target.threadId}`);
+  const key = activeComposerDraftKey(target);
   if (share.text) {
     const merged = mergeSharedText(readComposerDraft(key).text, share.text);
     queueComposerDraft(target, merged, "append");

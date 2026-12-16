@@ -31,6 +31,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
@@ -251,6 +252,12 @@ export function queuedRunEditDraftKey(ref: ThreadRef, runId: RunId): string {
   return `${threadKey(ref)}~queued-edit~${runId}`;
 }
 
+/** The draft that text, mentions and files added to the thread's composer go to right now. */
+export function activeComposerDraftKey(ref: ThreadRef): string {
+  const edit = queuedRunEdits.get(threadKey(ref));
+  return edit === null ? threadKey(ref) : queuedRunEditDraftKey(ref, edit.runId);
+}
+
 function clearQueuedRunEditDraft(ref: ThreadRef, runId: RunId) {
   const key = queuedRunEditDraftKey(ref, runId);
   clearComposerDraft(key);
@@ -264,6 +271,9 @@ function clearQueuedRunEditDraft(ref: ThreadRef, runId: RunId) {
 function exitQueuedRunEditDraft(ref: ThreadRef, edit: QueuedRunEdit) {
   const editKey = queuedRunEditDraftKey(ref, edit.runId);
   const threadDraftKey = threadKey(ref);
+  // Dictation started in the edit must not land in, or send, the thread's own draft.
+  globalVoiceSession.cancel(threadDraftKey);
+  globalVoiceSession.cancelPendingSend(threadDraftKey);
   const edited = readComposerDraft(editKey);
   const added = readDraftAttachments(editKey);
   const recovery = resolveQueuedEditExit({
@@ -283,9 +293,12 @@ function exitQueuedRunEditDraft(ref: ThreadRef, edit: QueuedRunEdit) {
 /** Opens a queued message in the composer; the edit ends by itself if the run starts. */
 export function beginQueuedRunEdit(ref: ThreadRef, edit: QueuedRunEdit) {
   const previous = queuedRunEdits.get(threadKey(ref));
-  if (previous !== null) clearQueuedRunEditDraft(ref, previous.runId);
-  clearQueuedRunEditDraft(ref, edit.runId);
-  setComposerDraftText(queuedRunEditDraftKey(ref, edit.runId), edit.originalText);
+  if (previous !== null && previous.runId !== edit.runId) {
+    clearQueuedRunEditDraft(ref, previous.runId);
+  }
+  // A revision saved before the app was closed resumes instead of being replaced.
+  const editKey = queuedRunEditDraftKey(ref, edit.runId);
+  if (readComposerDraft(editKey).text === "") setComposerDraftText(editKey, edit.originalText);
   queuedRunEdits.begin(threadKey(ref), edit, {
     runs: makeQueuedRunsAtom({
       threadId: ref.threadId,

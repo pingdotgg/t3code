@@ -131,6 +131,7 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { declineForSend } from "../../state/threadRequests.ts";
 import {
   armLiveActivityForThread,
+  activeComposerDraftKey,
   endQueuedRunEdit,
   queuedRunEditDraftKey,
   removeQueuedRunEditAttachment,
@@ -544,7 +545,7 @@ export function queueComposerDraft(
   if (mode === "replace") globalVoiceSession.cancel(key);
   const loader = draftLoaders.get(key);
   if (loader) loader.replace(text);
-  else setComposerDraftText(key, text);
+  else setComposerDraftText(activeComposerDraftKey(ref), text);
 }
 
 /** Inserts an assistant citation chip into the thread's composer and focuses it. */
@@ -556,10 +557,11 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
     inserter(citation);
     return;
   }
-  const current = readComposerDraft(key).text;
+  const draftKey = activeComposerDraftKey(ref);
+  const current = readComposerDraft(draftKey).text;
   const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
   const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
-  if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(key, next);
+  if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(draftKey, next);
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
