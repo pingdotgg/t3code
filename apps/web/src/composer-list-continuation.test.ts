@@ -37,6 +37,15 @@ describe("composer list continuation", () => {
     );
   });
 
+  it.each([
+    ["-  [x] done", "-  [x] done\n- [ ] "],
+    ["-  [ ] ", ""],
+    // Padding past four columns makes the checkbox indented code, not a task.
+    ["*\t\t[ ] ", "*\t\t[ ] \n* "],
+  ])("reads a checkbox after padded bullet %j", (line, expected) => {
+    expect(applyEdit(line, listContinuationForEnter(line, line.length)!)).toBe(expected);
+  });
+
   it("splits mid-line items", () => {
     expect(applyEdit("1. foobar", listContinuationForEnter("1. foobar", 5)!)).toBe(
       "1. fo\n2. obar",
