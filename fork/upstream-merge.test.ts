@@ -576,3 +576,33 @@ NodeTest.test(
     NodeAssert.deepEqual([fork.status, fork.pass, fork.skipped], [0, 1, 0], fork.out);
   },
 );
+
+NodeTest.test(
+  "added kit files under .agents/ stay outside FORK.md's table while edits to upstream .agents/ files still fail",
+  () => {
+    const { fork } = world({
+      upstream: {
+        "a.txt": "upstream\n",
+        ".agents/skills/upstream-skill/SKILL.md": "upstream skill\n",
+      },
+      fork: {
+        ".agents/STANDARD.md": "invincible standard\n",
+        ".agents/skills/code-review/SKILL.md": "invincible skill\n",
+      },
+      reviewed: {},
+    });
+    const addedOnly = merge(fork, "--check");
+    NodeAssert.equal(addedOnly.status, 0, addedOnly.stdout + addedOnly.stderr);
+
+    // Editing an upstream file under .agents/ still fails the table check unless listed in FORK.md.
+    write(fork, { ".agents/skills/upstream-skill/SKILL.md": "changed skill\n" });
+    git(fork, "add", ".agents/skills/upstream-skill/SKILL.md");
+    git(fork, "commit", "-qm", "edit upstream skill");
+    const editedUpstream = merge(fork, "--check");
+    NodeAssert.notEqual(editedUpstream.status, 0, "editing upstream .agents/ file must fail");
+    NodeAssert.match(
+      editedUpstream.stdout + editedUpstream.stderr,
+      /\.agents\/skills\/upstream-skill\/SKILL\.md/,
+    );
+  },
+);

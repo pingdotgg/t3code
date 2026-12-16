@@ -1,0 +1,107 @@
+name: release-attest
+
+# Signed provenance for a tagged release. On a version tag this workflow runs the full gate, builds
+# the artifacts, writes an in-toto/SLSA provenance statement with `eng release-check --attest`,
+# signs it keyless with cosign (GitHub OIDC; no long-lived key), verifies the signature against this
+# workflow's identity, and uploads artifact, statement and Sigstore bundle to the GitHub release.
+#
+# Not a pretend pipeline: the build step fails until the repository replaces it. Actions are pinned
+# to commit SHAs; update them deliberately. Review this file like any release tooling.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-attest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Publishing signs under this repository's identity. Give the `release` environment required
+    # reviewers in Settings > Environments so a tag push alone cannot publish (references/release.md).
+    environment: release
+    permissions:
+      contents: write # upload release assets
+      id-token: write # keyless signing identity for cosign
+    env:
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: "v3.1.6"
+
+      - name: Install scanners (pinned)
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check semgrep==1.182.0
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1 # module path is legacy; binary is gitleaks
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.0
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # Add the repository's language toolchain here, as in agent-verify.yml, with its dependency cache
+      # off (setup-node: package-manager-cache: false): a poisoned cache must not reach a release.
+
+      - name: Full gate on the tagged commit
+        run: ./.agents/bin/eng verify --profile full --ci
+
+      - name: Build release artifacts
+        run: |
+          # dist/ holds build output, not source: keep it out of release-check's clean-tree test.
+          echo "dist/" >> .git/info/exclude
+          echo "Replace this step with the repository's build; write artifacts to dist/." >&2
+          exit 1
+
+      - name: Release check and provenance statement
+        # If engineering.json sets release.require_performance, add --performance-baseline and
+        # --performance-current here; release-check fails without them.
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          ./.agents/bin/eng release-check --version "$version" \
+            --artifact "dist/${GITHUB_REPOSITORY#*/}-${version}.tar.gz" \
+            --notes "docs/releases/${version}.md" --rollback "docs/rollback-${version}.md" \
+            --attest dist/provenance.intoto.json
+          python3 -c "import json; json.dump(json.load(open('dist/provenance.intoto.json'))['predicate'], open('dist/predicate.json', 'w'))"
+
+      - name: Sign provenance (keyless) and verify the signature
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          artifact="dist/${GITHUB_REPOSITORY#*/}-${version}.tar.gz"
+          cosign attest-blob --yes --type slsaprovenance1 --predicate dist/predicate.json \
+            --bundle dist/provenance.sigstore.json "$artifact"
+          cosign verify-blob-attestation --bundle dist/provenance.sigstore.json --type slsaprovenance1 \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$artifact"
+          ./.agents/bin/eng provenance verify dist/provenance.intoto.json "$artifact"
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${VERSION#v}"
+          # A tag push does not create a GitHub release; make one from the notes if it is missing.
+          gh release view "$VERSION" >/dev/null 2>&1 \
+            || gh release create "$VERSION" --verify-tag --title "$VERSION" --notes-file "docs/releases/${version}.md"
+          # No --clobber: replacing assets on a published release deletes them first, and a failed
+          # upload would leave the release without them. A name collision fails the job instead.
+          gh release upload "$VERSION" \
+            "dist/${GITHUB_REPOSITORY#*/}-${version}.tar.gz" \
+            dist/provenance.intoto.json dist/provenance.sigstore.json

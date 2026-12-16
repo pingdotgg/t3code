@@ -51,3 +51,7 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+.agents/evidence/
+.eng-evidence/
+.worktrees/
+.agents/**/__pycache__/

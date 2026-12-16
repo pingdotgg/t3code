@@ -1,0 +1,9 @@
+#!/bin/sh
+# Fast pre-commit guard: staged credentials, conflict markers, oversize files,
+# then upstream's .vite-hooks/pre-commit when dependencies are installed.
+set -eu
+root=$(git rev-parse --show-toplevel)
+"$root/.agents/bin/eng" guard staged
+if [ -x "$root/.vite-hooks/pre-commit" ] && [ -x "$root/node_modules/.bin/vp" ]; then
+  PATH="$root/node_modules/.bin:$PATH" exec "$root/.vite-hooks/pre-commit"
+fi
