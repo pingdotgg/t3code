@@ -1039,10 +1039,10 @@ private object AndroidDeviceSignals {
         }
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivityStopped(activity: Activity) {
-          if (activity.isChangingConfigurations) return
           val wentBackground = synchronized(lock) {
+            // The replacement activity will get its own onActivityStarted during recreation.
             startedActivities = (startedActivities - 1).coerceAtLeast(0)
-            startedActivities == 0
+            startedActivities == 0 && !activity.isChangingConfigurations
           }
           if (wentBackground) updateState("background")
         }
