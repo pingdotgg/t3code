@@ -339,6 +339,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly threadId: ThreadId;
   }) => Effect.Effect<ReadonlyArray<ThreadId>>;
   /**
+   * Whether the thread's agent started a local server that is still listening. Closing the
+   * thread's session would kill it.
+   */
+  readonly hasListeningAgentServer: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /**
    * Forgets that the thread has this provider thread loaded, so its next resume reaches the
    * adapter. Leaves the attachment, idle unload and MCP credential alone, unlike detach.
    */
@@ -3949,6 +3954,7 @@ export const layerWithOptions = (
           if (!released) yield* scheduleIdleReleaseInternal(input.providerSessionId);
           return released;
         }),
+        hasListeningAgentServer: (threadId) => hasListeningAgentServerFor(new Set([threadId])),
         otherWorkingThreads: Effect.fn("ProviderSessionManager.otherWorkingThreads")(
           function* (input) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));

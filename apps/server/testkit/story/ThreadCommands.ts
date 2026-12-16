@@ -467,6 +467,21 @@ export const Thread = {
     }),
   }),
 
+  /** What the settlement sweep sends once a delegate's parent has its result. */
+  autoSettle: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "thread.auto-settle",
+    threadId,
+    build: Effect.fn("Story.Thread.autoSettle")(function* (ctx, tid) {
+      return {
+        type: "thread.auto-settle" as const,
+        commandId: ctx.nextCommandId("auto-settle"),
+        threadId: tid,
+        snapshotAt: (yield* projectionOf(ctx.orchestrator, tid)).thread.updatedAt,
+      };
+    }),
+  }),
+
   unsettle: (threadId: ThreadId): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.unsettle",

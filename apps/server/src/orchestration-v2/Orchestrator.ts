@@ -6622,12 +6622,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (session) =>
           Effect.gen(function* () {
             // Delegates auto-settle as soon as the parent receives their result. Keep the
-            // copy available until idle expiry, just as when releasing the finished task.
+            // copy, and a dev server the delegate left running, until idle expiry, just as when
+            // releasing the finished task.
             if (
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
+              ((yield* backgroundCompactions.forFollowUp(
+                session.id,
+                thread.activeProviderThreadId,
+              )) ||
+                (yield* providerSessions.hasListeningAgentServer(thread.id)))
             )
               return;
             yield* emit(
@@ -17118,10 +17123,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             child.providerThreads.some((thread) => (thread.pendingBackgroundTasks ?? []).length > 0)
           )
             return;
-          const { providerSessions } = yield* projectionStore.getThreadRecords(childThreadId, [
-            "providerSessions",
-          ]);
-          for (const session of providerSessions) {
+          const { providerSessions: childSessions } = yield* projectionStore.getThreadRecords(
+            childThreadId,
+            ["providerSessions"],
+          );
+          for (const session of childSessions) {
             // Shared processes unload their threads themselves; only a per-thread process lingers.
             if (
               session.status === "stopped" ||
@@ -17140,6 +17146,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
             )
               continue;
+            // Closing stops the agent scope, which would kill a dev server the delegate started.
+            // The idle timer releases the process once that server is gone.
+            if (yield* providerSessions.hasListeningAgentServer(childThreadId)) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(

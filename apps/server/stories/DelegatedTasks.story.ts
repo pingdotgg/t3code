@@ -221,6 +221,41 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  it.effect.each([{ listening: false }, { listening: true }])(
+    "[#57276] a finished, settled delegate keeps its process while its dev server listens ($listening)",
+    ({ listening }) => {
+      const parent = Thread.ref("server-parent");
+      const child = Thread.ref("server-child");
+      const perThreadProcess = Story.make({
+        name: `delegated-dev-server-${listening}`,
+        providers: {
+          codex: {
+            driver: "codex",
+            capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+          },
+        },
+        hasAgentServerForThreads: () => Effect.succeed(listening),
+      });
+      return perThreadProcess(
+        Story.runningTurn(parent, "delegate a dev server"),
+        Story.when(Thread.delegate(parent, "start it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /start it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "STARTED")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /STARTED/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.autoSettle(child)),
+        Story.events(child, (events) => {
+          assert.equal(
+            events.some((event) => event.type === "provider-session.detached"),
+            !listening,
+          );
+        }),
+      );
+    },
+  );
 });
 
 /**

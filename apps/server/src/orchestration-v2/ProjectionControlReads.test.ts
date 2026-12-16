@@ -364,6 +364,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
         release: () => Effect.void,
         detach: () => Effect.void,
         otherWorkingThreads: () => Effect.succeed([]),
+        hasListeningAgentServer: () => Effect.succeed(false),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
         holdForTurnStart: (_input, effect) => effect,

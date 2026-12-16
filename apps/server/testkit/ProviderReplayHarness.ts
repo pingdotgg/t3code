@@ -29,6 +29,7 @@ import * as ServerConfig from "../src/config.ts";
 import * as McpSessionRegistryTestkit from "../src/mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as PortScanner from "../src/preview/PortScanner.ts";
 import * as PreviewAgentActivity from "../src/preview/PreviewAgentActivity.ts";
 import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
@@ -225,6 +226,8 @@ export interface ProviderReplayLayerOptions {
    * orchestrator offers. It is a reference, so the layer's type cannot name it.
    */
   readonly continuationRequests?: Layer.Layer<never>;
+  /** Which threads have an agent-started server listening; none when left out. */
+  readonly hasAgentServerForThreads?: PortScanner.PortDiscovery["Service"]["hasAgentServerForThreads"];
 }
 
 export function runOrchestratorV2ProviderReplayScenario<
@@ -454,6 +457,11 @@ export function layerWithRegistry<Error>(
         layerServerSettings,
         layerServerConfig,
       ),
+    ),
+    Layer.provide(
+      options.hasAgentServerForThreads === undefined
+        ? Layer.empty
+        : PortScanner.layerTestWith({ hasAgentServerForThreads: options.hasAgentServerForThreads }),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
