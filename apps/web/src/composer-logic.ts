@@ -79,8 +79,7 @@ export function composerSubmissionIntentForKey(input: {
 }): ComposerSubmissionIntent | null {
   const { event } = input;
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
-  // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
-  // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
+  // Older Android Chrome leaves `code` empty for a software Enter, even from a floating keyboard.
   const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";
   if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;

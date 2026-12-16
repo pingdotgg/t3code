@@ -3,11 +3,24 @@ type VirtualKeyboard = EventTarget & {
   readonly overlaysContent: boolean;
 };
 
-type KeyboardWindow = Pick<Window, "innerHeight" | "visualViewport"> & {
+type KeyboardWindow = Pick<
+  Window,
+  "innerHeight" | "innerWidth" | "matchMedia" | "outerHeight" | "outerWidth" | "visualViewport"
+> & {
   readonly navigator: Navigator & { readonly virtualKeyboard?: VirtualKeyboard };
 };
 
 const KEYBOARD_THRESHOLD = 150;
+const KEYBOARD_AND_BROWSER_CHROME_THRESHOLD = 250;
+
+function keyboardShrankLayout(win: KeyboardWindow) {
+  const pageZoom = win.outerWidth / win.innerWidth;
+  return (
+    win.outerHeight - win.innerHeight * pageZoom > KEYBOARD_AND_BROWSER_CHROME_THRESHOLD &&
+    !win.navigator.vendor.startsWith("Apple") &&
+    win.matchMedia("(pointer: coarse)").matches
+  );
+}
 
 function viewportSnapshot(viewport: VisualViewport) {
   return {
@@ -30,7 +43,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     if (keyboard && (keyboard.overlaysContent || keyboard.boundingRect.height > 0)) {
       return keyboard.boundingRect.height > 0;
     }
-    return viewportOpen;
+    return viewportOpen || (!isDesktop && win !== undefined && keyboardShrankLayout(win));
   };
 
   const notify = () => {
