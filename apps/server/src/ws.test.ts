@@ -43,7 +43,7 @@ import {
   WsSubscribeServerConfigRpc,
   isListedThreadLineage,
   OrchestrationV2ThreadStreamItem,
-  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  serverSettingsDefaultsDigest,
   ServerConfigStreamEvent,
   ServerSettingsUpdateResult,
   applyServerProviderDeltas,
@@ -4288,7 +4288,7 @@ it.effect(
           keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
           modelCapabilityProfiles: true,
           sparseSettings: true,
-          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          settingsDefaultsDigest: serverSettingsDefaultsDigest(),
           providerStatusDeltas: true,
         },
         headers: Headers.empty,
@@ -4354,7 +4354,7 @@ it.effect(
         payload: {
           patch: { enableProviderUpdateChecks: false },
           sparseResult: true,
-          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          settingsDefaultsDigest: serverSettingsDefaultsDigest(),
         },
         headers: Headers.empty,
       });
