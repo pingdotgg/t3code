@@ -1,3 +1,5 @@
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+
 import {
   ModelSelection,
   NonNegativeInt,
@@ -850,8 +852,6 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -862,7 +862,7 @@ const titleFromMessage = (message: string) => {
   const kept: string[] = [];
   let length = 0;
   let next = "";
-  for (const { segment } of titleGraphemes.segment(firstLine)) {
+  for (const { segment } of graphemeSegmenter().segment(firstLine)) {
     if (length + segment.length > TITLE_MAX_CHARS - 1) {
       next = segment;
       break;

@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- newGroupFor is a pure synchronous helper that mints the group id with randomUUID
+import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 import * as NodeCrypto from "node:crypto";
 
 import {
@@ -9,15 +10,15 @@ import {
 
 const NAME_MAX_LENGTH = 80;
 
-const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 /** A thread title as a group name: one line, within the length limit, never empty. */
 const groupName = (title: string) => {
   const kept: string[] = [];
   let length = 0;
   let next = "";
   // Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
-  for (const { segment } of nameGraphemes.segment(title.replace(/[\p{Cc}\s]+/gu, " ").trim())) {
+  for (const { segment } of graphemeSegmenter().segment(
+    title.replace(/[\p{Cc}\s]+/gu, " ").trim(),
+  )) {
     if (length + segment.length > NAME_MAX_LENGTH) {
       next = segment;
       break;
