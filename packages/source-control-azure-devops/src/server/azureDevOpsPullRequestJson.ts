@@ -453,7 +453,8 @@ function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null 
   if (configuration.isBlocking !== true || !PEOPLE_POLICY_TYPES.has(typeId)) return null;
   const evaluation = raw.status.trim().toLowerCase();
   const rejected = evaluation === "rejected" || evaluation === "broken";
-  // A met policy stays listed: a watch holding on its name clears only when it reads it settled.
+  // A met policy stays listed so a watch holding on its name clears, but stops being required:
+  // otherwise it alone would count, hiding optional builds still running or failed.
   const status: PullRequestCheck["status"] =
     evaluation === "approved"
       ? "success"
@@ -474,7 +475,7 @@ function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null 
         ? "Waiting on Azure DevOps."
         : null,
     url: null,
-    required: true,
+    required: status === "action-required" || status === "failure",
   };
 }
 

@@ -311,7 +311,7 @@ describe("decodePolicyChecksJson", () => {
     expect(decodeOne(evaluation(status, { buildId: 21959 }))?.status).toBe(expected);
   });
 
-  it("shows a blocking reviewer policy as a required check", () => {
+  it("shows a blocking reviewer policy, required only while unmet", () => {
     const reviewers = (status: string, configuration: Record<string, unknown> = {}) =>
       evaluation(
         status,
@@ -329,7 +329,11 @@ describe("decodePolicyChecksJson", () => {
     });
     expect(decodeOne(reviewers("rejected"))?.status).toBe("failure");
     // Dropping the row on approval would leave a watch holding on its name.
-    expect(decodeOne(reviewers("approved"))?.status).toBe("success");
+    expect(decodeOne(reviewers("approved"))).toMatchObject({ status: "success", required: false });
+    expect(decodeOne(reviewers("notApplicable"))).toMatchObject({
+      status: "skipped",
+      required: false,
+    });
     expect(decodeOne(reviewers("queued", { isBlocking: false }))).toBeUndefined();
   });
 
