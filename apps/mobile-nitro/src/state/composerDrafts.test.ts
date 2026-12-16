@@ -6,9 +6,11 @@ import {
 import { AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-vi.mock("../platform/native.ts", () => ({
-  t3Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
+const platform = vi.hoisted(() => ({
+  readCacheFile: async (_path: string): Promise<string | undefined> => undefined,
+  writeCacheFile: async (_path: string, _contents: string) => {},
 }));
+vi.mock("../platform/native.ts", () => ({ t3Platform: () => platform }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const {
@@ -49,4 +51,42 @@ it("keeps the follow-up typed while a failed send was pending", () => {
   restoreComposerDraft("pending", "Check the build", []);
 
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
+});
+
+it("keeps other threads' saved drafts when the first read of the file fails", async () => {
+  const record = threadContextRecord(ref, "Title");
+  const saved = JSON.stringify({
+    version: 1,
+    drafts: { A: { text: "draft A", context: { version: 1, records: [record] } } },
+  });
+  const reads = vi
+    .spyOn(platform, "readCacheFile")
+    .mockRejectedValueOnce(new Error("read failed"))
+    .mockResolvedValue(saved);
+  const written: Array<Record<string, unknown>> = [];
+  const writes = vi
+    .spyOn(platform, "writeCacheFile")
+    .mockImplementation(async (_path, contents) => {
+      written.push(JSON.parse(contents).drafts);
+    });
+  vi.useFakeTimers();
+  try {
+    vi.resetModules();
+    const fresh = await import("./composerDrafts.ts");
+
+    fresh.setComposerDraftText("B", "draft B");
+    await vi.runAllTimersAsync();
+    fresh.setComposerDraftText("B", "draft B, edited");
+    await vi.runAllTimersAsync();
+
+    for (const drafts of written) expect(drafts).toHaveProperty("A");
+    expect(written.at(-1)).toEqual({
+      A: { text: "draft A", context: { version: 1, records: [record] } },
+      B: { text: "draft B, edited" },
+    });
+  } finally {
+    vi.useRealTimers();
+    reads.mockRestore();
+    writes.mockRestore();
+  }
 });
