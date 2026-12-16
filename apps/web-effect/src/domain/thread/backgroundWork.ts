@@ -13,6 +13,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
+import { SubagentMember, subagentMemberOf } from "./timeline.ts";
+
 /** What the work line and its details read from the turn item that started a task. */
 const BackgroundWorkItem = Schema.Struct({
   /** The command it ran, for a command item. */
@@ -39,6 +41,8 @@ const BackgroundWorkItem = Schema.Struct({
       title: Schema.NullOr(Schema.String),
       childThreadId: Schema.NullOr(ThreadId),
       detail: Schema.NullOr(Schema.String),
+      /** The agent with its live state, for the row's hover card. */
+      member: SubagentMember,
     }),
   ),
 });
@@ -50,16 +54,22 @@ const BackgroundWorkTask = Schema.Struct({
   line: Schema.NullOr(BackgroundWorkItem),
   /** The item the details read: the task's own `itemId` when it names one. */
   detail: Schema.NullOr(BackgroundWorkItem),
+  /** A subagent with no turn item: its child thread's run status, which its row shows instead. */
+  childStatus: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export const BackgroundWork = Schema.Array(BackgroundWorkTask);
 export type BackgroundWork = typeof BackgroundWork.Type;
 
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
+type LiveSubagents = ReadonlyMap<string, OrchestrationV2ThreadProjection["subagents"][number]>;
 
 const itemKey = (item: TurnItem) => item.nativeItemRef?.nativeId || item.id;
 
-function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
+function presentItem(
+  item: TurnItem | undefined,
+  liveSubagents: LiveSubagents,
+): BackgroundWorkItem | null {
   if (item === undefined) return null;
   const subagent = item.type === "subagent" ? item : undefined;
   return {
@@ -84,6 +94,11 @@ function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
           title: subagent.title || null,
           childThreadId: subagent.childThreadId,
           detail: subagentDetail(subagent),
+          member: subagentMemberOf(
+            subagent,
+            liveSubagents.get(subagent.subagentId),
+            subagent.title || "",
+          ),
         }
       : null,
   };
@@ -106,9 +121,14 @@ function subagentDetail(item: Extract<TurnItem, { type: "subagent" }>) {
 export function projectBackgroundWork(
   projection: OrchestrationV2ThreadProjection | null,
   shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null,
+  /** A thread's shell on the same environment, which a subagent's child thread reads. */
+  shellOf: (threadId: ThreadId) => Pick<EnvironmentThreadShell, "source"> | null = () => null,
 ): BackgroundWork {
   const tasks = deriveThreadPendingBackgroundTasks(projection, shell);
   const turnItems = projection?.turnItems ?? [];
+  const liveSubagents: LiveSubagents = new Map(
+    (projection?.subagents ?? []).map((agent) => [agent.id as string, agent]),
+  );
   return tasks.map((task) => {
     const key = task.nativeItemId ?? task.taskId;
     const lineItem = turnItems.findLast(
@@ -123,8 +143,19 @@ export function projectBackgroundWork(
       task.itemId === undefined
         ? lineItem
         : turnItems.findLast((candidate) => candidate.id === task.itemId);
-    const line = presentItem(lineItem);
-    return { task, line, detail: detailItem === lineItem ? line : presentItem(detailItem) };
+    const line = presentItem(lineItem, liveSubagents);
+    const detail = detailItem === lineItem ? line : presentItem(detailItem, liveSubagents);
+    // apps/web PendingSubagentStatus.
+    const child =
+      task.kind === "subagent" && detail?.subagent == null && task.childThreadId
+        ? shellOf(task.childThreadId)
+        : null;
+    return {
+      task,
+      line,
+      detail,
+      childStatus: child === null ? null : (child.source.activityRunStatus ?? child.source.status),
+    };
   });
 }
 
@@ -144,6 +175,7 @@ const sameItem = (left: BackgroundWorkItem | null, right: BackgroundWorkItem | n
     left.subagent?.title === right.subagent?.title &&
     left.subagent?.childThreadId === right.subagent?.childThreadId &&
     left.subagent?.detail === right.subagent?.detail &&
+    JSON.stringify(left.subagent?.member) === JSON.stringify(right.subagent?.member) &&
     left.startedAtMs === right.startedAtMs &&
     left.activity === right.activity &&
     left.updatedAtMs === right.updatedAtMs &&
@@ -158,6 +190,7 @@ export const sameBackgroundWork = (left: BackgroundWork, right: BackgroundWork) 
     return (
       (entry.task === other.task || JSON.stringify(entry.task) === JSON.stringify(other.task)) &&
       sameItem(entry.line, other.line) &&
-      sameItem(entry.detail, other.detail)
+      sameItem(entry.detail, other.detail) &&
+      (entry.childStatus ?? null) === (other.childStatus ?? null)
     );
   });

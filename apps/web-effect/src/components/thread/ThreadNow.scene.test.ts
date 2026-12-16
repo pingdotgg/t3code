@@ -1,4 +1,11 @@
-import { EnvironmentId, ProviderDriverKind, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { describe, it } from "@effect/vitest";
@@ -418,6 +425,84 @@ describe("BackgroundWorkLine", () => {
         .childEmit(WatchedPullRequests, "watched-pull-requests", opened)
         .emitted(BackgroundWorkLineEvents.RequestedOpenChangeRequest(opened));
     }),
+  );
+
+  it.effect(
+    "a subagent row shows its child thread's status without a turn item, and the agent's hover card with one, as apps/web (#55901)",
+    () =>
+      Effect.gen(function* () {
+        const reviewThreadId = ThreadId.make("child-2");
+        const work: BackgroundWork = [
+          {
+            task: {
+              taskId: "agent-1",
+              kind: "subagent",
+              description: "Audit tests",
+              childThreadId,
+            },
+            line: null,
+            detail: null,
+            childStatus: "completed",
+          },
+          {
+            task: { taskId: "agent-2", kind: "subagent", description: "Review" },
+            line: null,
+            detail: {
+              command: null,
+              commandItemId: null,
+              threadId,
+              running: true,
+              status: "running",
+              startedAtMs: null,
+              activity: null,
+              updatedAtMs: 0,
+              remoteChild: null,
+              subagent: {
+                title: "Review",
+                childThreadId: reviewThreadId,
+                detail: null,
+                member: {
+                  id: "item-2",
+                  title: "Review",
+                  driver: "codex",
+                  status: "waiting",
+                  result: "",
+                  progress: "",
+                  startedAt: null,
+                  completedAt: null,
+                  childThreadId: reviewThreadId,
+                  remoteLabel: null,
+                  remote: null,
+                  providerInstanceId: ProviderInstanceId.make("codex"),
+                  origin: "provider_native",
+                  model: null,
+                  modelSelection: null,
+                },
+              },
+            },
+          },
+        ];
+        const s = yield* HtmlScene.make(BackgroundWorkLine, {
+          environmentId,
+          threadId,
+          stopDisabled: true,
+          streamsOutput: false,
+          appearance: "dark",
+          hidden: false,
+        });
+        s.shared(I18n, { locale: "en" })
+          .loaded("work", work)
+          .childEmit(DialogRoot, "background-work-details", {
+            _tag: "RequestedOpen",
+            triggerId: null,
+          })
+          .expect(HtmlLocator.role("button", { name: "Open subagent: Audit tests" }))
+          .toHaveAttribute("aria-description", "Done")
+          .expect(HtmlLocator.role("button", { name: "Open subagent: Review" }))
+          .toHaveAttribute("aria-description", "Waiting")
+          .expect(HtmlLocator.role("button", { name: "Open subagent: Review" }))
+          .toHaveAttribute("data-tooltip-trigger");
+      }),
   );
 
   it.effect("draws nothing without background work", () =>

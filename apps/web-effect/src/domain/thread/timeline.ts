@@ -1019,6 +1019,35 @@ export const emptyThreadMeta: ThreadMeta = {
 const iso = (value: DateTime.Utc | null | undefined): string =>
   value ? DateTime.formatIso(value) : "";
 
+/** apps/web SubagentTimelineLink's agent: the subagent item, with the projection's live state. */
+export function subagentMemberOf(
+  item: Extract<OrchestrationV2ThreadProjection["turnItems"][number], { type: "subagent" }>,
+  live: OrchestrationV2ThreadProjection["subagents"][number] | undefined,
+  title: string,
+): SubagentMember {
+  const remoteChild = item.remoteChild ?? live?.remoteChild;
+  return {
+    id: item.id,
+    title,
+    driver: item.driver,
+    status: live?.status ?? item.status,
+    result: (live?.result ?? item.result)?.trim() ?? "",
+    progress: (live?.progress ?? item.progress)?.trim() ?? "",
+    startedAt: iso(live?.startedAt ?? item.startedAt) || null,
+    completedAt: iso(live?.completedAt ?? item.completedAt) || null,
+    childThreadId: item.childThreadId,
+    remoteLabel: remoteChild?.label ?? null,
+    remote:
+      remoteChild === undefined
+        ? null
+        : { environmentId: remoteChild.environmentId, threadId: remoteChild.threadId },
+    providerInstanceId: item.providerInstanceId,
+    origin: item.origin,
+    model: live?.model ?? null,
+    modelSelection: live?.modelSelection ?? null,
+  };
+}
+
 const stringify = (value: unknown): string =>
   value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 
@@ -3143,28 +3172,11 @@ export function projectThreadSnapshot(
       }
       case "subagent": {
         // apps/web reads the agent's live state from the projection's subagents.
-        const live = liveSubagents.get(item.subagentId);
-        const remoteChild = item.remoteChild ?? live?.remoteChild;
-        const member: SubagentMember = {
-          id: item.id,
-          title: formatSubagentDisplayTitle(item.title ?? msg("Subagent")),
-          driver: item.driver,
-          status: live?.status ?? item.status,
-          result: (live?.result ?? item.result)?.trim() ?? "",
-          progress: (live?.progress ?? item.progress)?.trim() ?? "",
-          startedAt: iso(live?.startedAt ?? item.startedAt) || null,
-          completedAt: iso(live?.completedAt ?? item.completedAt) || null,
-          childThreadId: item.childThreadId,
-          remoteLabel: remoteChild?.label ?? null,
-          remote:
-            remoteChild === undefined
-              ? null
-              : { environmentId: remoteChild.environmentId, threadId: remoteChild.threadId },
-          providerInstanceId: item.providerInstanceId,
-          origin: item.origin,
-          model: live?.model ?? null,
-          modelSelection: live?.modelSelection ?? null,
-        };
+        const member = subagentMemberOf(
+          item,
+          liveSubagents.get(item.subagentId),
+          formatSubagentDisplayTitle(item.title ?? msg("Subagent")),
+        );
         card("card", JSON.stringify(member), () =>
           ThreadRow.Subagent({ id: item.id, foldId: null, runId: item.runId, members: [member] }),
         );

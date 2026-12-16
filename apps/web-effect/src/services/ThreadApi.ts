@@ -1323,9 +1323,15 @@ const make = Effect.gen(function* () {
             Stream.map((state) => Option.getOrNull(state.data)),
             Stream.changes,
           ),
-          shellOf(ref),
+          shells
+            .changes(ref.environmentId)
+            .pipe(Stream.map((state) => Option.getOrNull(state.snapshot))),
         ).pipe(
-          Stream.map(([projection, shell]) => projectBackgroundWork(projection, shell)),
+          Stream.map(([projection, snapshot]) =>
+            projectBackgroundWork(projection, selectThreadShell(snapshot, ref), (threadId) =>
+              selectThreadShell(snapshot, { environmentId: ref.environmentId, threadId }),
+            ),
+          ),
           Stream.changesWith(sameBackgroundWork),
         ),
       ),

@@ -65,12 +65,14 @@ import {
   PlainButton,
   Popover,
   Toast,
+  Tooltip,
 } from "../../ui/index.ts";
 import { LucideIcon, type LucideIconNode } from "../../ui/Lucide.ts";
 import { LiveDuration } from "./LiveDuration.ts";
 import { ROW } from "./detailsStyles.ts";
 import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
 import { subagentStatusLabel } from "./subagentStatus.ts";
+import { SubagentHoverCard, subagentRelationshipStatus } from "./SubagentHoverCard.ts";
 import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 import {
   linkedThreadOpenOf,
@@ -461,7 +463,7 @@ function detailSectionsOf(
 ) {
   return work
     .filter(({ task }) => !isPullRequestWatchTask(task))
-    .map(({ task, detail }) => {
+    .map(({ task, detail, childStatus }) => {
       const command = task.command ?? detail?.command ?? undefined;
       const description = task.description?.trim();
       const describedApart = !!description && description !== command?.trim();
@@ -487,6 +489,7 @@ function detailSectionsOf(
       return {
         task,
         detail,
+        childStatus: childStatus ?? null,
         command,
         commandAsTitle: !!command && !describedApart,
         title,
@@ -574,18 +577,19 @@ function detailSections(
   const agentRow = ({
     task,
     detail,
+    childStatus,
     title,
     childThreadId,
     remoteChild,
     request,
   }: (typeof agents)[number]) => {
     const name = formatSubagentDisplayTitle(detail?.subagent?.title || title);
+    const member = detail?.subagent?.member;
+    // apps/web: the agent's live status, else the child thread's (PendingSubagentStatus).
     const statusLabel =
-      detail === null
-        ? backgroundWorkHoldsCompletion([task])
-          ? m(msg({ context: "agent status" })`Waiting`)
-          : m(msg({ context: "agent status" })`Running`)
-        : subagentStatusLabel(m, detail.status);
+      member === undefined
+        ? subagentRelationshipStatus(childStatus, m)
+        : subagentStatusLabel(m, member.status);
     const opens = childThreadId !== undefined || remoteChild !== null;
     const shown = detail?.subagent?.detail;
     const showDetail = shown != null && shown !== name;
@@ -604,7 +608,7 @@ function detailSections(
       h.span
         .class(
           "shrink-0 text-xs font-normal text-muted-foreground",
-          detail?.status === "failed" ? "text-destructive-foreground" : "",
+          member?.status === "failed" ? "text-destructive-foreground" : "",
         )
         .children(
           opens && request !== undefined
@@ -627,38 +631,68 @@ function detailSections(
     const rowClass = `${ROW} group/subagent px-2`;
     const label =
       opens && request === undefined ? `${m(msg("Open subagent"))}: ${name}` : undefined;
+    // apps/web SubagentTurnItemLink's hover card, on agents with a turn item.
+    const withCard = <B extends View.PartTarget<"button" | "a">>(row: B) =>
+      member === undefined
+        ? row
+        : Tooltip.Self(h, {
+            key: task.taskId,
+            props: { side: "top", align: "center", sideOffset: 4, holdPositionOnExit: true },
+            view: (tooltip) =>
+              h.span.class("contents").children(
+                tooltip.trigger(row),
+                Tooltip.Content(h, tooltip, {
+                  variant: "glass",
+                  keep: tooltip.kept,
+                  children: [
+                    SubagentHoverCard(h, {
+                      key: `subagent-card:${member.id}`,
+                      props: {
+                        member: { ...member, title: name },
+                        environmentId: props.environmentId,
+                        threadId: props.threadId,
+                      },
+                    }),
+                  ],
+                }),
+              ),
+          });
     if (childThreadId !== undefined) {
-      return PlainButton(h, {
-        onPress: BackgroundWorkLineMessage.PressedOpenSubagent({ threadId: childThreadId }),
-      })
-        .key(task.taskId)
-        .attr("data-v2-item-type", "subagent")
-        .attr("aria-label", label)
-        .attr("aria-description", statusLabel)
-        .class(rowClass)
-        .children(children);
+      return withCard(
+        PlainButton(h, {
+          onPress: BackgroundWorkLineMessage.PressedOpenSubagent({ threadId: childThreadId }),
+        })
+          .key(task.taskId)
+          .attr("data-v2-item-type", "subagent")
+          .attr("aria-label", label)
+          .attr("aria-description", statusLabel)
+          .class(rowClass)
+          .children(children),
+      );
     }
     if (remoteChild !== null) {
-      return sideThreadTrigger(
-        PlainButton(h, {}),
-        (intent) =>
-          BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
-            child: { ...remoteChild, title: name },
-            intent,
-          }),
-        ({ x, y }) =>
-          BackgroundWorkLineMessage.RightClickedRemoteSubagent({
-            child: { ...remoteChild, title: name },
-            x,
-            y,
-          }),
-      )
-        .key(task.taskId)
-        .attr("data-v2-item-type", "subagent")
-        .attr("aria-label", label)
-        .attr("aria-description", statusLabel)
-        .class(rowClass)
-        .children(children);
+      return withCard(
+        sideThreadTrigger(
+          PlainButton(h, {}),
+          (intent) =>
+            BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
+              child: { ...remoteChild, title: name },
+              intent,
+            }),
+          ({ x, y }) =>
+            BackgroundWorkLineMessage.RightClickedRemoteSubagent({
+              child: { ...remoteChild, title: name },
+              x,
+              y,
+            }),
+        )
+          .key(task.taskId)
+          .attr("data-v2-item-type", "subagent")
+          .attr("aria-label", label)
+          .attr("aria-description", statusLabel)
+          .class(rowClass)
+          .children(children),
+      );
     }
     return h.div
       .key(task.taskId)
