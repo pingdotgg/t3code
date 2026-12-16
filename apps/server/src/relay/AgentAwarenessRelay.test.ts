@@ -128,6 +128,7 @@ describe("startup agent activity", () => {
       const { relay, currentShell, publications } = yield* makeTestRelay({
         backfillThread: shell({
           status: "completed",
+          latestRunId: RunId.make("run-before-start"),
           latestRunCompletedAt: DateTime.makeUnsafe("1969-12-31T00:00:00.000Z"),
         }),
       });
@@ -140,6 +141,7 @@ describe("startup agent activity", () => {
         (thread) =>
           thread && {
             ...thread,
+            latestRunId: RunId.make("run-after-start"),
             latestRunCompletedAt: DateTime.makeUnsafe(1_000),
             updatedAt: DateTime.makeUnsafe(1_000),
           },
