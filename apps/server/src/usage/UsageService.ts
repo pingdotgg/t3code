@@ -943,11 +943,13 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
           Effect.catchCause(() => Effect.succeed(null)),
         );
+      let loadedPath = scanCachePath;
       let document = yield* readDocument(scanCachePath);
       const current = document !== null;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
         if (document !== null) break;
-        document = yield* readDocument(path.join(config.stateDir, fileName));
+        loadedPath = path.join(config.stateDir, fileName);
+        document = yield* readDocument(loadedPath);
         cacheDirty = document !== null;
       }
       if (document === null) {
@@ -957,9 +959,10 @@ export const make = Effect.gen(function* () {
       const snapshot = decodeSnapshot(document);
       const decoded = snapshot.files;
       let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
-        const changes = yield* readDocument(changesPath);
+      // An older version's changes file holds usage its snapshot lacks, deleted transcripts included.
+      if (snapshot.id !== undefined) {
+        if (current && complete) base = scanCacheBase(snapshot.id, decoded);
+        const changes = yield* readDocument(`${loadedPath}.changes`);
         if (changes !== null) {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
@@ -1141,7 +1144,9 @@ export const make = Effect.gen(function* () {
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-      yield* fileSystem.remove(path.join(config.stateDir, fileName)).pipe(Effect.ignore);
+      const legacyPath = path.join(config.stateDir, fileName);
+      yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
+      yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
     // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
     const tempPrefixes = [

@@ -2807,6 +2807,56 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("upgrades a v20 cache with the usage saved in its changes file", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const paths = Array.from({ length: 16 }, (_, i) =>
+        NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
+      );
+      yield* Effect.forEach(paths, (file, i) =>
+        Effect.promise(() => NodeFSP.writeFile(file, claudeLine(i, 1))),
+      );
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v20.json");
+        const service = yield* UsageService.make;
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.appendFile(paths[0]!, claudeLine(20, 2)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(async () => {
+          for (const suffix of ["", ".changes"]) {
+            const document = decodeUnknownJsonString(
+              await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
+            ) as object;
+            await NodeFSP.writeFile(
+              `${legacyPath}${suffix}`,
+              encodeUnknownJsonString({ ...document, version: 20 }),
+            );
+            await NodeFSP.rm(`${cachePath}${suffix}`);
+          }
+          for (const file of paths) await NodeFSP.rm(file);
+        });
+
+        const upgraded = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 18);
+        yield* upgraded.awaitPersisted;
+        assert.deepStrictEqual(
+          (yield* Effect.promise(() => NodeFSP.readdir(stateDir))).filter((name) =>
+            name.startsWith("usage-scan-cache"),
+          ),
+          [SCAN_CACHE_FILE_NAME],
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v20-changes-upgrade", home, settings })),
+      );
+    }),
+  );
+
   it.effect(
     "reuses fresh superset scans and cached summaries under maxStaleMs while bypassing them on explicit refresh",
     () =>
