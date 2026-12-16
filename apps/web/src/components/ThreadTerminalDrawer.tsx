@@ -641,9 +641,7 @@ function TerminalSessionViewport({
     serverConfig?.availableEditors ?? [],
     worktreePath ?? cwd,
   );
-  const openTerminalPath = useEffectEvent((target: string) =>
-    openInPreferredEditor(target, { splitPosition: true }),
-  );
+  const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });

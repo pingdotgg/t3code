@@ -104,7 +104,7 @@ export function useOpenInPreferredEditor(
 
   return async (
     targetPath: string,
-    options?: { readonly exactPath?: boolean; readonly splitPosition?: boolean },
+    options?: { readonly exactPath?: boolean },
   ): Promise<
     AtomCommandResult<
       EditorId,
@@ -146,21 +146,12 @@ export function useOpenInPreferredEditor(
       );
     }
     const uri = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
-    // A split position keeps launchers that take no position, like File Manager, on the file.
-    const split = uri
-      ? { ...splitFilePathPosition("", uri.hash), path: safeDecodeURIComponent(uri.path) }
-      : options?.splitPosition
-        ? splitFilePathPosition(targetPath)
-        : null;
+    const { line, column } = uri ? splitFilePathPosition("", uri.hash) : {};
     const result = await openInEditor({
       environmentId,
       input: {
-        cwd: split ? split.path : targetPath,
-        ...(split
-          ? { position: { line: split.line, column: split.column } }
-          : options?.exactPath
-            ? { position: {} }
-            : {}),
+        cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath,
+        ...(uri ? { position: { line, column } } : options?.exactPath ? { position: {} } : {}),
         editor,
         ...(projectRoot ? { projectRoot } : {}),
       },
