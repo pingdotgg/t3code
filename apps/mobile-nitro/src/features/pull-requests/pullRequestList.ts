@@ -1,4 +1,5 @@
 import {
+  pullRequestListHostActions,
   pullRequestListKey,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -279,6 +280,9 @@ export function mergeEnvironmentPullRequestPages(
     entries: entries.sort(compareUpdatedAtDesc),
     viewers,
     localSearchHosts,
+    hostActions: pullRequestListHostActions(
+      sources.map(({ environmentId, pages }) => ({ environmentId, head: pages.head })),
+    ),
     errors,
     continued: sources.some(({ pages }) => pages.continued),
   };

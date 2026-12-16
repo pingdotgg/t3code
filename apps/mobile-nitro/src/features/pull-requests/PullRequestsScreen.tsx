@@ -1,3 +1,4 @@
+import type { PullRequestAction } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
@@ -77,6 +78,7 @@ type Rows = {
   filters: Record<string, never>;
   pullRequest: {
     readonly entry: EnvironmentPullRequestListEntry;
+    readonly hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>;
     readonly nowMs: number;
     readonly selected: boolean;
   };
@@ -101,6 +103,7 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
     pullRequestRowMenu(
       entry,
       appAtomRegistry.get(pullRequestRowsWritableAtom(entry.environmentId)),
+      props.hostActions,
       m,
     );
   return (
@@ -121,6 +124,7 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   filters: () => true,
   pullRequest: (left, right) =>
+    left.data.hostActions === right.data.hostActions &&
     left.data.selected === right.data.selected &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
     Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
@@ -166,9 +170,7 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
-  pullRequest: ({ item }) => (
-    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
-  ),
+  pullRequest: ({ item }) => <PullRequestRow {...item.data} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
@@ -394,6 +396,7 @@ export function PullRequestsScreen() {
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
             data: {
               entry,
+              hostActions: listing!.hostActions,
               nowMs: nowMinuteMs,
               selected:
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,

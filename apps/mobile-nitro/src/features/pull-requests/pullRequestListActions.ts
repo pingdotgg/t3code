@@ -1,6 +1,7 @@
+import { pullRequestListRowActions } from "@t3tools/client-runtime/pull-request-list";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -49,6 +50,7 @@ export const pullRequestRowsWritableAtom = Atom.family((environmentId: Environme
 export function pullRequestRowMenu(
   entry: EnvironmentPullRequestListEntry,
   writable: boolean,
+  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
   resolve: MessageResolver,
 ): ReadonlyArray<MenuEntry> {
   const term = changeRequestTerm(entry.provider);
@@ -67,29 +69,17 @@ export function pullRequestRowMenu(
             title: resolve(msg("Request review")),
             systemImage: "person.badge.plus",
           },
-          {
-            id: entry.isDraft ? "ready" : "draft",
-            title: entry.isDraft
-              ? resolve(msg("Mark ready for review"))
-              : resolve(msg("Convert to draft")),
-            systemImage: "pencil",
-          },
-          {
-            id: "close",
-            title: pullRequestActionLabel("close", term, resolve),
-            systemImage: "xmark",
-            destructive: true,
-          },
         ]
-      : writable && entry.state === "closed"
-        ? [
-            {
-              id: "reopen",
-              title: pullRequestActionLabel("reopen", term, resolve),
-              systemImage: "arrow.clockwise",
-            },
-          ]
-        : []),
+      : []),
+    ...(writable
+      ? pullRequestListRowActions(entry, hostActions).map((action) => ({
+          id: action,
+          title: pullRequestActionLabel(action, term, resolve),
+          systemImage:
+            action === "close" ? "xmark" : action === "reopen" ? "arrow.clockwise" : "pencil",
+          ...(action === "close" ? { destructive: true } : {}),
+        }))
+      : []),
     { id: "share", title: resolve(msg("Share…")), systemImage: "square.and.arrow.up" },
     { id: "copy", title: resolve(msg("Copy link")), systemImage: "link" },
     {

@@ -4,6 +4,7 @@ import {
   PullRequestListState,
   resolvePullRequestAuthorFilter,
   type EnvironmentId,
+  type PullRequestAction,
   type PullRequestListEntry,
   type PullRequestListResult,
 } from "@t3tools/contracts";
@@ -420,4 +421,40 @@ export function pullRequestListRowsAreEqual(
           label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
       ))
   );
+}
+
+export type PullRequestRowAction = "ready" | "draft" | "close" | "reopen";
+
+export function pullRequestListHostActions(
+  sources: readonly {
+    readonly environmentId: string;
+    readonly head: Pick<PullRequestListResult, "providers">;
+  }[],
+) {
+  const actions = new Map<string, ReadonlySet<PullRequestAction>>();
+  for (const { environmentId, head } of sources) {
+    for (const provider of head.providers) {
+      if (provider.actions !== undefined)
+        actions.set(`${environmentId} ${provider.host.toLowerCase()}`, new Set(provider.actions));
+    }
+  }
+  return actions;
+}
+
+export function pullRequestListRowActions(
+  entry: Pick<PullRequestListEntry, "host" | "provider" | "state" | "isDraft"> & {
+    readonly environmentId: string;
+  },
+  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
+): readonly PullRequestRowAction[] {
+  const candidates: readonly PullRequestRowAction[] =
+    entry.state === "open"
+      ? [entry.isDraft ? "ready" : "draft", "close"]
+      : entry.state === "closed"
+        ? ["reopen"]
+        : [];
+  const supported =
+    hostActions.get(`${entry.environmentId} ${entry.host.toLowerCase()}`) ??
+    sourceControlClients.find(entry.provider)?.changeRequestActionsWhenUnreported;
+  return candidates.filter((action) => supported?.has(action) === true);
 }

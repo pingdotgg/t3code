@@ -183,6 +183,7 @@ export function PullRequestsScreen(
   );
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
+    result.data.hostActions,
     result.updateEntry,
   );
   const paneRole = usePaneRole();
@@ -296,12 +297,16 @@ export function PullRequestsScreen(
       sidebar={sidebar}
     />
   );
+  const listExtraData = useMemo(
+    () => ({ selectedKey, busyKey, hostActions: result.data.hostActions }),
+    [selectedKey, busyKey, result.data.hostActions],
+  );
   const list = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={`${selectedKey}:${busyKey}`}
+        extraData={listExtraData}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
         estimatedItemSize={88}

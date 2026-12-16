@@ -1,3 +1,4 @@
+import { pullRequestListRowActions } from "@t3tools/client-runtime/pull-request-list";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -38,6 +39,7 @@ const writableEnvironmentsAtom = Atom.family((key: string) => {
 
 export function usePullRequestListActions(
   environmentIds: readonly EnvironmentId[],
+  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
   onChanged: (
     entry: EnvironmentPullRequestListEntry,
     patch: Partial<EnvironmentPullRequestListEntry>,
@@ -207,27 +209,17 @@ export function usePullRequestListActions(
               title: gt`Request review`,
               image: "person.badge.plus",
             },
-            {
-              id: entry.isDraft ? "ready" : "draft",
-              title: entry.isDraft ? gt`Mark ready for review` : gt`Convert to draft`,
-              image: "pencil",
-            },
-            {
-              id: "close",
-              title: pullRequestActionLabel("close", terminology, m),
-              image: "xmark",
-              attributes: { destructive: true },
-            },
           ]
-        : writableEnvironments.has(entry.environmentId) && entry.state === "closed"
-          ? [
-              {
-                id: "reopen",
-                title: pullRequestActionLabel("reopen", terminology, m),
-                image: "arrow.clockwise",
-              },
-            ]
-          : []),
+        : []),
+      ...(writableEnvironments.has(entry.environmentId)
+        ? pullRequestListRowActions(entry, hostActions).map((action) => ({
+            id: action,
+            title: pullRequestActionLabel(action, terminology, m),
+            image:
+              action === "close" ? "xmark" : action === "reopen" ? "arrow.clockwise" : "pencil",
+            ...(action === "close" ? { attributes: { destructive: true } } : {}),
+          }))
+        : []),
       {
         id: "share",
         title: gt`Share…`,
