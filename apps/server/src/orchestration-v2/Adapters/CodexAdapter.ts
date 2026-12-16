@@ -239,7 +239,12 @@ function codexFileChangePatch(
     .map(({ path, kind, diff }) => {
       const oldPath = path;
       const newPath = (kind.type === "update" && kind.move_path) || path;
-      const git = `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${newPath}`)}\n`;
+      // Without Git's rename headers, Pierre shows a move as an edit of the new path.
+      const rename =
+        newPath === oldPath
+          ? ""
+          : `similarity index ${/^@@/m.test(diff) ? 0 : 100}%\nrename from ${quoteGitPatchPath(oldPath)}\nrename to ${quoteGitPatchPath(newPath)}\n`;
+      const git = `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${newPath}`)}\n${rename}`;
       if (kind.type === "update" && diff.startsWith("diff --git ")) return diff;
       if (kind.type === "update" && diff.startsWith("--- ")) return `${git}${diff}`;
       let hunks = diff;
@@ -5143,7 +5148,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               // A lone added or deleted file's contents can themselves look like a patch.
               diffStr:
                 item.changes.length > 1 ||
-                (firstChange.kind.type !== "update" && firstChange.diff.length > 0)
+                (firstChange.kind.type !== "update" && firstChange.diff.length > 0) ||
+                (firstChange.kind.type === "update" && Boolean(firstChange.kind.move_path))
                   ? codexFileChangePatch(item.changes)
                   : firstChange.diff,
               changes: item.changes.map((change) => {
