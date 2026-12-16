@@ -227,14 +227,13 @@ export function createAssistantTextSelector(
   if (quote.trim().length === 0) return null;
 
   const normalized = normalizeWhitespace(text);
+  // Folding only shortens whitespace runs, so an unchanged length means every offset is unchanged.
   const preservesOffsets = normalized.length === text.length;
-  const before = text.slice(0, rawStart);
-  let start = preservesOffsets ? before.length : normalizeWhitespace(before).length;
+  let start = preservesOffsets ? rawStart : normalizeWhitespace(text.slice(0, rawStart)).length;
   if (rawStart > 0 && /\s/.test(text[rawStart - 1]!) && /\s/.test(text[rawStart]!)) {
     start -= 1;
   }
-  const through = text.slice(0, rawEnd);
-  const end = preservesOffsets ? through.length : normalizeWhitespace(through).length;
+  const end = preservesOffsets ? rawEnd : normalizeWhitespace(text.slice(0, rawEnd)).length;
   let prefixStart = Math.max(0, start - ASSISTANT_CITATION_CONTEXT_LENGTH);
   let suffixEnd = Math.min(normalized.length, end + ASSISTANT_CITATION_CONTEXT_LENGTH);
   // A split pair becomes a replacement character when the context enters a URL.
