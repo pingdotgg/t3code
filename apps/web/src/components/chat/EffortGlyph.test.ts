@@ -28,4 +28,13 @@ describe("resolveEffortGlyph", () => {
       });
     }
   });
+
+  it("keeps OpenCode's Default off the bar scale", () => {
+    const opencode = descriptor(["t3:default", "low", "medium", "high"]);
+    expect(resolveEffortGlyph(opencode, "t3:default")).toMatchObject({
+      count: 3,
+      special: "T3:default",
+    });
+    expect(resolveEffortGlyph(opencode, "low")).toMatchObject({ count: 3, filled: 1 });
+  });
 });
