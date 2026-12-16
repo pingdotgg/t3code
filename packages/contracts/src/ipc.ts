@@ -55,6 +55,11 @@ export interface ContextMenuItemSchemaType {
   readonly children?: readonly ContextMenuItemSchemaType[];
 }
 
+/** The always-on-top agents window is a pop-out whose name starts with this; the desktop app sizes and pins it. */
+export const MISSION_MINI_WINDOW_NAME = "t3-mission-mini";
+/** The menu action the tray sends the renderer to open that window. */
+export const MISSION_MINI_MENU_ACTION = "mission-mini.open";
+
 export const ContextMenuItemSchema: Schema.Codec<ContextMenuItemSchemaType> = Schema.Struct({
   id: Schema.String,
   label: Schema.String,

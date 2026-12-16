@@ -16,6 +16,8 @@ import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
+  MISSION_MINI_MENU_ACTION,
+  MISSION_MINI_WINDOW_NAME,
 } from "@t3tools/contracts";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
@@ -52,6 +54,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
+import { configureTray, resolveMiniWindowBounds } from "./DesktopTray.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeAltMenuTap } from "./AltMenuTap.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
@@ -105,6 +108,7 @@ const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 const MAIN_WINDOW_BOUNDS_PERSIST_DEBOUNCE_MS = 500;
 // Wide enough for the right panel to sit beside the chat instead of opening as a sheet.
+const MISSION_MINI_SIZE = { width: 320, height: 420 } as const;
 const THREAD_POPOUT_SIZE = { width: 1080, height: 800 } as const;
 const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
@@ -515,6 +519,24 @@ export const make = Effect.gen(function* () {
     const applicationUrl = getDesktopUrl(environment.isDevelopment);
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
+    configureTray(
+      Option.getOrUndefined(
+        environment.platform === "win32"
+          ? iconPaths.ico
+          : Option.orElse(iconPaths.png, () => iconPaths.icns),
+      ),
+      environment.platform,
+      {
+        openMiniWindow: () =>
+          runFork(
+            dispatchRendererEvent(MENU_ACTION_CHANNEL, MISSION_MINI_MENU_ACTION, {
+              reveal: false,
+            }),
+          ),
+        showApp: () => runFork(revealOrCreateMain.pipe(Effect.ignoreCause)),
+        quit: () => runFork(electronApp.quit),
+      },
+    );
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     const persistedSettings = yield* desktopSettings.get;
     const persistedBounds = persistedSettings.mainWindowBounds;
@@ -856,6 +878,23 @@ export const make = Effect.gen(function* () {
       if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
         return openWebLink(details);
       }
+      if (details.frameName.startsWith(MISSION_MINI_WINDOW_NAME)) {
+        return {
+          action: "allow",
+          overrideBrowserWindowOptions: {
+            ...resolveMiniWindowBounds(
+              Electron.screen.getDisplayMatching(window.getBounds()).workArea,
+              MISSION_MINI_SIZE,
+            ),
+            minWidth: 240,
+            minHeight: 200,
+            autoHideMenuBar: true,
+            backgroundColor: window.getBackgroundColor(),
+            ...iconOption,
+            ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          },
+        };
+      }
       const { workAreaSize } = Electron.screen.getDisplayMatching(window.getBounds());
       const width = Math.min(THREAD_POPOUT_SIZE.width, workAreaSize.width);
       const height = Math.min(THREAD_POPOUT_SIZE.height, workAreaSize.height);
@@ -937,6 +976,7 @@ export const make = Effect.gen(function* () {
     });
     window.webContents.on("did-create-window", (popout, { frameName }) => {
       threadPopouts.set(frameName, popout);
+      if (frameName.startsWith(MISSION_MINI_WINDOW_NAME)) popout.setAlwaysOnTop(true);
       // The app runs in this window's page. A covered or minimized page stops its frames,
       // timers and resize observers, which would freeze every pop-out it draws.
       holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);

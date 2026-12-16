@@ -14,6 +14,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("electron", async (importOriginal) => ({
   ...(await importOriginal<typeof import("electron")>()),
+  Tray: undefined,
   systemPreferences: {
     subscribeNotification: vi.fn(),
     unsubscribeNotification: vi.fn(),
@@ -52,6 +53,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
+import { resolveMiniWindowBounds } from "./DesktopTray.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
   PRIMARY_PASTE_DISABLED_ARGUMENT,
@@ -1101,6 +1103,22 @@ describe("resolvePopoutBounds", () => {
     assert.deepStrictEqual(
       DesktopWindow.resolvePopoutBounds("popup,left=0,top=0", size, at(-1500, 50), left),
       { x: -1500, y: 50, width: 1080, height: 800 },
+    );
+  });
+});
+
+describe("resolveMiniWindowBounds", () => {
+  it("sits in the bottom right of the work area, inside it", () => {
+    assert.deepStrictEqual(
+      resolveMiniWindowBounds(
+        { x: 100, y: 0, width: 1000, height: 800 },
+        { width: 320, height: 420 },
+      ),
+      { x: 764, y: 364, width: 320, height: 420 },
+    );
+    assert.deepStrictEqual(
+      resolveMiniWindowBounds({ x: 0, y: 0, width: 200, height: 300 }, { width: 320, height: 420 }),
+      { x: -16, y: -16, width: 200, height: 300 },
     );
   });
 });

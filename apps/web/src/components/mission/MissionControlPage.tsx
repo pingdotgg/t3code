@@ -40,6 +40,7 @@ import {
   type MissionEntry,
   type MissionGroup,
 } from "./mission.logic";
+import { missionMiniSupported, openMissionMini } from "./MissionMiniWindow";
 
 function MissionApproval(props: { threadRef: ScopedThreadRef; approval: ThreadPendingApproval }) {
   const { threadRef, approval } = props;
@@ -181,6 +182,16 @@ export function MissionControlPage() {
               </h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
+          {missionMiniSupported ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="[-webkit-app-region:no-drag]"
+              onClick={() => void openMissionMini()}
+            >
+              <T>Mini window</T>
+            </Button>
+          ) : null}
         </WorkspacePageHeader>
         {entries.length === 0 ? (
           <Empty>
