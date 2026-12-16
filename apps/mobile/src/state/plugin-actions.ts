@@ -11,11 +11,10 @@ import {
   type PluginActionTarget,
 } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
-import { msg } from "gt-react-native";
+import { getMessages, msg } from "gt-react-native";
 import { Alert } from "react-native";
 
 import { connectionAtomRuntime } from "../connection/runtime";
-import { m } from "../i18n/messages";
 import { appAtomRegistry } from "./atom-registry";
 import { useEnvironmentQuery } from "./query";
 import { readEnvironmentScope } from "./session";
@@ -53,6 +52,7 @@ export async function runPluginAction(input: {
   readonly action: PluginAction;
   readonly target: PluginActionTarget;
 }): Promise<boolean> {
+  const m = await getMessages();
   const { action } = input;
   if (!canRunPluginActionsNow(input.environmentId)) {
     Alert.alert(

@@ -29,13 +29,13 @@ import {
   resolvePluginDetail,
   type PluginStateTone,
 } from "@t3tools/client-runtime/state/pluginPresentation";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { mSource, msg, T, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -299,7 +299,7 @@ function PluginListRow({
 /** Each declared capability on its own line, with what it lets the plugin do. */
 function capabilityLines(
   capabilities: ReadonlyArray<string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   if (capabilities.length === 0) return resolve(msg("None declared"));
   return describePluginCapabilities(capabilities)

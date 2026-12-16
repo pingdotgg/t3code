@@ -17,7 +17,7 @@ import {
   turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ExternalLinkIcon } from "lucide-react";
 import { approvalResolutionDetail } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { pluginContextInspection } from "@t3tools/client-runtime/work-log/presentation";
@@ -47,6 +47,7 @@ import {
   fileChangeInspectorPaths,
   fileReadNotFoundText,
   fileSearchInspectorShowsPattern,
+  labelNamesFile,
 } from "./V2ItemInspector.logic";
 
 interface V2ItemInspectorProps {
@@ -57,6 +58,7 @@ interface V2ItemInspectorProps {
   readonly onOpenToolDiff?: ((target: ToolCallDiffTarget) => void) | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly source?: TurnItemSource | undefined;
+  readonly rowLabel?: string | undefined;
 }
 
 function jsonWithWrapPoints(text: string): ReactNode {
@@ -377,6 +379,7 @@ function ToolCallBody(
 
 export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspectorProps) {
   const gt = useGT();
+  const formatDiffCount = new Intl.NumberFormat(useFormattingLocale()).format;
   // Command rows stream their output, including the final output, from the server.
   const environmentStreamsOutput = useCommandOutputStreaming(props.environmentId);
   const streamsOutput =
@@ -395,6 +398,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     item.type === "file_change" ? fileChangeInspectorPaths(item, props.workspaceRoot) : null;
   const showFileChangeCounts =
     item.type === "file_change" && (item.additions !== undefined || item.deletions !== undefined);
+  const rowNamesFile =
+    filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
   const pluginContext = pluginContextInspection(item);
@@ -450,7 +455,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               ))}
             </ul>
           ) : null}
-          {filePaths.filePath ? (
+          {/* Skipped only when the row's label names the file and the panel shows something else. */}
+          {filePaths.filePath &&
+          !(rowNamesFile && (showFileChangeCounts || props.onOpenToolDiff)) ? (
             <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
               {filePaths.filePath}
             </div>

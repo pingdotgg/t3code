@@ -6,9 +6,9 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { mSource, msg } from "gt-react-native";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface ThreadContributionStatusChip {
   /** Source key plus item key, so a provider session taking over re-keys the chip. */
@@ -47,7 +47,7 @@ function statusHelp(source: ContributionStatusSource, resolve: MessageResolver):
 /** Flattens a thread's status entries into chips, in the server's order. */
 export function threadContributionStatusChips(
   entries: ReadonlyArray<ContributionStatusEntry>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ThreadContributionStatusChip> {
   return entries.flatMap((entry) => {
     const { source } = entry;

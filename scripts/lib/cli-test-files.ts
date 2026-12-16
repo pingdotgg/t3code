@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Vite bundles this config helper before workspace dependencies can resolve.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite bundles this config helper before workspace dependencies can resolve.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 

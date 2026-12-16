@@ -5,10 +5,8 @@ import {
   pluginNotificationDescription,
   type PluginNotificationMark,
 } from "@t3tools/client-runtime/state/plugin-notifications";
-import { msg } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { useEffect, useRef } from "react";
-
-import { m } from "../i18n/messages";
 import { useEnvironments } from "../state/environments";
 import { usePluginNotificationFrame } from "../state/pluginNotifications";
 import { toastManager } from "./ui/toast";
@@ -23,6 +21,7 @@ export function PluginNotificationCoordinator() {
 }
 
 function EnvironmentPluginNotifications({ environmentId }: { environmentId: EnvironmentId }) {
+  const m = useMessages();
   const frame = usePluginNotificationFrame(environmentId);
   const navigate = useNavigate();
   // All this keeps: the newest notification seen, and the toasts still open.

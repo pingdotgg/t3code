@@ -7,7 +7,7 @@ import {
   PLUGIN_EVENTS_CAPABILITY,
   pluginInstallationStatus,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 import { latestPluginCatalogRevision, type PluginCatalogView } from "./plugins.ts";
 
@@ -48,7 +48,7 @@ function failureCount(failures: number): string {
 
 function enabledState(
   hostState: PluginInstallation["hostState"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): Pick<PluginInstallationPresentation, "stateLabel" | "tone" | "detail" | "canResume"> {
   // Absent on an enabled row is a state this client cannot decode, never idle.
   if (hostState === undefined)
@@ -110,7 +110,7 @@ function enabledState(
 
 function deliveryState(
   eventDelivery: PluginInstallation["eventDelivery"],
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PluginEventDeliveryPresentation & { readonly canResume: boolean } {
   // Absent means not reported yet, an older server, or a state this client cannot decode; never healthy.
   if (eventDelivery === undefined)
@@ -156,7 +156,7 @@ function deliveryState(
 
 export function presentPluginInstallation(
   installation: PluginInstallation,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): PluginInstallationPresentation {
   const status = pluginInstallationStatus(installation);
   const title = installation.manifest?.name ?? directoryName(installation.directory);
@@ -230,7 +230,7 @@ export function describePluginSource(source: NonNullable<PluginInstallation["sou
 }
 
 /** Shown before consent: plugins are trusted code, not a sandbox. */
-export function pluginTrustStatement(environmentLabel: string, resolve: M = mFallback): string {
+export function pluginTrustStatement(environmentLabel: string, resolve: M = mSource): string {
   return resolve(
     msg`Plugins are trusted local code, not a sandbox. Once enabled, this plugin runs as your user account on ${{ environment: environmentLabel }}'s machine, with the same access to its files, programs, and network. Only approve code you trust.`,
   );
@@ -247,7 +247,7 @@ export const PLUGIN_DIRECTORY_GUIDANCE =
 export function pluginDirectoryLocation(
   environmentLabel: string,
   device: "this-device" | "other-device" | "unknown",
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const where = resolve(
     device === "this-device"
@@ -343,7 +343,7 @@ export function pluginManagementNotice(
   access: PluginManageAccess,
   catalog: PluginCatalogState,
   environmentLabel: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (catalog._tag) {
     case "disconnected":
@@ -558,7 +558,7 @@ export function pluginAddDirectory(input: {
 }
 
 /** The server's own message for a failed plugin command. */
-export function pluginCommandErrorMessage(error: unknown, resolve: M = mFallback): string {
+export function pluginCommandErrorMessage(error: unknown, resolve: M = mSource): string {
   if (typeof error === "object" && error !== null && "message" in error) {
     const message = error.message;
     if (typeof message === "string" && message.trim().length > 0) return message;

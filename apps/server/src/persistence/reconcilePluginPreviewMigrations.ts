@@ -71,6 +71,20 @@ import Migration132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration134 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration135 from "./Migrations/135_ScheduledTaskGateScript.ts";
+import Migration136 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration137 from "./Migrations/137_EffectClaimIndex.ts";
+import Migration138 from "./Migrations/138_ActiveShellIndexDelegatedFrom.ts";
+import Migration139 from "./Migrations/139_TurnItemFoldPlanningIndexes.ts";
+import Migration140 from "./Migrations/140_LimitRecoveryWakeIndex.ts";
+import Migration141 from "./Migrations/141_PendingHandoffIndex.ts";
+import Migration142 from "./Migrations/142_ThreadWorktreeLookupIndex.ts";
+import Migration143 from "./Migrations/143_IssueThreadIndex.ts";
+import Migration144 from "./Migrations/144_ScheduledTaskSendMode.ts";
+import Migration145 from "./Migrations/145_SubagentResultTransferIndex.ts";
+import Migration146 from "./Migrations/146_EffectOutboxPruneIndex.ts";
+import Migration147 from "./Migrations/147_WorkflowStepThreadIndex.ts";
+import Migration148 from "./Migrations/148_HomeWidgets.ts";
+import Migration149 from "./Migrations/149_HomeWidgetInlineWorkOutput.ts";
 
 // These unmerged preview builds used main's next slots. Recognize their exact
 // histories and schemas; never reinterpret an unknown build's migration ledger.
@@ -175,6 +189,20 @@ const upstream = [
   [133, "StripStoredToolOutputImageBytes", Migration133],
   [134, "RefreshLinkLabelSearchText", Migration134],
   [135, "ScheduledTaskGateScript", Migration135],
+  [136, "DropUnusedNodeAndTurnItemIndexes", Migration136],
+  [137, "EffectClaimIndex", Migration137],
+  [138, "ActiveShellIndexDelegatedFrom", Migration138],
+  [139, "TurnItemFoldPlanningIndexes", Migration139],
+  [140, "LimitRecoveryWakeIndex", Migration140],
+  [141, "PendingHandoffIndex", Migration141],
+  [142, "ThreadWorktreeLookupIndex", Migration142],
+  [143, "IssueThreadIndex", Migration143],
+  [144, "ScheduledTaskSendMode", Migration144],
+  [145, "SubagentResultTransferIndex", Migration145],
+  [146, "EffectOutboxPruneIndex", Migration146],
+  [147, "WorkflowStepThreadIndex", Migration147],
+  [148, "HomeWidgets", Migration148],
+  [149, "HomeWidgetInlineWorkOutput", Migration149],
 ] as const;
 const normalize = (sql: string) => sql.trim().replace(/\s+/g, " ").toLowerCase();
 const badState = () =>
