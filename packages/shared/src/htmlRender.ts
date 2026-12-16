@@ -311,6 +311,38 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
+const HEIGHT_LOOP_REPORT_MS = 250;
+const HEIGHT_LOOP_RETURNS = 2;
+
+// A page that sizes itself from its frame (`100vh`) answers each frame height with the other of
+// two heights, so the frame and the chat shake. Filtered on the host so saved bridges are covered:
+// after quick returns to the height before last, keep the taller one until a third height arrives.
+export function createHtmlRenderHeightFilter() {
+  let last: number | undefined;
+  let previous: number | undefined;
+  let lastAt = -Infinity;
+  let returns = 0;
+  let held = false;
+  return (height: number, now: number): number | undefined => {
+    const quick = now - lastAt < HEIGHT_LOOP_REPORT_MS;
+    lastAt = now;
+    if (held) {
+      if (height === last || height === previous) return undefined;
+      held = false;
+      returns = 0;
+    }
+    if (height === last) return undefined;
+    returns = quick && height === previous ? returns + 1 : 0;
+    const shown = last;
+    previous = last;
+    last = height;
+    if (returns < HEIGHT_LOOP_RETURNS) return height;
+    held = true;
+    const taller = Math.max(height, shown ?? 0);
+    return taller === shown ? undefined : taller;
+  };
+}
+
 export function readHtmlRenderLinkRequest(data: unknown):
   | {
       readonly id: string | number;

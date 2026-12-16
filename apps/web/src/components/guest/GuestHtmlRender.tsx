@@ -1,5 +1,6 @@
 import { GUEST_RENDER_ROUTE, GUEST_SHARE_PARAM } from "@t3tools/contracts";
 import {
+  createHtmlRenderHeightFilter,
   type HtmlRenderReference,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
@@ -55,12 +56,14 @@ export function GuestHtmlRender({
   }, [theme]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window message listener for the iframe's height reports and link requests
   useEffect(() => {
+    const filterHeight = createHtmlRenderHeightFilter();
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (frame === null || event.source !== frame.contentWindow) return;
-      const height = readHtmlRenderContentHeight(event.data);
-      if (height !== undefined) {
-        setContentHeight(height);
+      const reported = readHtmlRenderContentHeight(event.data);
+      if (reported !== undefined) {
+        const height = filterHeight(reported, performance.now());
+        if (height !== undefined) setContentHeight(height);
         return;
       }
       // Only while the reader is using this frame, so a page cannot open links on its own.

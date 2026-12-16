@@ -1,4 +1,3 @@
-import { createHeightReport } from "./heightReport.ts";
 import { listenForImages } from "./openImage.js";
 import { containedScrollIntoView } from "./scrollIntoView.js";
 import { listenForShortcuts } from "./shortcuts.js";
@@ -80,19 +79,16 @@ function listenForLinks() {
 }
 
 function reportHeight() {
-  const next = createHeightReport();
+  let lastHeight;
   function measure() {
     const root = document.documentElement;
-    const height = next(
-      Math.ceil(
-        root.scrollHeight > root.clientHeight
-          ? root.scrollHeight
-          : root.getBoundingClientRect().height,
-      ),
-      { width: window.innerWidth, height: window.innerHeight },
-      performance.now(),
+    const height = Math.ceil(
+      root.scrollHeight > root.clientHeight
+        ? root.scrollHeight
+        : root.getBoundingClientRect().height,
     );
-    if (height === undefined) return;
+    if (height === lastHeight) return;
+    lastHeight = height;
     window.parent.postMessage(
       { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height } },
       "*",

@@ -1,53 +1,37 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createHtmlRenderHeightFilter,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
 } from "./htmlRender.ts";
-import { createHeightReport } from "./htmlRender/heightReport.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
 const reference = { attachmentId: "thread-abc-123.html", title: "Chart", height: 420 };
 
-// The frame takes each report (no lower than the host's minimum) before the page's next height.
-function frameFollowing(pageHeights: ReadonlyArray<number>, msPerHeight = 16) {
-  const next = createHeightReport();
-  let frame = 600;
-  const reported: Array<number> = [];
-  const report = (height: number, now: number) => {
-    const sent = next(height, { width: 728, height: frame }, now);
-    if (sent === undefined) return;
-    reported.push(sent);
-    frame = Math.max(80, sent);
-  };
-  pageHeights.forEach((height, index) => report(height, index * msPerHeight));
-  return { reported, report, frame: () => frame };
+function filtered(heights: ReadonlyArray<number>, msPerHeight: number) {
+  const filter = createHtmlRenderHeightFilter();
+  return heights.flatMap((height, index) => filter(height, index * msPerHeight) ?? []);
 }
 
-describe("createHeightReport", () => {
-  it("holds a page that flips between two heights at the larger one until it rests", () => {
-    const alternating = Array.from({ length: 40 }, (_, index) => (index % 2 ? 100 : 60));
-    const { reported, report, frame } = frameFollowing(alternating);
+describe("createHtmlRenderHeightFilter", () => {
+  it("holds a page that flips between two heights at the taller one until a new height", () => {
+    const filter = createHtmlRenderHeightFilter();
+    const reported = Array.from({ length: 40 }, (_, index) =>
+      filter(index % 2 ? 100 : 60, index * 16),
+    ).filter((height) => height !== undefined);
     expect(reported).toEqual([60, 100, 60, 100]);
-    expect(frame()).toBe(100);
-
-    report(300, 40 * 16 + 1000);
-    expect(frame()).toBe(300);
+    expect(filter(300, 40 * 16)).toBe(300);
   });
 
-  it("holds a page that keeps growing with the frame after a second", () => {
-    const runaway = Array.from({ length: 200 }, (_, index) => 600 + 36 * index);
-    const { reported } = frameFollowing(runaway);
-    expect(reported.length).toBeGreaterThan(50);
-    expect(reported.length).toBeLessThan(70);
-  });
-
-  it("keeps reporting content that grows on its own", () => {
-    const growing = Array.from({ length: 40 }, (_, index) => 596 + 12 * index);
-    expect(frameFollowing(growing).reported).toEqual(growing);
-    expect(frameFollowing(growing, 1000).reported).toEqual(growing);
+  it("passes growth, animations and slow toggles through to their final height", () => {
+    const reveal = Array.from({ length: 63 }, (_, index) => 400 + 8 * index);
+    expect(filtered(reveal, 32)).toEqual(reveal);
+    const transition = Array.from({ length: 76 }, (_, index) => 300 + Math.round(5.4 * index));
+    expect(filtered(transition, 16).at(-1)).toBe(705);
+    expect(filtered([200, 400, 200, 400, 200], 1000)).toEqual([200, 400, 200, 400, 200]);
   });
 });
 

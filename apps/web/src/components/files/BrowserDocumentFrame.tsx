@@ -7,6 +7,7 @@ import {
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import {
+  createHtmlRenderHeightFilter,
   type FilePreviewScroll,
   filePreviewRestoreScrollMessage,
   isFilePreviewScrollRestored,
@@ -461,10 +462,12 @@ export function HtmlRenderDocument(props: {
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
+  const [filterHeight] = useState(createHtmlRenderHeightFilter);
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
-    const height = readHtmlRenderContentHeight(event.data);
-    if (height !== undefined) {
-      props.onContentHeight?.(height);
+    const reported = readHtmlRenderContentHeight(event.data);
+    if (reported !== undefined) {
+      const height = filterHeight(reported, performance.now());
+      if (height !== undefined) props.onContentHeight?.(height);
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
