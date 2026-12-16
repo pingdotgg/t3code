@@ -123,7 +123,7 @@ export const exchangeRemoteDpopAccessToken = Effect.fn(
   readonly credentialType?: typeof AuthEnvironmentBootstrapTokenType | typeof AuthAccessTokenType;
   readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
-  readonly includeWebSocketTicket?: "rpc";
+  readonly includeWebSocketTicket?: "rpc" | undefined;
   readonly dpopProof: string;
   readonly timeoutMs?: number;
 }) {
@@ -352,20 +352,20 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
   }) => Effect.Effect<string, E>;
   readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly connectionMethod?: ClientConnectionMethod;
-  readonly websocketTicket?: AuthWebSocketTicketResult;
+  /** A ticket that came with the access token, so no ticket request is needed. */
+  readonly websocketTicket?: AuthWebSocketTicketResult | undefined;
   readonly timeoutMs?: number;
 }) {
-  let issued = input.websocketTicket;
-  if (issued === undefined) {
-    const ticketProof = yield* input.createProof({
-      method: "POST",
-      url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
-      accessToken: input.accessToken,
-    });
-    issued = yield* issueRemoteDpopWebSocketTicket({
+  const issued =
+    input.websocketTicket ??
+    (yield* issueRemoteDpopWebSocketTicket({
       httpBaseUrl: input.httpBaseUrl,
       accessToken: input.accessToken,
-      dpopProof: ticketProof,
+      dpopProof: yield* input.createProof({
+        method: "POST",
+        url: environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath("rpc")),
+        accessToken: input.accessToken,
+      }),
       use: "rpc",
       fallbackProof: Effect.suspend(() =>
         input.createProof({
@@ -375,8 +375,7 @@ export const resolveRemoteDpopWebSocketConnectionUrl = Effect.fn(
         }),
       ),
       ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-    });
-  }
+    }));
   const url = rpcSocketUrl(input.wsBaseUrl);
   const upgradeProof = yield* input.createProof({
     method: "GET",

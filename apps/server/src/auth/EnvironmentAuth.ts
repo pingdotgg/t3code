@@ -537,8 +537,8 @@ export class EnvironmentAuth extends Context.Service<
           void,
           ServerAuthInvalidCredentialError | ServerAuthInternalError
         >;
-        readonly includeWebSocketTicket?: "rpc";
       },
+      includeWebSocketTicket?: "rpc",
     ) => Effect.Effect<
       AuthAccessTokenResult,
       | ServerAuthInvalidCredentialError
@@ -1137,37 +1137,22 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const toAccessTokenResult = Effect.fnUntraced(function* (
-    session: SessionStore.IssuedSession,
-    includeWebSocketTicket?: "rpc",
-  ) {
-    // The session already exists and its credential is spent, so a failed ticket
-    // only drops the shortcut; the client mints one at the ticket endpoint instead.
-    const websocketTicket =
-      includeWebSocketTicket === undefined
-        ? undefined
-        : yield* issueWebSocketTicket(session, { use: includeWebSocketTicket }).pipe(
-            Effect.tapError((error) =>
-              Effect.logWarning(
-                "Could not include a WebSocket ticket with the access token",
-                error,
-              ),
+  const toAccessTokenResult = (session: SessionStore.IssuedSession) =>
+    DateTime.now.pipe(
+      Effect.map(
+        (now) =>
+          ({
+            access_token: session.token,
+            issued_token_type: AuthAccessTokenType,
+            token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
+            expires_in: Math.max(
+              0,
+              Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
             ),
-            Effect.orElseSucceed(() => undefined),
-          );
-    const now = yield* DateTime.now;
-    return {
-      access_token: session.token,
-      issued_token_type: AuthAccessTokenType,
-      token_type: session.proofKeyThumbprint ? "DPoP" : "Bearer",
-      expires_in: Math.max(
-        0,
-        Math.floor((session.expiresAt.epochMilliseconds - now.epochMilliseconds) / 1000),
+            scope: encodeOAuthScope(session.scopes),
+          }) satisfies AuthAccessTokenResult,
       ),
-      scope: encodeOAuthScope(session.scopes),
-      ...(websocketTicket ? { websocket_ticket: websocketTicket } : {}),
-    } satisfies AuthAccessTokenResult;
-  });
+    );
 
   const renewAccessToken: EnvironmentAuth["Service"]["renewAccessToken"] = Effect.fn(
     "EnvironmentAuth.renewAccessToken",
@@ -1190,7 +1175,7 @@ export const make = Effect.gen(function* () {
   });
 
   const exchangeBootstrapCredentialForAccessToken: EnvironmentAuth["Service"]["exchangeBootstrapCredentialForAccessToken"] =
-    (credential, requestedScopes, requestMetadata, input) => {
+    (credential, requestedScopes, requestMetadata, input, includeWebSocketTicket) => {
       const exchangeSince = (revocationsAtStart: number) =>
         resolveBootstrapGrant(credential, {
           ...input,
@@ -1253,7 +1238,23 @@ export const make = Effect.gen(function* () {
                 : issueUnlessOthersRevokedSince(revocationsAtStart, issue);
             }),
           ),
-          Effect.flatMap((session) => toAccessTokenResult(session, input?.includeWebSocketTicket)),
+          Effect.flatMap((session) =>
+            includeWebSocketTicket === undefined
+              ? toAccessTokenResult(session)
+              : toAccessTokenResult(session).pipe(
+                  Effect.flatMap((result) =>
+                    issueWebSocketTicket(session, { use: includeWebSocketTicket }).pipe(
+                      Effect.map((websocket_ticket) => ({ ...result, websocket_ticket })),
+                      // The session exists and its credential is spent, so a failed ticket only
+                      // drops the shortcut; the client mints one at the ticket endpoint instead.
+                      Effect.tapError((error) =>
+                        Effect.logWarning("Could not include a WebSocket ticket", error),
+                      ),
+                      Effect.orElseSucceed(() => result),
+                    ),
+                  ),
+                ),
+          ),
           (exchange) =>
             input?.proofKeyThumbprint ? connectTrustLock.withPermits(1)(exchange) : exchange,
         );

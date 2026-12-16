@@ -445,14 +445,10 @@ export const layer = HttpApiBuilder.group(
                   ...(args.payload.client_os ? { os: args.payload.client_os } : {}),
                 },
               }),
-              {
-                ...(proof
-                  ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
-                  : {}),
-                ...(args.payload.include_websocket_ticket
-                  ? { includeWebSocketTicket: args.payload.include_websocket_ticket }
-                  : {}),
-              },
+              proof
+                ? { proofKeyThumbprint: proof.thumbprint, consumeProof: proof.consume }
+                : undefined,
+              args.payload.include_websocket_ticket,
             );
           },
           traceRelayRequest,
