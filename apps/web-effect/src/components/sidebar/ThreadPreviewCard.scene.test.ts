@@ -15,7 +15,7 @@ import { mSource } from "gt-i18n";
 
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { FitMiddleTruncateHead } from "../../ui/MiddleTruncate.ts";
+import { CopyWithoutSegmentBreak, FitMiddleTruncateHead } from "../../ui/MiddleTruncate.ts";
 import { SidebarPreviewCheckout } from "./SidebarBranchMismatch.ts";
 import { ThreadPreviewCard } from "./SidebarOverlays.ts";
 import { sidebarThreadOf } from "./sidebarLogic.ts";
@@ -141,6 +141,11 @@ const checkoutRows = (isRepo: boolean) =>
       .shared(I18n, { locale: "en" })
       .expectMount(FitMiddleTruncateHead({ head: "t3code/port-the-hover-card-to-the-effect-" }))
       .expectMount(FitMiddleTruncateHead({ head: "t3-port-" }))
+      .expectMount(
+        Locator.attr("title", "t3code/port-the-hover-card-to-the-effect-sidebar"),
+        CopyWithoutSegmentBreak({}),
+      )
+      .expectMount(Locator.attr("title", "t3-port-hover-card"), CopyWithoutSegmentBreak({}))
       .loaded("status", status(isRepo));
   });
 
