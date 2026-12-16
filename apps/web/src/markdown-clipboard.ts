@@ -1212,6 +1212,9 @@ function emptyListBoundary(
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
     ) {
       boundary = node;
+    } else if (node instanceof Element && startsLine(node) && !node.closest("table")) {
+      // A triple-click ends at the start of the next block; cloned, it copies as an empty shell.
+      boundary = node;
     }
     remaining = next(node);
     node = node.parentNode;
