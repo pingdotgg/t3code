@@ -12,6 +12,7 @@ import {
   BUILD_MIGRATION_HEAD,
   checkMigrations,
   checkDatabaseFile,
+  ensureForkSchema,
   isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
@@ -94,6 +95,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
       if (latest < BUILD_MIGRATION_HEAD) yield* migrate;
+      else yield* ensureForkSchema;
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
       const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;

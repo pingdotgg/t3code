@@ -1,9 +1,17 @@
+// oxlint-disable effecttsgo/node-builtin-import -- makes a temp database dir synchronously
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import * as SqlitePersistence from "./Sqlite.ts";
 
 describe("Pipeline schema", () => {
   it.effect("creates the pipeline tables on every start without recording a migration id", () =>
@@ -96,4 +104,50 @@ describe("Pipeline schema", () => {
       assert.deepStrictEqual(runs, [{ revisions_json: "[]" }]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  it.effect("a server start adds fork tables and columns to a database already at the head", () => {
+    const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "j4-fork-schema-"));
+    const dbPath = NodePath.join(tempDir, "state.sqlite");
+    const open = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+      effect.pipe(
+        Effect.provide(
+          SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+        ),
+      );
+    const forkSchema = Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const pipelineColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(pipelines)`;
+      const objects = yield* sql<{ readonly name: string; readonly sql: string }>`
+        SELECT name, sql FROM sqlite_schema
+        WHERE name LIKE 'linear_agent%' OR name LIKE 'idx_linear_agent%' OR name LIKE 'pipeline%'
+        ORDER BY name
+      `;
+      const [head] = yield* sql<{ readonly id: number }>`
+        SELECT MAX(migration_id) AS id FROM effect_sql_migrations
+      `;
+      return { columns: pipelineColumns.map((column) => column.name), objects, head: head?.id };
+    });
+    return Effect.gen(function* () {
+      const created = yield* open(forkSchema);
+      yield* open(
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DROP TABLE linear_agent_installs`;
+          yield* sql`ALTER TABLE pipelines DROP COLUMN prompt_optional`;
+          yield* sql`ALTER TABLE pipelines DROP COLUMN default_prompt`;
+        }),
+      );
+
+      const repaired = yield* open(forkSchema);
+      assert.deepStrictEqual(repaired.objects, created.objects);
+      assert.deepStrictEqual(repaired.columns, created.columns);
+      assert.include(repaired.columns, "prompt_optional");
+      assert.include(repaired.columns, "default_prompt");
+      assert.strictEqual(repaired.head, migrationManifest.at(-1)?.[0]);
+
+      assert.deepStrictEqual(yield* open(forkSchema), repaired);
+    }).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+    );
+  });
 });
