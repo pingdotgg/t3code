@@ -6,6 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
+import { readExpandedDirectories } from "./fileTreeExpansion";
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -196,8 +197,10 @@ describe("FileBrowserPanel", () => {
 
     const expandLookups = getItem.mock.calls.length;
     const expandWrites = setStorageItem.mock.calls.length;
+    expect(expandLookups).toBeGreaterThanOrEqual(folders * 2);
     expect(expandLookups).toBeLessThan(folders * 2 * 10);
     expect(expandWrites).toBe(1);
+    expect(readExpandedDirectories("env-files:/repo-expand-all-coalesce")).toHaveLength(100);
 
     getItem.mockClear();
     setStorageItem.mockClear();
@@ -205,7 +208,9 @@ describe("FileBrowserPanel", () => {
     await expect.element(page.getByRole("button", { name: "Expand all folders" })).toBeVisible();
     await vi.waitFor(() => expect(setStorageItem).toHaveBeenCalled());
 
+    expect(getItem.mock.calls.length).toBeGreaterThanOrEqual(folders * 2);
     expect(getItem.mock.calls.length).toBeLessThan(folders * 2 * 10);
     expect(setStorageItem.mock.calls.length).toBe(1);
+    expect(readExpandedDirectories("env-files:/repo-expand-all-coalesce")).toEqual([]);
   });
 });
