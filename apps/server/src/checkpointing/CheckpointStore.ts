@@ -133,13 +133,12 @@ export const make = Effect.gen(function* () {
       const project = yield* projects.findActiveByWorkspaceRoot(cwd);
       if (Option.isNone(project)) return;
       const root = project.value.workspaceRoot;
-      // A foreground submit would join a cached probe waiting for a background Git slot.
-      const handle = yield* vcsRegistry.detect({ cwd: root, uncached: true });
+      const handle = yield* vcsRegistry.detect({ cwd: root });
       yield* handle?.driver.checkpoints.prepareCheckpoint?.(root) ?? Effect.void;
     },
     (effect) =>
       effect.pipe(
-        Effect.provideService(VcsProcess.BackgroundGitWork, true),
+        Effect.provideService(VcsProcess.CheckpointPreparation, true),
         Effect.timeout("3 seconds"),
         preparationPermit.withPermitsIfAvailable(1),
         Effect.ignore,

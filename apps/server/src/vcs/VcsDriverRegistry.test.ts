@@ -77,7 +77,9 @@ describe("VcsDriverRegistry", () => {
 
         const [preparation, foreground] = yield* Effect.all(
           [
-            registry.detect({ cwd: repoDir, uncached: true }),
+            registry
+              .detect({ cwd: repoDir })
+              .pipe(Effect.provideService(VcsProcess.CheckpointPreparation, true)),
             registry.detect({ cwd: repoDir, requestedKind: "git" }),
           ],
           { concurrency: "unbounded" },
