@@ -510,7 +510,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
     return {
-      width: 0,
+      size: 0,
       edge: "right",
       bounds: { min: 0, max: options.maxWidth },
       cancelOnInterrupt: true,
@@ -639,7 +639,7 @@ function SidebarRail({
     setTargetWidth(width);
 
     return {
-      width,
+      size: width,
       edge: side === "left" ? "right" : "left",
       bounds: { min: options.minWidth, max: options.maxWidth },
       cancelOnInterrupt: canCollapse,
@@ -817,34 +817,46 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarContent({
   className,
   fixedHeader,
+  upperPane,
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
+  upperPane?: React.ReactNode;
 }) {
+  const content = (
+    <ScrollArea
+      hideScrollbars
+      scrollFade
+      scrollFadePadding={false}
+      // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
+      // interaction boundary.
+      viewportTabIndex={-1}
+      className="h-auto min-h-0 flex-1 peer-data-[maximized]/pane:hidden [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+    >
+      {/* overflow-x-clip: touch hit areas (Button's 44px ::after) at the right edge must not give the list a sideways scroll. */}
+      <div
+        className={cn(
+          "flex w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
+          fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
+          className,
+        )}
+        data-sidebar="content"
+        data-slot="sidebar-content"
+        {...props}
+      />
+    </ScrollArea>
+  );
   return (
     <>
       {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
-      <ScrollArea
-        hideScrollbars
-        scrollFade
-        scrollFadePadding={false}
-        // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
-        // interaction boundary.
-        viewportTabIndex={-1}
-        className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
-      >
-        {/* overflow-x-clip: touch hit areas (Button's 44px ::after) at the right edge must not give the list a sideways scroll. */}
-        <div
-          className={cn(
-            "flex w-full min-w-0 flex-col overflow-x-clip [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
-            fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
-            className,
-          )}
-          data-sidebar="content"
-          data-slot="sidebar-content"
-          {...props}
-        />
-      </ScrollArea>
+      {upperPane !== undefined ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          {upperPane}
+          {content}
+        </div>
+      ) : (
+        content
+      )}
     </>
   );
 }

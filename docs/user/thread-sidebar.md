@@ -75,6 +75,8 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 On web and desktop, set **Settings → General → Project order** to **Manual**, then drag a project heading onto another heading to move the folder and its threads. Pinned projects stay above unpinned projects.
 
+On web and desktop, turn on **Split view** under **Boring sidebar** to see **Activity** above your folders. Active and pinned threads rise to the top when they finish or need a response. Open **Working** to see runs in progress. Reading a thread leaves it in place. The folders below use manual order, and turning off **Split view** restores your usual project sort. Drag the divider to either edge to hide a pane. Double-click it or press **Enter** to restore the split.
+
 ## Settle, snooze, and archive
 
 | Action      | When to use          | Effect                                                                                                                                         |
