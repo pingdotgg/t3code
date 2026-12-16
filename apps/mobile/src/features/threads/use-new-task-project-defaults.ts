@@ -68,6 +68,7 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null) {
   const defaultWorkspaceMode = isScratch
     ? "local"
     : resolveNewThreadEnvMode({
+        projectId: project?.id ?? null,
         projectSettings,
         workspaceRoot: project?.workspaceRoot ?? null,
         newProjectsRoot: serverConfig?.newProjectsRoot,

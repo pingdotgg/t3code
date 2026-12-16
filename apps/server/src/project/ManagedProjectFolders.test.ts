@@ -95,6 +95,7 @@ const withScratch = <A, E>(
     E,
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -358,8 +359,10 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const projects = yield* ProjectService.ProjectService;
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = path.resolve(baseDir, "projects");
-        assert.equal(folders.namedProjectsRoot, root);
+        assert.equal(folders.namedProjectsRoot, path.resolve(baseDir, "projects"));
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ addProjectBaseDirectory: "~/dev/" });
+        const root = path.join(baseDir, "dev");
         const attributes = path.join(baseDir, "crlf.gitattributes");
         const crlfConfig = path.join(baseDir, "crlf.gitconfig");
         yield* fileSystem.writeFileString(attributes, "* text=auto eol=crlf\n");
@@ -367,9 +370,19 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         yield* git(baseDir, ["config", "--file", crlfConfig, "core.attributesFile", attributes]);
         (yield* HostProcess.Environment).GIT_CONFIG_GLOBAL = crlfConfig;
 
-        const first = yield* folders.createNamedProject({ name: "Pinball Stats" });
-        const second = yield* folders.createNamedProject({ name: "pinball stats" });
+        const create = (name: string) =>
+          folders
+            .createNamedProject({ name })
+            .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
+        const first = yield* create("Pinball Stats");
+        const second = yield* create("pinball stats");
 
+        yield* settings.updateSettings({ addProjectBaseDirectory: "C:\\dev" });
+        const invalid = yield* create("Wrong platform").pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.flip,
+        );
+        assert.equal(invalid._tag, "WorkspaceEntriesWindowsPathUnsupportedError");
         assert.equal(first.workspaceRoot, path.join(root, "pinball-stats"));
         assert.equal(second.workspaceRoot, path.join(root, "pinball-stats-2"));
         assert.isUndefined(first.commitError);

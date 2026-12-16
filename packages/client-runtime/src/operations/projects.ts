@@ -348,6 +348,18 @@ export function getCloneDestinationPath(
   return `${base}${base.endsWith("\\") ? name.replaceAll("/", "\\") : name}`;
 }
 
+export function getNewProjectRoot(
+  config:
+    | Pick<ServerConfig, "settings" | "newProjectsRoot" | "newProjectsUseBaseDirectory">
+    | null
+    | undefined,
+): string | null {
+  if (!config?.newProjectsRoot) return null;
+  const base = config.settings.addProjectBaseDirectory;
+  if (!config.newProjectsUseBaseDirectory || !base) return config.newProjectsRoot;
+  return base === "~" || isHostPath(base) ? base : `~/${base}`;
+}
+
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
   return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
 }
