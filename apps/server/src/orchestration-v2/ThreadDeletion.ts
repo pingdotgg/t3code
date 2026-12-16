@@ -1,12 +1,14 @@
 import type {
   OrchestrationV2Command,
   OrchestrationV2DomainEvent,
+  OrchestrationV2ProviderThread,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
+import { planNativeSessionRelease } from "./NativeSessionRelease.ts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 export interface ThreadDeletionPlan {
@@ -27,6 +29,7 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
     | "subagents"
     | "providerSessions"
   >;
+  readonly rootProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread>;
   readonly attachmentIds: ReadonlyArray<string>;
   readonly now: DateTime.Utc;
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
@@ -243,6 +246,14 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       },
     });
   }
+  effects.push(
+    ...planNativeSessionRelease({
+      commandId: command.commandId,
+      threadId: command.threadId,
+      projectId: projection.thread.projectId,
+      providerThreads: input.rootProviderThreads,
+    }),
+  );
   effects.push({
     id: `effect:${command.commandId}:scheduled-tasks.cleanup`,
     commandId: command.commandId,

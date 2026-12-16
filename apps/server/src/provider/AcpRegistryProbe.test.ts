@@ -18,6 +18,7 @@ import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSession
 import {
   acpRegistryProbeFailure,
   acpRegistryProbeResult,
+  deleteAcpRegistrySession,
   listAcpRegistrySessions,
   logoutAcpRegistry,
   makeAcpRegistryTextGeneration,
@@ -31,6 +32,7 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 const instanceId = ProviderInstanceId.make("acpRegistry_codex");
 const __dirname = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 const mockAgentPath = NodePath.join(__dirname, "../../scripts/acp-mock-agent.ts");
+const lifecycleAgentPath = NodePath.join(__dirname, "../../scripts/acp-session-lifecycle-agent.ts");
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const localMockSettings = decodeSettings({
   source: "local",
@@ -351,6 +353,48 @@ describe("ACP Registry probe", () => {
           expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
         ]);
       }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live.each([
+    { capabilities: "list,close,delete", sent: ["session/delete"] },
+    { capabilities: "close", sent: [] },
+  ])("deletes a native session only when advertised ($capabilities)", ({ capabilities, sent }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-session-release-" });
+      const requestLogPath = NodePath.join(directory, "requests.ndjson");
+      const input = {
+        instanceId,
+        settings: decodeSettings({
+          source: "local",
+          commandPath: process.execPath,
+          commandArgs: [lifecycleAgentPath],
+        }),
+        cwd: process.cwd(),
+        environment: {
+          ...process.env,
+          T3_ACP_LIFECYCLE_CAPABILITIES: capabilities,
+          T3_ACP_REQUEST_LOG_PATH: requestLogPath,
+        },
+        sessionId: "thread-session",
+      };
+
+      const deleted = yield* deleteAcpRegistrySession(input).pipe(Effect.result);
+      expect(deleted).toMatchObject(
+        sent.length > 0
+          ? { _tag: "Success" }
+          : { _tag: "Failure", failure: { reason: "session_delete_unsupported" } },
+      );
+
+      const requests = (yield* fs.readFileString(requestLogPath))
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => JSON.parse(line))
+        .filter((request) => request.method !== "initialize");
+      expect(requests).toEqual(
+        sent.map((method) => ({ method, params: { sessionId: "thread-session" } })),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
   it.live.each([

@@ -14,6 +14,7 @@ export { extractCopilotSubagentUpdate, makeCopilotSubagentRouting } from "./serv
 export {
   acpRegistryProbeFailure,
   acpRegistryProbeResult,
+  deleteAcpRegistrySession,
   listAcpRegistrySessions,
   logoutAcpRegistry,
   normalizeAcpRegistryAuthMethods,

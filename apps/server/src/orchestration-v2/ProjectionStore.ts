@@ -1048,6 +1048,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     targetInstanceId?: ProviderInstanceId,
   ) => Effect.Effect<ProjectionThreadProviderContext, ProjectionStoreV2Error>;
+  /** Provider threads the thread runs on itself, without those of its delegated work. */
+  readonly getRootProviderThreads: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ProviderThread>, ProjectionStoreV2Error>;
   /** Folders of each thread's unstopped sessions that serve one provider thread. */
   readonly getLiveSessionCwds: () => Effect.Effect<
     ReadonlyMap<ThreadId, ReadonlyArray<{ readonly cwd: string }>>,
@@ -8228,6 +8232,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const getRootProviderThreads: ProjectionStoreV2Shape["getRootProviderThreads"] = (threadId) =>
+      sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ${threadId} AND owner_node_id IS NULL
+        ORDER BY updated_at ASC, provider_thread_id ASC
+      `.pipe(
+        Effect.flatMap(decodeRows(decodeProviderThreadPayload, threadId)),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getRuntimeResponseContext: ProjectionStoreV2Shape["getRuntimeResponseContext"] = (
       threadId,
       requestId,
@@ -13252,6 +13266,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
       getRunningTurnContext: readOnReader(getRunningTurnContext),
       getThreadProviderContext: readOnReader(getThreadProviderContext),
+      getRootProviderThreads: readOnReader(getRootProviderThreads),
       getRuntimeResponseContext: readOnReader(getRuntimeResponseContext),
       getCheckpointContext: readOnReader(getCheckpointContext),
       getCheckpointScopeCwds: readOnReader(getCheckpointScopeCwds),

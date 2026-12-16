@@ -442,6 +442,7 @@ it.effect("deletes a project without force once its imported threads were delete
           "subagents",
           "providerSessions",
         ]),
+        rootProviderThreads: [],
         attachmentIds: [],
         now,
         idAllocator,
