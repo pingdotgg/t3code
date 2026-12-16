@@ -8302,7 +8302,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ])})) WHERE thread_id = ${readThreadId}`;
       const linkedTo = (number: number) =>
         projectionStore
-          .getPullRequestSnapshot({ pullRequestNumber: number })
+          .getPullRequestSnapshot({ pullRequestNumbers: [number] })
           .pipe(
             Effect.map((snapshot) =>
               snapshot.threads

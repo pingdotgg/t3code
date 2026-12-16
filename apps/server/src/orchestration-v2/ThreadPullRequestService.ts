@@ -271,7 +271,7 @@ export const make = Effect.gen(function* () {
           // The snapshot may predate discovery, which can have cleared this PR, or the claimant
           // may have unlinked it since. Nothing restores a settled thread's PR once it is cleared.
           const reread = yield* orchestrator.getPullRequestSnapshot({
-            pullRequestNumber: key.number,
+            pullRequestNumbers: [key.number],
           });
           const linksKey = (candidate: (typeof reread.threads)[number]) =>
             visibleThreadPullRequests(candidate.pullRequests ?? []).some((link) =>
@@ -322,20 +322,16 @@ export const make = Effect.gen(function* () {
 
   const releaseLinkedPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.releaseLinkedPullRequests",
-  )(function* (threadId: ThreadId) {
-    const { threads } = yield* orchestrator.getPullRequestSnapshot({ threadId });
+  )(function* (threads: PullRequestSnapshot["threads"]) {
     const numbers = new Set(
       threads.flatMap((thread) =>
         visibleThreadPullRequests(thread.pullRequests ?? []).map((link) => link.number),
       ),
     );
-    yield* Effect.forEach(
-      numbers,
-      (number) =>
-        orchestrator
-          .getPullRequestSnapshot({ pullRequestNumber: number })
-          .pipe(Effect.flatMap((snapshot) => releaseClaimedBranchPullRequests(snapshot))),
-      { discard: true },
+    if (numbers.size === 0) return;
+    // One read for every number, so a stack of links or a startup costs a single scan.
+    yield* releaseClaimedBranchPullRequests(
+      yield* orchestrator.getPullRequestSnapshot({ pullRequestNumbers: [...numbers] }),
     );
   });
 
@@ -343,7 +339,11 @@ export const make = Effect.gen(function* () {
     request: RefreshRequest,
   ) {
     if (request.release) {
-      if (request.threadId !== null) yield* releaseLinkedPullRequests(request.threadId);
+      if (request.threadId === null) return;
+      const { threads } = yield* orchestrator.getPullRequestSnapshot({
+        threadId: request.threadId,
+      });
+      yield* releaseLinkedPullRequests(threads);
       return;
     }
     const { threads: snapshotThreads, snapshotSequence } = yield* readThreadSnapshot(request);
@@ -473,7 +473,7 @@ export const make = Effect.gen(function* () {
               ? new Set<ThreadId>()
               : new Set(
                   (yield* orchestrator.getPullRequestSnapshot({
-                    pullRequestNumber: detectedKey.number,
+                    pullRequestNumbers: [detectedKey.number],
                   })).threads
                     .filter((thread) =>
                       visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
@@ -652,10 +652,9 @@ export const make = Effect.gen(function* () {
       );
     }
     if (request.threadId === null) noPullRequestRechecks.retain(groups);
-    // Also reaches settled threads, which discovery skips, and ones whose lookup failed.
-    if (request.backfill) {
-      yield* releaseClaimedBranchPullRequests({ snapshotSequence, threads: snapshotThreads });
-    }
+    // Read by PR number, so it also reaches settled threads, which discovery skips, and ones
+    // whose lookup failed.
+    if (request.backfill) yield* releaseLinkedPullRequests(snapshotThreads);
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.
