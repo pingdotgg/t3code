@@ -1062,18 +1062,14 @@ const make = Effect.gen(function* () {
       const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
-      // Share only successful reads, so a transient failure is retried by the next lookup.
-      return Effect.cached(readWorkspaceProjects(filter)).pipe(
-        Effect.tap((read) => Effect.sync(() => shared.reads.set(key, read))),
-        Effect.flatMap((read) =>
-          read.pipe(
-            Effect.tapCause(() =>
-              Effect.sync(() => {
-                if (shared.reads.get(key) === read) shared.reads.delete(key);
-              }),
-            ),
-          ),
+      return Effect.cached(
+        readWorkspaceProjects(filter).pipe(
+          // Drop a failed read before any waiter sees it, so the next lookup reads again.
+          Effect.tapCause(() => Effect.sync(() => shared.reads.delete(key))),
         ),
+      ).pipe(
+        Effect.tap((read) => Effect.sync(() => shared.reads.set(key, read))),
+        Effect.flatten,
       );
     });
 
