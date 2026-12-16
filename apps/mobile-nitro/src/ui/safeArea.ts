@@ -16,8 +16,37 @@ const NOOP_STORE = {
 // real bottom inset and skip a mid-transition re-layout once WindowInsets arrive.
 const cachedAndroidBottomByScope = new Map<string, number>();
 
+// Newly pushed iOS screens also report all-zero insets before UIKit attaches them; on folded Duo
+// devices the side rail gives a non-zero horizontal safe area, so seeding left/right avoids a
+// full synchronous re-render mid-transition once the view controller attaches.
+let cachedIosHorizontal: { readonly left: number; readonly right: number } = { left: 0, right: 0 };
+
 function readInsets(viewController: ViewController, bottomCacheScope?: string): EdgeInsets {
   const raw = viewController.view.safeAreaInsets;
+  if (Platform.OS === "ios") {
+    const frameWidth = viewController.view.getFrame().width;
+    if (frameWidth > 0) {
+      if (raw.left !== cachedIosHorizontal.left || raw.right !== cachedIosHorizontal.right) {
+        cachedIosHorizontal = { left: raw.left, right: raw.right };
+      }
+      return raw;
+    }
+    if (
+      raw.top === 0 &&
+      raw.bottom === 0 &&
+      raw.left === 0 &&
+      raw.right === 0 &&
+      (cachedIosHorizontal.left > 0 || cachedIosHorizontal.right > 0)
+    ) {
+      return {
+        top: 0,
+        bottom: 0,
+        left: cachedIosHorizontal.left,
+        right: cachedIosHorizontal.right,
+      };
+    }
+    return raw;
+  }
   if (Platform.OS !== "android" || bottomCacheScope === undefined) return raw;
   if (raw.bottom > 0) {
     cachedAndroidBottomByScope.set(bottomCacheScope, raw.bottom);
@@ -59,12 +88,20 @@ function createSafeAreaStore(
     getSnapshot,
     subscribe: (onChange: () => void) => {
       let lastNotified = getSnapshot();
-      return viewController.addOnSafeAreaInsetsChangedListener(() => {
+      const notify = () => {
         const next = getSnapshot();
         if (next === lastNotified) return;
         lastNotified = next;
         onChange();
-      }).remove;
+      };
+      const insets = viewController.addOnSafeAreaInsetsChangedListener(notify);
+      // A detached iOS screen reads the cached side inset; attaching gives it a frame without
+      // necessarily changing its raw insets, so re-read on size changes too.
+      const size = viewController.addOnSizeChangedListener(notify);
+      return () => {
+        insets.remove();
+        size.remove();
+      };
     },
   };
 }
