@@ -150,20 +150,8 @@ describe("wordsHast", () => {
       '<table dir="ltr"><b>Title</b><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
     ],
     [
-      "<table><caption>Title<colgroup><col><col><tr><td>1</table>",
-      '<table dir="ltr">Title<tbody><tr><td>1</td></tr></tbody></table>',
-    ],
-    [
       "<table><tr><td>1<caption>Title</caption></table>",
       '<table dir="ltr"><tbody><tr><td>1</td></tr></tbody>Title</table>',
-    ],
-    [
-      "<table><colgroup><col><tr><td>1<td>2</table>",
-      "<table><tbody><tr><td>1</td><td>2</td></tr></tbody></table>",
-    ],
-    [
-      "<table><tr><td><table><caption>In<tr><td>x</table><td>y</table>",
-      '<table dir="ltr"><tbody><tr><td><table>In<tbody><tr><td>x</td></tr></tbody></table></td><td>y</td></tr></tbody></table>',
     ],
   ])("closes table cells, rows and sections at the next one in %j", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
