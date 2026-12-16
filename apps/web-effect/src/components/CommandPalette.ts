@@ -2325,7 +2325,7 @@ function PaletteRow(
       item.disabled
         ? "cursor-default opacity-64"
         : options.active
-          ? `cursor-pointer bg-accent text-accent-foreground ${ACTIVE_ITEM_FORCED_COLORS}`
+          ? `cursor-pointer bg-accent text-accent-foreground ring-1 ring-inset ring-ring ${ACTIVE_ITEM_FORCED_COLORS}`
           : "cursor-pointer",
     )
     .children(
