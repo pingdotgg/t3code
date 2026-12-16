@@ -3283,30 +3283,31 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a message waits for the worktree a launch is still preparing", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-    const threadId = ThreadId.make("thread:send-before-bind");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-send-before-bind"),
-      threadId,
-      projectId: ProjectId.make("project:send-before-bind"),
-      title: "Send before bind",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "agent",
-      creationSource: "mcp",
-    });
-    const release = yield* tracker.holdWorkspace(threadId);
+it.effect(
+  "a message queues for the worktree a launch is still preparing and drains on release",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threadId = ThreadId.make("thread:send-before-bind");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-send-before-bind"),
+        threadId,
+        projectId: ProjectId.make("project:send-before-bind"),
+        title: "Send before bind",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const release = yield* tracker.holdWorkspace(threadId);
 
-    const sent = yield* orchestrator
-      .dispatch({
+      yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("send-before-bind"),
         threadId,
@@ -3316,24 +3317,424 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
         dispatchMode: { type: "start_immediately" },
         createdBy: "agent",
         creationSource: "mcp",
-      })
-      .pipe(Effect.forkChild);
-    yield* Effect.yieldNow;
-    assert.deepEqual((yield* projections.getThreadProjection(threadId)).runs, []);
+      });
+      const queued = yield* projections.getThreadProjection(threadId);
+      assert.lengthOf(queued.runs, 1);
+      assert.equal(queued.runs[0]?.status, "queued");
+      assert.isTrue(
+        Exit.isFailure(
+          yield* Effect.exit(
+            orchestrator.dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make("send-before-bind:manual-start"),
+              threadId,
+              runId: queued.runs[0]!.id,
+            }),
+          ),
+        ),
+      );
 
+      const started = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queued.runs[0]!.id &&
+              stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("send-before-bind:workspace"),
+        threadId,
+        worktreePath: "/repo-worktrees/t3-send-before-bind",
+      });
+      yield* release;
+      assert.isTrue(Option.isSome(yield* Fiber.join(started)));
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
+      assert.lengthOf(projection.runs, 1);
+      assert.equal(projection.runs[0]?.status, "starting");
+      const rootNode = projection.nodes.find((node) => node.id === projection.runs[0]?.rootNodeId);
+      const scope = projection.checkpointScopes.find(
+        (item) => item.id === rootNode?.checkpointScopeId,
+      );
+      assert.equal(scope?.cwd, "/repo-worktrees/t3-send-before-bind");
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "holds a queued message instead of running in the checkout when held setup releases unbound",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threadId = ThreadId.make("thread:send-before-cancelled-bind");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-send-before-cancelled-bind"),
+        threadId,
+        projectId: ProjectId.make("project:send-before-cancelled-bind"),
+        title: "Send before cancelled bind",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const release = yield* tracker.holdWorkspace(threadId);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-before-cancelled-bind"),
+        threadId,
+        messageId: MessageId.make("message:send-before-cancelled-bind"),
+        text: "Do not run in project root",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedRunId = (yield* projections.getThreadProjection(threadId)).runs[0]!.id;
+      const held = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queuedRunId &&
+              stored.event.payload.queueHeld === true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+
+      yield* release;
+      assert.isTrue(Option.isSome(yield* Fiber.join(held)));
+
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.isNull(projection.thread.worktreePath);
+      assert.equal(projection.runs[0]?.status, "queued");
+      assert.isTrue(projection.runs[0]?.queueHeld);
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "drains queued messages after overlapping workspace holds without dropping requiredWorktree",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+
+      const boundThreadId = ThreadId.make("thread:overlapping-holds-drain");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-overlapping-holds-drain"),
+        threadId: boundThreadId,
+        projectId: ProjectId.make("project:overlapping-holds-drain"),
+        title: "Overlapping holds drain",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const boundHold1 = yield* tracker.holdWorkspace(boundThreadId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-drain:msg-1"),
+        threadId: boundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-drain:1"),
+        text: "First queued message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const boundHold2 = yield* tracker.holdWorkspace(boundThreadId);
+      yield* boundHold1;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-drain:msg-2"),
+        threadId: boundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-drain:2"),
+        text: "Second queued message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queuedBoundRun1 = (yield* projections.getThreadProjection(boundThreadId)).runs[0]!;
+      const boundStarted = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: boundThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queuedBoundRun1.id &&
+              stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("overlapping-holds-drain:bind"),
+        threadId: boundThreadId,
+        worktreePath: "/repo-worktrees/overlapping-holds",
+      });
+      yield* boundHold2;
+      assert.isTrue(Option.isSome(yield* Fiber.join(boundStarted)));
+      const boundAfter = yield* projections.getThreadProjection(boundThreadId);
+      assert.equal(boundAfter.runs[0]?.status, "starting");
+      assert.equal(boundAfter.runs[1]?.status, "queued");
+      assert.isUndefined(boundAfter.runs[1]?.queueHeld);
+
+      const unboundThreadId = ThreadId.make("thread:overlapping-holds-unbound");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-overlapping-holds-unbound"),
+        threadId: unboundThreadId,
+        projectId: ProjectId.make("project:overlapping-holds-unbound"),
+        title: "Overlapping holds unbound",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundHold1 = yield* tracker.holdWorkspace(unboundThreadId);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-unbound:msg-1"),
+        threadId: unboundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-unbound:1"),
+        text: "First unbound message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundHold2 = yield* tracker.holdWorkspace(unboundThreadId);
+      yield* unboundHold1;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("overlapping-holds-unbound:msg-2"),
+        threadId: unboundThreadId,
+        messageId: MessageId.make("message:overlapping-holds-unbound:2"),
+        text: "Second unbound message",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const unboundRuns = (yield* projections.getThreadProjection(unboundThreadId)).runs;
+      assert.lengthOf(unboundRuns, 2);
+      const unboundHeld = yield* orchestrator
+        .streamStoredEventsFrom({
+          threadId: unboundThreadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === unboundRuns[1]!.id &&
+              stored.event.payload.queueHeld === true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* unboundHold2;
+      assert.isTrue(Option.isSome(yield* Fiber.join(unboundHeld)));
+      const unboundAfter = yield* projections.getThreadProjection(unboundThreadId);
+      assert.isNull(unboundAfter.thread.worktreePath);
+      assert.equal(unboundAfter.runs[0]?.status, "queued");
+      assert.isTrue(unboundAfter.runs[0]?.queueHeld);
+      assert.equal(unboundAfter.runs[1]?.status, "queued");
+      assert.isTrue(unboundAfter.runs[1]?.queueHeld);
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+const dispatchTurnAndAssertQueuedTurnDrains = Effect.fn("dispatchTurnAndAssertQueuedTurnDrains")(
+  function* (threadId: ThreadId, prefix: string, afterTurn1Started?: Effect.Effect<void>) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
     yield* orchestrator.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("send-before-bind:workspace"),
+      type: "message.dispatch",
+      commandId: CommandId.make(`${prefix}:turn-1`),
       threadId,
-      worktreePath: "/repo-worktrees/t3-send-before-bind",
+      messageId: MessageId.make(`message:${prefix}:1`),
+      text: "Turn 1",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
     });
-    yield* release;
-    yield* Fiber.join(sent);
+    if (afterTurn1Started !== undefined) {
+      yield* afterTurn1Started;
+    }
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${prefix}:turn-2`),
+      threadId,
+      messageId: MessageId.make(`message:${prefix}:2`),
+      text: "Turn 2",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const beforeEnd = yield* projections.getThreadProjection(threadId);
+    const run1 = beforeEnd.runs[0]!;
+    const run2 = beforeEnd.runs[1]!;
+    assert.equal(run1.status, "starting");
+    assert.equal(run2.status, "queued");
 
-    const projection = yield* projections.getThreadProjection(threadId);
-    assert.equal(projection.thread.worktreePath, "/repo-worktrees/t3-send-before-bind");
-    assert.lengthOf(projection.runs, 1);
-  }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+    const turn2Started = yield* orchestrator
+      .streamStoredEventsFrom({
+        threadId,
+        afterSequence: 0,
+        eventType: "run.updated",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === run2.id &&
+            stored.event.payload.status === "starting",
+        ),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${prefix}:turn-1-completed`),
+          type: "run.updated",
+          threadId,
+          runId: run1.id,
+          occurredAt: now,
+          payload: { ...run1, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    assert.isTrue(Option.isSome(yield* Fiber.join(turn2Started)));
+
+    const afterEnd = yield* projections.getThreadProjection(threadId);
+    const run2After = afterEnd.runs.find((run) => run.id === run2.id);
+    assert.equal(run2After?.status, "starting");
+    assert.isUndefined(run2After?.queueHeld);
+  },
+);
+
+it.effect(
+  "clears workspaceFailure when an immediate message starts after a worktree path is written so later queued turns drain",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threadId = ThreadId.make("thread:clear-failure-on-start");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-clear-failure-on-start"),
+        threadId,
+        projectId: ProjectId.make("project:clear-failure-on-start"),
+        title: "Clear failure on start",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("clear-failure-on-start:worktree"),
+        threadId,
+        worktreePath: "/repo-worktrees/clear-failure-on-start",
+      });
+      yield* tracker.failWorkspace(threadId, "Setup script exited with code 1");
+      assert.equal(yield* tracker.workspaceFailure(threadId), "Setup script exited with code 1");
+
+      yield* dispatchTurnAndAssertQueuedTurnDrains(
+        threadId,
+        "clear-failure-on-start",
+        Effect.gen(function* () {
+          assert.isNull(yield* tracker.workspaceFailure(threadId));
+        }),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "clears workspaceFailure when thread.workspace.bind binds an isolated workspace so later queued turns drain",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const workspace = workspaceFixture({
+        id: WorkspaceRevisionId.make("workspace:clear-failure-on-bind"),
+      });
+      const threadId = ThreadId.make("thread:clear-failure-on-bind");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-clear-failure-on-bind"),
+        threadId,
+        projectId: workspace.projectId,
+        title: "Clear failure on bind",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* tracker.failWorkspace(threadId, "Workspace group preparation failed");
+      assert.equal(yield* tracker.workspaceFailure(threadId), "Workspace group preparation failed");
+
+      yield* orchestrator.dispatch({
+        type: "thread.workspace.bind",
+        commandId: CommandId.make("clear-failure-on-bind:bind"),
+        threadId,
+        expectedWorkspaceRevisionId: null,
+        workspace,
+      });
+      assert.isNull(yield* tracker.workspaceFailure(threadId));
+
+      yield* dispatchTurnAndAssertQueuedTurnDrains(threadId, "clear-failure-on-bind");
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
 it.effect("refuses a live question answer keyed by an unknown question id", () =>

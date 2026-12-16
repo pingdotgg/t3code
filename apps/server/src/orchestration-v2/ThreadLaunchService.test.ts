@@ -2605,7 +2605,7 @@ it.effect.each(["failed", "interrupted"] as const)(
   },
 );
 
-it.effect("keeps the first message from starting during blocking worktree setup", () =>
+it.effect("queues the first message during blocking worktree setup and starts it on release", () =>
   Effect.gen(function* () {
     const setupStarted = yield* Deferred.make<void>();
     const finishSetup = yield* Deferred.make<void>();
@@ -2638,26 +2638,111 @@ it.effect("keeps the first message from starting during blocking worktree setup"
         creationSource: "mcp",
       });
       yield* Deferred.await(setupStarted);
-      const send = (attempt: string) =>
-        threads.sendToThread({
-          commandId: CommandId.make(`command:launch:empty-worktree:${attempt}`),
-          projectId,
-          threadId,
-          messageId: MessageId.make(`message:launch:empty-worktree:${attempt}`),
-          text: "Use the files prepared by setup",
-          attachments: [],
-          mode: "queue",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(send("during-setup"))));
-      assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, []);
+      const sent = yield* threads.sendToThread({
+        commandId: CommandId.make("command:launch:empty-worktree:during-setup"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:launch:empty-worktree:during-setup"),
+        text: "Use the files prepared by setup",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(sent.delivery, "queued");
+      const queuedRun = (yield* threads.getThreadProjection(threadId)).runs[0];
+      assert.equal(queuedRun?.status, "queued");
 
-      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const started = yield* threads
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queuedRun?.id &&
+              stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
       yield* Deferred.succeed(finishSetup, undefined);
-      yield* tracker.awaitWorkspaceRelease(threadId);
-      yield* send("after-setup");
+      assert.isTrue(Option.isSome(yield* Fiber.join(started)));
       assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "starting");
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("holds a message queued during empty worktree launch when blocking setup fails", () =>
+  Effect.gen(function* () {
+    const setupStarted = yield* Deferred.make<void>();
+    const failSetup = yield* Deferred.make<void>();
+    const harness = makeHarness({
+      runSetup: ({ worktreePath }) =>
+        Effect.succeed({
+          status: "started",
+          scriptId: "prepare",
+          scriptName: "Prepare",
+          scriptCommand: "node setup.cjs",
+          terminalId: "prepare-terminal",
+          cwd: worktreePath,
+          async: false,
+          completion: Deferred.succeed(setupStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(failSetup)),
+            Effect.as({ exitCode: 1, durationMs: 0 }),
+          ),
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const { threadId } = yield* launches.launch({
+        ...launchInput({
+          command: "command:launch:empty-worktree-blocking-fail",
+          thread: "thread:launch:empty-worktree-blocking-fail",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* Deferred.await(setupStarted);
+      const sent = yield* threads.sendToThread({
+        commandId: CommandId.make("command:launch:empty-worktree-blocking-fail:send"),
+        projectId,
+        threadId,
+        messageId: MessageId.make("message:launch:empty-worktree-blocking-fail:send"),
+        text: "Wait for setup",
+        attachments: [],
+        mode: "queue",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      assert.equal(sent.delivery, "queued");
+      const queuedRunId = (yield* threads.getThreadProjection(threadId)).runs[0]!.id;
+      const held = yield* threads
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === queuedRunId &&
+              stored.event.payload.queueHeld === true,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+      yield* Deferred.succeed(failSetup, undefined);
+      assert.isTrue(Option.isSome(yield* Fiber.join(held)));
+      const after = yield* threads.getThreadProjection(threadId);
+      assert.equal(after.runs[0]?.status, "queued");
+      assert.isTrue(after.runs[0]?.queueHeld);
     }).pipe(Effect.provide(harness.layer));
   }),
 );
@@ -3611,6 +3696,231 @@ it.effect.each([false, true])(
           Stream.runHead,
         );
         assert.equal(harness.renameBranch.mock.calls.length, group ? 2 : 1);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect(
+  "releases the workspace hold for a workspace-group thread before async setup completes",
+  () =>
+    Effect.gen(function* () {
+      const finishAsyncSetup = yield* Deferred.make<void>();
+      const workspace = workspaceFixture({ projectId });
+      const harness = makeHarness({
+        workspace,
+        prepareWorkspace: () =>
+          Effect.succeed({
+            workspace,
+            completion: Deferred.await(finishAsyncSetup),
+            cancel: Effect.void,
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectStore.make;
+        yield* store.apply({
+          sequence: 1,
+          eventId: EventId.make("project:group-async-release"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: project.createdAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: modelSelection,
+            scripts: [],
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+            workspaceConfig: {
+              version: 1,
+              primaryRootId: workspace.primaryRootId,
+              roots: workspace.bindings.map((binding) => ({
+                id: binding.rootId,
+                alias: binding.alias,
+                description: binding.description,
+                sourcePath: binding.sourcePathAtBind,
+                accessIntent: binding.accessIntent,
+                defaultSelected: true,
+              })),
+            },
+          },
+        });
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:group-async-release",
+            thread: "thread:group-async-release",
+            message: "First turn",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* threads
+          .streamStoredEventsFrom({
+            threadId: launched.threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" && stored.event.payload.status === "starting",
+            ),
+            Stream.runHead,
+          );
+        yield* tracker.awaitWorkspaceRelease(launched.threadId);
+        assert.isFalse(yield* tracker.workspaceIsHeld(launched.threadId));
+        assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+
+        // Complete turn 1 while async setup is still pending, then send a follow-up turn.
+        const sink = yield* EventSink.EventSinkV2;
+        const turn1 = (yield* threads.getThreadProjection(launched.threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:group-async-release:complete-1"),
+              threadId: launched.threadId,
+              runId: turn1.id,
+              ...(turn1.rootNodeId === null ? {} : { nodeId: turn1.rootNodeId }),
+              providerInstanceId: turn1.providerInstanceId,
+              type: "run.updated",
+              occurredAt: now,
+              payload: { ...turn1, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+        });
+        const followUp = yield* threads.sendToThread({
+          commandId: CommandId.make("command:group-async-release:follow-up"),
+          projectId,
+          threadId: launched.threadId,
+          messageId: MessageId.make("message:group-async-release:follow-up"),
+          text: "Follow up while async setup is still running",
+          attachments: [],
+          mode: "auto",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        assert.equal(followUp.delivery, "started");
+        const afterFollowUp = yield* threads.getThreadProjection(launched.threadId);
+        assert.equal(afterFollowUp.runs[1]?.status, "starting");
+
+        yield* Deferred.succeed(finishAsyncSetup, undefined);
+        yield* tracker.stream(launched.threadId).pipe(
+          Stream.filter((snapshot) => snapshot?.phase === "done"),
+          Stream.runHead,
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+);
+
+it.effect(
+  "queues a message sent during empty workspace-group provisioning and drains it after binding",
+  () =>
+    Effect.gen(function* () {
+      const prepareStarted = yield* Deferred.make<void>();
+      const finishPrepare = yield* Deferred.make<void>();
+      const workspace = workspaceFixture({ projectId });
+      const harness = makeHarness({
+        workspace,
+        prepareWorkspace: () =>
+          Deferred.succeed(prepareStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishPrepare)),
+            Effect.as({
+              workspace,
+              completion: Effect.void,
+              cancel: Effect.void,
+            }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const store = yield* ProjectStore.make;
+        yield* store.apply({
+          sequence: 1,
+          eventId: EventId.make("project:group-empty-queue"),
+          aggregateKind: "project",
+          aggregateId: projectId,
+          occurredAt: project.createdAt,
+          commandId: null,
+          causationEventId: null,
+          correlationId: null,
+          metadata: {},
+          type: "project.created",
+          payload: {
+            projectId,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            defaultModelSelection: modelSelection,
+            scripts: [],
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+            workspaceConfig: {
+              version: 1,
+              primaryRootId: workspace.primaryRootId,
+              roots: workspace.bindings.map((binding) => ({
+                id: binding.rootId,
+                alias: binding.alias,
+                description: binding.description,
+                sourcePath: binding.sourcePathAtBind,
+                accessIntent: binding.accessIntent,
+                defaultSelected: true,
+              })),
+            },
+          },
+        });
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const { threadId } = yield* launches.launch(
+          launchInput({
+            command: "launch:group-empty-queue",
+            thread: "thread:group-empty-queue",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        yield* Deferred.await(prepareStarted);
+        const sent = yield* threads.sendToThread({
+          commandId: CommandId.make("command:group-empty-queue:send"),
+          projectId,
+          threadId,
+          messageId: MessageId.make("message:group-empty-queue:send"),
+          text: "Start once group workspace is bound",
+          attachments: [],
+          mode: "auto",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        assert.equal(sent.delivery, "queued");
+        const queuedRunId = (yield* threads.getThreadProjection(threadId)).runs[0]!.id;
+
+        const started = yield* threads
+          .streamStoredEventsFrom({
+            threadId,
+            afterSequence: 0,
+            eventType: "run.updated",
+          })
+          .pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "run.updated" &&
+                stored.event.payload.id === queuedRunId &&
+                stored.event.payload.status === "starting",
+            ),
+            Stream.runHead,
+            Effect.forkChild,
+          );
+        yield* Deferred.succeed(finishPrepare, undefined);
+        assert.isTrue(Option.isSome(yield* Fiber.join(started)));
+
+        const after = yield* threads.getThreadProjection(threadId);
+        assert.equal(after.thread.workspace?.id, workspace.id);
+        assert.equal(after.runs[0]?.status, "starting");
+        assert.equal(after.runs[0]?.workspaceRevisionId, workspace.id);
       }).pipe(Effect.provide(harness.layer));
     }),
 );
@@ -5149,4 +5459,316 @@ it.effect.each([{ requested: "werkstatt/baseline", blocking: "werkstatt" }])(
         yield* check(testCase.requested);
       }).pipe(Effect.provide(harness.layer));
     }),
+);
+
+it.effect(
+  "rejects dispatches after an empty workspace-group launch fails with no run, then recovers on workspace move",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workspace = workspaceFixture({ projectId });
+        const harness = makeHarness({
+          workspace,
+          prepareWorkspace: () =>
+            Effect.fail(
+              new GitCommandError({
+                operation: "worktreeAdd",
+                command: "git worktree add",
+                cwd: project.workspaceRoot,
+                detail: "worktree setup failed",
+              }),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const movedWorktreePath = yield* fs.makeTempDirectoryScoped();
+          const store = yield* ProjectStore.make;
+          yield* store.apply({
+            sequence: 1,
+            eventId: EventId.make("project:group-empty-fail"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            occurredAt: project.createdAt,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId,
+              title: project.title,
+              workspaceRoot: project.workspaceRoot,
+              defaultModelSelection: modelSelection,
+              scripts: [],
+              createdAt: project.createdAt,
+              updatedAt: project.updatedAt,
+              workspaceConfig: {
+                version: 1,
+                primaryRootId: workspace.primaryRootId,
+                roots: workspace.bindings.map((binding) => ({
+                  id: binding.rootId,
+                  alias: binding.alias,
+                  description: binding.description,
+                  sourcePath: binding.sourcePathAtBind,
+                  accessIntent: binding.accessIntent,
+                  defaultSelected: true,
+                })),
+              },
+            },
+          });
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+          const launched = yield* launches.launch(
+            launchInput({
+              command: "launch:group-empty-fail",
+              thread: "thread:group-empty-fail",
+              workspace: { type: "worktree", baseRef: "main" },
+            }),
+          );
+          yield* tracker.awaitWorkspaceRelease(launched.threadId);
+          yield* tracker.stream(launched.threadId).pipe(
+            Stream.filter((snapshot) => snapshot?.phase === "failed"),
+            Stream.runHead,
+          );
+          assert.isNotNull(yield* tracker.workspaceFailure(launched.threadId));
+
+          const sendFailure = yield* threads
+            .sendToThread({
+              commandId: CommandId.make("command:group-empty-fail:send-1"),
+              projectId,
+              threadId: launched.threadId,
+              messageId: MessageId.make("message:group-empty-fail:send-1"),
+              text: "Must be rejected",
+              attachments: [],
+              mode: "auto",
+              createdBy: "user",
+              creationSource: "web",
+            })
+            .pipe(Effect.flip);
+          assert.equal(sendFailure._tag, "OrchestratorCommandRejectedError");
+          assert.match(String(sendFailure.cause), /worktree could not be created/i);
+          assert.isEmpty((yield* threads.getThreadProjection(launched.threadId)).runs);
+
+          const resumeFailure = yield* threads
+            .dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make("command:group-empty-fail:resume"),
+              threadId: launched.threadId,
+            })
+            .pipe(Effect.flip);
+          assert.equal(resumeFailure._tag, "OrchestratorDispatchError");
+          assert.match(String(resumeFailure.cause), /Retry worktree setup or choose a workspace/);
+
+          yield* threads.dispatch({
+            type: "thread.workspace.move",
+            commandId: CommandId.make("command:group-empty-fail:move"),
+            threadId: launched.threadId,
+            projectId,
+            expectedProjectId: projectId,
+            expectedWorktreePath: null,
+            worktreePath: movedWorktreePath,
+          });
+          assert.isNull(yield* tracker.workspaceFailure(launched.threadId));
+
+          const recovered = yield* threads.sendToThread({
+            commandId: CommandId.make("command:group-empty-fail:send-2"),
+            projectId,
+            threadId: launched.threadId,
+            messageId: MessageId.make("message:group-empty-fail:send-2"),
+            text: "Start after move",
+            attachments: [],
+            mode: "auto",
+            createdBy: "user",
+            creationSource: "web",
+          });
+          assert.equal(recovered.delivery, "started");
+          const after = yield* threads.getThreadProjection(launched.threadId);
+          assert.lengthOf(after.runs, 1);
+          assert.equal(after.runs[0]?.status, "starting");
+        }).pipe(Effect.provide(Layer.mergeAll(harness.layer, NodeServices.layer)));
+      }),
+    ),
+);
+
+it.effect("keeps async worktree setup running when the released run is stopped", () =>
+  Effect.gen(function* () {
+    const finishGroupAsyncSetup = yield* Deferred.make<void>();
+    const cancelGroupPrepare = vi.fn(() => Effect.void);
+    const workspace = workspaceFixture({ projectId });
+    const groupHarness = makeHarness({
+      workspace,
+      prepareWorkspace: () =>
+        Effect.succeed({
+          workspace,
+          completion: Deferred.await(finishGroupAsyncSetup),
+          cancel: Effect.suspend(() => cancelGroupPrepare()),
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectStore.make;
+      yield* store.apply({
+        sequence: 1,
+        eventId: EventId.make("project:group-stop-after-release"),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: project.createdAt,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: project.title,
+          workspaceRoot: project.workspaceRoot,
+          defaultModelSelection: modelSelection,
+          scripts: [],
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt,
+          workspaceConfig: {
+            version: 1,
+            primaryRootId: workspace.primaryRootId,
+            roots: workspace.bindings.map((binding) => ({
+              id: binding.rootId,
+              alias: binding.alias,
+              description: binding.description,
+              sourcePath: binding.sourcePathAtBind,
+              accessIntent: binding.accessIntent,
+              defaultSelected: true,
+            })),
+          },
+        },
+      });
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:group-stop-after-release",
+          thread: "thread:group-stop-after-release",
+          message: "First turn",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: launched.threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" && stored.event.payload.status === "starting",
+          ),
+          Stream.runHead,
+        );
+      yield* tracker.awaitWorkspaceRelease(launched.threadId);
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:group-stop-after-release"),
+        threadId: launched.threadId,
+      });
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: launched.threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              (stored.event.payload.status === "interrupted" ||
+                stored.event.payload.status === "cancelled"),
+          ),
+          Stream.runHead,
+        );
+      assert.equal(cancelGroupPrepare.mock.calls.length, 0);
+      assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+
+      yield* Deferred.succeed(finishGroupAsyncSetup, undefined);
+      const settled = yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
+      );
+      assert.equal(Option.getOrNull(settled)?.phase, "done");
+      assert.equal(cancelGroupPrepare.mock.calls.length, 0);
+    }).pipe(Effect.provide(groupHarness.layer));
+
+    const finishSingleAsyncSetup = yield* Deferred.make<{
+      exitCode: number | null;
+      durationMs: number;
+    }>();
+    const singleHarness = makeHarness({
+      runSetup: () =>
+        Effect.succeed({
+          status: "started" as const,
+          async: true,
+          scriptId: "setup",
+          scriptName: "Setup",
+          scriptCommand: "vp install",
+          terminalId: "setup-async-stop",
+          cwd: "/repo-worktrees/feature",
+          completion: Deferred.await(finishSingleAsyncSetup),
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:single-stop-after-release",
+          thread: "thread:single-stop-after-release",
+          message: "Start during async setup",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
+            true,
+        ),
+        Stream.runHead,
+      );
+      yield* tracker.awaitWorkspaceRelease(launched.threadId);
+      yield* threads.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop:single-stop-after-release"),
+        threadId: launched.threadId,
+      });
+      yield* threads
+        .streamStoredEventsFrom({
+          threadId: launched.threadId,
+          afterSequence: 0,
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              (stored.event.payload.status === "interrupted" ||
+                stored.event.payload.status === "cancelled"),
+          ),
+          Stream.runHead,
+        );
+      assert.equal(singleHarness.closeTerminal.mock.calls.length, 0);
+      assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+
+      yield* Deferred.succeed(finishSingleAsyncSetup, { exitCode: 0, durationMs: 1 });
+      const settled = yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
+      );
+      assert.equal(Option.getOrNull(settled)?.phase, "done");
+      assert.equal(
+        Option.getOrNull(settled)?.stages.find((stage) => stage.id === "setup-script")?.status,
+        "done",
+      );
+      assert.equal(singleHarness.closeTerminal.mock.calls.length, 0);
+    }).pipe(Effect.provide(singleHarness.layer));
+  }),
 );

@@ -117,8 +117,16 @@ export function useWorktreeSetup(input: {
     userMessages,
   });
   // After agent handoff, sends queue behind setup without awaiting its scripts.
+  // Existing server threads also queue behind held worktree preparation.
+  const queuesBehindSetup =
+    sendQueuesBehindSetup ||
+    (threadRef !== null &&
+      !localPreparing &&
+      worktreeSetup !== null &&
+      worktreeSetup.phase === "running" &&
+      !worktreeSetupAgentStarted(worktreeSetup));
   const blocksSend =
-    !sendQueuesBehindSetup &&
+    !queuesBehindSetup &&
     (worktreeSetup !== null
       ? worktreeSetup.phase === "running" && !worktreeSetupAgentStarted(worktreeSetup)
       : isPreparingWorktree);
@@ -167,6 +175,7 @@ export function useWorktreeSetup(input: {
   return {
     worktreeSetup,
     isPreparingWorktree,
+    queuesBehindSetup,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
     begin,

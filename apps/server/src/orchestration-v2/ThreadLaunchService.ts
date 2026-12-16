@@ -860,6 +860,7 @@ const make = Effect.gen(function* () {
     );
 
     if (workspaceThread?.workspaceConfiguration !== undefined) {
+      let workspaceReleased = false;
       const releaseRunAndWorkspace = Effect.gen(function* () {
         if (runId !== null) {
           yield* threads
@@ -871,6 +872,7 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(mapError(input, "release-run", threadId)));
         }
+        workspaceReleased = true;
         yield* releaseWorkspace;
       }).pipe(Effect.uninterruptible);
       if (workspaceThread.workspace === undefined) {
@@ -1041,7 +1043,7 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               if (naming !== null) yield* Fiber.interrupt(naming);
               if (branchName !== null) yield* Fiber.interrupt(branchName);
-              yield* prepared.cancel;
+              if (!workspaceReleased) yield* prepared.cancel;
             }),
           ),
           Effect.onError((cause) =>
@@ -1049,11 +1051,13 @@ const make = Effect.gen(function* () {
               if (naming !== null) yield* Fiber.interrupt(naming);
               if (branchName !== null) yield* Fiber.interrupt(branchName);
               yield* skipRunningNaming;
-              yield* setupTracker.finish(
-                threadId,
-                Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
-                Cause.hasInterruptsOnly(cause) ? null : failureDetail(Cause.squash(cause)),
-              );
+              if (!(workspaceReleased && Cause.hasInterruptsOnly(cause))) {
+                yield* setupTracker.finish(
+                  threadId,
+                  Cause.hasInterruptsOnly(cause) ? "cancelled" : "failed",
+                  Cause.hasInterruptsOnly(cause) ? null : failureDetail(Cause.squash(cause)),
+                );
+              }
             }),
           ),
         );
@@ -1647,12 +1651,14 @@ const make = Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
           // Not yet handed to a rename, so nothing will use the name.
           if (branchRename === null) yield* stopBranchName;
-          yield* setupTracker.finish(
-            threadId,
-            cancelled ? "cancelled" : "failed",
-            cancelled ? null : failureDetail(Cause.squash(cause)),
-          );
-          if (cancelled && setupTerminalId)
+          if (!(cancelled && workspaceReleased)) {
+            yield* setupTracker.finish(
+              threadId,
+              cancelled ? "cancelled" : "failed",
+              cancelled ? null : failureDetail(Cause.squash(cause)),
+            );
+          }
+          if (cancelled && !workspaceReleased && setupTerminalId)
             yield* terminals
               .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
               .pipe(Effect.ignore);
@@ -1864,11 +1870,22 @@ const make = Effect.gen(function* () {
             (stored) =>
               stored.event.type === "run.updated" &&
               stored.event.payload.id === runId &&
-              (stored.event.payload.status === "interrupted" ||
+              (stored.event.payload.status === "starting" ||
+                stored.event.payload.status === "running" ||
+                stored.event.payload.status === "completed" ||
+                stored.event.payload.status === "failed" ||
+                stored.event.payload.status === "interrupted" ||
                 stored.event.payload.status === "cancelled"),
           ),
           Stream.runHead,
-          Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
+          Effect.flatMap((event) =>
+            Option.isSome(event) &&
+            event.value.event.type === "run.updated" &&
+            (event.value.event.payload.status === "interrupted" ||
+              event.value.event.payload.status === "cancelled")
+              ? Effect.interrupt
+              : Effect.never,
+          ),
         );
       yield* Effect.raceFirst(prepare, interruption);
     });
