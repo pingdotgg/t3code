@@ -9,7 +9,7 @@ it("reports a failed fetch in the language on screen when it fails", async () =>
   const response = Promise.withResolvers<Response>();
   const switched = Promise.withResolvers<void>();
   using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-    void setLocale("de").then(switched.resolve);
+    void setLocale("zh").then(switched.resolve);
     return response.promise;
   });
 
@@ -17,5 +17,5 @@ it("reports a failed fetch in the language on screen when it fails", async () =>
   await switched.promise;
   response.resolve(new Response(null, { status: 404 }));
 
-  await expect(read).rejects.toThrow("Die Datei konnte nicht abgerufen werden (HTTP 404).");
+  await expect(read).rejects.toThrow("无法获取该文件（HTTP 404）。");
 });

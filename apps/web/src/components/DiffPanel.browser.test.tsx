@@ -86,6 +86,7 @@ vi.mock("~/state/vcs", () => ({
   },
 }));
 vi.mock("~/state/entities", () => ({
+  useQuietThreadShell: () => state.thread,
   useThreadWorkspace: () =>
     state.thread === null
       ? null

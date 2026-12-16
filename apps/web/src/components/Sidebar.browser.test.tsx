@@ -460,7 +460,9 @@ describe("sidebar environment filter", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    await userEvent.click(screen.getByRole("button", { name: "pin-test-remote", exact: true }), {
+    const folderButton = screen.container.querySelector<HTMLButtonElement>("[data-project-folder]");
+    expect(folderButton?.textContent).toContain("pin-test-remote");
+    await userEvent.click(folderButton!, {
       button: "right",
     });
 

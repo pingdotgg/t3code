@@ -1267,12 +1267,17 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
+            ) : sideChatShell !== null ? (
+              <div
+                data-privacy={privacySensitiveTabTitle ? "title" : undefined}
+                dir={textDirection(title)}
+              >
+                {title}
+              </div>
             ) : privacySensitiveTabTitle ? (
               <span data-privacy="title">{title}</span>
-            ) : sideChatShell === null ? (
-              title
             ) : (
-              <div dir={textDirection(title)}>{title}</div>
+              title
             )
           }
         />

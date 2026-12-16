@@ -259,7 +259,9 @@ function LinkPullRequestDialog({ open, threadRef, onOpenChange }: LinkPullReques
             />
           ) : null}
           {(validation ?? submitError) ? (
-            <p className="text-destructive text-xs">{validation ?? submitError}</p>
+            <p role="alert" className="text-destructive text-xs">
+              {validation ?? submitError}
+            </p>
           ) : null}
         </DialogPanel>
         <DialogFooter>
