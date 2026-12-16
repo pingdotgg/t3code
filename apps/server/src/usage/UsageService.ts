@@ -944,12 +944,6 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(decodeScanCacheFile),
       Effect.map((document) => ({ document, ...decodeSnapshot(document) })),
     );
-    const legacyChangesError = (cause?: unknown) =>
-      new UsageReadError({
-        reason: "scanFailed",
-        detail: "Legacy usage cache changes could not be loaded.",
-        cause,
-      });
     const changes =
       snapshotPath === scanCachePath
         ? read.pipe(Effect.catchCause(() => Effect.undefined))
@@ -958,12 +952,23 @@ export const make = Effect.gen(function* () {
               (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
               () => Effect.undefined,
             ),
-            Effect.mapError(legacyChangesError),
+            Effect.mapError(
+              (cause) =>
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Legacy usage cache changes could not be loaded.",
+                  cause,
+                }),
+            ),
             Effect.filterOrFail(
               (patch) =>
                 patch === undefined ||
                 (patch.id !== undefined && (patch.id !== snapshotId || patch.complete)),
-              () => legacyChangesError(),
+              () =>
+                new UsageReadError({
+                  reason: "scanFailed",
+                  detail: "Legacy usage cache changes could not be loaded.",
+                }),
             ),
           );
     return changes.pipe(Effect.map((patch) => (patch?.id === snapshotId ? patch : undefined)));
