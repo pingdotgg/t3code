@@ -331,4 +331,20 @@ describe("ProviderProcesses on darwin", () => {
       }),
     ),
   );
+
+  it.live("starts without tracking when ps cannot identify this server", () =>
+    darwinTest(
+      Effect.gen(function* () {
+        const ps = fakeDarwin([[4001, {}]]);
+        ps.failing.add(process.pid);
+        const paths = yield* writeRecords([{ owner: [3000, START], processes: [[4001, START]] }]);
+        const context = yield* Layer.build(ProviderProcesses.layer).pipe(
+          Effect.provideService(ProviderProcesses.DarwinSystem, ps.system),
+        );
+        expect(Context.get(context, ProviderProcesses.ProviderProcesses).register).toBeUndefined();
+        expect(ps.killed).toEqual([]);
+        expect(NodeFS.existsSync(paths[0]!)).toBe(true);
+      }),
+    ),
+  );
 });

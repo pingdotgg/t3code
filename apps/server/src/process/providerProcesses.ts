@@ -130,7 +130,17 @@ const make = Effect.gen(function* () {
       signalKill(survivor.pid);
     } catch {}
   };
-  const owner = identity(process.pid);
+  // Only darwin's ps can fail to answer. Tracking is then skipped so the server still starts.
+  const owner = yield* Effect.sync(() => identity(process.pid)).pipe(
+    Effect.catchDefect((cause) =>
+      platform === "darwin"
+        ? Effect.logWarning("Could not identify this server; provider processes are not tracked", {
+            cause,
+          }).pipe(Effect.as(null))
+        : Effect.die(cause),
+    ),
+  );
+  if (owner === null) return { hasOtherLiveOwner: false };
   if (owner === undefined) return yield* Effect.die(new Error("Cannot identify provider owner"));
   NodeFS.mkdirSync(directory, { recursive: true });
 
