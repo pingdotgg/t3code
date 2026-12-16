@@ -157,6 +157,7 @@ export const NAMES: Readonly<Record<string, ReadonlyArray<keyof typeof GROUPS>>>
   "packages/contracts/src/server.test.ts": ["UPDATE_CHECKS"],
   "apps/server/src/provider/ModelManifest.test.ts": ["UPDATE_CHECKS"],
   "apps/server/src/provider/Drivers/AntigravityDriver.test.ts": ["UPDATE_CHECKS"],
+  "apps/server/src/provider/Drivers/CodexDriver.test.ts": ["UPDATE_CHECKS"],
   "apps/web/src/components/ChatMarkdown.browser.test.tsx": ["LINK_FAVICONS"],
 };
 
