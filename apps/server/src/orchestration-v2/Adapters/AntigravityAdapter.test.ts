@@ -2929,48 +2929,80 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
-  it.effect("stops a turn while a running worker's transcript read is slow", () =>
-    Effect.gen(function* () {
-      const readEntered = yield* Deferred.make<void>();
-      const releaseReads = yield* Deferred.make<void>();
-      let slowReads = false;
-      const agy = yield* openAgyHarness({
-        runtimeMode: "full-access",
-        runtime: {
-          onPrompt: Effect.fn("slowTranscript.onPrompt")(function* (_payload, _options, ctrl) {
-            yield* ctrl.emitSessionUpdate(
-              normalizeAntigravitySessionUpdate({
-                sessionId: SESSION_ID,
-                update: swarmAddTool("call_w", "worker-w", "w", "completed", "worker-w"),
-              }).update,
-            );
-            return yield* Effect.never;
-          }),
-        },
-        flavorOverrides: {
-          outlivingSubagentsAtWork: () => Effect.succeed([]),
-          subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
-            Effect.succeed({ atWork: nativeTaskIds, parked: [], ended: [] }),
-          readSubagentTranscript: () =>
-            Effect.gen(function* () {
-              if (slowReads) {
-                yield* Deferred.succeed(readEntered, undefined);
-                yield* Deferred.await(releaseReads);
-              }
-              return { entries: [], model: undefined };
+  it.effect(
+    "stops a worker mid-step while its transcript read is slow and settles its open items",
+    () =>
+      Effect.gen(function* () {
+        const readEntered = yield* Deferred.make<void>();
+        const releaseReads = yield* Deferred.make<void>();
+        let slowReads = false;
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("slowTranscript.onPrompt")(function* (_payload, _options, ctrl) {
+              yield* ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({
+                  sessionId: SESSION_ID,
+                  update: swarmAddTool("call_w", "worker-w", "w", "completed", "worker-w"),
+                }).update,
+              );
+              return yield* Effect.never;
             }),
-        },
-      });
-      const turn = yield* agy.thread.startTurn("start");
-      yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
-      slowReads = true;
-      yield* TestClock.adjust("5 seconds");
-      yield* Deferred.await(readEntered);
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+              Effect.succeed({ atWork: nativeTaskIds, parked: [], ended: [] }),
+            readSubagentTranscript: () =>
+              Effect.gen(function* () {
+                if (slowReads) {
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseReads);
+                }
+                // The worker is mid-step: still thinking, and a command has no result yet.
+                return {
+                  entries: [
+                    { kind: "reasoning", itemId: "w-think", text: "Planning", status: "running" },
+                    {
+                      kind: "tool",
+                      itemId: "w-cmd",
+                      toolCall: {
+                        toolCallId: "w-cmd",
+                        kind: "execute",
+                        title: "run_command",
+                        status: "inProgress",
+                        command: "sleep 2",
+                        data: {},
+                      },
+                    },
+                  ],
+                  model: undefined,
+                };
+              }),
+          },
+        });
+        const turn = yield* agy.thread.startTurn("start");
+        yield* agy.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status === "running");
+        yield* TestClock.adjust("1 second");
+        const isOpenItem = (id: string) => id.includes("w-think") || id.includes("w-cmd");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.id.includes("w-cmd") && e.turnItem.status === "running",
+        );
+        slowReads = true;
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(readEntered);
 
-      // Every transcript read stays blocked; Stop must not wait on any of them.
-      yield* turn.interrupt({ requestRuntimeRestart: true });
-      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
-    }).pipe(Effect.provide(layerSession)),
+        // Every transcript read stays blocked; Stop must not wait on any of them.
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+        const lastStatus = new Map<string, string>();
+        for (const e of agy.harness.eventsOf("turn_item.updated")) {
+          if (isOpenItem(e.turnItem.id)) lastStatus.set(e.turnItem.id, e.turnItem.status);
+        }
+        assert.equal(lastStatus.size, 2);
+        assert.notInclude([...lastStatus.values()], "running");
+      }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect.each(["a parked-worker poll", "a tool change"] as const)(

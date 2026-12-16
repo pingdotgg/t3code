@@ -5260,6 +5260,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           subagent: ActiveAcpSubagent,
           finalize: boolean,
           stop?: Deferred.Deferred<void>,
+          options?: { readonly skipRead?: boolean },
         ) {
           const readTranscript = flavor.readSubagentTranscript;
           if (readTranscript === undefined) return false;
@@ -5279,9 +5280,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }).pipe(Effect.catchCause(() => Effect.succeed({ entries: [], model: undefined })));
               // Stopping a follower must not wait on a slow disk read under the callback permit.
               const transcript =
-                stop === undefined
-                  ? yield* read
-                  : yield* Effect.raceFirst(read, Effect.as(Deferred.await(stop), undefined));
+                options?.skipRead === true
+                  ? { entries: [], model: undefined }
+                  : stop === undefined
+                    ? yield* read
+                    : yield* Effect.raceFirst(read, Effect.as(Deferred.await(stop), undefined));
               if (transcript === undefined) return false;
               if (stop !== undefined && (yield* Deferred.isDone(stop))) return false;
               const { entries, model } = transcript;
@@ -5726,8 +5729,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
 
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             yield* stopSubagentTranscriptFollower(subagent);
-            // Stop holds the callback permit here; it keeps what the follower already streamed.
-            if (!context.interrupted) yield* drainSubagentTranscript(subagent, true);
+            // Stop holds the callback permit here: settle what the follower streamed without a disk read.
+            yield* drainSubagentTranscript(subagent, true, undefined, {
+              skipRead: context.interrupted,
+            });
             yield* startSubagentTrailingTranscriptDrain(subagent, taskStatus);
           }
 
