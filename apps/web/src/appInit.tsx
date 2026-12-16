@@ -26,8 +26,9 @@ import { startThreadNotifications } from "./components/ThreadNotificationCoordin
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
-import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
+import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL, APP_VERSION } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
+import { restoreDesktopUpdateView } from "./desktopUpdateView";
 import { isElectron } from "./env";
 import {
   subscribeComposerDraftModelReconciliation,
@@ -265,6 +266,8 @@ function startThreadOverlayRetention(router: AppRouter): void {
 export function startAppServices(): AppRouter {
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();
+
+  if (isElectron) restoreDesktopUpdateView(APP_VERSION);
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());

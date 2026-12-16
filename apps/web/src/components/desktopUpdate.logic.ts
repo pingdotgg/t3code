@@ -7,6 +7,7 @@ import type {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { mSource, msg } from "gt-react";
 
+import { clearDesktopUpdateView, saveDesktopUpdateView } from "../desktopUpdateView";
 import type { MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
@@ -259,6 +260,7 @@ export async function installDesktopUpdate(
   const unsubscribe = bridge.onUpdateState((state) => {
     if (awaitingFailure && state.errorContext === "install") reportFailure(state);
   });
+  if (expectedVersion) saveDesktopUpdateView(expectedVersion);
   try {
     const result = await bridge.installUpdate(expectedVersion);
     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
@@ -267,6 +269,7 @@ export async function installDesktopUpdate(
     awaitingFailure = true;
     return { ...result, state: await failure };
   } finally {
+    if (expectedVersion) clearDesktopUpdateView();
     unsubscribe();
   }
 }

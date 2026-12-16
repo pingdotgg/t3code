@@ -1266,7 +1266,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+      // A short initial layout can put a restored row at the end until the composer mounts.
+      // Scrolling past the saved offset is a real return to the end.
+      const holdingPosition =
+        rememberedPosition?.restoredAfterUpdate &&
+        heldOpeningTarget &&
+        !rememberedPosition.atEnd &&
+        (listRef.current?.getState().scroll ?? 0) <= rememberedPosition.scrollOffset;
+      onIsAtEndChange(isAtEnd && !holdingPosition);
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1922,6 +1929,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               getItemType={getItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
+              // Start close to the saved row while Legend measures the new window.
+              {...(rememberedPosition?.restoredAfterUpdate && !rememberedPosition.atEnd
+                ? { initialScrollOffset: rememberedPosition.scrollOffset }
+                : {})}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
               // Legend needs a data refresh to mount new pins without a scroll event.
               dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
@@ -1952,7 +1963,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 topFadeEnabled && "topbar-scroll-fade",
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
-                  anchorLastUserMessage &&
+                  (anchorLastUserMessage || rememberedPosition?.restoredAfterUpdate) &&
                   restoreRowIndex >= 0 &&
                   alignedThreadKey !== listIdentityKey &&
                   "invisible",

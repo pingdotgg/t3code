@@ -170,7 +170,12 @@ export function startTimelinePositionRestore({
     stop();
     onAligned();
     const element = list.getScrollableNode();
-    if (anchorsUserMessage && target && element) {
+    // On a cold open the first measurement can precede the restored row reaching its full height.
+    if (
+      target &&
+      element &&
+      (anchorsUserMessage || (position?.restoredAfterUpdate && !position.atEnd))
+    ) {
       viewport.navigate({ releasesFollow: true });
       if (Math.abs(element.scrollTop - measuredEndOffset(element)) > 1) onLeftEnd();
       // Find moves to its result next; holding the message would pull the view back.
