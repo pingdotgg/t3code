@@ -23,6 +23,7 @@ import { ThreadChipHoverCard } from "./ThreadChipHoverCard";
 import { ThreadHoverCardPopup } from "./ThreadHoverCard";
 import { Tooltip, TooltipTrigger } from "./ui/tooltip";
 
+const EMPTY_ICON_FALLBACKS = [] as const;
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
   shell === null ? null : shell.title.trim();
 const selectShellProjectId = (shell: EnvironmentThreadShell | null) =>
@@ -52,10 +53,10 @@ export function ThreadContextChip(props: {
   const projectId = shellProjectId ?? props.projectId ?? metadata?.projectId;
   const project = useProject(projectId ? scopeProjectRef(environmentId, projectId) : null);
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const iconFallbacks =
-    useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings), (byKey) =>
-      projectId ? byKey.get(`${environmentId}:${projectId}`) : undefined,
-    ) ?? [];
+  const matchedFallbacks = useAtomValue(projectIconFallbacksByKeyAtom(groupingSettings), (byKey) =>
+    projectId ? byKey.get(`${environmentId}:${projectId}`) : undefined,
+  );
+  const iconFallbacks = matchedFallbacks ?? EMPTY_ICON_FALLBACKS;
   const title = shellTitle || metadata?.title.trim() || props.record.title;
   const navigate = useNavigate();
   const view = useOwnerWindow();
