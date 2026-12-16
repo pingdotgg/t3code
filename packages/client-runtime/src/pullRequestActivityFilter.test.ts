@@ -53,4 +53,12 @@ describe("mobile activity filters", () => {
     );
     expect(result.activity.comments.map((entry) => entry.id)).toEqual(["approved", "changes"]);
   });
+
+  it("counts hidden comments, threads, and commits", () => {
+    expect(filterPullRequestActivity(activity, DEFAULT_ACTIVITY_FILTER).hiddenCount).toBe(3);
+    expect(
+      filterPullRequestActivity(activity, { ...DEFAULT_ACTIVITY_FILTER, kind: "comments" })
+        .hiddenCount,
+    ).toBe(4);
+  });
 });

@@ -102,6 +102,7 @@ import {
   type ProviderDiffFilePaths,
   type ProviderFilterOptionPage,
   type ProviderListCursor,
+  type ProviderChangeRequestStack,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
   type PullRequestProviderApi,
@@ -217,6 +218,8 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestSummary, PullRequestError>;
     /** Whether the reference's host batches summary reads; false when it cannot be resolved. */
     readonly batchesReads: (input: PullRequestRef) => Effect.Effect<boolean>;
+    /** Whether the host's plain merge also lands every open stack layer below; false when unknown. */
+    readonly mergeLandsStack: (input: PullRequestRef) => Effect.Effect<boolean>;
     readonly stack: (
       input: PullRequestRef,
       options?: {
@@ -224,6 +227,13 @@ export class PullRequestService extends Context.Service<
         /** A merge pins these heads, so it must not read them from the cache. */
         readonly bypassCache?: boolean;
       },
+    ) => Effect.Effect<PullRequestStack | null, PullRequestError>;
+    /**
+     * Joins the PR to a native stack with the open PRs its base branch chain names, or reads the
+     * one a host formed itself. Null when nothing sits below it, or the host has no stacks.
+     */
+    readonly linkStack: (
+      input: PullRequestRef,
     ) => Effect.Effect<PullRequestStack | null, PullRequestError>;
     readonly subscribeMerges: Effect.Effect<
       Stream.Stream<PullRequestMergeEvent>,
@@ -503,7 +513,8 @@ function unavailableRequirement(
 ): string | undefined {
   const requirement = requirementOf(error.provider);
   if (requirement === undefined) return undefined;
-  return error.reason === "missing-tool" ? requirement.missing : requirement.unauthenticated;
+  if (error.reason === "missing-tool") return requirement.missing;
+  return requirement.unauthenticated ?? error.detail;
 }
 
 function repositoryReadError(
@@ -536,6 +547,22 @@ function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
     isPullRequestProviderError(error.cause),
   );
 }
+
+const toStack = (stack: ProviderChangeRequestStack | null): PullRequestStack | null =>
+  stack === null
+    ? null
+    : {
+        id: stack.id,
+        number: stack.number,
+        url: stack.url,
+        base: stack.base,
+        layers: stack.layers.map((layer) => ({
+          ...layer,
+          number: layer.number,
+          headBranch: layer.headBranch,
+          state: layer.state,
+        })),
+      };
 
 function toPullRequestErrorWith(
   requirementOf: UnavailableRequirementOf,
@@ -669,6 +696,11 @@ function withRateLimitBackoff(
     ...(api.getChangeRequestStack === undefined
       ? {}
       : { getChangeRequestStack: wrap("getChangeRequestStack", api.getChangeRequestStack) }),
+    ...(api.linkChangeRequestStack === undefined
+      ? {}
+      : {
+          linkChangeRequestStack: interactive("linkChangeRequestStack", api.linkChangeRequestStack),
+        }),
     ...(api.getChangeRequestWatchFingerprint === undefined
       ? {}
       : {
@@ -759,7 +791,12 @@ function withRateLimitBackoff(
 }
 
 const FILTER_OPTIONS_LIMIT = 100;
-const compareFilterOptionKeys = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+let filterOptionKeyComparator: ((left: string, right: string) => number) | undefined;
+const compareFilterOptionKeys = (left: string, right: string) =>
+  (filterOptionKeyComparator ??= new Intl.Collator(undefined, { sensitivity: "base" }).compare)(
+    left,
+    right,
+  );
 
 /**
  * Exact matches first, then names that begin with the query, then the rest, so a short query
@@ -1137,9 +1174,10 @@ const make = Effect.gen(function* () {
       (project) =>
         project.repositoryIdentity != null
           ? Effect.succeed(project)
-          : repositoryIdentities
-              .resolve(project.workspaceRoot)
-              .pipe(Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity }))),
+          : repositoryIdentities.resolve(project.workspaceRoot).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) => ({ ...project, repositoryIdentity })),
+            ),
       { concurrency: REPOSITORY_CONCURRENCY },
     );
     // A multi-repository project's folder is usually not a repository itself: each tracked
@@ -1150,15 +1188,14 @@ const make = Effect.gen(function* () {
         Effect.forEach(
           project.trackedFolders ?? [],
           (folder) =>
-            repositoryIdentities
-              .resolve(folder.path)
-              .pipe(
-                Effect.map((repositoryIdentity) =>
-                  repositoryIdentity === null
-                    ? []
-                    : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
-                ),
+            repositoryIdentities.resolve(folder.path).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.map((repositoryIdentity) =>
+                repositoryIdentity === null
+                  ? []
+                  : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
               ),
+            ),
           { concurrency: REPOSITORY_CONCURRENCY },
         ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
       { concurrency: REPOSITORY_CONCURRENCY },
@@ -1520,10 +1557,11 @@ const make = Effect.gen(function* () {
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
-      const [host, kind, roots] = JSON.parse(key) as [
+      const [host, kind, roots, allowPaused] = JSON.parse(key) as [
         string,
         SourceControlProviderKind,
         ReadonlyArray<string>,
+        boolean,
       ];
       return registry.get(kind).pipe(
         Effect.flatMap((registered) => {
@@ -1531,7 +1569,7 @@ const make = Effect.gen(function* () {
             return Effect.die(new Error(`Missing pull request provider: ${kind}`));
           }
           const api = withRateLimitBackoff(registered, host, rateLimits, {
-            viewerAllowsPause: true,
+            viewerAllowsPause: allowPaused,
           });
           return Effect.firstSuccessOf(roots.map((cwd) => api.getViewer({ cwd, host }))).pipe(
             Effect.map((viewer) => ({
@@ -1581,8 +1619,9 @@ const make = Effect.gen(function* () {
           // Include deduplicated checkouts too; one unreadable worktree must not mark the whole host signed out.
           const roots =
             viewerRoots.get(host) ?? forHost.map(({ project }) => project.workspaceRoot);
-          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort()]);
-          if (options?.allowPaused === true) return Cache.get(viewerFlights, key);
+          const allowPaused = options?.allowPaused === true;
+          const key = JSON.stringify([host, api.kind, [...new Set(roots)].sort(), allowPaused]);
+          if (allowPaused) return Cache.get(viewerFlights, key);
           // Check pauses outside the shared lookup so background reads cannot spawn repeated failing CLIs and extend the pause.
           return rateLimits.check({ provider: api.kind, host }).pipe(
             Effect.flatMap(() => Cache.get(viewerFlights, key)),
@@ -2197,27 +2236,31 @@ const make = Effect.gen(function* () {
           host: project.host,
           number: input.number,
           includeDetails: options?.includeDetails !== false,
-        }).pipe(
-          Effect.mapError(toPullRequestError("stack")),
-          Effect.map((stack): PullRequestStack | null =>
-            stack === null
-              ? null
-              : {
-                  id: stack.id,
-                  number: stack.number,
-                  url: stack.url,
-                  base: stack.base,
-                  layers: stack.layers.map((layer) => ({
-                    ...layer,
-                    number: layer.number,
-                    headBranch: layer.headBranch,
-                    state: layer.state,
-                  })),
-                },
-          ),
-        );
+        }).pipe(Effect.mapError(toPullRequestError("stack")), Effect.map(toStack));
       }),
     );
+
+  const linkStack: PullRequestService["Service"]["linkStack"] = Effect.fn(
+    "PullRequestService.linkStack",
+  )(function* (input) {
+    const { project, ref } = yield* resolveCanonicalRef(input);
+    const link = project.api.linkChangeRequestStack;
+    // Hosts without a link step stack a PR on another's head branch themselves.
+    if (link === undefined) return yield* stackUncached(ref);
+    const stack = yield* link({
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: ref.number,
+    }).pipe(Effect.mapError(toPullRequestError("linkStack")), Effect.map(toStack));
+    // Every layer's cached stack read is now stale, not just this one's.
+    for (const layer of stack?.layers ?? [])
+      yield* invalidateRefAndEmit({ ...ref, number: layer.number }, "mutation", {
+        project,
+        bumpListings: true,
+      });
+    return stack;
+  });
 
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
@@ -3680,6 +3723,16 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => false),
   );
 
+  const mergeLandsStack: PullRequestService["Service"]["mergeLandsStack"] = Effect.fn(
+    "PullRequestService.mergeLandsStack",
+  )(
+    function* (input) {
+      const { capabilities } = (yield* requireProject(input)).api;
+      return capabilities.stacks === true && capabilities.stackActions !== true;
+    },
+    Effect.orElseSucceed(() => false),
+  );
+
   const stack: PullRequestService["Service"]["stack"] = (input, options) =>
     options?.bypassCache === true
       ? stackUncached(input, options)
@@ -4974,7 +5027,9 @@ const make = Effect.gen(function* () {
     }),
     summary: credentialCached(summary),
     batchesReads,
+    mergeLandsStack,
     stack: credentialCached(stack),
+    linkStack: credentialCached(linkStack),
     subscribeMerges: PubSub.subscribe(mergedPullRequests).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
     ),

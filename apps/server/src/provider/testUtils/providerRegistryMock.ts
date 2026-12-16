@@ -17,6 +17,7 @@ const makeProviderRegistryMock = (
   prepareUpdate: () => Effect.void,
   refreshAfterUpdate: () => Effect.succeed(providers),
   refreshWorkspaceSnapshot: () => Effect.succeed(providers),
+  preloadAdapter: () => Effect.void,
   runtimeModeLimits: () => Effect.succeed([]),
   invalidateModelCaches: () => Effect.void,
   refreshModelCatalog: Effect.void,

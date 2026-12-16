@@ -10,6 +10,8 @@ import {
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
+import { useState } from "react";
+import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
@@ -403,6 +405,121 @@ it("tests the selected model after download and preserves its transcript across 
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
             ).toBe(transcript),
           );
+        },
+      );
+    },
+  );
+});
+
+it("treats a silent model test as a quiet note, not an error to retry", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-silence"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  const idle = { phase: "idle", error: null, errorAction: null } as const;
+  const silent = {
+    phase: "error",
+    error: "No speech was detected.",
+    errorAction: "retry",
+    errorCode: "no-speech",
+  } as const;
+  await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
+    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    async () => {
+      await vi.mocked(useEnvironmentSpeechInput).withImplementation(
+        () => {
+          const [state, setState] = useState<VoiceInputState>(idle);
+          return {
+            available: true,
+            rawAudio: false,
+            status,
+            transcriptionEnvironmentId: target.environmentId,
+            transcriptionEnvironmentLabel: target.label,
+            setup: {
+              open: false,
+              step: 0,
+              model: null,
+              language: null,
+              downloading: false,
+              catalogFailed: false,
+              retryCatalog: null,
+              error: null,
+              setOpen: () => {},
+              download: async () => {},
+              cancelDownload: async () => {},
+              startRecording: async () => {},
+            },
+            state,
+            preview: null,
+            level: 0,
+            recordingStartedAt: null,
+            draftHadText: false,
+            preparing: false,
+            busyElsewhere: false,
+            blocksSubmission: false,
+            freezesEditor: false,
+            start: async () => setState(silent),
+            submitAfterDictation: () => {},
+            stop: async () => {},
+            prewarm: () => {},
+            bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+            cancel: () => setState(idle),
+            skipPostProcessing: () => {},
+          };
+        },
+        async () => {
+          await using screen = await render(
+            <SettingsScopeProvider search={{}} onChange={() => {}}>
+              <VoiceSettingsPanel />
+            </SettingsScopeProvider>,
+          );
+          await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+          await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+          await expect.element(screen.getByText("No speech heard", { exact: true })).toBeVisible();
+          expect(screen.getByRole("button", { name: "Record again" }).query()).toBeNull();
+          expect(
+            screen.getByRole("button", { name: "Dismiss voice input error" }).query(),
+          ).toBeNull();
         },
       );
     },

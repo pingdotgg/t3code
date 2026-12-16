@@ -836,6 +836,13 @@ describe("AntigravityAdapter profile MCP wait", () => {
 });
 
 describe("AntigravityAdapter session open", () => {
+  it.effect("keeps an opened session open for 30 minutes of idle", () =>
+    Effect.gen(function* () {
+      const agy = yield* openAgyHarness();
+      assert.equal(agy.harness.session.idleTimeoutMs, 30 * 60_000);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     {
       name: "browser sign-in",
@@ -3163,6 +3170,44 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         );
         assert.deepEqual(wakeUpdate.providerThread.pendingBackgroundTasks ?? [], []);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #56585 a detached command blocked on stdin must not hold a finished thread forever
+  it.effect("stops awaiting a detached command that never reports again", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-silent-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+        },
+      );
+      const turn1 = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+      const settledUpdates = new Set(agy.harness.eventsOf("provider_thread.updated"));
+      assert.lengthOf([...settledUpdates].at(-1)?.providerThread.pendingBackgroundTasks ?? [], 1);
+
+      yield* TestClock.adjust("3 hours");
+      yield* Effect.yieldNow;
+      const released = agy.harness
+        .eventsOf("provider_thread.updated")
+        .find(
+          (event) =>
+            !settledUpdates.has(event) &&
+            (event.providerThread.pendingBackgroundTasks ?? []).length === 0,
+        );
+      assert.isDefined(released, "the thread still awaits a command silent for 3 hours");
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps an open prompt running when PLANNER_RESPONSE still has pending tool calls", () =>
