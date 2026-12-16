@@ -8,6 +8,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -221,7 +222,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
         lastRunStatus:
-          task.lastRunQueued && task.lastRunStatus === "succeeded" ? "running" : task.lastRunStatus,
+          task.lastRunStatus === "succeeded" && (task.lastRunQueued || task.lastRunInProgress)
+            ? "running"
+            : task.lastRunStatus,
         ...(task.lastRunQueued ? { lastRunQueued: true } : {}),
         lastRunError: task.lastRunError,
         runCount: task.runCount,
@@ -513,13 +516,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       let command: OrchestrationV2Command;
       switch (input.action) {
         case "snooze":
-          if (input.snoozedUntil === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
-            });
-          }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
+          command = {
+            ...common,
+            type: "thread.snooze",
+            snoozedUntil: input.snoozedUntil ?? INDEFINITE_SNOOZE_UNTIL,
+          };
           break;
         case "unsnooze":
         case "unsettle":
@@ -562,10 +563,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           message: `Thread is already in the group "${current.name}" (${current.id}). Use ungroup first to move it.`,
         });
       }
+      const icon =
+        input.group?.icon ?? (current?.id === input.group?.id ? current?.icon : undefined);
       const result = yield* threads
         .dispatch(
           input.action === "group" && input.group
-            ? { ...common, type: "thread.group.set", group: input.group, expectedGroup: current }
+            ? {
+                ...common,
+                type: "thread.group.set",
+                group: { ...input.group, ...(icon ? { icon } : {}) },
+                expectedGroup: current,
+              }
             : { ...common, type: "thread.group.set", group: null },
         )
         .pipe(Effect.mapError(dispatchFailure));

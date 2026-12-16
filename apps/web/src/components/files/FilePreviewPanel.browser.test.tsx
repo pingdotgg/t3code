@@ -187,6 +187,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
@@ -853,6 +854,231 @@ describe("rendered Markdown select all", () => {
     document.execCommand("copy");
     expect(copied).toBe(contents);
   });
+
+  it("copies only a word selected inside the preview", async () => {
+    using _settings = setup();
+    await using screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, "---\ntitle: Internal draft\n---\n\nHello\n", "draft.md")}
+      </div>,
+    );
+    await userEvent.dblClick(screen.getByText("Hello"));
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      copied = event.defaultPrevented
+        ? event.clipboardData?.getData("text/plain")
+        : document.getSelection()?.toString();
+    };
+    window.addEventListener("copy", read);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
+    document.execCommand("copy");
+    expect(copied?.trim()).toBe("Hello");
+  });
+
+  it("copies every section when the native Select All command runs", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents = Array.from(
+      { length: 500 },
+      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
+    ).join("\n");
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "long.md")}
+      </div>,
+    );
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    // The context menu's and Edit menu's Select All run this command, not a key event.
+    document.execCommand("selectAll");
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      // Unhandled, the browser copies the selection as the page renders it.
+      copied = event.defaultPrevented
+        ? event.clipboardData?.getData("text/plain")
+        : document.getSelection()?.toString();
+    };
+    window.addEventListener("copy", read);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
+    document.execCommand("copy");
+    expect(copied).toContain("Section 0");
+    expect(copied).toContain("Section 250");
+    expect(copied).toContain("Section 499");
+  });
+
+  it("keeps a selection's start while it is dragged across offscreen sections", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents = Array.from(
+      { length: 2000 },
+      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
+    ).join("\n");
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, contents, "dragged.md")}
+      </div>,
+    );
+    const paragraphText = (index: number) =>
+      [...document.querySelectorAll("p")].find(
+        (paragraph) => paragraph.textContent === `Paragraph ${index}.`,
+      )?.firstChild ?? null;
+    const start = await vi.waitFor(() => {
+      const text = paragraphText(1);
+      expect(text).not.toBeNull();
+      return text!;
+    });
+    await userEvent.click(start.parentElement!);
+    const selection = document.getSelection()!;
+    const selectionChange = () =>
+      new Promise((resolve) =>
+        document.addEventListener("selectionchange", resolve, { once: true }),
+      );
+    let changed = selectionChange();
+    selection.setBaseAndExtent(start, 5, start, 6);
+    await changed;
+    const scroller = document.querySelector<HTMLElement>("[data-file-content-focus]")!;
+    // A drag that scrolls the list moves the selection's end onto each newly shown row.
+    let focus: Node = start;
+    let end = paragraphText(1000);
+    while (!end) {
+      scroller.scrollTop += 3000;
+      await vi.waitFor(() => {
+        const bottom = scroller.getBoundingClientRect().bottom;
+        const shown = [...document.querySelectorAll("p")].findLast(
+          (paragraph) =>
+            paragraph.textContent?.startsWith("Paragraph") &&
+            paragraph.getBoundingClientRect().top < bottom,
+        )?.firstChild;
+        expect(shown && shown !== focus).toBe(true);
+        focus = shown!;
+      });
+      changed = selectionChange();
+      selection.extend(focus, 4);
+      await changed;
+      end = paragraphText(1000);
+    }
+    selection.extend(end, 4);
+    let copied: string | undefined;
+    const read = (event: ClipboardEvent) => {
+      copied = event.defaultPrevented
+        ? event.clipboardData?.getData("text/plain")
+        : document.getSelection()?.toString();
+    };
+    window.addEventListener("copy", read);
+    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
+    document.execCommand("copy");
+    expect(copied).toMatch(/^raph 1\./);
+    expect(copied).toContain("Section 600");
+    expect(copied).toMatch(/Section 1000\n+Para$/);
+  });
+});
+
+describe("rendered Markdown keyboard scrolling", () => {
+  const longMarkdown = Array.from(
+    { length: 200 },
+    (_, index) => `## Section ${index + 1}\n\nParagraph ${index + 1}.\n`,
+  ).join("\n");
+  const withAppCss = () => {
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    return { [Symbol.dispose]: () => style.remove() };
+  };
+  const scroller = () => {
+    const list = document.querySelector<HTMLElement>(".scrollbar-gutter-both");
+    expect(list).not.toBeNull();
+    return list!;
+  };
+
+  it("scrolls with PageDown after clicking the rendered text", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, longMarkdown, "long.md")}
+      </div>,
+    );
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    expect(scroller().scrollHeight).toBeGreaterThan(scroller().clientHeight);
+    await userEvent.click(heading);
+    await userEvent.keyboard("{PageDown}");
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  });
+
+  it("pages with Space and Shift+Space instead of typing into the composer", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const typed: string[] = [];
+    const redirect = (event: KeyboardEvent) => {
+      if (!shouldTypeToFocusComposer(event)) return;
+      event.preventDefault();
+      typed.push(event.key);
+    };
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, longMarkdown, "long.md")}
+      </div>,
+    );
+    window.addEventListener("keydown", redirect, true);
+    using _redirect = {
+      [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+    };
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    await userEvent.keyboard(" ");
+    expect(typed).toEqual([]);
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    expect(typed).toEqual([]);
+  });
+
+  it.each([
+    ["focus moves into the panel", undefined],
+    ["a tree row opens the file", "[data-file-content-focus]"],
+  ])("scrolls with PageDown once %s", async (_case, selector) => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await using _screen = await render(
+      <div
+        {...workspaceAreaProps("panel", 1, "Workspace panel")}
+        style={{ height: 600, display: "flex", flexDirection: "column" }}
+      >
+        <div data-right-panel-surface-content style={{ display: "contents" }}>
+          {markdownPreview(false, longMarkdown, "long.md")}
+        </div>
+      </div>,
+    );
+    await vi.waitFor(() => {
+      expect(document.querySelector("h2")).not.toBeNull();
+      expect(scroller().scrollHeight).toBeGreaterThan(scroller().clientHeight);
+    });
+    const focus = createWorkspaceFocusController(document);
+    using _focus = { [Symbol.dispose]: focus.dispose };
+    if (selector) focus.request({ area: "panel", selector });
+    else focus.focus("panel");
+    await vi.waitFor(() => expect(document.activeElement).toBe(scroller()));
+    await userEvent.keyboard("{PageDown}");
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  });
 });
 
 describe("rendered Markdown fragment links", () => {
@@ -882,7 +1108,6 @@ describe("rendered Markdown fragment links", () => {
     await expect.element(screen.getByRole("heading", { name: "Setup" })).toBeInViewport();
   });
 });
-
 describe("rendered Markdown relative images", () => {
   it.each([["2026-11-23T14:05/README.md", "/workspace/2026-11-23T14:05/diagram.png"]])(
     "resolves relative images in %s against its folder",
