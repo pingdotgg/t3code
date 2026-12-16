@@ -330,7 +330,6 @@ import {
   type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { deferDictationQuestions } from "@t3tools/client-runtime/state/pending-user-input";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
