@@ -5,6 +5,7 @@ import { SpawnExecutableResolution, type SpawnExecutableResolver } from "@t3tool
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -330,9 +331,36 @@ describe("ConnectReachability DNS failures", () => {
         expect(yield* Fiber.join(first)).toMatchObject({ status: "reachable" });
         expect(yield* Fiber.join(second)).toMatchObject({ status: "reachable" });
         // The wait belongs to the connector, so later checks do not repeat it.
+        const askedBefore = yield* Queue.size(asked);
         expect(yield* reachability.check).toMatchObject({ status: "reachable" });
-        expect(yield* Queue.size(asked)).toBe(0);
+        expect(yield* Queue.size(asked)).toBe(askedBefore);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("stops waiting at the deadline while public DNS is slow to answer", () =>
+    Effect.gen(function* () {
+      const { asked, answer } = yield* publicDns(3);
+      const lookedUpAt = yield* Queue.unbounded<number>();
+      const layer = reachabilityLayer(
+        (request) =>
+          isPublicDnsQuery(request.url)
+            ? Effect.tap(answer, () => Effect.sleep(Duration.millis(3900)))
+            : Clock.currentTimeMillis.pipe(
+                Effect.flatMap((now) => Queue.offer(lookedUpAt, now)),
+                Effect.as({ status: 200, body: "" }),
+              ),
+        () => Effect.succeed(false),
+      );
+      const check = yield* ConnectReachability.ConnectReachability.use(
+        (reachability) => reachability.check,
+      ).pipe(Effect.provide(layer), Effect.forkChild);
+      // Asked at 0, 4.9 and 9.8 seconds; the third answer would arrive at 13.7.
+      yield* Queue.take(asked);
+      const started = yield* Clock.currentTimeMillis;
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect((yield* Queue.take(lookedUpAt)) - started).toBe(10_000);
+      expect(yield* Fiber.join(check)).toMatchObject({ status: "reachable" });
     }),
   );
 });

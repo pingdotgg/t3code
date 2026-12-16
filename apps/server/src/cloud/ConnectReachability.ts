@@ -44,7 +44,7 @@ const PUBLIC_DNS_TIMEOUT = Duration.seconds(5);
 // The relay publishes a new connector's address a few seconds after it connects. A local
 // lookup before that leaves "not found" in this network's resolver for the zone's negative
 // TTL (30 minutes). The wait ends because 1.1.1.1 can hold that stale answer too.
-const PUBLICATION_WAIT = Duration.seconds(10);
+export const PUBLICATION_WAIT = Duration.seconds(10);
 const PUBLICATION_POLL = Duration.seconds(1);
 // cloudflared registers several connections within a few seconds; they are one change.
 const READINESS_CHANGE_DEBOUNCE = Duration.seconds(3);
@@ -387,10 +387,14 @@ const make = Effect.gen(function* () {
         current?.pid === pid ? current : { pid, until: now + Duration.toMillis(PUBLICATION_WAIT) };
       return [next.until, next];
     });
-    while ((yield* Clock.currentTimeMillis) < until) {
-      if ((yield* existsInPublicDns(hostname)) !== false) return;
-      yield* Effect.sleep(PUBLICATION_POLL);
-    }
+    if (now >= until) return;
+    const published = Effect.gen(function* () {
+      while ((yield* existsInPublicDns(hostname)) === false) {
+        yield* Effect.sleep(PUBLICATION_POLL);
+      }
+    });
+    // The deadline also cuts off a slow answer, so a check never waits past it.
+    yield* Effect.timeoutOption(published, Duration.millis(until - now));
   });
 
   const probeEndpoint = Effect.fn("ConnectReachability.probeEndpoint")(
