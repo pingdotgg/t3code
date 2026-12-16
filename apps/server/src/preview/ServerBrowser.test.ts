@@ -2820,6 +2820,8 @@ it.effect("only the controlling viewer's copy and cut keys reach its clipboard",
       );
       expect(yield* clipboard(viewer.output)).toEqual([{ _tag: "clipboard", text: "copied" }]);
       keyCopy = "cut";
+      yield* viewer.input({ type: "key", action: "down", key: "X", code: "KeyX", modifiers: 12 });
+      expect(yield* clipboard(viewer.output)).toEqual([]);
       yield* viewer.input({ type: "key", action: "down", key: "x", code: "KeyX", modifiers: 2 });
       expect(yield* clipboard(viewer.output)).toEqual([{ _tag: "clipboard", text: "cut" }]);
       pageCopy = "left over";

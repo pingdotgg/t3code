@@ -126,6 +126,7 @@ vi.mock("electron", () => ({
   nativeImage: {
     createFromPath,
   },
+  screen: { getDisplayMatching: () => ({ scaleFactor: 2 }) },
   shell: {
     showItemInFolder,
   },
@@ -2031,10 +2032,20 @@ describe("PreviewManager", () => {
         Effect.gen(function* () {
           const send = vi.fn();
           const capturePage = vi.fn(async () => makeStillImage());
-          const host = { ...makeTestHostWebContents(), send };
+          const host = { ...makeTestHostWebContents(), send, setBackgroundThrottling: vi.fn() };
           const contents = makeTestStillImageWebContents(capturePage, 42, host);
-          Object.assign(contents, { once: vi.fn(), openDevTools: vi.fn() });
+          Object.assign(contents, {
+            once: vi.fn(),
+            openDevTools: vi.fn(),
+            getZoomFactor: () => 1.25,
+          });
           fromId.mockReturnValue(contents);
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once: vi.fn(),
+            getBounds: () => ({ x: 0, y: 0, width: 1200, height: 800 }),
+            webContents: host,
+          } as never);
           const tabId = "tab_popout";
           const input = { type: "text", text: "typed in the pop-out" } as const;
           yield* manager.createTab(tabId);
@@ -2051,8 +2062,8 @@ describe("PreviewManager", () => {
             "desktop:preview-pip-frame",
             expect.objectContaining({
               tabId,
-              width: 100,
-              height: 80,
+              width: 40,
+              height: 32,
               jpeg: expect.any(ArrayBuffer),
             }),
           );

@@ -254,24 +254,17 @@ export function normalizePreviewUrl(rawUrl: string): string {
 
 // Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
 export const previewEditingCommand = (key: string, modifiers: number) => {
-  const modifier = modifiers & 0b0111;
-  if (modifier !== 2 && modifier !== 4) return null;
+  const ctrl = 2;
+  const meta = 4;
+  const shift = 8;
   const lower = key.toLowerCase();
-  const command =
-    lower === "c"
-      ? "copy"
-      : lower === "x"
-        ? "cut"
-        : modifier !== 4
-          ? null
-          : lower === "a"
-            ? "selectAll"
-            : lower === "z"
-              ? modifiers & 8
-                ? "redo"
-                : "undo"
-              : null;
-  return command ? { commands: [command] } : null;
+  if (modifiers === (meta | shift) && lower === "z") return { commands: ["redo"] };
+  if (modifiers !== ctrl && modifiers !== meta) return null;
+  if (lower === "c") return { commands: ["copy"] };
+  if (lower === "x") return { commands: ["cut"] };
+  if (modifiers === meta && lower === "a") return { commands: ["selectAll"] };
+  if (modifiers === meta && lower === "z") return { commands: ["undo"] };
+  return null;
 };
 
 const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {

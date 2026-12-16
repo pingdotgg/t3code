@@ -706,7 +706,7 @@ const CLIPBOARD_SCRIPT = `(() => {
   const copies = [];
   // The same Ctrl or Cmd + C or X that previewEditingCommand sends as copy or cut.
   addEventListener("keydown", (event) => {
-    if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
+    if (!event.isTrusted || event.altKey || event.shiftKey || event.ctrlKey === event.metaKey) return;
     const key = event.key.toLowerCase();
     if (key !== "c" && key !== "x") return;
     keying = true;

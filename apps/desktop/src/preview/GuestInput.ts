@@ -219,7 +219,60 @@ const sendPointerPress = async (
 };
 
 /** Calls `listener` once the frame session detaches, at once if it already has; returns a stop. */
-export type FrameDetachWatch = (sessionId: string, listener: () => void) => () => void;
+type FrameDetachWatch = (sessionId: string, listener: () => void) => () => void;
+
+/** The relay and a desktop-only pop-out each receive their own iframe sessions. */
+export const createFrameRoutes = (debuggee: Electron.Debugger) => {
+  const sessions = new Map<string, string>();
+  const waiting = new Map<string, Set<() => void>>();
+  const watch: FrameDetachWatch = (sessionId, listener) => {
+    if (![...sessions.values()].includes(sessionId)) {
+      listener();
+      return () => {};
+    }
+    const listeners = waiting.get(sessionId) ?? new Set();
+    waiting.set(sessionId, listeners);
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0 && waiting.get(sessionId) === listeners) waiting.delete(sessionId);
+    };
+  };
+  return {
+    sessions,
+    routeMouse: routeMouseToFrame(debuggee, sessions, watch),
+    routeKeys: routeKeysToFrame(debuggee, sessions, watch),
+    track(method: string, params: unknown) {
+      if (method === "Target.attachedToTarget") {
+        const { sessionId, targetInfo } = params as {
+          readonly sessionId?: string;
+          readonly targetInfo?: { readonly targetId?: string; readonly type?: string };
+        };
+        if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
+          sessions.set(targetInfo.targetId, sessionId);
+          return sessionId;
+        }
+      } else if (method === "Target.detachedFromTarget") {
+        const { sessionId } = params as { readonly sessionId?: string };
+        if (sessionId === undefined) return;
+        for (const [frameId, session] of sessions) {
+          if (session === sessionId) sessions.delete(frameId);
+        }
+        const listeners = waiting.get(sessionId);
+        waiting.delete(sessionId);
+        for (const listener of listeners ?? []) listener();
+      }
+    },
+    clear() {
+      // A pending input can no longer hear its target detach.
+      sessions.clear();
+      for (const listeners of waiting.values()) {
+        for (const listener of listeners) listener();
+      }
+      waiting.clear();
+    },
+  };
+};
 
 interface FrameRoute {
   readonly params: Record<string, unknown>;
@@ -455,14 +508,22 @@ const locateFrame = async (
 const pointerCommands = new WeakMap<Electron.WebContents, Promise<unknown>>();
 
 /** Focus capture crosses processes; later pointer events must not overtake the press. */
-const sendPointerCommand = async (
+export const sendPointerCommand = async (
   webContents: Electron.WebContents,
   debuggee: Electron.Debugger,
   method: string,
   params: Record<string, unknown>,
-  sessionId: string | undefined,
-  route: PointerRoute | undefined,
-  beforeDispatch: (() => void) | undefined,
+  {
+    sessionId,
+    route,
+    beforeDispatch,
+    preserveHostFocus,
+  }: {
+    readonly sessionId?: string | undefined;
+    readonly route: PointerRoute | undefined;
+    readonly beforeDispatch: (() => void) | undefined;
+    readonly preserveHostFocus: boolean;
+  },
 ) => {
   const previous = pointerCommands.get(webContents) ?? Promise.resolve();
   const current = previous
@@ -475,7 +536,8 @@ const sendPointerCommand = async (
           ? sendToFrame(debuggee, method, routed)
           : debuggee.sendCommand(method, params, sessionId);
       };
-      return params["type"] === "mousePressed" || params["type"] === "touchStart"
+      return preserveHostFocus &&
+        (params["type"] === "mousePressed" || params["type"] === "touchStart")
         ? sendPointerPress(webContents, dispatch)
         : dispatch();
     });
@@ -567,27 +629,13 @@ export const sendPageCommand = async (
   beforeDispatch?: () => void,
   routeKeys?: KeyRoute,
 ): Promise<unknown> => {
-  if (method === "Input.dispatchMouseEvent") {
-    return sendPointerCommand(
-      webContents,
-      debuggee,
-      method,
-      params,
+  if (method === "Input.dispatchMouseEvent" || method === "Input.dispatchTouchEvent") {
+    return sendPointerCommand(webContents, debuggee, method, params, {
       sessionId,
-      routeMouse,
+      route: method === "Input.dispatchMouseEvent" ? routeMouse : undefined,
       beforeDispatch,
-    );
-  }
-  if (method === "Input.dispatchTouchEvent") {
-    return sendPointerCommand(
-      webContents,
-      debuggee,
-      method,
-      params,
-      sessionId,
-      undefined,
-      beforeDispatch,
-    );
+      preserveHostFocus: true,
+    });
   }
   if (sessionId !== undefined) return debuggee.sendCommand(method, params, sessionId);
   // Electron's debugger routes Page.reload on a webview to its embedder window.

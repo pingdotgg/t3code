@@ -42,6 +42,7 @@ import {
   type Session,
   clipboard,
   nativeImage,
+  screen,
   shell,
   webContents,
 } from "electron";
@@ -78,7 +79,7 @@ import {
   PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL,
 } from "../ipc/channels.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
-import { sendPageCommand } from "./GuestInput.ts";
+import { createFrameRoutes, sendPageCommand, sendPointerCommand } from "./GuestInput.ts";
 import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import * as BrowserSession from "./BrowserSession.ts";
@@ -390,6 +391,7 @@ const decodeAnnotationVoiceEvent = Schema.decodeUnknownOption(
 
 interface BrowserControlSession {
   readonly webContentsId: number;
+  popoutFrames: ReturnType<typeof createFrameRoutes> | null;
   // Retain the attached Debugger to prevent GC crashes (electron/electron#53376); wc.debugger throws after destruction.
   readonly debugger: Electron.Debugger;
   readonly semaphore: Semaphore.Semaphore;
@@ -400,6 +402,27 @@ interface BrowserControlSession {
     params: Record<string, unknown>,
   ) => void;
 }
+
+const setPopoutFrameAttachment = (
+  debuggee: Electron.Debugger,
+  autoAttach: boolean,
+  sessionId?: string,
+) =>
+  debuggee.sendCommand(
+    "Target.setAutoAttach",
+    {
+      autoAttach,
+      waitForDebuggerOnStart: false,
+      flatten: true,
+      filter: [{ type: "iframe" }, { exclude: true }],
+    },
+    sessionId,
+  );
+
+const clearPopoutFrames = (control: BrowserControlSession) => {
+  control.popoutFrames?.clear();
+  control.popoutFrames = null;
+};
 
 const isRecordingInput = Schema.is(DesktopPreviewRecordingInputSchema);
 
@@ -1102,11 +1125,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               yield* Queue.offer(consoleReleases, undefined);
             }
           });
-          const onMessage: BrowserControlSession["onMessage"] = (_event, method) => {
+          const onMessage: BrowserControlSession["onMessage"] = (_event, method, params) => {
+            const frame = control.popoutFrames?.track(method, params);
+            // Auto-attach only covers immediate children.
+            if (frame) void setPopoutFrameAttachment(wcDebugger, true, frame).catch(() => {});
             runFork(handleDebuggerMessage(method));
           };
           const control: BrowserControlSession = {
             webContentsId: wc.id,
+            popoutFrames: null,
             debugger: wcDebugger,
             semaphore,
             scope,
@@ -1125,6 +1152,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           yield* Scope.addFinalizer(
             scope,
             attempt({ operation: "detachControlSession", webContentsId: wc.id }, () => {
+              clearPopoutFrames(control);
               wcDebugger.off("message", onMessage);
               wcDebugger.off("detach", onDetach);
               if (!dropped && wcDebugger.isAttached()) wcDebugger.detach();
@@ -2655,6 +2683,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           });
         }
       }
+      if (afterAttach.pictureInPicture && !afterAttach.serverTab && !control.popoutFrames) {
+        yield* setPopoutInput(tabId, control, true);
+      }
       if (afterAttach.colorScheme !== "system") {
         yield* attemptPromise({ operation: "applyColorScheme", tabId, webContentsId: wc.id }, () =>
           control.debugger.sendCommand("Emulation.setEmulatedMedia", {
@@ -2973,12 +3004,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       yield* attempt(
         { operation: "pictureInPicture.deliverFrame", tabId, webContentsId: wc.id },
         () => {
-          const zoom = wc.getZoomFactor();
+          // capturePage returns backing pixels from the display hosting the guest. The
+          // pop-out can be on a different display, and input is in page CSS pixels.
+          const scale = currentMainWindow
+            ? screen.getDisplayMatching(currentMainWindow.getBounds()).scaleFactor
+            : 1;
+          const pixelsPerCssPixel = scale * wc.getZoomFactor();
           host.send(PREVIEW_PICTURE_IN_PICTURE_FRAME_CHANNEL, {
             tabId,
             jpeg: new Uint8Array(encoded).buffer,
-            width: size.width / zoom,
-            height: size.height / zoom,
+            width: size.width / pixelsPerCssPixel,
+            height: size.height / pixelsPerCssPixel,
           } satisfies DesktopPreviewPopoutFrame);
         },
       );
@@ -3073,6 +3109,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }).pipe(Effect.uninterruptible);
   });
 
+  const setPopoutInput = Effect.fn("PreviewManager.setPopoutInput")(function* (
+    tabId: string,
+    control: BrowserControlSession,
+    enabled: boolean,
+  ) {
+    if (enabled) control.popoutFrames = createFrameRoutes(control.debugger);
+    else clearPopoutFrames(control);
+    yield* attemptPromise(
+      { operation: enabled ? "pictureInPicture.focus" : "pictureInPicture.blur", tabId },
+      () =>
+        Promise.all([
+          control.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled }),
+          setPopoutFrameAttachment(control.debugger, enabled),
+        ]),
+    ).pipe(Effect.timeoutOption(BUSY_PAGE_PROBE_MS));
+  });
+
   // Server tabs already have a stream and arbitrate control on the server.
   const openPictureInPicture = Effect.fn("PreviewManager.openPictureInPicture")(function* (
     tabId: string,
@@ -3085,11 +3138,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         const wc = yield* requireWebContents(tabId);
         const control = yield* ensureControlSession(wc);
         yield* startFrameCapture(tabId, "picture-in-picture");
-        yield* attemptPromise({ operation: "pictureInPicture.focus", tabId }, () =>
-          control.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true }),
-        ).pipe(
-          Effect.timeoutOption(BUSY_PAGE_PROBE_MS),
-          Effect.onError(() => stopFrameCapture(tabId, "picture-in-picture").pipe(Effect.ignore)),
+        yield* setPopoutInput(tabId, control, true).pipe(
+          Effect.onError(() =>
+            Effect.all(
+              [
+                setPopoutInput(tabId, control, false).pipe(Effect.ignore),
+                stopFrameCapture(tabId, "picture-in-picture").pipe(Effect.ignore),
+              ],
+              { discard: true },
+            ),
+          ),
         );
         yield* update(tabId, { pictureInPicture: true });
       }),
@@ -3107,11 +3165,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         yield* stopFrameCapture(tabId, "picture-in-picture");
         if (tab.webContentsId === null) return;
         const control = (yield* SynchronizedRef.get(controlSessionsRef)).get(tab.webContentsId);
-        if (control) {
-          yield* attemptPromise({ operation: "pictureInPicture.blur", tabId }, () =>
-            control.debugger.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false }),
-          ).pipe(Effect.timeoutOption(BUSY_PAGE_PROBE_MS), Effect.ignore);
-        }
+        if (control) yield* setPopoutInput(tabId, control, false).pipe(Effect.ignore);
       }),
     );
   });
@@ -3153,18 +3207,35 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     }
     const wc = yield* requireWebContents(tabId);
     if (wc.id !== control.webContentsId) return;
+    const frames = control.popoutFrames;
+    if (!frames && annotationSessionId === undefined) return;
+    const beforeDispatch = () => {
+      if (control.popoutFrames !== frames)
+        throw new Error("The pop-out closed before input arrived.");
+    };
     yield* attemptPromise(context, () => {
       switch (input.type) {
         case "mouse":
-          return control.debugger.sendCommand("Input.dispatchMouseEvent", {
-            ...input,
-            type:
-              input.action === "down"
-                ? "mousePressed"
-                : input.action === "up"
-                  ? "mouseReleased"
-                  : "mouseMoved",
-          });
+          return sendPointerCommand(
+            wc,
+            control.debugger,
+            "Input.dispatchMouseEvent",
+            {
+              ...input,
+              type:
+                input.action === "down"
+                  ? "mousePressed"
+                  : input.action === "up"
+                    ? "mouseReleased"
+                    : "mouseMoved",
+            },
+            {
+              route: frames?.routeMouse,
+              beforeDispatch,
+              // Restoring the host's active field would redirect the next keystroke out of the guest.
+              preserveHostFocus: false,
+            },
+          );
         case "wheel":
           return control.debugger.sendCommand("Input.dispatchMouseEvent", {
             ...input,
@@ -3178,7 +3249,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
             ...(input.action === "down" ? previewEditingCommand(input.key, input.modifiers) : null),
           });
         case "text":
-          return sendPageCommand(wc, control.debugger, "Input.insertText", { text: input.text });
+          return sendPageCommand(
+            wc,
+            control.debugger,
+            "Input.insertText",
+            { text: input.text },
+            undefined,
+            undefined,
+            beforeDispatch,
+            frames?.routeKeys,
+          );
       }
     });
   });
