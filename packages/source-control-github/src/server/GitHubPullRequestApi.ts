@@ -1017,6 +1017,7 @@ interface LocatedCheckJob {
 
 const ARTIFACT_BODY_CHARS = 32_000;
 const ARTIFACT_HTML_BYTES = 2 * 1024 * 1024;
+const ARTIFACT_PAGE_BYTES = 64 * 1024 * 1024;
 const decodeArtifacts = decodeJsonResult(
   Schema.Array(
     Schema.Struct({
@@ -2511,6 +2512,7 @@ export const make = Effect.gen(function* () {
           host: input.host,
           operation,
           path: `repos/${owner}/${name}/pulls/${input.number}/artifacts?per_page=5&page=${input.page}${commit}`,
+          maxResponseBytes: ARTIFACT_PAGE_BYTES,
         });
         const rows = yield* decodeWith(input.cwd, operation, decodeArtifacts, response.body);
         return {
