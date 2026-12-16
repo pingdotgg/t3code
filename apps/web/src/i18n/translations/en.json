@@ -19776,7 +19776,7 @@
   "027d70661a6fc7ac": "Rescan Git and hosting integrations",
   "847dfcd39ed0f9a5": "Connect an environment to inspect its version control tools and hosting integrations.",
   "f3cd1ab45268f350": "read and write access to pull requests and contents",
-  "227aec079fdefc5f": "the Code (Read & write) scope in that organization",
+  "368caec7623b43a4": "the Code (Read & write) scope in that organization. Add Work Items (Read) to view work items or Work Items (Read & write) to edit them",
   "c9014c5d02389c14": "each organization signs in with its own token, in az and in direct reads",
   "eca00c837b4b287f": [["host"], " token"],
   "e42b6d84d3fa8916": ["Not recognized. Try ", ["example"], "."],

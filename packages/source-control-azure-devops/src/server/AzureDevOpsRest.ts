@@ -209,7 +209,7 @@ const make = Effect.gen(function* () {
         authorize,
         HttpClientRequest.acceptJson,
       );
-      const result = yield* httpClient.execute(request).pipe(
+      return yield* httpClient.execute(request).pipe(
         Effect.flatMap((response) => {
           const json = (response.headers["content-type"] ?? "").includes("application/json");
           // A refused credential answers 401, or 203 with a sign-in page.
@@ -241,13 +241,19 @@ const make = Effect.gen(function* () {
         }),
         Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
         Effect.scoped,
+        // Only a successful bearer response needs to check for an account change.
+        Effect.flatMap(
+          Effect.fnUntraced(function* (result) {
+            if (credential.kind === "pat" || Option.isNone(result)) return result;
+            yield* tokenLock.withPermit(followAccount);
+            return credential.bearer.accountGeneration === accountGeneration
+              ? result
+              : Option.none();
+          }),
+        ),
         Effect.timeoutOrElse({ duration: REQUEST_TIMEOUT_MS, orElse: () => Effect.succeedNone }),
         Effect.orElseSucceed(() => Option.none<string>()),
       );
-      // An account can change while the request or its body is in flight, without another read.
-      if (credential.kind === "pat") return result;
-      yield* tokenLock.withPermit(followAccount);
-      return credential.bearer.accountGeneration === accountGeneration ? result : Option.none();
     },
   );
 

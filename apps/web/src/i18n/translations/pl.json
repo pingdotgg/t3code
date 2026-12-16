@@ -21490,7 +21490,7 @@
   "027d70661a6fc7ac": "Przeskanuj ponownie Gita i integracje hostingowe",
   "847dfcd39ed0f9a5": "Połącz środowisko, aby przejrzeć jego narzędzia kontroli wersji i integracje hostingowe.",
   "f3cd1ab45268f350": "odczyt i zapis pull requestów i zawartości",
-  "227aec079fdefc5f": "zakres Code (Read & write) w tej organizacji",
+  "368caec7623b43a4": "zakres Kod (odczyt i zapis) w tej organizacji. Dodaj Elementy robocze (odczyt), aby je wyświetlać, lub Elementy robocze (odczyt i zapis), aby je edytować",
   "c9014c5d02389c14": "każda organizacja uwierzytelnia się własnym tokenem w az i przy bezpośrednim odczycie",
   "eca00c837b4b287f": ["Token ", ["host"]],
   "e42b6d84d3fa8916": ["Nie rozpoznano. Spróbuj użyć ", ["example"], "."],

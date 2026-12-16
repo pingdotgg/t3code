@@ -278,6 +278,43 @@ it.effect("reads with a saved token while Entra token issuance is blocked", () =
   }),
 );
 
+it.effect.each(["pending", "successful"] as const)(
+  "returns at the REST deadline while renewal holds the token lock, HTTP response is %s",
+  (response) =>
+    Effect.gen(function* () {
+      const requestStarted = yield* Deferred.make<void>();
+      const responseReady = yield* Deferred.make<Response>();
+      const renewalStarted = yield* Deferred.make<void>();
+      let issued = false;
+      const { layer, read } = setup({
+        issue: () => {
+          if (issued) {
+            return Deferred.succeed(renewalStarted, undefined).pipe(Effect.andThen(Effect.never));
+          }
+          issued = true;
+          return Effect.succeed(tokenJson("t1", 3600));
+        },
+        respond: () =>
+          Deferred.succeed(requestStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(responseReady)),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("3299 seconds");
+        const first = yield* Effect.forkChild(read(ACME));
+        yield* Deferred.await(requestStarted);
+        yield* TestClock.adjust("1 second");
+        yield* Effect.forkChild(read(GLOBEX));
+        yield* Deferred.await(renewalStarted);
+        if (response === "successful") yield* Deferred.succeed(responseReady, ok({ value: [] }));
+        yield* TestClock.adjust("29 seconds");
+        expect(first.pollUnsafe()).toEqual(
+          expect.objectContaining({ _tag: "Success", value: Option.none() }),
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("asks az for a token again after the az login account changes", () => {
   const profile = { mtime: SIGNED_IN };
   const { run, layer, read } = setup({ respond: () => ok({ value: [] }), profile });

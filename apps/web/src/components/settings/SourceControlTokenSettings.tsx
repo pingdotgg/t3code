@@ -41,7 +41,7 @@ export function SourceControlTokenSettings({
     definition.kind === "github"
       ? gt`read and write access to pull requests and contents`
       : isAzureDevOps
-        ? gt`the Code (Read & write) scope in that organization`
+        ? gt`the Code (Read & write) scope in that organization. Add Work Items (Read) to view work items or Work Items (Read & write) to edit them`
         : credentials.tokenAccess;
   const savedTokenUse = isAzureDevOps
     ? gt`each organization signs in with its own token, in az and in direct reads`

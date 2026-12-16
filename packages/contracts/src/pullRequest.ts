@@ -371,10 +371,11 @@ export const PullRequestListEntry = Schema.Struct({
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
   /**
-   * The account the row was read as, when accounts on its host differ per organization. Absent
-   * means the host's entry in `viewers`.
+   * The account the row was read as, when accounts on its host differ per organization.
+   * Absent means the host's entry in `viewers`, unless the provider could not name the account.
    */
   viewer: Schema.optional(TrimmedNonEmptyString),
+  viewerUnavailable: Schema.optional(Schema.Literal(true)),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
@@ -450,6 +451,10 @@ export type PullRequestListProjectError = typeof PullRequestListProjectError.Typ
 export const PullRequestListResult = Schema.Struct({
   /** Unreadable hosts are absent; JSON codecs reject optional record values. */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
+  /** Account for each answered canonical repository on hosts with scoped credentials. */
+  repositoryViewers: Schema.optional(
+    Schema.Record(TrimmedNonEmptyString, Schema.NullOr(TrimmedNonEmptyString)),
+  ),
   providers: Schema.Array(PullRequestProviderSummary),
   /** Re-sort after appending: one repository's older slice may outrank another's existing rows. */
   entries: Schema.Array(PullRequestListEntry),

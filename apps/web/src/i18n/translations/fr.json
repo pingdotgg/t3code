@@ -20096,7 +20096,7 @@
   "027d70661a6fc7ac": "Analyser à nouveau Git et les intégrations d’hébergement",
   "847dfcd39ed0f9a5": "Connectez un environnement pour inspecter ses outils de gestion de versions et ses intégrations d’hébergement.",
   "f3cd1ab45268f350": "accès en lecture et en écriture aux pull requests et au contenu",
-  "227aec079fdefc5f": "l’autorisation Code (Read & write) dans cette organisation",
+  "368caec7623b43a4": "l’autorisation Code (lecture et écriture) dans cette organisation. Ajoutez Éléments de travail (lecture) pour les consulter ou Éléments de travail (lecture et écriture) pour les modifier",
   "c9014c5d02389c14": "chaque organisation s’authentifie avec son propre jeton dans az et lors des lectures directes",
   "eca00c837b4b287f": ["Jeton ", ["host"]],
   "e42b6d84d3fa8916": ["Valeur non reconnue. Essayez ", ["example"], "."],

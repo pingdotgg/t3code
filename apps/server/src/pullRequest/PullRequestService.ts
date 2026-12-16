@@ -1576,12 +1576,13 @@ const make = Effect.gen(function* () {
               host,
               viewerKey,
               kind,
-              viewer: viewer as string | null,
+              viewer,
               error: null as PullRequestProviderError | null,
             })),
             Effect.tap((result) =>
               Effect.map(Clock.currentTimeMillis, (at) => {
-                if (generation === viewerGeneration) viewersByKey.set(viewerKey, { at, result });
+                if (generation === viewerGeneration && result.viewer !== null)
+                  viewersByKey.set(viewerKey, { at, result });
               }),
             ),
             Effect.catch((error) =>
@@ -1662,7 +1663,7 @@ const make = Effect.gen(function* () {
   const matchesRowFilters = (
     item: ProviderChangeRequest,
     filters: PullRequestListFilters | undefined,
-    viewer: string,
+    viewer: string | null,
   ): boolean => {
     if (filters === undefined) return true;
     const labels = new Set(item.labels.map((label) => label.name.trim().toLowerCase()));
@@ -1688,15 +1689,19 @@ const make = Effect.gen(function* () {
   const toEntry = (input: {
     readonly project: SupportedProject;
     readonly item: ProviderChangeRequest;
-    readonly viewer: string;
+    readonly viewer: string | null;
     readonly observedAt: number;
   }): PullRequestListEntry => {
-    const viewer = input.viewer.toLowerCase();
+    const viewer = input.viewer?.toLowerCase();
     return {
       ...(input.item.stack === undefined ? {} : { stack: input.item.stack }),
       provider: input.project.api.kind,
       host: input.project.host,
-      ...(input.project.viewerKey === input.project.host ? {} : { viewer: input.viewer }),
+      ...(input.viewer === null
+        ? { viewerUnavailable: true }
+        : input.project.viewerKey === input.project.host
+          ? {}
+          : { viewer: input.viewer }),
       projectId: input.project.project.id,
       projectTitle: input.project.project.title,
       repository: input.project.repository,
@@ -1722,6 +1727,7 @@ const make = Effect.gen(function* () {
         : { checksState: input.item.checksState }),
       ...(input.item.visibility === undefined ? {} : { visibility: input.item.visibility }),
       viewerReviewRequested:
+        viewer !== undefined &&
         input.item.author?.login.toLowerCase() !== viewer &&
         input.item.reviewRequestLogins.some((login) => login.toLowerCase() === viewer),
       labels: input.item.labels,
@@ -1749,12 +1755,16 @@ const make = Effect.gen(function* () {
     }
 
     const viewerResults = yield* resolveViewers(projects, viewerRoots);
-    const viewerByKey = new Map<string, string>();
+    const viewerRequired =
+      involvement !== "all" || /^@?me$/iu.test(input.filters?.author?.trim() ?? "");
+    const viewerByKey = new Map<string, string | null>();
     // Hosts keep one viewer each for clients; rows of a narrower viewer scope carry their own.
     const viewers: Record<string, string> = {};
     for (const result of viewerResults) {
+      if (result.error === null && (result.viewer !== null || !viewerRequired)) {
+        viewerByKey.set(result.viewerKey, result.viewer);
+      }
       if (result.viewer === null) continue;
-      viewerByKey.set(result.viewerKey, result.viewer);
       if (result.viewerKey === result.host) viewers[result.host] = result.viewer;
       else viewers[result.host] ??= result.viewer;
     }
@@ -1768,7 +1778,7 @@ const make = Effect.gen(function* () {
     const providers: ReadonlyArray<PullRequestProviderSummary> = [
       ...[...resultsByHost].map(([host, results]) => {
         const capabilities = projects.find((project) => project.host === host)?.api.capabilities;
-        const configured = results.some((result) => result.viewer !== null);
+        const configured = results.some((result) => viewerByKey.has(result.viewerKey));
         const failed = results.find((result) => result.error !== null)?.error ?? null;
         return {
           host,
@@ -1798,24 +1808,30 @@ const make = Effect.gen(function* () {
         ? projects
         : projects.filter(({ cursorKey }) => continuation.has(cursorKey));
     const readable = selected.filter(({ viewerKey }) => viewerByKey.has(viewerKey));
+    const nextCursors: Record<string, string> = {};
     const unreadable = selected
       .filter(({ viewerKey }) => !viewerByKey.has(viewerKey))
-      .map(({ project, repository, viewerKey }) => ({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: repositoryReadError(
-          repository,
-          viewerResults.find((result) => result.viewerKey === viewerKey)?.error,
-        ),
-      }));
+      .map(({ project, repository, viewerKey, cursorKey }) => {
+        // Another organization on this host may have answered using a different credential.
+        const cursor = input.cursors?.[cursorKey];
+        if (cursor !== undefined) nextCursors[cursorKey] = cursor;
+        return {
+          projectId: project.id,
+          projectTitle: project.title,
+          message: repositoryReadError(
+            repository,
+            viewerResults.find((result) => result.viewerKey === viewerKey)?.error,
+          ),
+        };
+      });
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
         viewers: viewers as PullRequestListResult["viewers"],
         providers,
         entries: [],
         errors: unreadable,
-        truncated: false,
-        nextCursors: {},
+        truncated: Object.keys(nextCursors).length > 0,
+        nextCursors,
       };
       const errors = viewerResults.flatMap((result) =>
         result.error === null || !selected.some(({ viewerKey }) => viewerKey === result.viewerKey)
@@ -1842,7 +1858,7 @@ const make = Effect.gen(function* () {
       cursor: ListCursor | undefined,
     ): Effect.Effect<RepositoryBatch> => {
       {
-        const viewer = viewerByKey.get(project.viewerKey)!;
+        const viewer = viewerByKey.get(project.viewerKey) ?? null;
         const key = project.cursorKey;
         return project.api
           .listChangeRequests({
@@ -1851,7 +1867,7 @@ const make = Effect.gen(function* () {
             host: project.host,
             state: input.state,
             involvement,
-            viewer,
+            viewer: viewer ?? "",
             limit,
             query: input.query,
             filters: input.filters,
@@ -1955,7 +1971,7 @@ const make = Effect.gen(function* () {
       const separately = () =>
         Effect.forEach(chunk, readRepository, { concurrency: REPOSITORY_CONCURRENCY });
       if (readAcross === undefined) return separately();
-      const viewer = viewerByKey.get(first.viewerKey)!;
+      const viewer = viewerByKey.get(first.viewerKey) ?? null;
       const cursor = cursorOf(first);
       return readAcross({
         cwd: first.project.workspaceRoot,
@@ -1963,7 +1979,7 @@ const make = Effect.gen(function* () {
         repositories: chunk.map((project) => project.repository),
         state: input.state,
         involvement,
-        viewer,
+        viewer: viewer ?? "",
         limit,
         query: input.query,
         filters: input.filters,
@@ -2056,14 +2072,20 @@ const make = Effect.gen(function* () {
     }
     const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
 
-    const nextCursors: Record<string, string> = {};
-    // A repository whose host could not be read this time is retried from where it stopped.
-    for (const { host, cursorKey } of selected) {
-      const cursor = input.cursors?.[cursorKey];
-      if (viewers[host] === undefined && cursor !== undefined) nextCursors[cursorKey] = cursor;
-    }
+    const answered = new Set<string>();
     for (const batch of batches) {
       if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
+      if (batch.errors.length === 0) answered.add(batch.key);
+    }
+    const repositoryViewers: Record<string, string | null> = {};
+    for (const project of readable) {
+      if (
+        project.api.viewerScope !== undefined &&
+        project.repositoryKey !== null &&
+        answered.has(project.cursorKey)
+      ) {
+        repositoryViewers[project.repositoryKey] = viewerByKey.get(project.viewerKey) ?? null;
+      }
     }
     const entries = batches
       .flatMap((batch) => batch.entries)
@@ -2082,6 +2104,7 @@ const make = Effect.gen(function* () {
 
     return {
       viewers: viewers as PullRequestListResult["viewers"],
+      ...(Object.keys(repositoryViewers).length === 0 ? {} : { repositoryViewers }),
       providers,
       entries,
       errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],

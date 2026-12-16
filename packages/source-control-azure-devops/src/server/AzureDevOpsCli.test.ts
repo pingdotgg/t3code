@@ -30,7 +30,12 @@ const layerSupport = Layer.mergeAll(
   TestSourceControlHost.layer({
     // No remotes: these cases leave `--detect true` to az.
     process: {
-      run: (input) => (input.command === "git" ? mockGit() : mockRun(input)),
+      run: (input) =>
+        input.command === "git"
+          ? mockGit()
+          : input.operation === "AzureDevOpsCli.readDefaults"
+            ? Effect.succeed(processOutput(""))
+            : mockRun(input),
     },
   }),
   NodeServices.layer,
@@ -556,8 +561,14 @@ describe("scopeAzureCliArgs", () => {
 });
 
 describe("primaryRemoteUrl", () => {
-  const remotes = (...entries: ReadonlyArray<readonly [string, string]>) =>
-    entries.map(([name, url]) => `${name}\t${url} (fetch)\n${name}\tpush-url (push)\n`).join("");
+  const remotes = (...entries: ReadonlyArray<readonly [string, string, ...string[]]>) =>
+    entries
+      .map(
+        ([name, fetch, ...push]) =>
+          `${name}\t${fetch} (fetch)\n` +
+          (push.length === 0 ? [fetch] : push).map((url) => `${name}\t${url} (push)\n`).join(""),
+      )
+      .join("");
   const azure = (name: string) => [name, `https://dev.azure.com/${name}/P/_git/R`] as const;
 
   it.each([
@@ -567,10 +578,14 @@ describe("primaryRemoteUrl", () => {
       remotes(["github", "https://github.com/acme/repo"], azure("zebra"), azure("alpha")),
       azure("zebra")[1],
     ],
-    // A non-Azure origin leaves detection to az rather than scoping another repository.
+    [remotes(["origin", "https://github.com/acme/repo"], azure("upstream")), azure("upstream")[1]],
     [
-      remotes(azure("upstream"), ["origin", "https://github.com/acme/repo"]),
-      "https://github.com/acme/repo",
+      remotes(["origin", "https://github.com/acme/repo", azure("first")[1], azure("last")[1]]),
+      azure("last")[1],
+    ],
+    [
+      "no-url\t\n" + remotes(["mirror", "ssh://git@gitlab.example/acme/repo"], azure("upstream")),
+      azure("upstream")[1],
     ],
     [
       "origin\tssh://git@github.com/acme/repo (fetch)\norigin\tssh://git@github.com/acme/repo (push)\n" +

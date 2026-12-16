@@ -19890,7 +19890,7 @@
   "027d70661a6fc7ac": "Genomsök Git- och värdintegrationer igen",
   "847dfcd39ed0f9a5": "Anslut en miljö för att granska dess versionshanteringsverktyg och värdintegrationer.",
   "f3cd1ab45268f350": "läs- och skrivåtkomst till pull requests och innehåll",
-  "227aec079fdefc5f": "behörigheten Code (Read & write) i den organisationen",
+  "368caec7623b43a4": "omfånget Kod (läs och skriv) i den organisationen. Lägg till Arbetsobjekt (läs) för att visa arbetsobjekt eller Arbetsobjekt (läs och skriv) för att redigera dem",
   "c9014c5d02389c14": "varje organisation autentiserar sig med sin egen token i az och vid direkta läsningar",
   "eca00c837b4b287f": ["Token för ", ["host"]],
   "e42b6d84d3fa8916": ["Känns inte igen. Prova ", ["example"], "."],

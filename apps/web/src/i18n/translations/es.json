@@ -19993,7 +19993,7 @@
   "027d70661a6fc7ac": "Volver a escanear Git y las integraciones de hosting",
   "847dfcd39ed0f9a5": "Conecta un entorno para inspeccionar sus herramientas de control de versiones e integraciones de hosting.",
   "f3cd1ab45268f350": "acceso de lectura y escritura a pull requests y contenido",
-  "227aec079fdefc5f": "el ámbito Code (Read & write) en esa organización",
+  "368caec7623b43a4": "el ámbito Código (lectura y escritura) en esa organización. Añade Elementos de trabajo (lectura) para verlos o Elementos de trabajo (lectura y escritura) para editarlos",
   "c9014c5d02389c14": "cada organización se autentica con su propio token en az y en las lecturas directas",
   "eca00c837b4b287f": ["Token de ", ["host"]],
   "e42b6d84d3fa8916": ["No se reconoce. Prueba con ", ["example"], "."],

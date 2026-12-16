@@ -20069,7 +20069,7 @@
   "027d70661a6fc7ac": "Git- und Hosting-Integrationen erneut scannen",
   "847dfcd39ed0f9a5": "Verbinde eine Umgebung, um ihre Versionskontroll-Tools und Hosting-Integrationen zu untersuchen.",
   "f3cd1ab45268f350": "Lese- und Schreibzugriff auf Pull Requests und Inhalte",
-  "227aec079fdefc5f": "den Bereich Code (Read & write) in dieser Organisation",
+  "368caec7623b43a4": "den Bereich Code (Lesen und Schreiben) in dieser Organisation. Füge Arbeitselemente (Lesen) zum Anzeigen oder Arbeitselemente (Lesen und Schreiben) zum Bearbeiten hinzu",
   "c9014c5d02389c14": "jede Organisation authentifiziert sich mit ihrem eigenen Token in az und bei direkten Lesezugriffen",
   "eca00c837b4b287f": [["host"], "-Token"],
   "e42b6d84d3fa8916": ["Nicht erkannt. Versuchen Sie ", ["example"], "."],

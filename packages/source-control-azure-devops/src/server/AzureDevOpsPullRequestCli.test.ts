@@ -23,6 +23,9 @@ const mockedGetJson = vi.fn<AzureDevOpsRest.AzureDevOpsRest["Service"]["getJson"
 const ACME_REMOTE = "https://dev.azure.com/acme/platform/_git/web";
 const SAVED_ACME = Redacted.make("acme-pat");
 const mockedResolveCheckoutRemote = vi.fn(() => Effect.succeed(ACME_REMOTE));
+const mockedReadDefaults = vi.fn<AzureDevOpsCli.AzureDevOpsCli["Service"]["readDefaults"]>(() =>
+  Effect.succeed(null),
+);
 const mockedSavedToken = vi.fn<
   AzureDevOpsCredentials.AzureDevOpsCredentials["Service"]["savedToken"]
 >(() => Effect.succeedNone);
@@ -33,6 +36,7 @@ const layer = it.layer(
       Layer.mock(AzureDevOpsCli.AzureDevOpsCli)({
         execute: mockedExecute,
         resolveCheckoutRemote: mockedResolveCheckoutRemote,
+        readDefaults: mockedReadDefaults,
       }),
     ),
     Layer.provide(Layer.mock(AzureDevOpsRest.AzureDevOpsRest)({ getJson: mockedGetJson })),
@@ -390,6 +394,18 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("returns an unknown viewer when a saved token lists no authored pull requests", () =>
+    Effect.gen(function* () {
+      mockedSavedToken.mockReturnValue(Effect.succeedSome(SAVED_ACME));
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]")));
+      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+
+      assert.isNull(yield* cli.getViewer({ cwd: "/w" }));
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
+      expect(argsOfCall(0)).toEqual(expect.arrayContaining(["--creator", "me"]));
+    }),
+  );
+
   it.effect(
     "uses the selected project remote for the viewer even when checkout detection selects another organization",
     () =>
@@ -703,48 +719,52 @@ layer("AzureDevOpsPullRequestCli.layer", (it) => {
       }),
   );
 
-  it.effect("reads through az when REST cannot answer", () =>
-    Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(json({ value: [] }))));
-      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
+  it.effect.each(["unavailable", "invalid"] as const)(
+    "returns CLI comments when REST is %s",
+    (rest) =>
+      Effect.gen(function* () {
+        if (rest === "invalid") mockedGetJson.mockReturnValueOnce(Effect.succeedSome("not-json"));
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              json({
+                value: [
+                  {
+                    id: 19,
+                    comments: [
+                      {
+                        id: 3,
+                        content: "Check this branch",
+                        publishedDate: "2026-07-01T00:00:00Z",
+                      },
+                    ],
+                  },
+                ],
+              }),
+            ),
+          ),
+        );
+        const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
 
-      const threads = yield* cli.listThreads({
-        cwd: "/w",
-        location: {
-          project: "platform",
-          repository: "web",
-          apiUrl: "https://dev.azure.com/acme/p1/_apis/git/repositories/r1",
-        },
-        number: 42,
-      });
+        const threads = yield* cli.listThreads({
+          cwd: "/w",
+          location: {
+            project: "platform",
+            repository: "web",
+            apiUrl: "https://dev.azure.com/acme/p1/_apis/git/repositories/r1",
+          },
+          number: 42,
+        });
 
-      assert.deepStrictEqual(threads, []);
-      expect(mockedGetJson.mock.calls[0]?.[0].url).toBe(
-        "https://dev.azure.com/acme/p1/_apis/git/repositories/r1/pullRequests/42/threads",
-      );
-      expect(mockedExecute.mock.calls[0]?.[0].args).toContain("pullRequestThreads");
-    }),
-  );
-
-  it.effect("reads through az when the REST answer does not decode", () =>
-    Effect.gen(function* () {
-      mockedGetJson.mockReturnValueOnce(Effect.succeedSome("not-json"));
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output(json({ value: [] }))));
-      const cli = yield* AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli;
-
-      const threads = yield* cli.listThreads({
-        cwd: "/w",
-        location: {
-          project: "platform",
-          repository: "web",
-          apiUrl: "https://dev.azure.com/acme/p1/_apis/git/repositories/r1",
-        },
-        number: 42,
-      });
-
-      assert.deepStrictEqual(threads, []);
-      expect(mockedExecute).toHaveBeenCalledTimes(1);
-    }),
+        expect(threads.map(({ id, body }) => ({ id, body }))).toEqual([
+          { id: "19:3", body: "Check this branch" },
+        ]);
+        expect(mockedGetJson.mock.calls[0]?.[0].url).toBe(
+          "https://dev.azure.com/acme/p1/_apis/git/repositories/r1/pullRequests/42/threads",
+        );
+        expect(argsOfCall(0)).toContain("pullRequestThreads");
+        expect(mockedExecute).toHaveBeenCalledTimes(1);
+      }),
   );
 
   it.effect("refuses a reviewer az would read as a flag, before running anything", () =>

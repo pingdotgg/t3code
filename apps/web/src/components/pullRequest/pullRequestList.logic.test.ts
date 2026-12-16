@@ -113,6 +113,13 @@ describe("pull request involvement filtering", () => {
         viewer: "gus@globex.dev",
         author: { login: "ana@acme.dev", name: null, avatarUrl: null },
       }),
+      entry({
+        number: 3,
+        provider: azure,
+        host: "dev.azure.com",
+        viewerUnavailable: true,
+        author: { login: "ana@acme.dev", name: null, avatarUrl: null },
+      }),
     ];
     expect(
       filterPullRequestsByInvolvement(rows, { "dev.azure.com": "ana@acme.dev" }, "authored").map(

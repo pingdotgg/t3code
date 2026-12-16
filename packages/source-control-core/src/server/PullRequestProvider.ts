@@ -414,16 +414,18 @@ export interface PullRequestProviderApi {
    */
   readonly servesHost?: (host: string) => boolean;
 
+  /** A null viewer means authenticated reads are available but the account could not be named. */
   readonly getViewer: (input: {
     readonly cwd: string;
     readonly host?: string;
     readonly remoteUrl?: string;
-  }) => Effect.Effect<string, PullRequestProviderError>;
+  }) => Effect.Effect<string | null, PullRequestProviderError>;
 
   readonly listChangeRequests: (
     input: ProviderRepositoryRef & {
       readonly state: PullRequestListState;
       readonly involvement: PullRequestInvolvement;
+      /** Empty only for account-independent reads after an authenticated, unnamed viewer lookup. */
       readonly viewer: string;
       readonly limit: number;
       /** Hosts may ignore unsupported search; the caller filters returned rows. */

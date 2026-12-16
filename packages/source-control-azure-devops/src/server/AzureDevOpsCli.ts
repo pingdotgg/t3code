@@ -263,6 +263,13 @@ export class AzureDevOpsCli extends Context.Service<
       readonly cwd: string;
       readonly timeoutMs?: number;
     }) => Effect.Effect<string | null, AzureDevOpsRemoteDiscoveryError>;
+    readonly readDefaults: (input: {
+      readonly cwd: string;
+      readonly timeoutMs?: number;
+    }) => Effect.Effect<
+      { readonly organization: string; readonly project?: string } | null,
+      AzureDevOpsCliError
+    >;
     readonly execute: (input: {
       readonly cwd: string;
       readonly args: ReadonlyArray<string>;
@@ -435,11 +442,13 @@ function parseCheckoutRemotes(output: string) {
   for (const line of output.split("\n")) {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
+    // Git lists remotes configured with only a refspec as a name and an empty URL.
+    if (/^\S+\t?[\r]?$/u.test(line)) continue;
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
     const match = /^(\S+)\t(\S+(?: +\S+)*?) \((fetch|push)\)(?: \[[^[\]]+\])?$/u.exec(trimmed);
     if (!match?.[1] || !match[2]) return null;
     const urls = match[3] === "fetch" ? fetch : push;
-    if (!urls.has(match[1])) urls.set(match[1], match[2]);
+    if (urls === push || !urls.has(match[1])) urls.set(match[1], match[2]);
   }
   return { fetch, push };
 }
@@ -456,7 +465,6 @@ function selectCheckoutRemote({
   if (originPush !== undefined && isAzCandidate(originPush)) return originPush;
   return (
     [...push.values()].find(isAzCandidate) ??
-    origin ??
     [...fetch.values()].find((url) => scopeFromRemoteUrl(url) !== null) ??
     null
   );
@@ -468,31 +476,26 @@ export function primaryRemoteUrl(output: string) {
   return remotes === null ? null : selectCheckoutRemote(remotes);
 }
 
-// The extension's `is_vsts_url_candidate`, with Python's `urlparse` reduced to what it checks.
 const isAzCandidate = (url: string): boolean => {
-  let lower = url.toLowerCase();
-  // `uri_parse` gives the newer SSH remotes, which lack a scheme, one.
-  if (
-    !lower.startsWith("ssh:") &&
-    (lower.includes("vs-ssh.visualstudio.com") || lower.includes("ssh.dev.azure.com"))
-  ) {
-    lower = `ssh://${lower}`;
-  }
-  const scheme = /^([a-z][a-z0-9+.-]*):/.exec(lower)?.[1] ?? "";
-  const rest = scheme.length === 0 ? lower : lower.slice(scheme.length + 1);
-  const authority = rest.startsWith("//") ? (/^\/\/([^/?#]*)/.exec(rest)?.[1] ?? "") : null;
-  if (URL.parse(lower)?.hostname === "github.com") return false;
-  const path =
-    (authority === null ? rest : rest.slice(authority.length + 2)).split(/[?#]/)[0] ?? "";
-  return path.includes("/_git/") || path.includes("/_ssh/") || scheme === "ssh";
+  const remote = parseCheckoutRemoteUrl(url);
+  if (remote === null || remote.hostname === "github.com") return false;
+  const path = remote.pathname.toLowerCase();
+  if (path.includes("/_git/") || path.includes("/_ssh/")) return true;
+  return (
+    remote.protocol === "ssh:" &&
+    (remote.hostname === "ssh.dev.azure.com" || remote.hostname === "vs-ssh.visualstudio.com")
+  );
 };
+
+function parseCheckoutRemoteUrl(remote: string) {
+  const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/u.exec(remote);
+  return URL.parse(remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote);
+}
 
 function scopeFromRemoteUrl(remote: string) {
   try {
-    const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/u.exec(remote);
-    const url = new URL(
-      remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote,
-    );
+    const url = parseCheckoutRemoteUrl(remote);
+    if (url === null) return null;
     const legacy = url.hostname.endsWith(".visualstudio.com");
     const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
     let organization: string | undefined;
@@ -540,24 +543,22 @@ const remoteOf = (input: { readonly remoteUrl?: string }) =>
 const hasOption = (args: ReadonlyArray<string>, pattern: RegExp) =>
   args.some((arg) => pattern.test(arg));
 
+const ORGANIZATION_OPTION = /^(?:--organization|--org)(?:=|$)/u;
+
 function organizationArg(args: ReadonlyArray<string>): string | undefined {
-  const index = args.findIndex((arg) => /^(?:--organization|--org)(?:=|$)/u.test(arg));
+  const index = args.findIndex((arg) => ORGANIZATION_OPTION.test(arg));
   if (index === -1) return undefined;
   const arg = args[index]!;
   const equals = arg.indexOf("=");
   return equals === -1 ? args[index + 1] : arg.slice(equals + 1);
 }
 
-/** Whether `az` would run `--detect true`, which inspects the checkout from wherever `az` runs. */
-const detectsScope = (args: ReadonlyArray<string>) => {
-  const detect = args.indexOf("--detect");
-  return (
-    args[0] !== "account" &&
-    detect !== -1 &&
-    args[detect + 1] === "true" &&
-    !hasOption(args, /^(?:--organization|--org)(?:=|$)/u)
-  );
-};
+const needsOrganization = (args: ReadonlyArray<string>) =>
+  args[0] !== "account" && args.includes("--detect") && !hasOption(args, ORGANIZATION_OPTION);
+
+/** Whether `az` would inspect the checkout before applying its defaults. */
+const detectsScope = (args: ReadonlyArray<string>) =>
+  needsOrganization(args) && args[args.indexOf("--detect") + 1] === "true";
 
 /** Replaces `--detect true` with the scope of an Azure remote. */
 export function scopeAzureCliArgs(
@@ -565,9 +566,16 @@ export function scopeAzureCliArgs(
   remoteUrl: string,
 ): ReadonlyArray<string> {
   const scope = detectsScope(args) ? scopeFromRemoteUrl(remoteUrl) : null;
-  if (!scope) return args;
+  return scope === null ? args : pinScope(args, scope);
+}
+
+function pinScope(
+  args: ReadonlyArray<string>,
+  scope: { readonly organization: string; readonly project?: string; readonly repository?: string },
+) {
   const scoped = [...args, "--organization", scope.organization];
-  scoped[args.indexOf("--detect") + 1] = "false";
+  const detect = args.indexOf("--detect");
+  if (detect !== -1) scoped[detect + 1] = "false";
   // PR-ID commands and devops invoke accept only organization scope.
   const acceptsProject =
     args[0] === "repos" &&
@@ -576,11 +584,52 @@ export function scopeAzureCliArgs(
       (args[1] === "pr" && (args[2] === "list" || args[2] === "create")));
   if (!acceptsProject) return scoped;
   // Joined so a name starting with `-` stays the option's value.
-  if (!hasOption(args, /^(?:--project|-p)(?:=|$)/u)) scoped.push(`--project=${scope.project}`);
-  if (args[1] !== "create" && !hasOption(args, /^(?:--repository|-r)(?:=|$)/u)) {
+  if (scope.project !== undefined && !hasOption(args, /^(?:--project|-p)(?:=|$)/u)) {
+    scoped.push(`--project=${scope.project}`);
+  }
+  if (
+    scope.repository !== undefined &&
+    args[1] !== "create" &&
+    !hasOption(args, /^(?:--repository|-r)(?:=|$)/u)
+  ) {
     scoped.push(`--repository=${scope.repository}`);
   }
   return scoped;
+}
+
+function cliDefaults(output: string) {
+  const defaults = new Map<string, string>();
+  let inDefaults = false;
+  for (const line of output.split(/\r?\n/u)) {
+    const section = /^\[([^\]]+)\]\s*$/u.exec(line);
+    if (section) inDefaults = section[1] === "defaults";
+    if (!inDefaults) continue;
+    const entry = /^(organization|project)\s*=\s*(.*)$/u.exec(line);
+    if (entry?.[1] && entry[2]) defaults.set(entry[1], entry[2].trim());
+  }
+  return defaults;
+}
+
+function wslCredentialEnvironment(
+  environment: NodeJS.ProcessEnv,
+  extensionDir: string,
+): NodeJS.ProcessEnv {
+  const forwarded = [
+    "AZURE_DEVOPS_EXT_PAT/w",
+    "AZURE_CONFIG_DIR/pw",
+    NodePath.win32.isAbsolute(extensionDir) && !extensionDir.startsWith("/")
+      ? "AZURE_EXTENSION_DIR/w"
+      : "AZURE_EXTENSION_DIR/pw",
+  ];
+  const overridden = new Set(forwarded.map((entry) => entry.split("/")[0]));
+  return {
+    WSLENV: [
+      ...(environment.WSLENV ?? "")
+        .split(":")
+        .filter((entry) => entry.length > 0 && !overridden.has(entry.split("/")[0])),
+      ...forwarded,
+    ].join(":"),
+  };
 }
 
 const classifyAzFailure = (stderr: string): VcsProcessExitFailureKind | null => {
@@ -691,7 +740,10 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const scope = yield* Scope.Scope;
   const environment = yield* HostProcess.Environment;
-  const extensionDir =
+  const isWsl =
+    (yield* HostProcess.Platform) === "linux" &&
+    (environment.WSL_DISTRO_NAME !== undefined || environment.WSL_INTEROP !== undefined);
+  const localExtensionDir =
     environment.AZURE_EXTENSION_DIR ||
     NodePath.join(
       environment.AZURE_CONFIG_DIR || NodePath.join(yield* HostProcess.HomeDirectory, ".azure"),
@@ -714,6 +766,103 @@ export const make = Effect.gen(function* () {
   );
 
   const invocation = yield* azureCliInvocation();
+
+  const readDefaults: AzureDevOpsCli["Service"]["readDefaults"] = Effect.fn(
+    "AzureDevOpsCli.readDefaults",
+  )(function* (input) {
+    const context = {
+      operation: "execute",
+      command: "az",
+      cwd: input.cwd,
+      argumentCount: 3,
+    } as const;
+    const output = yield* process
+      .run({
+        operation: "AzureDevOpsCli.readDefaults",
+        command: invocation.command,
+        args: [...invocation.args, "devops", "configure", "--list", "--only-show-errors"],
+        cwd: input.cwd,
+        ...(invocation.env === undefined ? {} : { env: invocation.env }),
+        timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
+        maxOutputBytes: 64 * 1024,
+      })
+      .pipe(Effect.mapError((cause) => AzureDevOpsCommandFailedError.fromVcsError(context, cause)));
+    if (output.stdoutTruncated || output.stdoutInvalidUtf8) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "Azure DevOps CLI defaults output was incomplete or invalid",
+      });
+    }
+    const defaults = cliDefaults(output.stdout);
+    const organization = defaults.get("organization");
+    // Azure DevOps Server URLs stay with the CLI's native defaults.
+    if (organization === undefined || azureDevOpsOrganizationKey(organization) === null)
+      return null;
+    const url = URL.parse(organization);
+    if (url?.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "The Azure DevOps CLI default is not an HTTPS organization URL",
+      });
+    }
+    const project = defaults.get("project");
+    if (project !== undefined && /^@|[\p{Cc}]/u.test(project)) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "The Azure DevOps CLI project default cannot be passed as a command option",
+      });
+    }
+    return { organization, ...(project ? { project } : {}) };
+  });
+
+  let wslExtensionDir = environment.AZURE_EXTENSION_DIR;
+  const credentialExtensionDir = Effect.fn("AzureDevOpsCli.credentialExtensionDir")(function* (
+    context: Pick<
+      AzureDevOpsSavedTokenUnreadableError,
+      "operation" | "command" | "cwd" | "argumentCount"
+    >,
+  ) {
+    if (!isWsl) return localExtensionDir;
+    if (wslExtensionDir) return wslExtensionDir;
+    // The az on PATH can be a Windows launcher. Ask that installation for its extension path.
+    const output = yield* process
+      .run({
+        operation: "AzureDevOpsCli.extensionPath",
+        command: invocation.command,
+        args: [
+          ...invocation.args,
+          "extension",
+          "show",
+          "--name",
+          "azure-devops",
+          "--query",
+          "path",
+          "--output",
+          "tsv",
+          "--only-show-errors",
+        ],
+        cwd: context.cwd,
+        timeoutMs: AZ_TIMEOUT_MS,
+        maxOutputBytes: 16 * 1024,
+      })
+      .pipe(Effect.mapError((cause) => AzureDevOpsCommandFailedError.fromVcsError(context, cause)));
+    const path = output.stdout.trim();
+    const pathApi = path.startsWith("/") ? NodePath.posix : NodePath.win32;
+    if (
+      output.stdoutTruncated ||
+      output.stdoutInvalidUtf8 ||
+      !pathApi.isAbsolute(path) ||
+      /[\p{Cc}]/u.test(path) ||
+      pathApi.basename(path) !== "azure-devops"
+    ) {
+      return yield* new AzureDevOpsCommandFailedError({
+        ...context,
+        cause: "The Azure DevOps extension path could not be determined",
+      });
+    }
+    wslExtensionDir = pathApi.dirname(path);
+    return wslExtensionDir;
+  });
 
   const resolveCheckoutRemote: AzureDevOpsCli["Service"]["resolveCheckoutRemote"] = Effect.fn(
     "AzureDevOpsCli.resolveCheckoutRemote",
@@ -779,8 +928,10 @@ export const make = Effect.gen(function* () {
         Effect.mapError((cause) => new AzureDevOpsSavedTokenUnreadableError({ ...context, cause })),
       );
     if (Option.isNone(saved)) return invocation.env;
+    const extensionDir = yield* credentialExtensionDir(context);
     return {
       ...invocation.env,
+      ...(isWsl ? wslCredentialEnvironment(environment, extensionDir) : {}),
       AZURE_CONFIG_DIR: yield* isolatedConfigDir.pipe(
         Effect.mapError((cause) => new AzureDevOpsCommandFailedError({ ...context, cause })),
       ),
@@ -804,7 +955,7 @@ export const make = Effect.gen(function* () {
           : detect
             ? ((yield* PullRequestCheckoutRemote) ?? (yield* resolveCheckoutRemote(input)))
             : null;
-      const args = remoteUrl === null ? input.args : scopeAzureCliArgs(input.args, remoteUrl);
+      let args = remoteUrl === null ? input.args : scopeAzureCliArgs(input.args, remoteUrl);
       if (
         detect &&
         args === input.args &&
@@ -815,6 +966,10 @@ export const make = Effect.gen(function* () {
           ...context,
           cause: "The selected Azure DevOps remote cannot scope this command",
         });
+      }
+      if ((remoteUrl === null || !isAzCandidate(remoteUrl)) && needsOrganization(args)) {
+        const defaults = yield* readDefaults(input);
+        if (defaults !== null) args = pinScope(args, defaults);
       }
       const env = yield* credentialEnvironment(organizationArg(args), context);
       return yield* process
@@ -907,7 +1062,9 @@ export const make = Effect.gen(function* () {
     const canBatch =
       batchArgs !== undefined &&
       input.commands.length > 1 &&
-      input.commands.every((args) => !detectsScope(args) && organizationArg(args) === organization);
+      input.commands.every(
+        (args) => !needsOrganization(args) && organizationArg(args) === organization,
+      );
     const answered = canBatch
       ? yield* executeBatch({ ...input, batchArgs, organization }).pipe(
           Effect.orElseSucceed(() => []),
@@ -980,6 +1137,7 @@ export const make = Effect.gen(function* () {
 
   return AzureDevOpsCli.of({
     resolveCheckoutRemote,
+    readDefaults,
     execute,
     executeAll,
     listPullRequests: Effect.fn("AzureDevOpsCli.listPullRequests")(function (input) {

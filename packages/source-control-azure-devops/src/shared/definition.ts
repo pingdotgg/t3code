@@ -109,7 +109,8 @@ export const definition = defineSourceControl({
     cliLabel: "Azure CLI",
     loginCommand: "az login",
     tokenEnvVar: "AZURE_DEVOPS_EXT_PAT",
-    tokenAccess: "the Code (Read & write) scope in that organization",
+    tokenAccess:
+      "the Code (Read & write) scope in that organization. Add Work Items (Read) to view work items or Work Items (Read & write) to edit them",
     newTokenUrl: (organization) => `https://${organization}/_usersSettings/tokens`,
     tokenKey: {
       label: "Organization",

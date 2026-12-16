@@ -1259,6 +1259,7 @@ it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
     const listedAs: Record<string, string> = {};
     const usedRemotes: Record<string, string | undefined> = {};
     const azure = SourceControlProviderKind.make("azure-devops");
+    let globexUnavailable = false;
     const service = yield* makeService({
       projects: [
         project({
@@ -1297,9 +1298,18 @@ it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
             return url.protocol === "https:" ? (url.pathname.split("/")[1] ?? null) : null;
           },
           getViewer: ({ cwd, remoteUrl }) =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               usedRemotes[cwd] = remoteUrl;
-              return viewerFor[cwd] ?? "unknown";
+              return globexUnavailable && cwd === "/globex"
+                ? Effect.fail(
+                    new PullRequestProviderError({
+                      provider: azure,
+                      operation: "getViewer",
+                      reason: "failed",
+                      detail: "Viewer unavailable",
+                    }),
+                  )
+                : Effect.succeed(viewerFor[cwd] ?? "unknown");
             }),
           getChangeRequest: () =>
             Effect.gen(function* () {
@@ -1317,7 +1327,7 @@ it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
                     author: { login: input.viewer, name: null, avatarUrl: null },
                   },
                 ],
-                truncated: false,
+                truncated: input.cursor === undefined,
                 continues: true,
               };
             }),
@@ -1334,6 +1344,11 @@ it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
       "/legacy": remotes.unscoped,
     });
     assert.equal(result.viewers["dev.azure.com"], "legacy@dev.example");
+    assert.deepStrictEqual(result.repositoryViewers, {
+      "dev.azure.com/acme/p/web": "ana@acme.dev",
+      "dev.azure.com/globex/p/web": "gus@globex.dev",
+      "dev.azure.com/legacy/p/web": "legacy@dev.example",
+    });
     assert.deepStrictEqual(
       result.entries.map((entry) => [entry.projectTitle, entry.viewer]).toSorted(),
       [
@@ -1351,6 +1366,86 @@ it.effect("keeps scoped Azure viewers separate from the host viewer", () =>
       number: row.number,
     });
     assert.equal(detail.body, "Acme detail");
+
+    globexUnavailable = true;
+    yield* TestClock.adjust("11 minutes");
+    const next = yield* service.list({
+      state: "open",
+      involvement: "authored",
+      cursors: result.nextCursors,
+    });
+    const [cursor] = Object.keys(next.nextCursors);
+    assert.deepStrictEqual(
+      next.errors.map(({ projectId }) => projectId),
+      ["p2"],
+    );
+    assert.deepStrictEqual(Object.values(next.repositoryViewers ?? {}).toSorted(), [
+      "ana@acme.dev",
+      "legacy@dev.example",
+    ]);
+    assert.lengthOf(Object.keys(next.nextCursors), 1);
+    assert.isDefined(cursor);
+    assert.strictEqual(next.nextCursors[cursor!], result.nextCursors[cursor!]);
+  }),
+);
+
+it.effect("lists Azure PRs while the saved token account is unknown", () =>
+  Effect.gen(function* () {
+    const azure = SourceControlProviderKind.make("azure-devops");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "Acme",
+          workspaceRoot: "/acme",
+          repository: "acme/p/web",
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+        project({
+          id: "p2",
+          title: "Globex",
+          workspaceRoot: "/globex",
+          repository: "globex/p/web",
+          provider: azure,
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(azure, {
+          ...keyedByCanonicalKey,
+          viewerScope: ({ remoteUrl }) => new URL(remoteUrl).pathname.split("/")[1] ?? null,
+          getViewer: ({ cwd }) => Effect.succeed(cwd === "/acme" ? "octocat" : null),
+          listChangeRequests: ({ cwd, viewer }) => {
+            if (cwd === "/globex") assert.strictEqual(viewer, "");
+            return Effect.succeed({
+              items: cwd === "/acme" ? [] : [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: true,
+            });
+          },
+        }),
+      ],
+    });
+    const result = yield* service.list({ state: "open" });
+    assert.deepStrictEqual(result.repositoryViewers, {
+      "dev.azure.com/acme/p/web": "octocat",
+      "dev.azure.com/globex/p/web": null,
+    });
+    assert.deepStrictEqual(
+      result.entries.map(({ projectId, viewer, viewerUnavailable }) => ({
+        projectId,
+        viewer,
+        viewerUnavailable,
+      })),
+      [{ projectId: ProjectId.make("p2"), viewer: undefined, viewerUnavailable: true }],
+    );
+    const authored = yield* service.list({ state: "open", involvement: "authored" });
+    assert.lengthOf(authored.entries, 0);
+    assert.deepStrictEqual(
+      authored.errors.map(({ projectId }) => projectId),
+      ["p2"],
+    );
   }),
 );
 

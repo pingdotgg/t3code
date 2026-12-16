@@ -29,6 +29,7 @@ function setup(
   input: {
     readonly origin?: string;
     readonly pushUrl?: string;
+    readonly wsl?: NodeJS.ProcessEnv;
   } = {},
 ) {
   const gitOutput =
@@ -48,7 +49,10 @@ function setup(
     Layer.provideMerge(AzureDevOpsCredentials.layer),
     Layer.provideMerge(host),
     Layer.provide(NodeServices.layer),
-    Layer.provide(Layer.succeed(HostProcess.Environment, { AZURE_EXTENSION_DIR: "/ext" })),
+    Layer.provide(
+      Layer.succeed(HostProcess.Environment, input.wsl ?? { AZURE_EXTENSION_DIR: "/ext" }),
+    ),
+    Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
   );
   const save = (tokens: Record<string, SettingsSecretValue>) =>
     TestSourceControlHost.TestSourceControlHostSettings.use((settings) =>
@@ -186,6 +190,108 @@ describe("AzureDevOpsCredentials", () => {
 });
 
 describe("AzureDevOpsCli with a saved token", () => {
+  it.effect.each(["readable", "unreadable"] as const)(
+    "uses the CLI default organization outside Git with a %s saved token",
+    (kind) => {
+      const { git, layer, run, save } = setup();
+      git.mockReturnValueOnce(
+        Effect.succeed(
+          TestSourceControlHost.processOutput("", {
+            exitCode: ChildProcessSpawner.ExitCode(128),
+            stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+          }),
+        ),
+      );
+      run.mockReturnValueOnce(
+        Effect.succeed(
+          TestSourceControlHost.processOutput(
+            "[defaults]\norganization = https://dev.azure.com/acme\nproject = Demo Project\n",
+          ),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        yield* save(
+          kind === "readable"
+            ? savedTokens
+            : {
+                "dev.azure.com/acme": {
+                  provider: SecretProviderId.make("missing"),
+                  reference: "acme-pat",
+                },
+              },
+        );
+        const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+        const result = yield* Effect.result(
+          cli.execute({
+            cwd: "/outside-git",
+            args: ["repos", "show", "--detect", "true", "--repository=demo"],
+          }),
+        );
+        expect(run.mock.calls[0]?.[0].env).toBeUndefined();
+        if (kind === "unreadable") {
+          assert.strictEqual(result._tag, "Failure");
+          if (result._tag === "Failure") {
+            assert.strictEqual(result.failure._tag, "AzureDevOpsSavedTokenUnreadableError");
+          }
+          expect(run).toHaveBeenCalledTimes(1);
+          return;
+        }
+        assert.strictEqual(result._tag, "Success");
+        const command = run.mock.calls[1]?.[0];
+        expect(command?.args).toEqual([
+          "repos",
+          "show",
+          "--detect",
+          "false",
+          "--repository=demo",
+          "--organization",
+          "https://dev.azure.com/acme",
+          "--project=Demo Project",
+        ]);
+        expect(command?.env).toEqual({
+          AZURE_CONFIG_DIR: expect.stringContaining("t3code-az-"),
+          AZURE_EXTENSION_DIR: "/ext",
+          AZURE_DEVOPS_EXT_PAT: "acme-pat",
+        });
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("prepares the Windows az credential environment in a simulated WSL host", () => {
+    const { layer, run, save } = setup({
+      origin: ACME_REMOTE,
+      wsl: { WSL_DISTRO_NAME: "TestDistro", WSLENV: "OTHER/l:AZURE_CONFIG_DIR/u" },
+    });
+    const windowsExtension = "C:\\Users\\example\\.azure\\cliextensions";
+    run.mockReturnValueOnce(
+      Effect.succeed(TestSourceControlHost.processOutput(`${windowsExtension}\\azure-devops\r\n`)),
+    );
+    return Effect.gen(function* () {
+      yield* save(savedTokens);
+      const cli = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* cli.execute({ cwd: "/w", args: DETECT_PR_LIST });
+      expect(run.mock.calls[0]?.[0].args).toEqual([
+        "extension",
+        "show",
+        "--name",
+        "azure-devops",
+        "--query",
+        "path",
+        "--output",
+        "tsv",
+        "--only-show-errors",
+      ]);
+      expect(run.mock.calls[0]?.[0].env).toBeUndefined();
+      expect(run.mock.calls[1]?.[0].env).toEqual({
+        AZURE_CONFIG_DIR: expect.stringContaining("t3code-az-"),
+        AZURE_EXTENSION_DIR: windowsExtension,
+        AZURE_DEVOPS_EXT_PAT: "acme-pat",
+        WSLENV: "OTHER/l:AZURE_DEVOPS_EXT_PAT/w:AZURE_CONFIG_DIR/pw:AZURE_EXTENSION_DIR/w",
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("runs nothing when the organization's saved secret cannot be read", () => {
     const { layer, run, save } = setup({ origin: "git@ssh.dev.azure.com:v3/acme/p1/r1" });
     return Effect.gen(function* () {

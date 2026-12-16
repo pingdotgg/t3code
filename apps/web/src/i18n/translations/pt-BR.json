@@ -20026,7 +20026,7 @@
   "027d70661a6fc7ac": "Verificar novamente o Git e as integrações de hospedagem",
   "847dfcd39ed0f9a5": "Conecte um ambiente para inspecionar as ferramentas de controle de versão e as integrações de hospedagem dele.",
   "f3cd1ab45268f350": "acesso de leitura e gravação a pull requests e conteúdo",
-  "227aec079fdefc5f": "o escopo Code (Read & write) nessa organização",
+  "368caec7623b43a4": "o escopo Código (leitura e gravação) nessa organização. Adicione Itens de trabalho (leitura) para visualizá-los ou Itens de trabalho (leitura e gravação) para editá-los",
   "c9014c5d02389c14": "cada organização se autentica com seu próprio token no az e nas leituras diretas",
   "eca00c837b4b287f": ["Token do ", ["host"]],
   "e42b6d84d3fa8916": ["Valor não reconhecido. Tente ", ["example"], "."],

@@ -151,7 +151,7 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
     readonly getViewer: (input: {
       readonly cwd: string;
       readonly remoteUrl?: string;
-    }) => Effect.Effect<string, AzureDevOpsPullRequestCliError>;
+    }) => Effect.Effect<string | null, AzureDevOpsPullRequestCliError>;
 
     readonly listPullRequests: (input: {
       readonly cwd: string;
@@ -584,7 +584,8 @@ const make = Effect.gen(function* () {
   return AzureDevOpsPullRequestCli.of({
     getViewer: Effect.fn("AzureDevOpsPullRequestCli.getViewer")(function* (input) {
       const remoteUrl = input.remoteUrl ?? (yield* azure.resolveCheckoutRemote({ cwd: input.cwd }));
-      const organization = remoteUrl === null ? null : azureDevOpsOrganizationKey(remoteUrl);
+      const defaults = remoteUrl === null ? yield* azure.readDefaults({ cwd: input.cwd }) : null;
+      const organization = azureDevOpsOrganizationKey(defaults?.organization ?? remoteUrl ?? "");
       // The extension resolves `--creator me` for whichever credential it uses, a PAT included.
       const viaCreator = Effect.suspend(() =>
         executeJson({
@@ -594,7 +595,15 @@ const make = Effect.gen(function* () {
             "repos",
             "pr",
             "list",
-            ...detectArgs,
+            ...(defaults === null
+              ? detectArgs
+              : [
+                  "--detect",
+                  "false",
+                  "--organization",
+                  defaults.organization,
+                  ...(defaults.project === undefined ? [] : [`--project=${defaults.project}`]),
+                ]),
             "--creator",
             "me",
             "--status",
@@ -603,16 +612,18 @@ const make = Effect.gen(function* () {
             "1",
           ],
         }).pipe(
-          Effect.flatMap((result): Effect.Effect<string, AzureDevOpsPullRequestCliError> => {
+          Effect.flatMap((result) => {
             const decoded = decodePullRequestListJson(result.stdout.trim() || "[]");
-            const login = Result.isSuccess(decoded)
-              ? decoded.success.items[0]?.author?.login
-              : undefined;
-            return login === undefined
+            return Result.isFailure(decoded)
               ? Effect.fail(
-                  new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
+                  new AzureDevOpsPullRequestReadError({
+                    command: "az",
+                    cwd: input.cwd,
+                    operation: "getViewer",
+                    cause: decoded.failure,
+                  }),
                 )
-              : Effect.succeed(login);
+              : Effect.succeed(decoded.success.items[0]?.author?.login ?? null);
           }),
         ),
       );
@@ -642,7 +653,13 @@ const make = Effect.gen(function* () {
           // `az account show` cannot identify PAT logins.
           Effect.catchIf(
             (error) => error._tag !== "AzureDevOpsCliUnavailableError",
-            () => viaCreator,
+            () =>
+              viaCreator.pipe(
+                Effect.filterOrFail(
+                  (viewer) => viewer !== null,
+                  () => new AzureDevOpsViewerUnavailableError({ command: "az", cwd: input.cwd }),
+                ),
+              ),
           ),
         ),
       );

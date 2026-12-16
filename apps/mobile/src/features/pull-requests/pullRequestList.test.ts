@@ -274,7 +274,10 @@ describe("mobile PR scan and filters", () => {
         {
           environmentId: "desktop",
           head: {
-            viewers: { "github.com": "alice" },
+            viewers: { "github.com": "alice", "dev.azure.com": "ana@acme.dev" },
+            repositoryViewers: {
+              "dev.azure.com/org-a/project/_git/web": "gus@globex.dev",
+            },
             providers: [
               {
                 host: "github.com",
@@ -287,6 +290,7 @@ describe("mobile PR scan and filters", () => {
               {
                 host: "dev.azure.com",
                 kind: SourceControlProviderKind.make("azure-devops"),
+                projectIds: ["desktop-azure" as PullRequestListEntry["projectId"]],
                 searchesOnHost: false,
                 projectCount: 1,
                 configured: true,
@@ -317,7 +321,7 @@ describe("mobile PR scan and filters", () => {
         {
           id: "desktop-azure",
           environmentId: "desktop",
-          repositoryIdentity: { canonicalKey: "dev.azure.com/org-a/project/_git/web" },
+          repositoryIdentity: { canonicalKey: "ssh.dev.azure.com/v3/org-a/project/web" },
         },
       ],
       connected,
@@ -371,5 +375,26 @@ describe("mobile PR scan and filters", () => {
         covered,
       ).map((row) => row.number),
     ).toEqual([11]);
+
+    const azureAuthored = (number: number, viewer: string | null) => ({
+      ...azure(number, "org-a"),
+      ...(viewer === null ? { viewerUnavailable: true as const } : { viewer }),
+      author: { login: viewer ?? "ana@acme.dev", name: null, avatarUrl: null },
+    });
+    expect(
+      filterPullRequestList(
+        [
+          azureAuthored(12, "ana@acme.dev"),
+          azureAuthored(13, "gus@globex.dev"),
+          azureAuthored(14, null),
+        ],
+        { ...DEFAULT_PR_LIST_CONTROLS, involvement: "authored" },
+        { "laptop dev.azure.com": "ana@acme.dev" },
+        "",
+        new Set(),
+        connected,
+        covered,
+      ).map((row) => row.number),
+    ).toEqual([12]);
   });
 });
