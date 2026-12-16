@@ -1,4 +1,5 @@
 import type { View } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import type { PullRequestListEntry } from "@t3tools/contracts";
 import { msg, select } from "gt-i18n";
@@ -122,7 +123,10 @@ export function PullRequestDetailGhost<M>(
                 seed === null
                   ? bar(h, "h-5 w-4/5 max-w-md")
                   : h.h1
-                      .class("truncate text-base font-semibold leading-snug text-foreground")
+                      .class(
+                        "min-w-0 flex-1 truncate text-base font-semibold leading-snug text-foreground",
+                      )
+                      .attr("dir", textDirection(seed.title))
                       .children(seed.title),
               ),
             h.div
