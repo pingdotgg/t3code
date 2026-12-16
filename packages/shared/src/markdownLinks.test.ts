@@ -354,6 +354,8 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
     ["1.2.3.ts:4", true],
     ["1.2.3:4:2", true],
     ["2026.12#L5", true],
+    ["2026.12:5", true],
+    [".env.cloud:12", true],
     ["example.com:8:2", true],
     ["Dockerfile.dev:12", true],
     ["logo.ai:1", true],

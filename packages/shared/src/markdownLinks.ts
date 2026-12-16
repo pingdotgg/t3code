@@ -199,8 +199,9 @@ const HOST_ONLY_TLDS = [
 ];
 
 // `127.0.0.1:8080` and `example.com:8080` are a host and port. Only one trailing `:digits` can be
-// a port, so `1.2.3:4:2` and `2026.12#L5` stay file positions.
-const HOST_AND_PORT_GUARD = String.raw`(?!(?:\d+(?:\.\d+)+|[^:#]*\.(?:${HOST_ONLY_TLDS.join("|")})):\d+$)`;
+// a port, and only an IPv4 address or host labels can come before it: `1.2.3:4:2`, `2026.12:5`
+// and `.env.cloud:12` stay files.
+const HOST_AND_PORT_GUARD = String.raw`(?!(?:\d{1,3}(?:\.\d{1,3}){3}|[A-Za-z0-9][A-Za-z0-9.-]*\.(?:${HOST_ONLY_TLDS.join("|")})):\d+$)`;
 
 const inlineCodeFileLinkRegex = (drives: string) =>
   new RegExp(
