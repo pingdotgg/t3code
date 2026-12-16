@@ -103,7 +103,11 @@ import {
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
-import { botShadeLinkAction, botShadeThreadPath } from "./features/bot/bot-navigation";
+import {
+  botShadeLinkAction,
+  botShadeLinkState,
+  botShadeThreadPath,
+} from "./features/bot/bot-navigation";
 import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
 import {
   attachRootNavigation,
@@ -136,6 +140,7 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
+    botShadeLinkState,
     takeNewTaskPromptLink,
     withoutPairingTarget,
     startDevAutoConnect,

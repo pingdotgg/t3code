@@ -34,7 +34,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useThreadQueuedCount } from "../threads/ThreadQueueControl";
 import { threadRowStatusLabel } from "../threads/thread-list-v2-items";
-import { BOT_SHADE_ROUTE, closeBotShade, openBotShade } from "./bot-navigation";
+import { BOT_SHADE_ROUTE, openBotShade, popRootRoutes, showsBotThread } from "./bot-navigation";
 
 // Android presents routes inside the stack under the band, so full-window media hides it there.
 const ANDROID_FULL_WINDOW_ROUTES: ReadonlySet<string> = new Set([
@@ -65,6 +65,10 @@ export function BotBandLayout(props: {
   const insets = useSafeAreaInsets();
   const topRoute = props.state.routes[props.state.index]?.name;
   const shadeIndex = props.state.routes.findLastIndex((route) => route.name === BOT_SHADE_ROUTE);
+  const botThreadIndex =
+    target === null
+      ? -1
+      : props.state.routes.findLastIndex((route) => showsBotThread(route, target));
   const band =
     target !== null &&
     !(
@@ -80,6 +84,7 @@ export function BotBandLayout(props: {
         <BotBand
           target={band}
           routesFromShade={shadeIndex < 0 ? null : props.state.index - shadeIndex + 1}
+          routesOverBotThread={botThreadIndex < 0 ? null : props.state.index - botThreadIndex}
           topInset={insets.top}
         />
       ) : null}
@@ -94,6 +99,8 @@ function BotBand(props: {
   readonly target: BotTarget;
   /** The open shade and the routes opened over it, which a tap on the band closes together. */
   readonly routesFromShade: number | null;
+  /** Routes over a full screen of the bot thread, which the band returns to instead of the shade. */
+  readonly routesOverBotThread: number | null;
   readonly topInset: number;
 }) {
   const shadeOpen = props.routesFromShade !== null;
@@ -106,12 +113,16 @@ function BotBand(props: {
   const awaitingUser = status === "approval" || status === "input" || status === "request";
   const working = shell !== null && (status === "working" || status === "preparing");
   const statusLabel = threadRowStatusLabel(status, { goalActive: false, unread: false });
+  const open = () => {
+    if (props.routesOverBotThread === null) openBotShade(props.target);
+    else if (props.routesOverBotThread > 0) popRootRoutes(props.routesOverBotThread);
+  };
   const toggle = () => {
-    if (props.routesFromShade === null) openBotShade(props.target);
-    else closeBotShade(props.routesFromShade);
+    if (props.routesFromShade === null) open();
+    else popRootRoutes(props.routesFromShade);
   };
   const pullOpen = useEffectEvent(() => {
-    if (props.routesFromShade === null) openBotShade(props.target);
+    if (props.routesFromShade === null) open();
   });
   const [pullDown] = useState(() =>
     Gesture.Pan()

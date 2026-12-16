@@ -1,4 +1,5 @@
 import { CommonActions, StackActions } from "@react-navigation/native";
+import type { NavigationState, PartialState } from "@react-navigation/native";
 import type { BotTarget } from "@t3tools/client-runtime/state/bot";
 import { isBotThreadId } from "@t3tools/contracts";
 
@@ -22,10 +23,10 @@ export function openBotShade(target: BotTarget) {
   );
 }
 
-/** Closes the shade together with the routes opened over it. */
-export function closeBotShade(routesFromShade: number) {
+/** Pops the top routes of the root stack, such as the shade with the routes opened over it. */
+export function popRootRoutes(count: number) {
   rootNavigationRef.dispatch({
-    ...StackActions.pop(routesFromShade),
+    ...StackActions.pop(count),
     target: rootNavigationRef.getRootState()?.key,
   });
 }
@@ -39,10 +40,30 @@ function botThreadParams(route: RouteLike | undefined) {
     : null;
 }
 
-/** A link to a bot thread, such as a notification's, drops the shade over the current screen. */
+/** Whether `route` is a full thread screen showing the target bot. */
+export function showsBotThread(route: RouteLike, target: BotTarget) {
+  const params = route.name === "Thread" ? botThreadParams(route) : null;
+  return params?.environmentId === target.environmentId && params.threadId === target.threadId;
+}
+
+/**
+ * A link to a bot thread, such as a notification's, opens the shade instead of a full thread.
+ * React Navigation uses this state as is for the launch URL, and passes it to
+ * `botShadeLinkAction` for later links.
+ */
+export function botShadeLinkState(
+  state: PartialState<NavigationState> | undefined,
+): PartialState<NavigationState> | undefined {
+  const route = state?.routes.at(-1);
+  const params = route?.name === "Thread" ? botThreadParams(route) : null;
+  if (!state || params === null) return state;
+  return { ...state, routes: [...state.routes.slice(0, -1), { name: BOT_SHADE_ROUTE, params }] };
+}
+
+/** Drops the shade of a linked bot thread over the current screen. */
 export function botShadeLinkAction(state: { readonly routes: ReadonlyArray<RouteLike> }) {
   const route = state.routes.at(-1);
-  const params = route?.name === "Thread" ? botThreadParams(route) : null;
+  const params = route?.name === BOT_SHADE_ROUTE ? botThreadParams(route) : null;
   return params === null ? null : botShadeAction(params);
 }
 
