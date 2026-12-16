@@ -1891,12 +1891,11 @@ it.effect("persists a retained provider's roster without undoing a handoff", () 
         backgroundRosterOnly: true,
         providerThread: { ...previous, pendingBackgroundTasks: [task] },
       });
-      yield* Queue.offer(queue, {
-        type: "provider_thread.updated",
-        driver: CODEX_DRIVER,
-        backgroundRosterOnly: true,
-        providerThread: { ...previous, pendingBackgroundTasks: [] },
-      });
+      yield* eventSink
+        .stream({ threadId, afterSequence, eventType: "provider-thread.updated" })
+        .pipe(Stream.take(1), Stream.runDrain);
+      // The release clears the roster the dead process can no longer report on.
+      yield* manager.close(providerSessionId);
       const committed = Array.from(
         yield* eventSink
           .stream({ threadId, afterSequence, eventType: "provider-thread.updated" })
