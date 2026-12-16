@@ -34,6 +34,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
 import {
+  composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
@@ -139,6 +140,8 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     <W, A, E>(atom: Parameters<typeof runAtomCommand<W, A, E>>[1]) =>
     (request: W) =>
       runAtomCommand(appAtomRegistry, atom, request);
+  const runtimeMode =
+    appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ?? projection.thread.runtimeMode;
   const result = await resumeThread({
     thread: {
       environmentId: ref.environmentId,
@@ -148,7 +151,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode,
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),

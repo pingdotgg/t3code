@@ -44,6 +44,7 @@ import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { sendWithRuntimeMode } from "./sendRuntimeMode.logic.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -345,7 +346,7 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; `sendMessage` saves them on the thread. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
@@ -378,6 +379,11 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /**
+     * The composer's permissions pick when Send was pressed, null for none, so a pick made while
+     * the message uploads waits for the next one; without it, the composer's pick now.
+     */
+    readonly runtimeMode?: RuntimeMode | null;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -398,28 +404,26 @@ export function sendMessage(
           activeTurnDefault: readPreferences().followUpBehavior,
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
+  const compact = (runtimeMode: RuntimeMode) =>
+    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        message: {
+          messageId: MessageId.make(randomUUID()),
+          role: "user",
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "onReturn",
         },
-      })
-    : null;
-  const send = () =>
+        ...(modelSelection ? { modelSelection } : {}),
+        runtimeMode,
+        interactionMode,
+        dispatchMode: "queue",
+      },
+    });
+  const send = (runtimeMode: RuntimeMode) =>
     runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
       environmentId: input.environmentId,
       input: {
@@ -441,11 +445,21 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
+  return sendWithRuntimeMode({
+    pressed: input.runtimeMode,
+    picked: settings.runtimeMode,
+    saved: thread.projection.thread.runtimeMode,
+    save: (runtimeMode) =>
+      runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+        environmentId: input.environmentId,
+        input: { threadId: input.threadId, runtimeMode, createdAt: new Date().toISOString() },
+      }),
+    send: async (runtimeMode) => {
+      if (!input.compactFirst) return send(runtimeMode);
+      const compacted = await compact(runtimeMode);
+      return compacted._tag === "Success" ? send(runtimeMode) : compacted;
+    },
+  }).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
       updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
         current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },

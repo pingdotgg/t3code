@@ -33,6 +33,7 @@ import {
   type OrchestrationV2PromptSuggestion,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type RunId,
+  type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -140,7 +141,7 @@ import {
   useQueuedRunEditSaving,
 } from "../../state/threadRun.ts";
 import { pendingReviewCommentsAtom, takeReviewComments } from "../../state/reviewComments.ts";
-import { sendMessage } from "../../state/threads.ts";
+import { composerSettingsAtom, sendMessage } from "../../state/threads.ts";
 import {
   ComposerEditor,
   type ComposerEditorHandle,
@@ -1033,7 +1034,11 @@ export const Composer = memo(function Composer(props: {
   const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
-  const send = async (followUp?: ActiveTurnComposerAction) => {
+  // The permissions pick at the Send press, null for none: the model picker stays open to another
+  // pick while the message uploads or its dictation ends.
+  const pressedRuntimeMode = () =>
+    appAtomRegistry.get(composerSettingsAtom(props.threadRef)).runtimeMode ?? null;
+  const send = async (followUp?: ActiveTurnComposerAction, runtimeMode = pressedRuntimeMode()) => {
     if (!canSend || !attachmentsCurrent()) return;
     setError(null);
     const sending = attachments;
@@ -1212,6 +1217,7 @@ export const Composer = memo(function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      runtimeMode,
     });
     const failure =
       result === null
@@ -1234,14 +1240,16 @@ export const Composer = memo(function Composer(props: {
   };
 
   const queuedFollowUp = useRef<ActiveTurnComposerAction | undefined>(undefined);
+  const queuedRuntimeMode = useRef<RuntimeMode | null>(null);
   const sendDictation = (followUp?: ActiveTurnComposerAction) => {
     if (canSendDictation && attachmentsCurrent() && dictation.queueSend()) {
       queuedFollowUp.current = followUp;
+      queuedRuntimeMode.current = pressedRuntimeMode();
     }
   };
   const sendAfterDictation = useEffectEvent(() => {
     if (!attachmentsCurrent() || !dictation.takeQueuedSend()) return;
-    void send(queuedFollowUp.current);
+    void send(queuedFollowUp.current, queuedRuntimeMode.current);
   });
   // Wait until the render includes both the voice result and any late imports.
   useEffect(() => {
