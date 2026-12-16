@@ -3582,6 +3582,161 @@ it.effect(
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
+const dispatchTurnAndAssertQueuedTurnDrains = Effect.fn("dispatchTurnAndAssertQueuedTurnDrains")(
+  function* (threadId: ThreadId, prefix: string, afterTurn1Started?: Effect.Effect<void>) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${prefix}:turn-1`),
+      threadId,
+      messageId: MessageId.make(`message:${prefix}:1`),
+      text: "Turn 1",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    if (afterTurn1Started !== undefined) {
+      yield* afterTurn1Started;
+    }
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`${prefix}:turn-2`),
+      threadId,
+      messageId: MessageId.make(`message:${prefix}:2`),
+      text: "Turn 2",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const beforeEnd = yield* projections.getThreadProjection(threadId);
+    const run1 = beforeEnd.runs[0]!;
+    const run2 = beforeEnd.runs[1]!;
+    assert.equal(run1.status, "starting");
+    assert.equal(run2.status, "queued");
+
+    const turn2Started = yield* orchestrator
+      .streamStoredEventsFrom({
+        threadId,
+        afterSequence: 0,
+        eventType: "run.updated",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" &&
+            stored.event.payload.id === run2.id &&
+            stored.event.payload.status === "starting",
+        ),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make(`${prefix}:turn-1-completed`),
+          type: "run.updated",
+          threadId,
+          runId: run1.id,
+          occurredAt: now,
+          payload: { ...run1, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    assert.isTrue(Option.isSome(yield* Fiber.join(turn2Started)));
+
+    const afterEnd = yield* projections.getThreadProjection(threadId);
+    const run2After = afterEnd.runs.find((run) => run.id === run2.id);
+    assert.equal(run2After?.status, "starting");
+    assert.isUndefined(run2After?.queueHeld);
+  },
+);
+
+it.effect(
+  "clears workspaceFailure when an immediate message starts after a worktree path is written so later queued turns drain",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threadId = ThreadId.make("thread:clear-failure-on-start");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-clear-failure-on-start"),
+        threadId,
+        projectId: ProjectId.make("project:clear-failure-on-start"),
+        title: "Clear failure on start",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("clear-failure-on-start:worktree"),
+        threadId,
+        worktreePath: "/repo-worktrees/clear-failure-on-start",
+      });
+      yield* tracker.failWorkspace(threadId, "Setup script exited with code 1");
+      assert.equal(yield* tracker.workspaceFailure(threadId), "Setup script exited with code 1");
+
+      yield* dispatchTurnAndAssertQueuedTurnDrains(
+        threadId,
+        "clear-failure-on-start",
+        Effect.gen(function* () {
+          assert.isNull(yield* tracker.workspaceFailure(threadId));
+        }),
+      );
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
+it.effect(
+  "clears workspaceFailure when thread.workspace.bind binds an isolated workspace so later queued turns drain",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const workspace = workspaceFixture({
+        id: WorkspaceRevisionId.make("workspace:clear-failure-on-bind"),
+      });
+      const threadId = ThreadId.make("thread:clear-failure-on-bind");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-clear-failure-on-bind"),
+        threadId,
+        projectId: workspace.projectId,
+        title: "Clear failure on bind",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* tracker.failWorkspace(threadId, "Workspace group preparation failed");
+      assert.equal(yield* tracker.workspaceFailure(threadId), "Workspace group preparation failed");
+
+      yield* orchestrator.dispatch({
+        type: "thread.workspace.bind",
+        commandId: CommandId.make("clear-failure-on-bind:bind"),
+        threadId,
+        expectedWorkspaceRevisionId: null,
+        workspace,
+      });
+      assert.isNull(yield* tracker.workspaceFailure(threadId));
+
+      yield* dispatchTurnAndAssertQueuedTurnDrains(threadId, "clear-failure-on-bind");
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
+);
+
 it.effect("refuses a live question answer keyed by an unknown question id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

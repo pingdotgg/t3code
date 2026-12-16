@@ -8759,14 +8759,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !projection.runs.some(isActiveRun) &&
       !(yield* worktreeSetupTracker.workspaceIsHeld(command.threadId)) &&
       !worktreeSetupPending(projection) &&
-      !(
-        projection.runs.length > 0 &&
-        worktreeSetupPending(
-          yield* loadProjectionForCommand(command, ["runs"], {
-            runStatuses: ["failed", "interrupted"],
-          }),
-        )
-      ) &&
       (yield* worktreeSetupTracker.workspaceFailure(command.threadId)) === null
     ) {
       dispatchMode = { type: "defer_start", workspaceStrategy: { type: "root" } };
@@ -19319,14 +19311,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
+    const targetThreadId = commandThreadId(command);
     if (committed.committed && plan.drainAfterWorkspaceRelease !== undefined) {
       yield* drainQueuedAfterWorkspaceRelease(
-        commandThreadId(command),
+        targetThreadId,
         plan.drainAfterWorkspaceRelease.requiredWorktree,
       );
     }
-    if (committed.committed && command.type === "thread.workspace.move") {
-      yield* worktreeSetupTracker.clearWorkspaceFailure(command.threadId);
+    if (
+      committed.committed &&
+      (command.type === "thread.workspace.move" ||
+        command.type === "thread.workspace.bind" ||
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.created" &&
+            event.threadId === targetThreadId &&
+            event.payload.status === "starting",
+        ))
+    ) {
+      yield* worktreeSetupTracker.clearWorkspaceFailure(targetThreadId);
     }
 
     return {
