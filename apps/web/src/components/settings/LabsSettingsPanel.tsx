@@ -11,7 +11,10 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
+import { XIcon } from "lucide-react";
+
 import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
 import { BotsSection } from "./BotsSettings";
 import { BotsProactiveGateRows } from "./BotsProactiveGateSettings";
 import { useTeamRelayChatEnvironmentId } from "../teamRelay/teamRelayAvailability";
@@ -20,6 +23,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SecretInput } from "./SecretInput";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -464,21 +468,80 @@ function DesktopControlRow() {
     )
   )
     return null;
+  const keySaved =
+    typeof settings.desktopControlClickFinderKey !== "string" ||
+    settings.desktopControlClickFinderKey !== "";
   return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("desktop-control")}
-      settingKeys={["enableDesktopControl"]}
-      description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape to stop an agent.`}
-      control={
-        <ScopedSwitch
-          settingKeys={["enableDesktopControl"]}
-          checked={settings.enableDesktopControl}
-          onCheckedChange={(checked) => updateSettings({ enableDesktopControl: Boolean(checked) })}
-          aria-label={gt`Desktop control`}
-        />
-      }
-    />
+    <>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("desktop-control")}
+        settingKeys={["enableDesktopControl"]}
+        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Space.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["enableDesktopControl"]}
+            checked={settings.enableDesktopControl}
+            onCheckedChange={(checked) =>
+              updateSettings({ enableDesktopControl: Boolean(checked) })
+            }
+            aria-label={gt`Desktop control`}
+          />
+        }
+      />
+      {settings.enableDesktopControl ? (
+        <>
+          <SettingsRow
+            serverScoped
+            title={gt`Click finder URL`}
+            settingKeys={["desktopControlClickFinderUrl"]}
+            description={gt`A Holo-3.1 server that finds things on screen from a description, so agents can click "the Send button" instead of guessing pixels. Leave empty to turn this off.`}
+            control={
+              <DraftInput
+                size="sm"
+                className="w-full @min-[32rem]/settings-row:w-56"
+                value={settings.desktopControlClickFinderUrl}
+                placeholder="http://host:8091"
+                spellCheck={false}
+                aria-label={gt`Click finder URL`}
+                onCommit={(next) => updateSettings({ desktopControlClickFinderUrl: next.trim() })}
+              />
+            }
+          />
+          <SettingsRow
+            serverScoped
+            title={gt`Click finder key`}
+            settingKeys={["desktopControlClickFinderKey"]}
+            description={gt`Sent as a bearer token to the click finder above. Kept in this server's secret store.`}
+            control={
+              <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+                <SecretInput
+                  size="sm"
+                  className="min-w-0 flex-1"
+                  configured={keySaved}
+                  value=""
+                  aria-label={gt`Click finder key`}
+                  onCommit={(desktopControlClickFinderKey) =>
+                    updateSettings({ desktopControlClickFinderKey })
+                  }
+                />
+                {keySaved ? (
+                  <Button
+                    type="button"
+                    size="icon-sm"
+                    variant="ghost-destructive"
+                    onClick={() => updateSettings({ desktopControlClickFinderKey: "" })}
+                    aria-label={gt`Clear click finder key`}
+                  >
+                    <XIcon className="size-3.5" />
+                  </Button>
+                ) : null}
+              </div>
+            }
+          />
+        </>
+      ) : null}
+    </>
   );
 }
 

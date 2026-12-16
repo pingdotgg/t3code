@@ -144,7 +144,7 @@ export function LabsScreen() {
           title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
           footer={m(
             msg(
-              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. Press Escape on the Mac to stop an agent.",
+              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Space to stop an agent. Set up clicking by description in Settings on web or desktop.",
             ),
           )}
         >

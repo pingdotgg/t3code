@@ -8,14 +8,19 @@ export interface Point {
 
 export type ScrollDirection = "up" | "down" | "left" | "right";
 
+/** Something on screen in words, which the click finder turns into a point just before the step. */
+export interface Described {
+  readonly description: string;
+}
+
 export type DesktopCommand =
   | {
       readonly kind: "click";
-      readonly at: Point;
+      readonly at: Point | Described;
       readonly button: "left" | "right";
       readonly count: 1 | 2;
     }
-  | { readonly kind: "move"; readonly at: Point }
+  | { readonly kind: "move"; readonly at: Point | Described }
   | { readonly kind: "drag"; readonly from: Point; readonly to: Point }
   | {
       readonly kind: "scroll";
@@ -296,9 +301,18 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
     case "double-click":
     case "right-click":
     case "move": {
-      const wrong = exactly(2);
-      if (wrong) return wrong;
-      const at = point(tokens, 0, bounds);
+      let at: Point | Described | string;
+      if (rest.startsWith('"')) {
+        const words = leadingString(rest);
+        if (words === undefined || words.tail.length > 0 || words.text.trim() === "") {
+          return `${verb} takes X Y, or what to ${verb === "move" ? "move to" : "click"} as one JSON string, such as ${verb} "the Send button".`;
+        }
+        at = { description: words.text.trim() };
+      } else {
+        const wrong = exactly(2);
+        if (wrong) return wrong;
+        at = point(tokens, 0, bounds);
+      }
       if (typeof at === "string") return at;
       if (verb === "move") return { kind: "move", at };
       return {

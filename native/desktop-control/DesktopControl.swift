@@ -3,7 +3,8 @@
 // All points are global display points, top-left origin (the CGDisplayBounds space).
 //
 //   {"id":1,"op":"info"}                         -> displays, front app, pointer, permissions, ink
-//   {"id":2,"op":"capture","display":ID,"width":W,"height":H}  -> {"png":"<base64>"}
+//   {"id":2,"op":"capture","display":ID,"width":W,"height":H,"jpeg"?:true,"quiet"?:true,"rect"?:{x,y,width,height}}
+//                                                -> {"data":"<base64>"}; rect is in the display's points
 //   {"id":3,"op":"act","steps":[...]}             -> {"results":[{"status":"done"|"failed","detail"?}],"stopped"?:REASON}
 //
 // Lines without an "id" are events. {"event":"stop","reason":"escape"|"button"|"shortcut"} means the
@@ -840,7 +841,9 @@ func info() -> [String: Any] {
   ]
 }
 
-func capture(display id: CGDirectDisplayID, width: Int, height: Int) async throws -> String {
+func capture(display id: CGDirectDisplayID, width: Int, height: Int, jpeg: Bool, rect: CGRect?) async throws
+  -> String
+{
   let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
   guard let display = content.displays.first(where: { $0.displayID == id }) else {
     throw NSError(domain: "t3", code: 1, userInfo: [NSLocalizedDescriptionKey: "no-such-display"])
@@ -851,12 +854,18 @@ func capture(display id: CGDirectDisplayID, width: Int, height: Int) async throw
   configuration.width = width
   configuration.height = height
   configuration.showsCursor = false
+  if let rect { configuration.sourceRect = rect }
   let image = try await SCScreenshotManager.captureImage(
     contentFilter: SCContentFilter(display: display, excludingWindows: hidden), configuration: configuration)
-  guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-    throw NSError(domain: "t3", code: 2, userInfo: [NSLocalizedDescriptionKey: "png-encoding-failed"])
+  let bitmap = NSBitmapImageRep(cgImage: image)
+  let encoded =
+    jpeg
+    ? bitmap.representation(using: .jpeg, properties: [.compressionFactor: 0.8])
+    : bitmap.representation(using: .png, properties: [:])
+  guard let encoded else {
+    throw NSError(domain: "t3", code: 2, userInfo: [NSLocalizedDescriptionKey: "encoding-failed"])
   }
-  return png.base64EncodedString()
+  return encoded.base64EncodedString()
 }
 
 func run(step: [String: Any]) throws -> [String: Any] {
@@ -946,13 +955,22 @@ func handle(_ line: String) async {
   case "info":
     answer(info())
   case "capture":
-    onMain { session.begin("Looking") }
-    defer { DispatchQueue.main.async { session.end() } }
+    // The server's 1 fps frames are "quiet": they neither show the pill nor keep it up.
+    let quiet = request["quiet"] as? Bool ?? false
+    if !quiet { onMain { session.begin("Looking") } }
+    defer { if !quiet { DispatchQueue.main.async { session.end() } } }
     do {
-      let png = try await capture(
+      let rect = (request["rect"] as? [String: Any]).flatMap { r -> CGRect? in
+        guard let x = r["x"] as? Double, let y = r["y"] as? Double, let w = r["width"] as? Double,
+          let h = r["height"] as? Double
+        else { return nil }
+        return CGRect(x: x, y: y, width: w, height: h)
+      }
+      let data = try await capture(
         display: CGDirectDisplayID(request["display"] as? Int ?? 0),
-        width: request["width"] as? Int ?? 0, height: request["height"] as? Int ?? 0)
-      answer(["png": png])
+        width: request["width"] as? Int ?? 0, height: request["height"] as? Int ?? 0,
+        jpeg: request["jpeg"] as? Bool ?? false, rect: rect)
+      answer(["data": data])
     } catch {
       reply(["id": id, "ok": false, "error": error.localizedDescription])
     }

@@ -32,6 +32,7 @@ import * as Ndjson from "effect/encoding/Ndjson";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as ServerConfig from "../config.ts";
+import * as ClickFinder from "./ClickFinder.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import { type DesktopCommand, type Ink, parseCommands, type Point } from "./Commands.ts";
@@ -88,7 +89,14 @@ export type HelperActOutput = typeof HelperActOutput.Type;
 
 /** One step as the helper runs it: everything in global display points. */
 export type HelperStep =
-  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" }>
+  | Exclude<DesktopCommand, { readonly kind: "ink" | "scroll" | "click" | "move" }>
+  | {
+      readonly kind: "click";
+      readonly at: Point;
+      readonly button: "left" | "right";
+      readonly count: 1 | 2;
+    }
+  | { readonly kind: "move"; readonly at: Point }
   | {
       readonly kind: "scroll";
       readonly at: Point | undefined;
@@ -107,15 +115,27 @@ export type HelperStep =
       readonly background?: string;
     };
 
+export interface CaptureOptions {
+  readonly rect?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  /** A background frame: it neither shows the pill nor keeps it up. */
+  readonly quiet?: boolean;
+}
+
 /** The macOS boundary: everything that touches the real screen, pointer or keyboard. */
 export class MacHelper extends Context.Service<
   MacHelper,
   {
     readonly info: Effect.Effect<HelperInfo, DesktopControlUnavailableError>;
-    /** A PNG of the display at `size` pixels, base64. */
+    /** A JPEG of the display, or of `rect` in its points, at `size` pixels, base64. */
     readonly capture: (
       displayId: number,
       size: { readonly width: number; readonly height: number },
+      options?: CaptureOptions,
     ) => Effect.Effect<string, DesktopControlUnavailableError>;
     readonly act: (
       steps: ReadonlyArray<HelperStep>,
@@ -204,6 +224,19 @@ const DETAILS: Readonly<Record<string, string>> = {
 
 const usesInput = (command: DesktopCommand) => command.kind !== "ink" && command.kind !== "clear";
 
+const describedOf = (command: DesktopCommand) =>
+  (command.kind === "click" || command.kind === "move") && "description" in command.at
+    ? command.at.description
+    : undefined;
+
+const FRAME_INTERVAL = Duration.seconds(1);
+/** A frame this new, with nothing done since, is the screen as it is. */
+const FRESH_FRAME_MS = 1200;
+/** Frames stop this long after the agent's last desktop call. */
+const STREAM_IDLE_MS = 20_000;
+/** Above this shrink, as on an ultrawide, a description is found again on a closer look. */
+const ZOOM_ABOVE_SHRINK = 1.6;
+
 const STOPPED: Readonly<Record<StopReason, string>> = {
   escape: "The user pressed Escape twice",
   button: "The user pressed Stop",
@@ -212,7 +245,9 @@ const STOPPED: Readonly<Record<StopReason, string>> = {
 
 export const make = Effect.fn("DesktopControl.make")(function* () {
   const helper = yield* MacHelper;
+  const finder = yield* ClickFinder.ClickFinder;
   const turns = yield* Turns;
+  const layerScope = yield* Effect.scope;
   const settings = yield* ServerSettingsService;
   const platform = yield* HostProcess.Platform;
   const config = yield* ServerConfig.ServerConfig;
@@ -273,6 +308,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     return yield* helper.info;
   });
 
+  const noScreenRecording = () =>
+    unavailable(
+      `macOS has not given ${permissionHolder} Screen Recording access. Ask the user to allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart it.`,
+    );
+
   const pickDisplay = (info: HelperInfo, index: number | undefined) => {
     const chosen = info.displays[index ?? 0];
     return chosen === undefined
@@ -314,20 +354,105 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ];
     });
 
+  // Frames: the agent and the click finder see the same JPEG. While an agent works and a click
+  // finder is set, a frame of its display is taken every second and read ahead by the click
+  // finder, so a description click usually finds its frame taken and cached already.
+  interface Shot extends ClickFinder.Frame {
+    readonly displayId: number;
+    readonly takenAt: number;
+  }
+  const latest = yield* Ref.make<Shot | undefined>(undefined);
+  const lastAction = yield* Ref.make(0);
+  const lastCall = yield* Ref.make(0);
+  const streamed = yield* Ref.make<HelperDisplay | undefined>(undefined);
+  const streaming = yield* Ref.make(false);
+
+  const shoot = Effect.fn("DesktopControl.shoot")(function* (
+    display: HelperDisplay,
+    quiet: boolean,
+  ) {
+    const size = imageSize(display);
+    const data = yield* helper.capture(display.id, size, { quiet });
+    const shot: Shot = {
+      data,
+      width: size.width,
+      height: size.height,
+      displayId: display.id,
+      takenAt: yield* Clock.currentTimeMillis,
+    };
+    const previous = yield* Ref.getAndSet(latest, shot);
+    if (previous?.data !== data) yield* Effect.forkIn(finder.prefetch(shot), layerScope);
+    return shot;
+  });
+
+  /** The newest frame of the display when nothing has acted since; otherwise a new one. */
+  const frameOf = Effect.fn("DesktopControl.frameOf")(function* (display: HelperDisplay) {
+    const shot = yield* Ref.get(latest);
+    const acted = yield* Ref.get(lastAction);
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      shot !== undefined &&
+      shot.displayId === display.id &&
+      shot.takenAt > acted &&
+      now - shot.takenAt < FRESH_FRAME_MS
+    ) {
+      return shot;
+    }
+    return yield* shoot(display, false);
+  });
+
+  const stream: Effect.Effect<void> = Effect.gen(function* () {
+    while (true) {
+      yield* Effect.sleep(FRAME_INTERVAL);
+      const idle = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastCall));
+      const display = yield* Ref.get(streamed);
+      if (idle > STREAM_IDLE_MS || display === undefined) return;
+      yield* shoot(display, true);
+    }
+  }).pipe(Effect.ignore, Effect.ensuring(Ref.set(streaming, false)));
+
+  const touch = Effect.fn("DesktopControl.touch")(function* (display: HelperDisplay) {
+    yield* Ref.set(lastCall, yield* Clock.currentTimeMillis);
+    yield* Ref.set(streamed, display);
+    if (!(yield* finder.configured)) return;
+    if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
+  });
+
+  /** A description to global points: once on the frame, then zoomed in when it was shrunk a lot. */
+  const locate = Effect.fn("DesktopControl.locate")(function* (
+    display: HelperDisplay,
+    description: string,
+  ) {
+    const shot = yield* frameOf(display);
+    const rough = yield* finder.locate(shot, description);
+    const x = display.x + (rough.x / 1000) * display.width;
+    const y = display.y + (rough.y / 1000) * display.height;
+    if (display.width / shot.width < ZOOM_ABOVE_SHRINK) return { x, y };
+    // An ultrawide shrunk to the image limit is too small to read, so look again at its half.
+    const width = display.width / 2;
+    const left = Math.min(Math.max(x - display.x - width / 2, 0), display.width - width);
+    const size = imageSize({ width, height: display.height });
+    const data = yield* helper.capture(display.id, size, {
+      rect: { x: left, y: 0, width, height: display.height },
+    });
+    const fine = yield* finder.locate({ data, ...size }, description);
+    return {
+      x: display.x + left + (fine.x / 1000) * width,
+      y: display.y + (fine.y / 1000) * display.height,
+    };
+  });
+
   const observe = Effect.fn("DesktopControl.observe")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
   ) {
     yield* admit(caller);
     const info = yield* ready;
-    if (!info.screenRecording) {
-      return yield* unavailable(
-        `macOS has not given ${permissionHolder} Screen Recording access. Ask the user to allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then restart it.`,
-      );
-    }
+    if (!info.screenRecording) return yield* noScreenRecording();
     const display = yield* pickDisplay(info, input.display);
+    yield* touch(display);
     const size = imageSize(display);
-    const data = yield* helper.capture(display.id, size);
+    const shot = yield* frameOf(display);
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -342,7 +467,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       frontApp: info.front?.name ?? null,
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
       ink: inkInPixels(info),
-      screenshot: { mimeType: "image/png" as const, data, width: size.width, height: size.height },
+      screenshot: {
+        mimeType: "image/jpeg" as const,
+        data: shot.data,
+        width: shot.width,
+        height: shot.height,
+      },
     };
   });
 
@@ -363,16 +493,24 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         `macOS has not given ${permissionHolder} Accessibility access, so it cannot click or type. Ask the user to allow it in System Settings > Privacy & Security > Accessibility, then restart it.`,
       );
     }
+    if (!info.screenRecording && parsed.lines.some(({ command }) => describedOf(command))) {
+      return yield* noScreenRecording();
+    }
+    yield* touch(display);
     const toGlobal = (p: Point): Point => ({
       x: display.x + (p.x + 0.5) / size.scale,
       y: display.y + (p.y + 0.5) / size.scale,
     });
+    const toPixels = (p: Point) => ({
+      x: Math.floor((p.x - display.x) * size.scale),
+      y: Math.floor((p.y - display.y) * size.scale),
+    });
     const toPoints = (pixels: number) => pixels / size.scale;
-    const steps = parsed.lines.map(({ command }): HelperStep => {
+    const stepOf = (command: DesktopCommand, found: Point | undefined): HelperStep => {
       switch (command.kind) {
         case "click":
         case "move":
-          return { ...command, at: toGlobal(command.at) };
+          return { ...command, at: found ?? toGlobal(command.at as Point) };
         case "drag":
           return { ...command, from: toGlobal(command.from), to: toGlobal(command.to) };
         case "scroll": {
@@ -438,23 +576,75 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         default:
           return command;
       }
+    };
+
+    // Steps run in runs between description clicks: each description is found on the screen as
+    // the steps before it left it.
+    const results: Array<DesktopActLineResult> = [];
+    const found = new Map<number, string>();
+    let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
+    let stopped: StopReason | undefined;
+    const flush = Effect.gen(function* () {
+      if (pending.length === 0) return true;
+      const run = pending;
+      pending = [];
+      const output = yield* helper.act(run.map(({ step }) => step));
+      yield* Ref.set(lastAction, yield* Clock.currentTimeMillis);
+      run.forEach(({ index }, position) => {
+        const result = output.results[position];
+        if (result === undefined) return;
+        const helperDetail =
+          result.detail === undefined
+            ? undefined
+            : typeof result.detail === "number"
+              ? `Drew mark #${result.detail}.`
+              : (DETAILS[result.detail] ?? result.detail);
+        const detail = [found.get(index), helperDetail].filter(Boolean).join(" ");
+        results[index] = {
+          line: parsed.lines[index]!.line,
+          status: result.status,
+          ...(detail === "" ? {} : { detail }),
+        };
+      });
+      stopped = output.stopped;
+      return (
+        output.stopped === undefined &&
+        output.results.length === run.length &&
+        output.results.every((result) => result.status === "done")
+      );
     });
-    const output = yield* helper.act(steps);
-    const results = parsed.lines.map(({ line }, index): DesktopActLineResult => {
-      const result = output.results[index];
-      if (result === undefined) return { line, status: "skipped" };
-      if (result.detail === undefined) return { line, status: result.status };
-      const detail =
-        typeof result.detail === "number"
-          ? `Drew mark #${result.detail}.`
-          : (DETAILS[result.detail] ?? result.detail);
-      return { line, status: result.status, detail };
-    });
-    return output.stopped === undefined
-      ? { results }
+
+    for (const [index, { command, line }] of parsed.lines.entries()) {
+      const described = describedOf(command);
+      if (described === undefined) {
+        pending.push({ index, step: stepOf(command, undefined) });
+        continue;
+      }
+      if (!(yield* flush)) break;
+      const point = yield* locate(display, described).pipe(Effect.result);
+      if (point._tag === "Failure") {
+        const failure = point.failure;
+        results[index] = {
+          line,
+          status: "failed",
+          detail: failure.message,
+        };
+        break;
+      }
+      const at = toPixels(point.success);
+      found.set(index, `Found it at ${at.x} ${at.y}.`);
+      pending.push({ index, step: stepOf(command, point.success) });
+    }
+    if (results.every((result) => result === undefined || result.status === "done")) yield* flush;
+
+    const all = parsed.lines.map(
+      ({ line }, index): DesktopActLineResult => results[index] ?? { line, status: "skipped" },
+    );
+    return stopped === undefined
+      ? { results: all }
       : {
-          results,
-          stopped: `${STOPPED[output.stopped]}, which stops desktop control and ends this turn.`,
+          results: all,
+          stopped: `${STOPPED[stopped]}, which stops desktop control and ends this turn.`,
         };
   });
 
@@ -463,7 +653,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
 
 const decodeInfo = Schema.decodeUnknownEffect(HelperInfo);
 const decodeAct = Schema.decodeUnknownEffect(HelperActOutput);
-const decodeCapture = Schema.decodeUnknownEffect(Schema.Struct({ png: Schema.String }));
+const decodeCapture = Schema.decodeUnknownEffect(Schema.Struct({ data: Schema.String }));
 const Reply = Schema.Struct({
   id: Schema.Number,
   ok: Schema.Boolean,
@@ -602,10 +792,24 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     Effect.flatMap((value) => decodeInfo(value).pipe(Effect.mapError(unreadable))),
   );
 
-  const capture = (displayId: number, size: { readonly width: number; readonly height: number }) =>
-    request({ op: "capture", display: displayId, ...size }, Duration.seconds(20)).pipe(
+  const capture = (
+    displayId: number,
+    size: { readonly width: number; readonly height: number },
+    options?: CaptureOptions,
+  ) =>
+    request(
+      {
+        op: "capture",
+        display: displayId,
+        ...size,
+        jpeg: true,
+        ...(options?.quiet ? { quiet: true } : {}),
+        ...(options?.rect === undefined ? {} : { rect: options.rect }),
+      },
+      Duration.seconds(20),
+    ).pipe(
       Effect.flatMap((value) => decodeCapture(value).pipe(Effect.mapError(unreadable))),
-      Effect.map(({ png }) => png),
+      Effect.map(({ data }) => data),
     );
 
   // A batch can wait as long as its lines say, so it has no timeout; the user's stop ends it.
@@ -623,5 +827,6 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
 
 export const layer = Layer.effect(DesktopControl, make()).pipe(
   Layer.provide(Layer.effect(MacHelper, makeMacHelper())),
+  Layer.provide(ClickFinder.layer),
   Layer.provide(Layer.effect(Turns, makeTurns())),
 );

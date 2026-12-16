@@ -1529,6 +1529,15 @@ export const ServerSettings = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Only while the server runs with the `desktop_control` feature flag. */
   enableDesktopControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
+   * off clicking by description. See docs/internals/19_desktop-control.md.
+   */
+  desktopControlClickFinderUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  desktopControlClickFinderKey: SettingsSecretValue.pipe(
+    Schema.withDecodingDefault(Effect.succeed("")),
+    secretSetting,
+  ),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2325,6 +2334,8 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
+  desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
+  desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

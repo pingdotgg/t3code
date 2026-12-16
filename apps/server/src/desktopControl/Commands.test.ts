@@ -57,6 +57,21 @@ describe("parseCommands", () => {
     ]);
   });
 
+  it("takes a description in place of X Y for clicks and moves", () => {
+    const result = parseCommands(
+      'click "the Send button"\nright-click "Bryant in the sidebar"\nmove " the \\"OK\\" button "',
+      bounds,
+    );
+    expect(result.ok && result.lines.map((line) => line.command)).toEqual([
+      { kind: "click", at: { description: "the Send button" }, button: "left", count: 1 },
+      { kind: "click", at: { description: "Bryant in the sidebar" }, button: "right", count: 1 },
+      { kind: "move", at: { description: 'the "OK" button' } },
+    ]);
+    for (const bad of ['click ""', 'click "Send" 10', 'click "Send', 'drag "a" "b"']) {
+      expect(parseCommands(bad, bounds).ok, bad).toBe(false);
+    }
+  });
+
   it("takes a colour on any mark, by name or hex, and a box colour for words", () => {
     const result = parseCommands(
       [
