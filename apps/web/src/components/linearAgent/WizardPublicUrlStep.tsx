@@ -57,7 +57,7 @@ export function WizardPublicUrlStep({
             variant="outline"
             onClick={() => {
               closeWizard();
-              void router.navigate({ to: "/settings/connections" });
+              void router.navigate({ to: "/settings/access" });
             }}
           >
             <T>Open Public access settings</T>
@@ -144,8 +144,8 @@ function CheckOutcome({ check }: { readonly check: LinearAgentPublicUrlCheckResu
     <div className="space-y-1 text-xs">
       <p className="text-success-foreground">
         {check.latencyMs === null
-          ? gt`Reachable from the internet.`
-          : gt`Reachable from the internet · ${{ ms: check.latencyMs }} ms`}
+          ? gt`This host answers at that address.`
+          : gt`This host answers at that address · ${{ ms: check.latencyMs }} ms`}
       </p>
       {slow ? (
         <p className="text-warning-foreground">

@@ -24496,7 +24496,6 @@
   "9ca20b1ce50761f9": "Webhook-Signaturgeheimnis",
   "327097b82413d10c": "Erstelle in Linear eine OAuth-Anwendung mit den folgenden Werten, aktiviere Webhooks und füge dann die Client-ID, das Client-Secret und das Webhook-Signaturgeheimnis ein, die du erhältst.",
   "d43a2fa801b185ff": "App in Linear erstellen",
-  "3dc431a46c10a840": "Speichere und prüfe zuerst die öffentliche URL, um die Webhook-URL zu erhalten.",
   "6c6e01fde575d393": "Aktiviere die Option „Agent“ der App, damit sie erwähnt und zugewiesen werden kann.",
   "031c7b56dc7ac2c6": "Erforderlich.",
   "f676a3095449322c": "Gespeichert. Geheimnisse bleiben auf dem Server.",
@@ -24517,14 +24516,6 @@
   "1305017a50b64cd0": "Der Host hat nicht rechtzeitig geantwortet.",
   "0d0d0e99b2be8c0a": "Der Host war nicht erreichbar.",
   "c839830b145af5b5": "Die Adresse antwortet, aber nicht von diesem Host.",
-  "dd9131e2df9ab332": "Aus dem Internet erreichbar.",
-  "cc8da026e21dafc0": [
-    "Aus dem Internet erreichbar · ",
-    [
-      "ms"
-    ],
-    " ms"
-  ],
   "4ecbe85f7c82f1e3": "Prüfen",
   "d725d9a18aada6ad": "Das ist langsam. Linear erwartet innerhalb weniger Sekunden eine Antwort und versucht es eventuell erneut oder deaktiviert den Webhook.",
   "f08345b98fd4b90d": "Die Teams konnten nicht aus Linear geladen werden.",
@@ -24608,5 +24599,8 @@
     },
     ". Ersetze in Linear die Webhook-URL und die Callback-URLs durch die hier gezeigten und bestätige dann."
   ],
-  "ebd6b71d8c252f84": "Ich habe die Linear-App aktualisiert"
+  "ebd6b71d8c252f84": "Ich habe die Linear-App aktualisiert",
+  "143d060b363f1047": "Prüfe in Schritt 1 die öffentliche URL, um die Webhook-URL zu erhalten.",
+  "b896e9543628edde": "Dieser Host antwortet unter dieser Adresse.",
+  "e50bb9ac886b46e2": ["Dieser Host antwortet unter dieser Adresse · ", ["ms"], " ms"]
 }

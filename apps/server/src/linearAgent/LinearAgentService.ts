@@ -497,6 +497,11 @@ const make = Effect.gen(function* () {
     "LinearAgentService.checkPublicUrl",
   )(function* (input) {
     yield* allowed();
+    // The webhook URL is needed to create the Linear app, before any credentials can be saved.
+    if (Option.isNone(yield* oauth.pathToken(false).pipe(Effect.option))) {
+      yield* oauth.pathToken(true);
+      yield* notifyChanged;
+    }
     const requested = input.url?.trim();
     const target =
       requested !== undefined && requested !== ""

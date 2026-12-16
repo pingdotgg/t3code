@@ -127,7 +127,7 @@ export function formatLinearAppInstructions(
     "  Callback URLs:",
     ...status.callbackUrls.map((url) => `    ${url}`),
     "  Enable webhooks, with:",
-    `    Webhook URL:     ${status.webhookUrl ?? "(save the public URL first)"}`,
+    `    Webhook URL:     ${status.webhookUrl ?? "(check the public URL first)"}`,
     `    Categories:      ${status.webhookCategories.join(", ")}`,
     `  Scopes:            ${status.scopes.join(" ")}`,
     "",
@@ -437,7 +437,7 @@ const publicUrlStep = Effect.fn("cli.linear.publicUrlStep")(function* (
         "This host has no public URL yet. Linear needs one. In another terminal, run\n" +
           "  t3 environment public-url <https://your-host>   (a URL you already have)\n" +
           "  t3 environment tunnel <provider>                (a tunnel the server starts)\n" +
-          "or set it in Settings > Connections > Public access.",
+          "or set it in Settings > Sharing & access > Public access.",
       );
       if (!(yield* askYesNo("Check again?", true))) {
         return yield* new LinearCliError({

@@ -102,7 +102,7 @@ export function WizardCreateAppStep({
           <CopyRow label={gt`Webhook URL`} value={status.webhookUrl} />
         ) : (
           <p className="text-xs text-warning-foreground">
-            <T>Save and check the public URL first to get the webhook URL.</T>
+            <T>Check the public URL in step 1 to get the webhook URL.</T>
           </p>
         )}
         <CopyRow

@@ -1,8 +1,9 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import type { LinearAgentError, ManagedPolicyDocument } from "@t3tools/contracts";
+import { LinearAgentError, type ManagedPolicyDocument } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -14,6 +15,7 @@ const harness = (
   policy?: ManagedPolicyDocument,
   ping?: (nonce: string) => Response,
   publicAccess = fakePublicAccess(),
+  oauth: Parameters<typeof fakeOAuth>[0] = {},
 ) => {
   const http = fakeHttp(({ form, path }) =>
     path === "/api/linear-agent/ping" && ping !== undefined
@@ -26,7 +28,11 @@ const harness = (
     Layer.provide(http.layer),
     Layer.provide(fakeApi()),
     Layer.provide(
-      fakeOAuth({ revoke: () => Effect.succeed(true), removeSecret: () => Effect.void }),
+      fakeOAuth({
+        revoke: () => Effect.succeed(true),
+        removeSecret: () => Effect.void,
+        ...oauth,
+      }),
     ),
     Layer.provide(ManagedPolicy.layerTest(policy)),
     Layer.provide(publicAccess.layer),
@@ -125,5 +131,30 @@ describe("LinearAgentService policy", () => {
       assert.isFalse(confirmed.publicUrlChanged);
       assert.strictEqual(confirmed.appUrl, "https://two.example.com");
     }).pipe(Effect.provide(harness(undefined, undefined, publicAccess)));
+  });
+
+  it.effect("checking the public URL makes the webhook URL the Linear app is created with", () => {
+    const minted = Ref.makeUnsafe(false);
+    const pathToken = (rotate: boolean) =>
+      rotate
+        ? Ref.set(minted, true).pipe(Effect.as("token"))
+        : Ref.get(minted).pipe(
+            Effect.flatMap((done) =>
+              done
+                ? Effect.succeed("token")
+                : Effect.fail(
+                    new LinearAgentError({ code: "not-configured", message: "No token yet." }),
+                  ),
+            ),
+          );
+    return Effect.gen(function* () {
+      const service = yield* LinearAgentService.LinearAgentService;
+      assert.strictEqual((yield* service.status).webhookUrl, null);
+      yield* service.checkPublicUrl({});
+      assert.strictEqual(
+        (yield* service.status).webhookUrl,
+        "https://j4.example.com/api/hooks/linear-agent/token",
+      );
+    }).pipe(Effect.provide(harness(undefined, undefined, undefined, { pathToken })));
   });
 });

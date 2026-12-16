@@ -23215,7 +23215,6 @@
   "9ca20b1ce50761f9": "Webhook signing secret",
   "327097b82413d10c": "Create an OAuth application in Linear with the values below, enable webhooks, then paste the client ID, client secret and webhook signing secret it gives you.",
   "d43a2fa801b185ff": "Create the app in Linear",
-  "3dc431a46c10a840": "Save and check the public URL first to get the webhook URL.",
   "6c6e01fde575d393": "Turn on the app's \"Agent\" options so people can mention and assign it.",
   "031c7b56dc7ac2c6": "Required.",
   "f676a3095449322c": "Saved. Secrets stay on the server.",
@@ -23236,14 +23235,6 @@
   "1305017a50b64cd0": "The host did not answer in time.",
   "0d0d0e99b2be8c0a": "The host could not be reached.",
   "c839830b145af5b5": "The address answers, but not from this host.",
-  "dd9131e2df9ab332": "Reachable from the internet.",
-  "cc8da026e21dafc0": [
-    "Reachable from the internet · ",
-    [
-      "ms"
-    ],
-    " ms"
-  ],
   "4ecbe85f7c82f1e3": "Check",
   "d725d9a18aada6ad": "This is slow. Linear expects an answer within a few seconds and may retry or disable the webhook.",
   "f08345b98fd4b90d": "Could not load the teams from Linear.",
@@ -23327,5 +23318,8 @@
     },
     ". In Linear, replace the webhook URL and the callback URLs with the ones shown here, then confirm."
   ],
-  "ebd6b71d8c252f84": "I updated the Linear app"
+  "ebd6b71d8c252f84": "I updated the Linear app",
+  "143d060b363f1047": "Check the public URL in step 1 to get the webhook URL.",
+  "b896e9543628edde": "This host answers at that address.",
+  "e50bb9ac886b46e2": ["This host answers at that address · ", ["ms"], " ms"]
 }
