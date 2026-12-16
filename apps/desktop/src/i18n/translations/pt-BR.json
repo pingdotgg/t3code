@@ -34,6 +34,9 @@
   "2a1bb6d6e945a5e9": "Copiar detalhes",
   "36376190a4b2e0fa": "Sair",
   "8ac85f6f6b935f15": "O servidor não gerou saída.",
+  "ba69a6fa44d6bcc1": "Voltar para o T3 Code",
+  "03f66042d9dcb797": "Sua resposta de login foi recebida. O T3 Code está concluindo a conexão. Você pode fechar esta aba.",
+  "29e1dd2bcd1053bc": "Esta resposta não pertence ao login ativo.",
   "4b99117c06a10209": ["Versão ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Versão ",

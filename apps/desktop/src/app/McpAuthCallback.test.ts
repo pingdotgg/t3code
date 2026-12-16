@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch -- Tests exercise the real native loopback listener against local sockets.
 import * as NodeHttp from "node:http";
+import { setLocale } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 import { parseMcpLoopbackAuthorizationRequest } from "@t3tools/shared/oauthCallback";
 import { cancelMcpAuthCallback, receiveMcpAuthCallback } from "./McpAuthCallback.ts";
@@ -106,7 +107,12 @@ describe("desktop MCP OAuth callback helper", () => {
     expect(await pending).toEqual({ status: "received", callbackUrl: expected });
   });
 
-  it("accepts localhost redirects and OAuth error callbacks", async () => {
+  it("accepts localhost redirects and OAuth error callbacks", async ({ onTestFinished }) => {
+    onTestFinished(async () => {
+      await setLocale("en");
+    });
+    await setLocale("de");
+
     const port = await freePort();
     const authorizationUrl = authorizationRequest(port, {
       host: "localhost",
@@ -121,6 +127,9 @@ describe("desktop MCP OAuth callback helper", () => {
     const expected = `http://localhost:${port}/callback?error=access_denied&state=mcp-state-localhost`;
     const response = await fetch(expected);
     expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('<html lang="de">');
+    expect(html).toContain("Zurück zu T3 Code");
     expect(await pending).toEqual({ status: "received", callbackUrl: expected });
   });
 

@@ -4,11 +4,22 @@ import {
   oauthCallbackUrl,
   parseMcpLoopbackAuthorizationRequest,
 } from "@t3tools/shared/oauthCallback";
+import { getLocale, msg } from "gt-i18n";
 import * as NodeHttp from "node:http";
 
+import { m } from "../i18n/messages.ts";
+
 const CALLBACK_TIMEOUT_MS = 10 * 60_000;
-const CALLBACK_HTML =
-  '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>Return to T3 Code</h1><p>Your sign-in response has been received. T3 Code is finishing the connection. You can close this tab.</p></main></body></html>';
+
+const escapeHtml = (value: string) =>
+  value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
+  );
+
+const callbackHtml = () =>
+  `<!doctype html><html lang="${escapeHtml(getLocale())}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>T3 Code</title><style>body{font-family:system-ui;display:grid;place-items:center;min-height:90vh;margin:0}main{max-width:360px;padding:32px}h1{font-size:24px}p{line-height:1.6;opacity:.7}</style></head><body><main><h1>${escapeHtml(m(msg("Return to T3 Code")))}</h1><p>${escapeHtml(m(msg("Your sign-in response has been received. T3 Code is finishing the connection. You can close this tab.")))}</p></main></body></html>`;
 
 const listeners = new Map<string, AbortController>();
 
@@ -95,11 +106,14 @@ export async function receiveMcpAuthCallback(
       const finish = () => callback.resolve({ status: "received", callbackUrl });
       // Resolve once the response finishes flushing so closeAllConnections cannot truncate it.
       response.once("close", finish);
-      response.end(CALLBACK_HTML, finish);
+      response.end(callbackHtml(), finish);
     } catch {
       response
-        .writeHead(400, { "cache-control": "no-store" })
-        .end("This response does not belong to the active sign-in.");
+        .writeHead(400, {
+          "cache-control": "no-store",
+          "content-type": "text/plain; charset=utf-8",
+        })
+        .end(m(msg("This response does not belong to the active sign-in.")));
     }
   };
 

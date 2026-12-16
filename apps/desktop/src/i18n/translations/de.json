@@ -38,6 +38,9 @@
   "2a1bb6d6e945a5e9": "Details kopieren",
   "36376190a4b2e0fa": "Beenden",
   "8ac85f6f6b935f15": "Der Server hat keine Ausgabe geschrieben.",
+  "ba69a6fa44d6bcc1": "Zurück zu T3 Code",
+  "03f66042d9dcb797": "Deine Anmeldeantwort wurde empfangen. T3 Code stellt die Verbindung fertig. Du kannst diesen Tab schließen.",
+  "29e1dd2bcd1053bc": "Diese Antwort gehört nicht zur aktiven Anmeldung.",
   "4b99117c06a10209": ["Version ", ["version"], ". Logs: ", ["logDir"]],
   "c7854618856ecd2f": [
     "Version ",

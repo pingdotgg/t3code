@@ -48,6 +48,7 @@ export function useMcpSignInDialog(
   const [listening, setListening] = useState(false);
   // Counts attempts, so a result that lands after a close or a restart changes nothing.
   const attempt = useRef(0);
+  const finishing = useRef(false);
   const listeningUrl = useRef<string | null>(null);
   // A second thread may report the same failure while the browser is open.
   const [active, setActive] = useState<typeof options>(null);
@@ -57,6 +58,7 @@ export function useMcpSignInDialog(
     () => () => {
       // A start() still in flight must not open a listener after unmount.
       attempt.current += 1;
+      finishing.current = false;
       const url = listeningUrl.current;
       if (url === null) return;
       listeningUrl.current = null;
@@ -75,6 +77,7 @@ export function useMcpSignInDialog(
 
   const close = () => {
     attempt.current += 1;
+    finishing.current = false;
     stopListening();
     setSignIn(null);
     setActive(null);
@@ -89,11 +92,20 @@ export function useMcpSignInDialog(
     receivedCallbackUrl: string,
     automatic: boolean,
   ) => {
+    if (finishing.current) return;
+    finishing.current = true;
     const completion = ++attempt.current;
     stopListening();
     setSignIn({ phase: "finishing", url });
-    const result = await flow.complete(receivedCallbackUrl);
+    let result: McpSignInStep<unknown>;
+    try {
+      result = await flow.complete(receivedCallbackUrl);
+    } catch (error) {
+      if (completion === attempt.current) finishing.current = false;
+      throw error;
+    }
     if (completion !== attempt.current) return;
+    finishing.current = false;
     if (!result.ok) {
       setSignIn({ phase: "failed", url: automatic ? null : url, message: result.message });
     } else {
@@ -103,6 +115,7 @@ export function useMcpSignInDialog(
   const begin = async () => {
     const flow = active ?? options;
     if (!flow) return;
+    finishing.current = false;
     stopListening();
     const current = ++attempt.current;
     setActive(flow);
@@ -139,7 +152,14 @@ export function useMcpSignInDialog(
     }
   };
   const finish = async (url: string) => {
-    if (!active || signIn?.phase === "finishing" || callbackUrl.trim().length === 0) return;
+    if (
+      !active ||
+      finishing.current ||
+      signIn?.phase === "finishing" ||
+      callbackUrl.trim().length === 0
+    ) {
+      return;
+    }
     await completeAttempt(active, url, callbackUrl.trim(), false);
   };
   const url = signIn !== null && signIn.phase !== "starting" ? signIn.url : null;

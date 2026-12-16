@@ -166,4 +166,47 @@ describe("useMcpSignInDialog", () => {
     });
     expect(receiveMcpAuthCallback).not.toHaveBeenCalled();
   });
+
+  it("ignores a manual submit while automatic completion is already in flight", async ({
+    onTestFinished,
+  }) => {
+    const callback = Promise.withResolvers<McpAuthCallbackResult>();
+    installDesktopBridge(
+      {
+        receiveMcpAuthCallback: vi.fn(() => callback.promise),
+        cancelMcpAuthCallback: vi.fn(async () => undefined),
+      },
+      onTestFinished,
+    );
+    const exchange = Promise.withResolvers<McpSignInStep<unknown>>();
+    const complete = vi.fn(() => exchange.promise);
+
+    await using screen = await render(
+      <Harness start={async () => ({ ok: true, value: AUTH_URL })} complete={complete} />,
+      // The sign-in dialog does not read or navigate routes.
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Start sign-in" }));
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Address of the page your browser opened" }),
+      CALLBACK_URL,
+    );
+    const submit = page
+      .getByRole("button", { name: "Finish sign-in" })
+      .element() as HTMLButtonElement;
+
+    callback.resolve({ status: "received", callbackUrl: CALLBACK_URL });
+    await callback.promise;
+    // Submit before React commits the `finishing` phase from the automatic callback.
+    submit.click();
+
+    await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      exchange.resolve({ ok: true, value: {} });
+      await exchange.promise;
+    });
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
 });
