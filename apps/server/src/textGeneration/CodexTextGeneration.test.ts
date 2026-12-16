@@ -30,6 +30,31 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
   prefix: "t3code-codex-text-generation-test-",
 }).pipe(Layer.provideMerge(NodeServices.layer));
 
+it.live("keeps echoed prompts and CLI output out of generation failure messages", () =>
+  withFakeCodexEnv(
+    {
+      output: "",
+      exitCode: 1,
+      stderr: `OpenAI Codex\nuser\n${"private prompt data".repeat(60_000)}\nError: input too large`,
+    },
+    (generation) =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          generation.generateCommitMessage({
+            cwd: process.cwd(),
+            branch: null,
+            stagedSummary: "M\tfile.txt",
+            stagedPatch: "+content",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+        );
+        expect(error.detail).toBe("Codex CLI command failed with code 1.");
+        expect(error.message).not.toContain("private prompt data");
+        expect(error.cause).toBeDefined();
+      }),
+  ).pipe(Effect.provide(layerCodexTextGenerationTest)),
+);
+
 interface FakeCodexInput {
   output: string;
   lifecyclePort?: number;
