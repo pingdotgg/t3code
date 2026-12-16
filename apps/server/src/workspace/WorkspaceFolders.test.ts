@@ -94,6 +94,59 @@ const makeTempDir = Effect.gen(function* () {
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
+  it.effect("keeps sibling repositories when an entry vanishes during a directory listing", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir;
+      const wrapper = path.join(root, "src");
+      const repo = path.join(wrapper, "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      for (const folder of [root, wrapper]) {
+        const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readDirectoryEntries: (directory) =>
+              directory === folder
+                ? fs.lstat(path.join(directory, "vanished")).pipe(Effect.as([]))
+                : fs.readDirectoryEntries(directory),
+          }),
+        );
+        assert.deepEqual(
+          found.map((entry) => entry.path),
+          [repo],
+        );
+      }
+    }),
+  );
+
+  it.effect("skips Git probes under regular files at both discovery depths", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTempDir;
+      const repo = path.join(root, "src", "api");
+      yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
+      const files = [path.join(root, "README"), path.join(root, "src", "main.ts")];
+      for (const file of files) yield* fs.writeFileString(file, "");
+      const probes = new Set<string>();
+      const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          stat: (target) => {
+            probes.add(target);
+            return fs.stat(target);
+          },
+        }),
+      );
+      assert.deepEqual(
+        found.map((folder) => folder.path),
+        [repo],
+      );
+      for (const file of files) assert.isFalse(probes.has(path.join(file, ".git")));
+    }),
+  );
+
   it.effect("scans child repositories and the folders a code-workspace file lists", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -128,6 +181,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         "src/svc/.git",
         "tree",
         ".hidden/.git",
+        ".cache/inner/.git",
         "node_modules/.git",
         "../outside/.git",
       ]) {
@@ -227,6 +281,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           },
           { path: outside, name: "outside", isGitRepository: true, source: "code-workspace" },
           { path: path.join(root, padded), name: "🚀", isGitRepository: true, source: "child" },
+          // A dot-folder that owns its `.git` is a repository; one without is not looked inside.
+          {
+            path: path.join(root, ".hidden"),
+            name: ".hidden",
+            isGitRepository: true,
+            source: "child",
+          },
           {
             path: path.join(root, cut),
             name: "a".repeat(127),

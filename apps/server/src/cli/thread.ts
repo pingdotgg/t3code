@@ -1119,9 +1119,47 @@ const threadStartCommand = Command.make("start", {
 const PendingRequestList = Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) });
 const PendingQuestions = Schema.Struct({
   requestId: RuntimeRequestId,
-  questions: Schema.Array(Schema.Struct({ id: Schema.String })),
+  questions: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      options: Schema.Array(
+        Schema.Struct({ label: Schema.String, value: Schema.optional(Schema.String) }),
+      ),
+      multiSelect: Schema.optional(Schema.Boolean),
+      minSelections: Schema.optional(Schema.Number),
+      allowCustomAnswer: Schema.optional(Schema.Boolean),
+    }),
+  ),
 });
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
+
+/**
+ * The message as the question's answer, or null when it is not one. A question that takes typed
+ * text gets the message as sent; a fixed choice gets the one option the message names.
+ */
+function messageAnswer(
+  question: (typeof PendingQuestions.Type)["questions"][number],
+  message: string,
+) {
+  if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
+  if (question.allowCustomAnswer !== false) return message;
+  const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
+  // Provider values are exact: two options can differ only in whitespace.
+  const exact = options.some(({ value }) => value === message);
+  const text = message.trim();
+  const named = exact
+    ? [message]
+    : [
+        ...new Set(
+          options
+            .filter(({ label, value }) => label.trim() === text || value.trim() === text)
+            .map(({ value }) => value),
+        ),
+      ];
+  const [value, ...others] = named;
+  if (value === undefined || others.length > 0) return null;
+  return question.multiSelect === true ? [value] : value;
+}
 
 /**
  * A run waiting on a question never reaches a message queued behind it, so the
@@ -1154,14 +1192,15 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
       detail: `Thread ${threadId} is waiting on ${questions.length} questions. Answer them in T3 Code.`,
     });
   }
+  const answers = questions.map((question) => [question.id, messageAnswer(question, message)]);
+  if (answers.some(([, answer]) => answer === null)) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question this message does not answer. Answer it in T3 Code.`,
+    });
+  }
   yield* tools.call(
     "t3_pending_request",
-    {
-      action: "respond",
-      threadId,
-      requestId,
-      answers: Object.fromEntries(questions.map((question) => [question.id, message])),
-    },
+    { action: "respond", threadId, requestId, answers: Object.fromEntries(answers) },
     PendingRequestAnswered,
   );
   return requestId;

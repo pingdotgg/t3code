@@ -138,6 +138,7 @@ function makeTestGitManager(
     commitPullRequest: () => unimplemented("commitPullRequest"),
     checkedOutPullRequest: () => unimplemented("checkedOutPullRequest"),
     pullRequestDetail: () => unimplemented("pullRequestDetail"),
+    pullRequestRead: () => unimplemented("pullRequestRead"),
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
     invalidateStatus: () => Effect.void,
