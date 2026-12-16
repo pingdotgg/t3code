@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 
 import * as RelayConfiguration from "../Config.ts";
 import {
@@ -20,6 +21,9 @@ const MANAGED_ENDPOINT_SWEEP_PAGE_SIZE = 100;
 // Down tunnels arrive at ~66k/day, about what 250 per sweep removed; the delete budget caps a sweep below this.
 export const MANAGED_ENDPOINT_SWEEP_ATTEMPT_LIMIT = 500;
 const MANAGED_ENDPOINT_SWEEP_LIST_REQUEST_LIMIT = 10;
+// A Worker opens at most six connections at once and queues the rest, and queued time counts
+// against the list timeout; leave room for the cron's other requests.
+const MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY = 4;
 // Cloudflare's filtered list over a large backlog can outlast the 8 s limit request paths use.
 const MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT = "30 seconds";
 const MANAGED_ENDPOINT_LEGACY_AGE_BUCKET_DAYS = [7, 30, 90] as const;
@@ -197,6 +201,7 @@ const make = Effect.gen(function* () {
 
     // Cloudflare's filtered list takes 10-17 s per page over a large backlog. Listed one at a time,
     // the pages used up the whole delete budget and sweeps deleted nothing.
+    const listing = yield* Semaphore.make(MANAGED_ENDPOINT_SWEEP_LIST_CONCURRENCY);
     const listStatus = Effect.fn("relay.managed_endpoint_reaper.list")(function* (
       status: "down" | "inactive",
     ) {
@@ -204,18 +209,20 @@ const make = Effect.gen(function* () {
       const cutoffIso = DateTime.formatIso(cutoff);
       const listPage = (page: number) => {
         listRequests += 1;
-        return tunnels.list(
-          {
-            isDeleted: false,
-            includePrefix: prefix,
-            status,
-            existedAt: cutoffIso,
-            ...(status === "down" ? { wasInactiveAt: cutoffIso } : {}),
-            page,
-            perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
-          },
-          { timeout: MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT },
-        );
+        return tunnels
+          .list(
+            {
+              isDeleted: false,
+              includePrefix: prefix,
+              status,
+              existedAt: cutoffIso,
+              ...(status === "down" ? { wasInactiveAt: cutoffIso } : {}),
+              page,
+              perPage: MANAGED_ENDPOINT_SWEEP_PAGE_SIZE,
+            },
+            { timeout: MANAGED_ENDPOINT_SWEEP_LIST_TIMEOUT },
+          )
+          .pipe(Semaphore.withPermit(listing));
       };
       const first = yield* listPage(1);
       const totalCount =
