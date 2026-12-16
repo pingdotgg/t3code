@@ -66,7 +66,7 @@ import { useLinkedThreadReach } from "../../state/linkedThread";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
-const EARLIER_AGENTS_PAGE_SIZE = 30;
+const EARLIER_AGENTS_PAGE_SIZE = 20;
 const CARD_RADIUS = LIST_SECTION_RADIUS;
 
 type AgentNode = {
@@ -104,10 +104,6 @@ type AgentsListItem =
       readonly count: number;
       readonly expanded: boolean;
       readonly gapBefore: boolean;
-    }
-  | {
-      readonly kind: "show-more";
-      readonly key: "earlier-show-more";
     };
 
 /** Rebuilds the tree from rows flattened parent-first with their depth. */
@@ -424,12 +420,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     });
     if (showEarlier && overview.earlierRows.length > 0) {
       listItems.push(...flattenOverviewToListItems(overview.earlierRows, true));
-      if (overview.remainingEarlierCount > 0) {
-        listItems.push({
-          kind: "show-more",
-          key: "earlier-show-more",
-        });
-      }
     }
   }
 
@@ -447,6 +437,12 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
       keyExtractor={(item) => item.key}
       estimatedItemSize={76}
       recycleItems
+      onEndReached={() => {
+        if (showEarlier && overview.remainingEarlierCount > 0) {
+          setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE);
+        }
+      }}
+      onEndReachedThreshold={0.4}
       // UIKit must inset content beneath the floating translucent iOS header.
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{
@@ -513,27 +509,6 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                   size={13}
                   tintColorClassName="accent-icon-subtle"
                 />
-              </RowPressable>
-            </View>
-          );
-        }
-        if (item.kind === "show-more") {
-          return (
-            <View
-              className="mt-3 overflow-hidden border-continuous bg-grouped-card"
-              style={{ borderRadius: CARD_RADIUS }}
-            >
-              <RowPressable
-                accessibilityRole="button"
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setEarlierLimit((current) => current + EARLIER_AGENTS_PAGE_SIZE);
-                }}
-                className="min-h-11 items-center justify-center px-4 py-3 active:opacity-70"
-              >
-                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  {gt`Show more`}
-                </Text>
               </RowPressable>
             </View>
           );

@@ -216,7 +216,7 @@ function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSec
   return sections;
 }
 
-const EARLIER_AGENTS_PAGE_SIZE = 30;
+const EARLIER_AGENTS_PAGE_SIZE = 20;
 
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
