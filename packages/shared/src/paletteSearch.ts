@@ -794,13 +794,15 @@ function matchJoinedWords(field: SearchField, token: PreparedToken): number {
   const wordStarts = field.wordStarts;
   const tokenText = token.text;
   const tokenLen = token.length;
-  const firstCode = token.firstCode;
-  const wordStartIndices = field.wordStartIndices;
-  const firstWordStart = wordStartIndices[0] ?? -1;
+  const firstChar = tokenText[0]!;
+  const firstWordStart = field.wordStartIndices[0] ?? -1;
 
-  for (let wordIndex = 0; wordIndex < wordStartIndices.length; wordIndex++) {
-    const start = wordStartIndices[wordIndex]!;
-    if (text.charCodeAt(start) !== firstCode) continue;
+  for (
+    let start = text.indexOf(firstChar);
+    start !== -1;
+    start = text.indexOf(firstChar, start + 1)
+  ) {
+    if (wordStarts[start] === 0) continue;
     let runs: SearchRange[] | null = null;
     let at = start;
     let restOffset = 0;
@@ -2688,8 +2690,15 @@ export function rankSearchGroups<G, T, M extends SearchGroupMatch>(
 
     for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
       const { group, items, limit } = groups[groupIndex]!;
+      const normalizedLimit =
+        limit === undefined || limit === Infinity || Number.isNaN(limit)
+          ? undefined
+          : Math.floor(Math.max(0, limit));
       // Past a group's limit, the kept entries become a heap with the worst match on top.
-      const bound = limit !== undefined && limit < items.length ? Math.max(0, limit) : undefined;
+      const bound =
+        normalizedLimit !== undefined && normalizedLimit < items.length
+          ? normalizedLimit
+          : undefined;
       const kept: Array<IndexedRankedSearchItem<T, M>> = [];
       let heapBuilt = false;
       let best = -1;

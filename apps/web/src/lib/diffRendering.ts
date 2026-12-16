@@ -273,9 +273,14 @@ const cachedRenamedTemplateMeta = new WeakMap<FileDiffMetadata, Map<string, File
 function cloneCachedRenderablePatch(
   result: Extract<RenderablePatch, { kind: "files" }>,
 ): Extract<RenderablePatch, { kind: "files" }> {
+  const source = result.files;
+  const files = new Array<FileDiffMetadata>(source.length);
+  for (let index = 0; index < source.length; index += 1) {
+    files[index] = { ...source[index]! };
+  }
   return {
     kind: "files",
-    files: result.files.map((file) => ({ ...file })),
+    files,
     sourceFiles: result.sourceFiles,
   };
 }

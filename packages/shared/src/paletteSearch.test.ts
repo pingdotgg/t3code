@@ -730,7 +730,7 @@ describe("rankSearchGroups", () => {
         {
           group: "threads",
           items: ["Settings sync rewrite", "Thread settings", "Settings"],
-          limit: 1,
+          limit: 1.5,
         },
         { group: "projects", items: ["Settings app"], limit: 1 },
       ],
@@ -741,6 +741,12 @@ describe("rankSearchGroups", () => {
       ["actions", ["Open settings"]],
       ["projects", ["Settings app"]],
     ]);
+
+    const topThree = rankSearchGroups(
+      [{ group: "scores", items: [1, 4, 2, 3, 2.5], limit: 3 }],
+      (score) => ({ score, quality: 1, strong: true }),
+    );
+    expect(topThree[0]?.ranked.map(({ item }) => item)).toEqual([4, 3, 2.5]);
   });
 });
 
