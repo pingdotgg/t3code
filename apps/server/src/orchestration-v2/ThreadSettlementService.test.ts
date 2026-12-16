@@ -46,7 +46,7 @@ import * as Tasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";

@@ -344,7 +344,7 @@ export function makeWindow(
   let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let format: Intl.DateTimeFormat;
   try {
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -352,7 +352,7 @@ export function makeWindow(
     });
   } catch {
     timeZone = "UTC";
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone: "UTC",
       year: "numeric",
       month: "2-digit",

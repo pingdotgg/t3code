@@ -81,9 +81,10 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: ({ acceptTextDeltas }) =>
+              items: ({ acceptTextDeltas, ifSnapshotMatches }) =>
                 subscribe(WS_METHODS.peerLinksSubscribeThread, {
                   ...input,
+                  ifSnapshotMatches,
                   acceptCompactTurnItems: true,
                   acceptDedupedBodies: true,
                   ...(acceptTextDeltas ? { acceptTextDeltas: true } : {}),

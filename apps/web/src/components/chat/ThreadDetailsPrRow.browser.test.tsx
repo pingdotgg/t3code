@@ -37,31 +37,60 @@ const state = vi.hoisted(() => ({
   projects: [] as unknown[],
   pullRequests: [] as unknown[],
   projectMergeMethods: {} as Record<string, "merge" | "squash" | "rebase">,
+  serverConfigsAtom: Symbol("serverConfigsAtom"),
 }));
+
+function serverConfigs() {
+  return new Map([
+    [
+      EnvironmentId.make("environment"),
+      {
+        environment: {
+          capabilities: {
+            pullRequests: true,
+            issues: state.issuesSupported,
+            githubIssueSourcePorts: state.issuePortsSupported,
+            pullRequestWebTargets: state.webTargetsSupported,
+          },
+        },
+      },
+    ],
+  ]);
+}
 
 vi.mock(import("~/state/use-atom-command"), () => ({
   useAtomCommand: (() => state.perform) as never,
 }));
 
+vi.mock(import("~/state/presentation"), async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      serverConfigsAtom: state.serverConfigsAtom as never,
+    },
+  };
+});
+vi.mock("@effect/atom-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (atom: unknown, ...rest: ReadonlyArray<unknown>) => {
+      if (atom === state.serverConfigsAtom) {
+        const configs = serverConfigs();
+        const select = rest[0] as ((value: unknown) => unknown) | undefined;
+        return select ? select(configs) : configs;
+      }
+      return (actual.useAtomValue as (...args: ReadonlyArray<unknown>) => unknown)(atom, ...rest);
+    },
+  };
+});
+
 vi.mock(import("~/state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   // Rows render a pull request only with a project, so this does not reach tests that pass none.
-  useServerConfigs: (() =>
-    new Map([
-      [
-        EnvironmentId.make("environment"),
-        {
-          environment: {
-            capabilities: {
-              pullRequests: true,
-              issues: state.issuesSupported,
-              githubIssueSourcePorts: state.issuePortsSupported,
-              pullRequestWebTargets: state.webTargetsSupported,
-            },
-          },
-        },
-      ],
-    ])) as never,
+  useServerConfigs: (() => serverConfigs()) as never,
   useProjects: (() => state.projects) as never,
   useQuietThreadShell: ((ref: unknown) =>
     ref === null ? null : { branch: null, pullRequests: state.pullRequests }) as never,

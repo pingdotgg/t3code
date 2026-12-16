@@ -300,7 +300,6 @@ describe("resolveEditableThreadGroupIds", () => {
       threads,
       environmentId: null,
       searchQuery: "",
-      settlementEnvironmentIds: new Set([editableEnv, readOnlyEnv]),
       now: NOW,
     });
     const activeHeading = layout.groupHeadings?.find(

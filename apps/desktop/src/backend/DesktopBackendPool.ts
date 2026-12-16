@@ -232,7 +232,7 @@ export const layer = Layer.effect(
           Effect.flatMap((owner) =>
             electronDialog.showErrorBox(
               m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
+              DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
             ),
           ),
           Effect.provideContext(homeOwnerContext),

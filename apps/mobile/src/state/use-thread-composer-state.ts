@@ -317,6 +317,12 @@ export function useThreadComposerState(input: {
   // cannot be an either/or with the loaded messages.
   const pendingCreationMessage = selectedThreadCreation?.message ?? null;
   const [feedCache] = useState(createThreadFeedCache);
+  const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
+    threadKey: selectedThreadKey,
+    queuedMessages: selectedThreadQueuedMessages,
+    sequence: selectedThreadSequence,
+    projectedMessages: selectedThreadMessages,
+  });
   const selectedThreadFeed = (() => {
     const pendingCreation =
       pendingCreationMessage !== null &&
@@ -330,12 +336,6 @@ export function useThreadComposerState(input: {
       cache: feedCache,
       resolve,
       locale,
-    });
-    const pendingAcknowledgments = selectPendingAcknowledgedMessages(acknowledgedMessages, {
-      threadKey: selectedThreadKey,
-      queuedMessages: selectedThreadQueuedMessages,
-      sequence: selectedThreadSequence,
-      projectedMessages: selectedThreadMessages,
     });
     return appendAcceptedThreadMessages(
       feed,
@@ -1095,6 +1095,7 @@ export function useThreadComposerState(input: {
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
+    selectedThreadPendingAcknowledgmentCount: pendingAcknowledgments.length,
     selectedThreadQueuedMessages,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,

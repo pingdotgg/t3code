@@ -291,6 +291,10 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
     iconTintClassName: "accent-warning-foreground",
   },
 };
+// Android's Tabler glyphs fill 20 of their 24 units (the filled alarm only 18), so Android draws a
+// size up to match SF Symbols.
+const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
+const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
 const SYNC_DIMMED_STYLE = { opacity: 0.76 } as const;
 const FADED_CARD_STYLE = { opacity: 0.55 } as const;
@@ -369,7 +373,13 @@ export function ThreadRowStatus(props: {
   const gt = useGT();
   const m = useMessages();
   const { selected, value } = props;
-  const iconSize = props.iconSize ?? (Platform.OS === "android" ? 16 : 13);
+  const statusIconSize = props.iconSize ?? STATUS_ICON_SIZE;
+  const wokeIconSize =
+    props.iconSize !== undefined
+      ? Platform.OS === "android"
+        ? (props.iconSize * 20) / 18
+        : props.iconSize
+      : WOKE_ICON_SIZE;
   if (value.kind === "woke") {
     return (
       <Pressable
@@ -382,7 +392,7 @@ export function ThreadRowStatus(props: {
       >
         <SymbolView
           name="alarm.fill"
-          size={iconSize}
+          size={wokeIconSize}
           tintColorClassName={
             selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-sky-600-400"
           }
@@ -406,7 +416,7 @@ export function ThreadRowStatus(props: {
     <View className="flex-row items-center gap-1">
       <SymbolView
         name={label.icon}
-        size={iconSize}
+        size={statusIconSize}
         tintColorClassName={
           selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
         }

@@ -2482,6 +2482,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           "Commands you run in T3 Code may need to read and write your calendar events.",
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in T3 Code may need to add events to your calendars.",
+        NSScreenCaptureUsageDescription:
+          "T3 Code uses screen access to start chat minimap audio sync. Sync stops video immediately.",
+        NSAudioCaptureUsageDescription:
+          "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
         NSCameraUsageDescription:
           "T3 Code lets commands run by terminals and coding agents use the camera.",
         NSMicrophoneUsageDescription:

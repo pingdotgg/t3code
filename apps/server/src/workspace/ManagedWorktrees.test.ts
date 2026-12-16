@@ -34,7 +34,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import { planWorkspaceBinding } from "../orchestration-v2/WorkspaceBinding.ts";
 import { workspaceFixture, workspaceThreadFixture } from "../../testkit/workspaceFixtures.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";

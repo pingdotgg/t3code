@@ -11,6 +11,7 @@
     "thread-titles": "node --env-file-if-exists=../.env thread-titles/run.ts",
     "work-item-drafts": "node --env-file-if-exists=../.env work-item-drafts/run.ts",
     "pr-content": "node --env-file-if-exists=../.env pr-content/run.ts",
+    "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",

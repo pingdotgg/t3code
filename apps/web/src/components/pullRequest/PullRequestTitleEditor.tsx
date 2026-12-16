@@ -82,7 +82,7 @@ export function PullRequestTitleEditor({
           render={
             <h1
               data-privacy="title"
-              className="min-w-0 flex-1 truncate text-base font-semibold leading-snug"
+              className="line-clamp-2 min-w-0 flex-1 wrap-anywhere text-base font-semibold leading-snug"
               dir={textDirection(detail.title)}
             >
               {detail.title}

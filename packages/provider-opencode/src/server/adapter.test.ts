@@ -416,7 +416,7 @@ const openHarness = Effect.fn("openHarness")(function* (
           external: opts.exitCode === undefined,
           exitCode: opts.exitCode ?? null,
         }),
-      createOpenCodeSdkClient: () => client,
+      createOpenCodeSdkClient: () => Effect.succeed(client),
     } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"]),
     Effect.provideService(ProviderHost.ProviderHost, {
       ...baseHost,

@@ -53,6 +53,35 @@ it.live("keeps leading file filters in case-insensitive regex searches", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const vcsProcess = yield* VcsProcess.VcsProcess;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-git-segment-" });
+    yield* vcsProcess.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+    yield* fileSystem.makeDirectory(path.join(cwd, ".github"));
+    yield* fileSystem.makeDirectory(path.join(cwd, "linked"));
+    yield* fileSystem.writeFileString(path.join(cwd, ".github/ci.yml"), "needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "# needle\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "linked/.git"), "gitdir: needle\n");
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    const result = yield* searchIndex.searchContents({
+      query: "needle",
+      limit: 10,
+      caseSensitive: false,
+      wholeWord: false,
+      useRegex: false,
+    });
+
+    expect(result.matches.map((match) => match.path).toSorted()).toEqual([
+      ".github/ci.yml",
+      ".gitignore",
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("answers content searches with git grep while a slow content index builds", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

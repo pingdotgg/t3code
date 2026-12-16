@@ -52,7 +52,7 @@ import {
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
-} from "./Adapters/ClaudeAdapter.ts";
+} from "./Adapters/ClaudeAdapterSupport.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -2699,15 +2699,12 @@ export const layer: Layer.Layer<
           }
           const readRejectedHistory = Effect.gen(function* () {
             if (session.driver !== "codex") return false;
-            const acceptedAttemptIds = new Set(
-              providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
-            );
             const previous = projection.runs.findLast(
               (source) =>
                 source.providerThreadId === providerThread.id &&
                 source.ordinal < run.ordinal &&
                 source.activeAttemptId !== null &&
-                acceptedAttemptIds.has(source.activeAttemptId),
+                deliveredAttemptIds.has(source.activeAttemptId),
             );
             if (
               previous === undefined ||
@@ -2734,14 +2731,16 @@ export const layer: Layer.Layer<
             )
               return false;
             // The native resume RPC can succeed while persisted input still rejects every turn.
-            return (yield* projectionStore.getTurnStartHistory(input.threadId, [previous.id])).some(
+            return (yield* projectionStore.getNodeErrorItems(
+              input.threadId,
+              previous.id,
+              previous.rootNodeId,
+            )).some(
               (item) =>
-                item.type === "error" &&
-                item.nodeId === previous.rootNodeId &&
-                (item.failure.code === "invalid_encrypted_content" ||
-                  classifyCodexManagedError(item.failure.message)?.code ===
-                    "invalid_encrypted_content" ||
-                  isCodexRejectedAudioInput(item.failure)),
+                item.failure.code === "invalid_encrypted_content" ||
+                classifyCodexManagedError(item.failure.message)?.code ===
+                  "invalid_encrypted_content" ||
+                isCodexRejectedAudioInput(item.failure),
             );
           });
           const rejectedHistory = yield* readRejectedHistory;

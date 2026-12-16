@@ -289,6 +289,8 @@ export const ScheduledTask = Schema.Struct({
   lastRunError: Schema.NullOr(Schema.String),
   /** The last run's message still waits in the thread queue, so the agent has not read it. */
   lastRunQueued: Schema.optional(Schema.Boolean),
+  /** The last run was sent and its turn has not ended, so its status is not final yet. */
+  lastRunInProgress: Schema.optional(Schema.Boolean),
   runCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   /** Shell command run before each scheduled run; the run starts only if it exits 0. */
   gateScript: Schema.optional(TrimmedNonEmptyString),
@@ -300,9 +302,15 @@ export type ScheduledTask = typeof ScheduledTask.Type;
 
 /** The last run's status, or `queued` while its accepted message still waits behind a turn. */
 export const reportedScheduledRunStatus = (
-  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued">,
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunQueued" | "lastRunInProgress">,
 ): ScheduledTaskRunStatus | "queued" =>
-  task.lastRunStatus === "succeeded" && task.lastRunQueued === true ? "queued" : task.lastRunStatus;
+  task.lastRunStatus !== "succeeded"
+    ? task.lastRunStatus
+    : task.lastRunQueued === true
+      ? "queued"
+      : task.lastRunInProgress === true
+        ? "running"
+        : "succeeded";
 
 export const ScheduledTaskListInput = Schema.Struct({});
 export type ScheduledTaskListInput = typeof ScheduledTaskListInput.Type;

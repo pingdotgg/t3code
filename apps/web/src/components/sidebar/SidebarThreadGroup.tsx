@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { observeResize } from "~/lib/observeResize";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   pickSnoozePreset,
@@ -58,6 +59,7 @@ import {
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   Menu,
@@ -299,6 +301,7 @@ export function SidebarThreadGroup(props: {
     disabled: props.draggable ? SIDEBAR_SORTABLE_DRAG_ENABLED : SIDEBAR_SORTABLE_DRAG_DISABLED,
     animateLayoutChanges: animateSidebarLayoutChanges,
   });
+  const [cutOffName, setCutOffName] = useState<string | null>(null);
   const dragging = isDragging && !props.contextDrag;
   const offset = dragging ? (transform?.y ?? 0) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the lifted heading's offset to its member rows, so they move in the same frame
@@ -372,13 +375,26 @@ export function SidebarThreadGroup(props: {
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
         {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
-        <span
-          data-privacy="title"
-          className="min-w-0 flex-1 truncate"
-          dir={textDirection(group.name)}
+        <SharedTooltipTrigger
+          render={
+            <span
+              ref={(name) => {
+                if (name === null) return;
+                return observeResize(name, () =>
+                  setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
+                );
+              }}
+              data-privacy="title"
+              className="min-w-0 flex-1 truncate"
+              dir={textDirection(group.name)}
+            />
+          }
+          label={<span data-privacy="title">{group.name}</span>}
+          align="start"
+          disabled={cutOffName !== group.name || isDragging || menuOpen}
         >
           {group.name}
-        </span>
+        </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
             <ClockIcon className="size-3" />
@@ -402,10 +418,7 @@ export function SidebarThreadGroup(props: {
             <>
               <TopStatusIcon
                 icon={status.icon}
-                className={cn(
-                  "size-3",
-                  status.icon === "waiting" ? "text-info-foreground" : status.className,
-                )}
+                className={status.icon === "waiting" ? "text-info-foreground" : status.className}
               />
               <span className="sr-only">{status.label}</span>
             </>

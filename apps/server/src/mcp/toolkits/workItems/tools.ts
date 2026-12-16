@@ -41,7 +41,7 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_link_issue", {
     ...shared,
     description:
-      "Link an existing issue by canonical URL and expectedVersion. Keep source chats; never duplicate tasks.",
+      "Link an issue by canonical URL + expectedVersion. Keep source chats; never duplicate tasks.",
     parameters: WorkItemCommandInput.members[10].mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
@@ -86,7 +86,7 @@ export const WorkItemToolkit = Toolkit.make(
   }).annotate(Tool.Destructive, true),
   Tool.make("work_item_list", {
     ...shared,
-    description: "List project tasks and executions; defaults to caller's project.",
+    description: "List project tasks and executions (defaults to caller's).",
     parameters: WorkItemListInput.mapFields(Struct.omit(["issueUrls"])),
     success: WorkItemListResult,
   }).annotate(Tool.Readonly, true),
@@ -102,7 +102,7 @@ export const WorkItemToolkit = Toolkit.make(
   Tool.make("work_item_create", {
     ...shared,
     description:
-      "Create a task with goal, constraints and criteria without starting agents. Reuse commandId after lost replies.",
+      "Create task (goal, constraints, criteria) without starting agents. Reuse commandId after lost reply.",
     parameters: create.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),
@@ -129,8 +129,7 @@ export const WorkItemToolkit = Toolkit.make(
     .annotate(Tool.OpenWorld, true),
   Tool.make("work_item_stop", {
     ...shared,
-    description:
-      "Stop executionId, or all executions of this task if omitted; keep others running.",
+    description: "Stop executionId, or all task executions if omitted; keep others running.",
     parameters: stop.mapFields(Struct.omit(["type"])),
     success: WorkItemMutationResult,
   }).annotate(Tool.Destructive, true),

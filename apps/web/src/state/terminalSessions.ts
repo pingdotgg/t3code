@@ -145,6 +145,10 @@ export interface WebTerminalSessionState extends TerminalSessionState {
   readonly errorCause?: Cause.Cause<unknown>;
 }
 
+const SESSION_KEYS = Object.keys(EMPTY_TERMINAL_SESSION_STATE) as Array<keyof TerminalSessionState>;
+const sameTerminalSession = (a: WebTerminalSessionState, b: WebTerminalSessionState) =>
+  a.errorCause === b.errorCause && SESSION_KEYS.every((key) => a[key] === b[key]);
+
 // The family key carries the whole launch so an idle atom leaves nothing behind.
 const attachedTerminalSessionFamily = Atom.family((key: string) => {
   const decoded = decodeAttachKey(key);
@@ -156,6 +160,12 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
     }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
   }
   const [environmentId, terminal] = decoded.value;
+  const metadataAtom = terminalEnvironment.metadata({ environmentId, input: null });
+  const summaryAtom = Atom.map(metadataAtom, (result) => {
+    const metadata = AsyncResult.getOrElse(result, () => null);
+    const group = metadata && terminalMetadataIndex(metadata).byThreadId.get(terminal.threadId);
+    return group?.find((candidate) => candidate.terminalId === terminal.terminalId) ?? null;
+  });
   return Atom.make((get): WebTerminalSessionState => {
     const session = get(environmentSession.sessionStateAtom(environmentId));
     const canRead = sessionHasScope(session, AuthTerminalReadScope);
@@ -170,18 +180,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
             }),
           )
         : null;
-    const metadata = canRead
-      ? AsyncResult.getOrElse(
-          get(terminalEnvironment.metadata({ environmentId, input: null })),
-          () => null,
-        )
-      : null;
-    const summary =
-      (metadata === null
-        ? null
-        : terminalMetadataIndex(metadata)
-            .byThreadId.get(terminal.threadId)
-            ?.find((candidate) => candidate.terminalId === terminal.terminalId)) ?? null;
+    const summary = canRead ? get(summaryAtom) : null;
     const buffer =
       attach === null
         ? EMPTY_TERMINAL_BUFFER_STATE
@@ -198,7 +197,7 @@ const attachedTerminalSessionFamily = Atom.family((key: string) => {
       errorCause: attach.cause,
       status: "error",
     };
-  }).pipe(Atom.withLabel(`web-terminal-session:${key}`));
+  }).pipe(Atom.withEquality(sameTerminalSession), Atom.withLabel(`web-terminal-session:${key}`));
 });
 
 /**

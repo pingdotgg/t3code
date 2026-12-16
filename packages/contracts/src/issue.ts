@@ -617,13 +617,14 @@ export function standaloneIssueWorkspace(
   }
 }
 
+/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
   const workspace = standaloneIssueWorkspace(key);
   const scope =
     workspace === null
       ? key.scope.trim().toLowerCase()
       : `${workspace}/${key.scope.trim().toLowerCase()}`;
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${scope}\u0000${key.key.trim()}`;
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${scope}\u0000${key.key.trim().toLowerCase()}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {
