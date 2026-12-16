@@ -26,7 +26,6 @@ import {
   SIDEBAR_CARD_CONTAINER_LAYOUT,
   themeRowStyles,
 } from "./ThreadListRow.tsx";
-import { SPACING_STEP } from "./ThreadRowLines.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -91,11 +90,11 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
       layout={{
         flexDirection: "row",
         alignItems: "center",
-        gap: 2.5 * SPACING_STEP,
+        gap: 10,
         marginTop: 8,
         marginBottom: 2,
-        paddingLeft: props.sidebarPane ? 20 : 5 * SPACING_STEP,
-        paddingRight: props.sidebarPane ? 20 : 5 * SPACING_STEP,
+        paddingLeft: 20,
+        paddingRight: 20,
       }}
     >
       <Text
@@ -159,7 +158,7 @@ export function PendingTaskRow(props: {
       style={sidebarPane ? rowStyles.sidebarBg : rowStyles.screenBg}
     >
       <View layout={sidebarPane ? SIDEBAR_CARD_CONTAINER_LAYOUT : CARD_CONTAINER_LAYOUT}>
-        <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 2 * SPACING_STEP }}>
+        <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
           {project === null ? null : (
             <View layout={{ height: TITLE_LINE_HEIGHT, justifyContent: "center" }}>
               <ProjectFavicon
@@ -190,7 +189,7 @@ export function PendingTaskRow(props: {
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: SPACING_STEP,
+                gap: 4,
                 minHeight: TITLE_LINE_HEIGHT,
               }}
             >
@@ -205,18 +204,18 @@ export function PendingTaskRow(props: {
           fontSize={13}
           color={failed ? theme.danger : tone.tertiary}
           numberOfLines={failed ? 2 : 1}
-          layout={{ marginTop: SPACING_STEP, marginLeft: titleInset }}
+          layout={{ marginTop: 4, marginLeft: titleInset }}
         >
           {task.failure ?? m(msg("Sends on reconnect"))}
         </Text>
         {task.branch !== null || props.environmentLabel !== null ? (
           <View
             layout={{
-              marginTop: SPACING_STEP,
+              marginTop: 4,
               marginLeft: titleInset,
               flexDirection: "row",
               alignItems: "center",
-              gap: SPACING_STEP,
+              gap: 4,
             }}
           >
             {props.environmentLabel !== null && props.machine !== undefined ? (

@@ -82,6 +82,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { rem } from "../../ui/typography.ts";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
 import {
@@ -99,7 +100,6 @@ import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
   HighlightedTitle,
-  SPACING_STEP,
   renderThreadRowToken,
   searchTitleParts,
   ThreadRowLines,
@@ -117,18 +117,18 @@ const TITLE_INSET = PROJECT_ICON_SIZE + 8;
 // from the column's edges, with no dividers. Its Android file draws every row that way, 2 pt
 // apart, and pads a screen row `px-3` where iOS pads `px-5`.
 const CARD_ROWS_EVERYWHERE = Platform.OS === "android";
-const CARD_PADDING_X = (CARD_ROWS_EVERYWHERE ? 3 : 5) * SPACING_STEP;
+const CARD_PADDING_X = CARD_ROWS_EVERYWHERE ? rem(0.75) : 20;
 export const CARD_CONTAINER_LAYOUT = {
   paddingLeft: CARD_PADDING_X,
   paddingRight: CARD_PADDING_X,
-  paddingTop: 2.5 * SPACING_STEP,
-  paddingBottom: 2.5 * SPACING_STEP,
+  paddingTop: 10,
+  paddingBottom: 10,
 };
 const SLIM_CONTAINER_LAYOUT = {
   minHeight: 44,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 2 * SPACING_STEP,
+  gap: 8,
   paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft,
   paddingRight: CARD_CONTAINER_LAYOUT.paddingRight,
   paddingTop: 8,
@@ -157,10 +157,6 @@ export function cardRowFrame(sidebarPane: boolean, grouped = false) {
   return grouped ? GROUPED_CARD_ROW_FRAME : CARD_ROW_FRAME;
 }
 
-/** How far a screen row's content sits from the list's edge, for the headers between rows. */
-export const SCREEN_ROW_EDGE_INSET =
-  (CARD_ROWS_EVERYWHERE ? CARD_ROW_FRAME.layout.marginLeft : 0) + CARD_CONTAINER_LAYOUT.paddingLeft;
-
 export const SIDEBAR_CARD_CONTAINER_LAYOUT = {
   paddingLeft: 12,
   paddingRight: 12,
@@ -178,7 +174,7 @@ const SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT = {
   minHeight: GROUP_ROW_MIN_HEIGHT,
   justifyContent: "center" as const,
 };
-const GROUP_CONTENT_LAYOUT = { paddingLeft: PROJECT_ICON_SIZE + 2 * SPACING_STEP } as const;
+const GROUP_CONTENT_LAYOUT = { paddingLeft: TITLE_INSET } as const;
 const GROUP_RAIL_ELBOW_WIDTH = 8;
 const GROUP_RAIL_RADIUS = 4;
 const GROUP_RAIL_STROKE = 1;
@@ -232,49 +228,44 @@ const FOLDER_ROW_LAYOUT = {
   minHeight: 38,
   paddingTop: 6,
   paddingBottom: 6,
-  // Both platforms start a folder row's title 45 pt from the list's edge in apps/mobile.
-  paddingLeft: CARD_ROWS_EVERYWHERE ? 37 : 48,
+  paddingLeft: CARD_CONTAINER_LAYOUT.paddingLeft + TITLE_INSET,
 } as const;
 const SIDEBAR_FOLDER_ROW_LAYOUT = {
   ...FOLDER_ROW_LAYOUT,
   paddingLeft: 38.5,
   paddingRight: 10.5,
 } as const;
-const TOP_ROW_LAYOUT = {
-  flexDirection: "row" as const,
-  alignItems: "flex-start" as const,
-  gap: 2 * SPACING_STEP,
-};
+const TOP_ROW_LAYOUT = { flexDirection: "row" as const, alignItems: "flex-start" as const, gap: 8 };
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
 const STATUS_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: 1.5 * SPACING_STEP,
+  gap: 6,
   minHeight: TITLE_LINE_HEIGHT,
-  // On iOS apps/mobile's 17 pt label line sits 1 pt above the title line's center.
-  paddingBottom: Platform.OS === "ios" ? 2 : 0,
+  // apps/mobile's 17 pt label line sits 1 pt above the title line's center.
+  paddingBottom: 2,
 };
 const ROW_CENTER_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const };
 const PROVIDER_CLUSTER_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  marginLeft: 2 * SPACING_STEP,
+  marginLeft: 8,
 };
-const MARGIN_LEFT_4_LAYOUT = { marginLeft: SPACING_STEP } as const;
+const MARGIN_LEFT_4_LAYOUT = { marginLeft: 4 } as const;
 const COLLAPSED_LAYOUT = { width: 0, height: 0 } as const;
 const ENV_ROW_LAYOUT = {
   flex: 1,
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: SPACING_STEP,
+  gap: 4,
 };
 const FLEX_SHRINK_ONE_LAYOUT = { flexShrink: 1 } as const;
 const PR_PRESSABLE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: SPACING_STEP,
+  gap: 4,
   marginTop: -10,
   marginBottom: -10,
   marginRight: -10,
@@ -282,26 +273,26 @@ const PR_PRESSABLE_LAYOUT = {
   padding: 10,
 };
 const SUB_ROW_INSET_LAYOUT = {
-  marginTop: SPACING_STEP,
+  marginTop: 4,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   paddingLeft: TITLE_INSET,
 };
 const SUB_ROW_FLUSH_LAYOUT = {
-  marginTop: SPACING_STEP,
+  marginTop: 4,
   flexDirection: "row" as const,
   alignItems: "center" as const,
   paddingLeft: 0,
 };
-const SEARCH_INSET_LAYOUT = { marginTop: SPACING_STEP, paddingLeft: TITLE_INSET } as const;
-const SEARCH_FLUSH_LAYOUT = { marginTop: SPACING_STEP, paddingLeft: 0 } as const;
+const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
+const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const HISTORY_ICON_LAYOUT = { marginRight: -4 } as const;
-const PROVIDER_NAME_LAYOUT = { marginLeft: 1.5 * SPACING_STEP, maxWidth: 140 } as const;
+const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "flex-start" as const,
-  gap: 3 * SPACING_STEP,
+  gap: 12,
 };
 const SELECTION_CHECKBOX_WRAP_LAYOUT = {
   height: TITLE_LINE_HEIGHT,
@@ -330,7 +321,7 @@ const SLIM_ICON_OPACITY = 0.4;
 const SLIM_WAKE_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
-  gap: SPACING_STEP,
+  gap: 4,
 };
 
 /** A row's text and icon colors on its surface. */
