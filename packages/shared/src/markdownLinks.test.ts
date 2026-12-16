@@ -58,6 +58,10 @@ describe("inlineCodeFilePathCandidate", () => {
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
     ["src/a.ts#L12C5-L14C2", "src/a.ts#L12C5-L14C2"],
+    // a shell variable is not a folder under the project
+    ["$HOME/.zshrc", null],
+    ["$XDG_CONFIG_HOME/app/config.toml", null],
+    ["routes/$threadId.tsx", "routes/$threadId.tsx"],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
@@ -297,6 +301,11 @@ describe("INLINE_CODE_FILE_LINK_REGEX", () => {
   it("ignores escaped currency after ~\\ while keeping Windows home paths", () => {
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\$235/mo")).toBe(false);
     expect(INLINE_CODE_FILE_LINK_REGEX.test("~\\@work\\notes.md")).toBe(true);
+  });
+
+  it("leaves paths that start at a shell variable as code", () => {
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("$HOME/.zshrc")).toBe(false);
+    expect(INLINE_CODE_FILE_LINK_REGEX.test("routes/$threadId.tsx")).toBe(true);
   });
 
   it("rejects a rooted path with `#` or `?` in a name but keeps `#L` anchors", () => {
