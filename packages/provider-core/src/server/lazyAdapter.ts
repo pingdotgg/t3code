@@ -30,7 +30,16 @@ class ProviderModuleLoadError extends Schema.TaggedError<ProviderModuleLoadError
   { cause: Schema.Defect() },
 ) {}
 
-// A rejected `import()` is a defect; surface it as a load failure the caller can see.
+export const loadProviderModule = Effect.fn("ProviderAdapter.loadModule")(function <A>(
+  load: () => Promise<A>,
+) {
+  return Effect.tryPromise({
+    try: load,
+    catch: (cause) => new ProviderModuleLoadError({ cause }),
+  });
+});
+
+// Text generation drivers combine their import and construction in one effect.
 const failOnDefect = Effect.catchDefect((cause) =>
   Effect.fail(new ProviderModuleLoadError({ cause })),
 );
@@ -75,14 +84,13 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
   // A send can arrive while the import is pending. Only the module is safe to
   // prepare on a read, since construction can touch the provider's home directory.
   let modulePromise: Promise<Module> | undefined;
-  const loadModule = Effect.tryPromise({
-    try: () =>
+  const loadModule = loadProviderModule(
+    () =>
       (modulePromise ??= options.loadModule().catch((cause) => {
         modulePromise = undefined;
         throw cause;
       })),
-    catch: (cause) => new ProviderModuleLoadError({ cause }),
-  });
+  );
   const preload = Effect.suspend(() =>
     modulePromise
       ? Effect.void

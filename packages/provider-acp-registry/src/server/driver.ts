@@ -2,7 +2,7 @@ import {
   officialAcpRegistryIconUrlForAgentId,
   ProviderDriverKind,
   resolveOfficialAcpRegistryIconUrl,
-  type AcpRegistryOperationError,
+  AcpRegistryOperationError,
   type AcpRegistryProbeModel,
   type CustomModelSetting,
   type ServerProvider,
@@ -77,6 +77,20 @@ const PROBE_PROVISIONAL_TTL_MS = 30 * 1_000;
 // An agent that always reports one model should stop costing a startup every 30 seconds.
 const PROBE_PROVISIONAL_MAX_TTL_MS = 5 * 60 * 1_000;
 const REGISTRY_REFRESH_FAILURE_BACKOFF_MS = 60 * 1_000;
+
+const loadProbe = Effect.fn("AcpRegistryDriver.loadProbe")(function (
+  reason: AcpRegistryOperationError["reason"],
+) {
+  return Effect.tryPromise({
+    try: () => import("./probe.ts"),
+    catch: (cause) =>
+      new AcpRegistryOperationError({
+        reason,
+        message: "Could not load the ACP Registry module.",
+        cause,
+      }),
+  });
+});
 
 function hasProvisionalCatalog(provider: ServerProvider): boolean {
   return provider.models.filter((model) => !model.isCustom).length <= 1;
@@ -879,7 +893,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           },
         },
         (input) =>
-          Effect.promise(() => import("./probe.ts")).pipe(
+          loadProbe("probe_failed").pipe(
             Effect.flatMap(({ probeAcpRegistryConfiguration }) =>
               probeAcpRegistryConfiguration(input),
             ),
@@ -1247,7 +1261,16 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         : provided;
     };
 
-    const { makeAcpRegistryAuth } = yield* Effect.promise(() => import("./auth.ts"));
+    const { makeAcpRegistryAuth } = yield* Effect.tryPromise({
+      try: () => import("./auth.ts"),
+      catch: (cause) =>
+        new ProviderDriverError({
+          driver: DRIVER_KIND,
+          instanceId,
+          detail: "Could not load ACP Registry authentication.",
+          cause,
+        }),
+    });
     const controller = yield* makeAcpRegistryAuth({
       instanceId,
       settings: effectiveConfig,
@@ -1319,7 +1342,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         listSessions: (input) =>
           provideAcpManagementServices(
             sessionPages.list(input, (cursor) =>
-              Effect.promise(() => import("./probe.ts")).pipe(
+              loadProbe("probe_failed").pipe(
                 Effect.flatMap(({ listAcpRegistrySessions }) =>
                   listAcpRegistrySessions({
                     instanceId,
@@ -1334,7 +1357,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         deleteSession: ({ cwd, sessionId }) =>
           provideAcpManagementServices(
-            Effect.promise(() => import("./probe.ts")).pipe(
+            loadProbe("session_delete_failed").pipe(
               Effect.flatMap(({ deleteAcpRegistrySession }) =>
                 deleteAcpRegistrySession({
                   instanceId,
@@ -1348,7 +1371,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
         listProviders: (cwd) =>
           provideAcpManagementServices(
-            Effect.promise(() => import("./probe.ts")).pipe(
+            loadProbe("providers_list_failed").pipe(
               Effect.flatMap(({ listAcpRegistryProviders }) =>
                 listAcpRegistryProviders({
                   instanceId,
@@ -1361,7 +1384,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         setProvider: ({ cwd, providerId, apiType, baseUrl, headers }) =>
           provideAcpManagementServices(
-            Effect.promise(() => import("./probe.ts")).pipe(
+            loadProbe("provider_configuration_failed").pipe(
               Effect.flatMap(({ setAcpRegistryProvider }) =>
                 setAcpRegistryProvider({
                   instanceId,
@@ -1390,7 +1413,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           ),
         disableProvider: ({ cwd, providerId }) =>
           provideAcpManagementServices(
-            Effect.promise(() => import("./probe.ts")).pipe(
+            loadProbe("provider_configuration_failed").pipe(
               Effect.flatMap(({ disableAcpRegistryProvider }) =>
                 disableAcpRegistryProvider({
                   instanceId,
@@ -1415,7 +1438,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
             ),
           ),
         logout: (cwd) => {
-          const logout = Effect.promise(() => import("./probe.ts")).pipe(
+          const logout = loadProbe("logout_failed").pipe(
             Effect.flatMap(({ logoutAcpRegistry }) =>
               logoutAcpRegistry({
                 instanceId,

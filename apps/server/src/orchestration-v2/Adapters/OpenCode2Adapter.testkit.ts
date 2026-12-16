@@ -379,7 +379,7 @@ export const openCode2ReplayAdapter = (
 
 export const OpenCode2OrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness<
   OpenCode2ReplayTranscript,
-  OpenCodeReplayTranscriptDecodeError
+  OpenCodeReplayTranscriptDecodeError | Effect.Error<ReturnType<typeof replayServer>>
 > = {
   driver: OPENCODE_PROVIDER,
   decodeTranscript: (transcript: ProviderReplayTranscript) =>

@@ -25,6 +25,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  loadProviderModule,
   makeLazyProviderAdapter,
   makeLazyProviderTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
@@ -760,7 +761,7 @@ export const OpenCodeDriver: ProviderDriver<
     const serverUrl = effectiveConfig.serverUrl.trim();
     const afterUpdate =
       serverUrl.length > 0
-        ? Effect.promise(() => import("./v2/OpenCode2Service.ts")).pipe(
+        ? loadProviderModule(() => import("./v2/OpenCode2Service.ts")).pipe(
             Effect.flatMap(({ replaceOutdatedService }) =>
               replaceOutdatedService({
                 binaryPath: effectiveConfig.binaryPath,

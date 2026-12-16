@@ -1,3 +1,4 @@
+import { loadProviderModule } from "@t3tools/provider-core/server/lazyAdapter";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
   type ModelCapabilities,
@@ -342,7 +343,7 @@ const probeKiroAgents = Effect.fn("KiroProvider.probeKiroAgents")(function* (
   settings: KiroSettings,
   environment: NodeJS.ProcessEnv,
 ) {
-  const { makeKiroAcpRuntime } = yield* Effect.promise(() => import("./acpSupport.ts"));
+  const { makeKiroAcpRuntime } = yield* loadProviderModule(() => import("./acpSupport.ts"));
   const runtime = yield* makeKiroAcpRuntime({
     settings,
     environment,

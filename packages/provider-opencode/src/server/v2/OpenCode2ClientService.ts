@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
+import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+
 export const EXECUTION_ENDS = [
   "session.execution.succeeded",
   "session.execution.failed",
@@ -109,7 +111,7 @@ export class OpenCode2Client extends Context.Service<
     readonly connect: (input: {
       readonly baseUrl: string;
       readonly password: string | Redacted.Redacted;
-    }) => Effect.Effect<OpenCode2Api>;
+    }) => Effect.Effect<OpenCode2Api, OpenCodeRuntime.OpenCodeRuntimeError>;
   }
 >()("@t3tools/provider-opencode/server/v2/OpenCode2ClientService/OpenCode2Client") {}
 
@@ -120,18 +122,26 @@ const loadOpenCode2ClientModule = () => {
   if (loadedModule !== undefined) {
     return Effect.succeed(loadedModule);
   }
-  return Effect.promise(() => {
-    pendingModule ??= import("./OpenCode2Client.ts").then(
-      (module) => {
-        loadedModule = module;
-        return module;
-      },
-      (error) => {
-        pendingModule = undefined;
-        throw error;
-      },
-    );
-    return pendingModule;
+  return Effect.tryPromise({
+    try: () => {
+      pendingModule ??= import("./OpenCode2Client.ts").then(
+        (module) => {
+          loadedModule = module;
+          return module;
+        },
+        (error) => {
+          pendingModule = undefined;
+          throw error;
+        },
+      );
+      return pendingModule;
+    },
+    catch: (cause) =>
+      new OpenCodeRuntime.OpenCodeRuntimeError({
+        operation: "connect",
+        detail: "Could not load the OpenCode 2 client.",
+        cause,
+      }),
   });
 };
 
