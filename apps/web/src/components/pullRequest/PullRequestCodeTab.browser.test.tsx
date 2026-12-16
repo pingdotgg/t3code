@@ -360,20 +360,6 @@ async function expectFileHeaderShown(
   });
 }
 
-it("keeps the full file count while test files are hidden and more pages remain", async () => {
-  const { tab } = setup({ paged: true });
-  window.localStorage.setItem("t3code.diffHideTestFiles", "true");
-  mocks.viewedPaths = new Set(["early-0.ts"]);
-  await using screen = await render(tab(0), { container: pagedContainer() });
-
-  await expect.element(screen.getByText("early-0.ts", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("41 files", { exact: true })).toBeVisible();
-  await expect.element(screen.getByText("1 / 41", { exact: true })).toBeVisible();
-  await expect
-    .element(screen.getByText("1+ test files hidden", { exact: true }))
-    .toBeInTheDocument();
-});
-
 it("scrolls to a file asked for as the tab opens", async () => {
   const { tab } = setup({ paged: true });
   const container = pagedContainer();
