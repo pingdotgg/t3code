@@ -1043,11 +1043,18 @@ describe("rendered Markdown keyboard scrolling", () => {
       return first!;
     });
     await userEvent.click(heading);
+    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+    const scrollEnd = () =>
+      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
+    let settled = scrollEnd();
     await userEvent.keyboard(" ");
+    await settled;
     expect(typed).toEqual([]);
-    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+    expect(scroller().scrollTop).toBeGreaterThan(0);
+    settled = scrollEnd();
     await userEvent.keyboard("{Shift>} {/Shift}");
-    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    await settled;
+    expect(scroller().scrollTop).toBe(0);
     expect(typed).toEqual([]);
   });
 
