@@ -193,6 +193,12 @@ function renumberFollowingItems(
 
 type InlineTokenRanges = Array<{ start: number; end: number }>;
 
+// Only a chip that spans lines matters here: a quoted mention, or a file link whose name holds
+// an encoded line break. Edits write spaces and digits, so they cannot bring one into a draft.
+// A draft that may hold one is tokenized after every edit, because moving a line can turn the
+// Markdown around the chip into math or out of it, and math hides the chips inside it.
+const MAY_HOLD_MULTILINE_CHIP = /@"(?:\\.|[^"\\\n])*\n|%0a/i;
+
 /** State one selection edit carries from line to line, in the offsets of the text so far. */
 interface SelectionPass {
   tokens: InlineTokenRanges;
@@ -345,10 +351,9 @@ function editSelectedLines(
   start: number,
   end: number,
   editLine: (value: string, cursor: number, pass: SelectionPass) => ComposerListEdit | null,
-  rereadChips = false,
 ): ComposerListEdit | null {
-  const tokens = inlineTokenRanges(value);
-  const pass: SelectionPass = { tokens };
+  const rereadChips = MAY_HOLD_MULTILINE_CHIP.test(value);
+  const pass: SelectionPass = { tokens: rereadChips ? inlineTokenRanges(value) : [] };
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -366,7 +371,7 @@ function editSelectedLines(
     // A selection ending at the start of a line does not select that line.
     if (lineEnd >= start && lineStart < end) {
       const parsed = parseListMarker(value.slice(lineStart, lineEnd));
-      if (!parsed || isInsideInlineToken(tokens, lineStart)) {
+      if (!parsed || isInsideInlineToken(pass.tokens, lineStart)) {
         open.length = 0;
       } else {
         const width = indentWidth(parsed.marker.indent);
@@ -381,29 +386,11 @@ function editSelectedLines(
     lineStart = nextBreak + 1;
   }
   let next = value;
-  // The draft is tokenized and split into lines once; each edit then moves the line starts and
-  // chips after it, so the cost of one line's edit does not grow with the selection.
+  // The draft is split into lines once; each edit then moves the line starts after it, so the
+  // cost of one line's edit does not grow with the selection.
   const originalStarts = lineStarts(value);
   const starts = originalStarts.slice();
   const lineEndAt = (index: number) => (starts[index + 1] ?? next.length + 1) - 1;
-  // Edits rewrite only the indent and number that open a line, so a chip keeps its distance
-  // from the end of the line it starts on and of the line it ends on.
-  let tokenLine = 0;
-  const lineOf = (offset: number) => {
-    while ((starts[tokenLine + 1] ?? Infinity) <= offset) tokenLine += 1;
-    return tokenLine;
-  };
-  const anchors = (rereadChips ? [] : tokens).map((token) => {
-    const startLine = lineOf(token.start);
-    const endLine = lineOf(token.end - 1);
-    return {
-      token,
-      startLine,
-      startFromEnd: lineEndAt(startLine) - token.start,
-      endLine,
-      endFromEnd: lineEndAt(endLine) - token.end,
-    };
-  });
   // `start` lies on line `index`, and no edit adds or removes a line.
   const replace = (index: number, start: number, end: number, replacement: string) => {
     next = next.slice(0, start) + replacement + next.slice(end);
@@ -416,10 +403,6 @@ function editSelectedLines(
     }
     const delta = replacement.length - (end - start);
     for (; line < starts.length; line += 1) starts[line]! += delta;
-    for (const anchor of anchors) {
-      anchor.token.start = lineEndAt(anchor.startLine) - anchor.startFromEnd;
-      anchor.token.end = lineEndAt(anchor.endLine) - anchor.endFromEnd;
-    }
   };
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
@@ -465,17 +448,6 @@ function editSelectedLines(
   }
   for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   if (next === value) return null;
-  // Moving a line can also make or unmake a chip, as when an outdent turns indented code into
-  // text and closes a `$$` block. Then each edit has to read the chips of the text before it.
-  if (!rereadChips) {
-    const reread = inlineTokenRanges(next);
-    const moved = reread.every(
-      (token, index) => token.start === tokens[index]?.start && token.end === tokens[index]?.end,
-    );
-    if (reread.length !== tokens.length || !moved) {
-      return editSelectedLines(value, start, end, editLine, true);
-    }
-  }
   let prefix = 0;
   while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
   let suffix = 0;

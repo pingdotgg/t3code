@@ -125,12 +125,13 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe(expected);
   });
 
-  // regression: #57698 a selection is tokenized once, unless an edit makes or unmakes a chip
-  it("rereads the chips when moving a line turns the next one into chip text", () => {
-    // Without its tab the first item is no longer code, so `$$y ... $$a` closes around the second.
-    const value = '$$y\n\t1) @"file\n    09. x $$a\n-\tname" ';
-    const edit = listOutdentForTab(value, 0, value.length)!;
-    expect(applyEdit(value, edit)).toBe('$$y\n1) @"file\n    09. x $$a\n-\tname" ');
+  // regression: #57698 a draft that can hold a chip spanning lines is tokenized after every edit
+  it("leaves a line alone once an earlier edit has put it inside a chip", () => {
+    // Indenting the first bullet ends the `$$` block, so the quoted mention below becomes a chip.
+    const value = '- x\n$$y\n     2. @"file\n   2. $$a\nname" ';
+    const edit = listIndentForTab(value, 0, value.length)!;
+    expect(applyEdit(value, edit)).toBe('  - x\n$$y\n       2. @"file\n   2. $$a\nname" ');
+    expect(edit.cursorAfter).toBe(43);
   });
 
   // regression: children follow their parent's content column when renumbering widens it
