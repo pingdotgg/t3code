@@ -933,6 +933,37 @@ describe("CodexAdapter session lifecycle & initialize", () => {
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
+  it.effect.each([
+    { selected: "priority", configured: null },
+    { selected: "default", configured: "fast" },
+  ])(
+    "restores the configured service tier when a resumed turn drops the $selected override",
+    ({ selected, configured }) =>
+      Effect.gen(function* () {
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "resume-service-tier",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "config/read"
+                ? Effect.succeed({ config: { service_tier: configured }, origins: {} })
+                : fallback(),
+          },
+        });
+        yield* thread.turn("Start.", {
+          modelSelection: {
+            ...CODEX_TEST_MODEL_SELECTION,
+            model: "previous-model",
+            options: [{ id: "serviceTier", value: selected }],
+          },
+        });
+        yield* thread.resume();
+        yield* thread.turn("Continue.");
+        const starts = controller.requests().filter((request) => request.method === "turn/start");
+        assert.deepInclude(starts[0]?.params, { serviceTier: selected });
+        assert.deepInclude(starts[1]?.params, { serviceTier: configured });
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #53556 a resume that moves a thread to another model sends no thread/settings/updated
   it.effect("records the model Codex resumed the thread on over an older settings update", () =>
     Effect.gen(function* () {
