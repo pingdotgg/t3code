@@ -206,6 +206,10 @@ it.live(
         assert.isNull((yield* Ref.get(projection)).thread.worktreePath);
         assert.equal((yield* Ref.get(projection)).thread.branch, "feature/local");
         assert.lengthOf(yield* Ref.get(refreshed), 3);
+        yield* run(frontend, ["switch", "-c", "feature/no-refresh"]);
+        yield* checkout.bind({ ...target, cwd: frontend }, { refreshLocalStatus: false });
+        assert.equal((yield* Ref.get(projection)).thread.branch, "feature/no-refresh");
+        assert.lengthOf(yield* Ref.get(refreshed), 3);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(layerTest), Effect.scoped),
 );

@@ -263,8 +263,9 @@ it.effect.each([
               inspectIfRepository: (cwd) => Effect.succeed(identities.get(cwd) ?? null),
             }),
             Layer.mock(WorkspaceCheckout)({
-              bind: (input) =>
+              bind: (input, options) =>
                 Effect.gen(function* () {
+                  assert.deepEqual(options, { refreshLocalStatus: false });
                   const current = yield* Ref.get(projection);
                   assert.equal(input.expectedWorktreePath, current.thread.worktreePath);
                   assert.equal(
