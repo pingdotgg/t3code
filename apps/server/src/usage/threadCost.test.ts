@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { OpenCodeDriver } from "@t3tools/provider-opencode/server";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server/driver";
 import type { TurnTokenUsage } from "@t3tools/contracts";
 
 import type { ProjectionTurnUsage } from "../orchestration-v2/ProjectionStore.ts";

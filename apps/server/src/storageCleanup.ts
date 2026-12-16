@@ -505,8 +505,9 @@ const make = Effect.gen(function* () {
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
             if (stat.type === "SymbolicLink") return empty;
-            if ((yield* fs.realPath(target)) !== target) return null;
             if (stat.type === "Directory") {
+              // Only directories are walked further, so only they need the symlinked-parent check.
+              if ((yield* fs.realPath(target)) !== target) return null;
               if (!inStore && !bytesExceeded) {
                 const names = yield* fs.readDirectory(target);
                 return { target, bytes: 0, names, children: names, directoriesOnly: false };
@@ -655,7 +656,10 @@ const make = Effect.gen(function* () {
       const skipped = (target: string) => managedRoot !== null && inProject(target, managedRoot);
       if (skipped(parent)) return [];
       const result: string[] = [];
-      for (const name of yield* fs.readDirectory(parent).pipe(Effect.orElseSucceed(() => []))) {
+      for (const { name, type } of yield* fs
+        .readDirectoryEntries(parent)
+        .pipe(Effect.orElseSucceed(() => []))) {
+        if (type !== "Directory" && type !== "Unknown") continue;
         const target = path.join(parent, name);
         if (!inside(parent, target) || skipped(target)) continue;
         const directory = yield* Effect.gen(function* () {
@@ -2322,20 +2326,20 @@ const make = Effect.gen(function* () {
     const visit = Effect.fn("StorageCleanup.visitFiles")(function* (
       directory: string,
     ): Effect.fn.Return<void, PlatformError | ServerSettingsError> {
-      for (const name of yield* fs.readDirectory(directory)) {
+      for (const { name, type } of yield* fs.readDirectoryEntries(directory)) {
         const target = path.join(directory, name);
         if (!inside(realRoot, target)) continue;
+        const eligibleFile =
+          !rotatedLogs ||
+          /\.(?:log|ndjson)\.\d+$/.test(name) ||
+          deletedThreadLogs.has(path.relative(realRoot, target));
+        if (type === "SymbolicLink" || (type === "File" && !eligibleFile)) continue;
         const stat = yield* fs.lstat(target);
         if (stat.type === "SymbolicLink") continue;
         if ((yield* fs.realPath(target)) !== target) continue;
         if (stat.type === "Directory" && rotatedLogs) {
           yield* visit(target);
-        } else if (
-          stat.type === "File" &&
-          (!rotatedLogs ||
-            /\.(?:log|ndjson)\.\d+$/.test(name) ||
-            deletedThreadLogs.has(path.relative(realRoot, target)))
-        ) {
+        } else if (stat.type === "File" && eligibleFile) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
             const current = (yield* settingsService.getSettings).storageCleanup;

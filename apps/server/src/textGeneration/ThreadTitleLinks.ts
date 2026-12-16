@@ -18,7 +18,7 @@ export const resolveThreadTitleLinks = Effect.fn("resolveThreadTitleLinks")(func
     NonNullable<Effect.Success<ReturnType<typeof providers.resolveLink>>>
   >();
   yield* Effect.gen(function* () {
-    for (const match of input.message.matchAll(/https:\/\/[^\s<>"')\]`]+/gi)) {
+    for (const match of input.message.matchAll(/https:\/\/[^\s<>|"')\]`]+/gi)) {
       const end = scriptPunctuationAfterAscii(match[0]);
       // `new URL` reads a full-width dot in the host as a dot and `\` as `/`, so only cut after the host.
       const hostEnd = match[0].slice("https://".length).search(/[/\\?#]/);
