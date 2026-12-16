@@ -460,6 +460,8 @@ export const MountPdfPages = Mount.makeStream(
         };
         const pinch = (factor: number, x: number, y: number) => {
           const from = pdfPageWidth(viewport.width, pageWidth, zoom).scale;
+          // Fit width can sit outside the manual range; pinching farther out would clamp and leave Fit.
+          if (factor === 1 || (factor < 1 ? from <= PDF_MIN_ZOOM : from >= PDF_MAX_ZOOM)) return;
           const next = Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, from * factor));
           if (next === from) return;
           applyZoom(next, { x, y });
