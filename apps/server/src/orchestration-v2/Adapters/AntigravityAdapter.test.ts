@@ -2590,6 +2590,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     () =>
       Effect.gen(function* () {
         let gateNextRead = false;
+        let gateSettlementRead = false;
         let reportAtWork = true;
         let promptCount = 0;
         let activeReads = 0;
@@ -2631,7 +2632,15 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             }),
           },
           flavorOverrides: {
-            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            outlivingSubagentsAtWork: () =>
+              Effect.gen(function* () {
+                if (gateSettlementRead && promptCount === 4) {
+                  gateSettlementRead = false;
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseRead);
+                }
+                return [];
+              }),
             toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
             subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
               Effect.gen(function* () {
@@ -2715,6 +2724,15 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         reportAtWork = false;
         assert.equal((yield* agy.thread.turn("after stop")).terminal.status, "completed");
         assert.notInclude(subagentStatuses().slice(statusesAtStop), "running");
+
+        // A prompt that already returned settles behind its scan; Stop still ends the turn.
+        yield* resetReadGate;
+        gateSettlementRead = true;
+        const settling = yield* agy.thread.startTurn("stop while settling");
+        yield* Deferred.await(readEntered);
+        yield* settling.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* settling.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(releaseRead, undefined);
       }).pipe(Effect.provide(layerSession)),
   );
 

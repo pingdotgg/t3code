@@ -2130,6 +2130,8 @@ interface ActiveAcpTurn {
     }
   >;
   interrupted: boolean;
+  /** Done when Stop interrupts the turn, so a roster scan in flight is abandoned. */
+  readonly stopRequested: Deferred.Deferred<void>;
   finalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
@@ -6875,16 +6877,18 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         });
 
         // A scan that overlapped a session update's reconcile is retaken: that update can have
-        // woken a subagent the scan saw resting.
-        readOutlivingSubagents = Effect.fnUntraced(function* (context, readOptions) {
-          while (true) {
-            if (!(yield* isOutlivingSubagentsTurnActive(context))) return undefined;
-            const pending = context.outlivingSubagentReconcile;
-            if (pending !== undefined) yield* Deferred.await(pending.settled);
-            const read = yield* scanOutlivingSubagents(context, readOptions);
-            if (context.outlivingSubagentReconcile === undefined) return read;
-          }
-        });
+        // woken a subagent the scan saw resting. Stop abandons the scan: prompt settlement waits
+        // on it, and Stop waits on prompt settlement.
+        readOutlivingSubagents = (context, readOptions) =>
+          Effect.gen(function* () {
+            while (true) {
+              if (!(yield* isOutlivingSubagentsTurnActive(context))) return undefined;
+              const pending = context.outlivingSubagentReconcile;
+              if (pending !== undefined) yield* Deferred.await(pending.settled);
+              const read = yield* scanOutlivingSubagents(context, readOptions);
+              if (context.outlivingSubagentReconcile === undefined) return read;
+            }
+          }).pipe(Effect.raceFirst(Effect.as(Deferred.await(context.stopRequested), undefined)));
 
         const hasSurvivingBackgroundWork = (context: ActiveAcpTurn): boolean =>
           [...context.toolCallIdsByBackgroundTaskId.values()].some((toolCallId) => {
@@ -13033,6 +13037,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               earlyInjectedReportObserved: false,
               plans: new Map(),
               interrupted: false,
+              stopRequested: yield* Deferred.make<void>(),
               finalized: false,
               finalizedStatus: null,
               promptSettled: false,
@@ -14155,7 +14160,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             agentRequests.clear();
                             nativeChildren.clear();
                             yield* quarantineStoppedRun();
-                            if (context !== null) context.interrupted = true;
+                            if (context !== null) {
+                              context.interrupted = true;
+                              yield* Deferred.succeed(context.stopRequested, undefined);
+                            }
                             yield* cancelPendingRuntimeRequests();
                             yield* terminalizeCarryoverSubagents(carryover);
                             if (context !== null) {
@@ -14361,6 +14369,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
+                      yield* Deferred.succeed(context.stopRequested, undefined);
                       if (hardRestart || turnInput.requestRuntimeRestart === true) {
                         yield* quarantineStoppedRun();
                       }
