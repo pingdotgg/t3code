@@ -116,7 +116,8 @@ export function makeAggregateState(input: {
   const recentTerminalStates = input.activeStates
     .filter((state) => isRecentTerminalState(state, input.nowMs))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  // Alerts only see displayed rows: keep attention rows first, then terminal rows that can still alert.
+  // Alerts only see displayed rows: attention rows and the lead active row keep their slots,
+  // then terminal rows that can still alert.
   const sortedActiveStates = activeStates.toSorted(
     (a, b) => activityPhasePriority(a.phase) - activityPhasePriority(b.phase),
   );
@@ -129,7 +130,7 @@ export function makeAggregateState(input: {
   const displayedStates = [
     ...sortedActiveStates.slice(
       0,
-      Math.max(attentionCount, MAX_ACTIVITY_ROWS - alertableTerminalCount),
+      Math.max(attentionCount, 1, MAX_ACTIVITY_ROWS - alertableTerminalCount),
     ),
     ...recentTerminalStates,
   ].slice(0, MAX_ACTIVITY_ROWS);

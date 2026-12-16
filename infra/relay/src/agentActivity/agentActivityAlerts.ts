@@ -21,7 +21,9 @@ export function isFreshTerminalNotification(updatedAt: string, nowMs: number): b
 }
 
 type TransitionInput = {
-  readonly previousAggregate: Pick<RelayAgentActivityAggregateState, "activities"> | null;
+  readonly previousAggregate:
+    | (Pick<RelayAgentActivityAggregateState, "activities"> & { readonly updatedAt?: string })
+    | null;
   readonly nextAggregate: RelayAgentActivityAggregateState;
   readonly preferences: RelayAgentAwarenessPreferences | null;
 };
@@ -90,11 +92,15 @@ function newlyTerminalRows(
   return nextAggregate.activities.filter((row) => {
     if (row.phase !== "completed" && row.phase !== "failed") return false;
     const previousPhase = previousPhases.get(rowKey(row));
-    return (
-      (includeUnobserved || previousPhase !== undefined) &&
-      previousPhase !== "completed" &&
-      previousPhase !== "failed"
-    );
+    if (previousPhase === undefined) {
+      // A row the previous card could not fit already existed when it was built; only later finishes are new.
+      return (
+        includeUnobserved &&
+        (previousAggregate.updatedAt === undefined ||
+          row.updatedAt.localeCompare(previousAggregate.updatedAt) > 0)
+      );
+    }
+    return previousPhase !== "completed" && previousPhase !== "failed";
   });
 }
 

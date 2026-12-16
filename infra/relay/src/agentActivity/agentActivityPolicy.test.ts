@@ -88,11 +88,74 @@ describe("shared agent activity policy", () => {
     },
   );
 
+  it("keeps a running lead row and does not repeat a completion around an approval", () => {
+    const at = (seconds: number) => `1970-01-01T00:00:0${seconds}.000Z`;
+    const threads = Array.from({ length: 5 }, (_, i) => ({
+      ...state,
+      threadId: ThreadId.make(`thread-${i}`),
+    }));
+    const actives = ["active-a", "active-b"].map((id) => ({
+      ...state,
+      threadId: ThreadId.make(id),
+    }));
+    let current = threads.map((thread) => ({ ...thread }));
+    let previousAggregate = aggregate([...current, ...actives]);
+    const deliver = (next: ReturnType<typeof aggregate>) => {
+      const rows = terminalTransitionRows({
+        previousAggregate,
+        nextAggregate: next,
+        preferences,
+        nowMs: 10_000,
+        includeUnobserved: true,
+      });
+      previousAggregate = next;
+      return rows.map((row) => row.threadId);
+    };
+    for (const [i, thread] of threads.entries()) {
+      current = current.map((row) =>
+        row.threadId === thread.threadId
+          ? { ...row, phase: "completed" as const, updatedAt: at(i + 1) }
+          : row,
+      );
+      const next = makeAggregateState({
+        activeStates: [...current, ...actives],
+        terminalState: null,
+        nowMs: 10_000,
+      })!;
+      expect(next.activities[0]?.phase).toBe("running");
+      expect(deliver(next)).toEqual([thread.threadId]);
+    }
+    const asking = makeAggregateState({
+      activeStates: [
+        ...current,
+        ...actives.map((row) => ({
+          ...row,
+          phase: "waiting_for_approval" as const,
+          updatedAt: at(6),
+        })),
+      ],
+      terminalState: null,
+      nowMs: 10_000,
+    })!;
+    expect(
+      attentionTransitionRows({ previousAggregate, nextAggregate: asking, preferences }),
+    ).toMatchObject(actives.map((row) => ({ threadId: row.threadId })));
+    expect(deliver(asking)).toEqual([]);
+    const resumed = makeAggregateState({
+      activeStates: [...current, ...actives.map((row) => ({ ...row, updatedAt: at(7) }))],
+      terminalState: null,
+      nowMs: 10_000,
+    })!;
+    expect(deliver(resumed)).toEqual([]);
+  });
+
   it("allows fresh unobserved completions for events, but not reconciliation or repeats", () => {
     const previousAggregate = aggregate([
       { ...state, threadId: ThreadId.make("old"), phase: "completed" },
     ]);
-    const nextAggregate = aggregate([{ ...state, phase: "completed" }]);
+    const nextAggregate = aggregate([
+      { ...state, phase: "completed", updatedAt: "1970-01-01T00:00:01.000Z" },
+    ]);
     const input = { previousAggregate, nextAggregate, preferences, nowMs: 0 };
     expect(terminalTransitionRows(input)).toEqual([]);
     expect(terminalTransitionRows({ ...input, includeUnobserved: true })).toHaveLength(1);
