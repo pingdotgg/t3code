@@ -395,7 +395,7 @@ type RawPolicyEvaluation = typeof RawPolicyEvaluationSchema.Type;
 const BUILD_POLICY_TYPE = "0609b952-1397-4640-95ec-e00a01b2c241";
 const STATUS_POLICY_TYPE = "cbdc66da-9728-4af8-aada-9a5a32e4a226";
 const CHECK_POLICY_TYPES = new Set([BUILD_POLICY_TYPE, STATUS_POLICY_TYPE]);
-// Policies that wait on people block the merge, so they show only while unmet. Policies that
+// Blocking policies that wait on people hold the merge, so they show as checks. Policies that
 // restrict pushes stay out: they would read as checks that never end.
 const MINIMUM_REVIEWERS_POLICY_TYPE = "fa4e907d-c16b-4a4c-9dfa-4906e5d171dd";
 const REQUIRED_REVIEWERS_POLICY_TYPE = "fd2167ab-b0be-447a-8ec8-39368250530e";
@@ -452,15 +452,27 @@ function toPeoplePolicyCheck(raw: RawPolicyEvaluation): PullRequestCheck | null 
   const typeId = configuration.type.id.toLowerCase();
   if (configuration.isBlocking !== true || !PEOPLE_POLICY_TYPES.has(typeId)) return null;
   const evaluation = raw.status.trim().toLowerCase();
-  if (evaluation === "approved" || evaluation === "notapplicable") return null;
   const rejected = evaluation === "rejected" || evaluation === "broken";
+  // A met policy stays listed: a watch holding on its name clears only when it reads it settled.
+  const status: PullRequestCheck["status"] =
+    evaluation === "approved"
+      ? "success"
+      : evaluation === "notapplicable"
+        ? "skipped"
+        : rejected
+          ? "failure"
+          : "action-required";
   return {
     name:
       trimmed(configuration.type.displayName) ??
       trimmed(configuration.settings?.displayName) ??
       "Policy",
-    status: rejected ? "failure" : "action-required",
-    description: rejected ? "Rejected on Azure DevOps." : "Waiting on Azure DevOps.",
+    status,
+    description: rejected
+      ? "Rejected on Azure DevOps."
+      : status === "action-required"
+        ? "Waiting on Azure DevOps."
+        : null,
     url: null,
     required: true,
   };
