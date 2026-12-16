@@ -107,6 +107,9 @@ it("ends every heading, list item, and table row as its own sentence", () => {
   expect(readAloudText("- هل فشل الاختبار؟\n- ٹیسٹ ناکام ہوا۔", true)).toBe(
     "هل فشل الاختبار؟\nٹیسٹ ناکام ہوا۔",
   );
+  expect(readAloudText("- 「成功！」\n- 『完了。』」\n- （测试通过。）", true)).toBe(
+    "「成功！」\n『完了。』」\n（测试通过。）",
+  );
 });
 
 it("reads only cells within the table's header columns", () => {
@@ -435,6 +438,14 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   expect(splitReadAloudText(zh, 20)).toEqual([
     "我修复了这个错误。测试全部通过。",
     "现在可以合并了。",
+  ]);
+  expect(splitReadAloudText("「『成功！』」次に進みます。", 10)).toEqual([
+    "「『成功！』」",
+    "次に進みます。",
+  ]);
+  expect(splitReadAloudText('"成功！""次に進みます。"', 10)).toEqual([
+    '"成功！"',
+    '"次に進みます。"',
   ]);
   const bn = readAloudText("টেস্ট শেষ। এবার কোড দেখো।", true);
   expect(splitReadAloudText(bn, 18)).toEqual(["টেস্ট শেষ।", "এবার কোড দেখো।"]);
