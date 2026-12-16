@@ -12,9 +12,7 @@ export function pdfPageWidth(viewportWidth: number, pageWidth: number, zoom: num
 }
 
 export function stepPdfZoom(scale: number, direction: 1 | -1) {
-  return direction > 0
-    ? Math.min(PDF_MAX_ZOOM, scale + PDF_ZOOM_STEP)
-    : Math.max(PDF_MIN_ZOOM, scale - PDF_ZOOM_STEP);
+  return Math.min(PDF_MAX_ZOOM, Math.max(PDF_MIN_ZOOM, scale + direction * PDF_ZOOM_STEP));
 }
 
 /** Top offset of each page plus the end of the last one; ratios are height / width. */
@@ -84,7 +82,7 @@ export function pdfPageText(
   return items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join("");
 }
 
-// A typed straight quote finds a typeset curly one, as pdf.js's own find does. Final sigma folds
+// Fold typeset quotes and fractions to their typed forms, as pdf.js does. Final sigma folds
 // to σ because lowercasing a whole page turns a word-final Σ into ς, but a lone run's into σ.
 // Lowercasing İ adds a combining dot; dropping it lets a typed "i" find Turkish İ, as Find in
 // thread does.
@@ -94,13 +92,23 @@ function foldPdfFindCharacters(text: string) {
     .replace(/i\u0307/g, "i")
     .replace(/ς/g, "σ")
     .replace(/[\u2018-\u201b]/g, "'")
-    .replace(/[\u201c-\u201f]/g, '"');
+    .replace(/[\u201c-\u201f]/g, '"')
+    .replace(/¼/g, "1/4")
+    .replace(/½/g, "1/2")
+    .replace(/¾/g, "3/4");
 }
 
+// Chinese and Japanese text has no word spaces, so a line end between ideographs or kana joins
+// them, as pdf.js's own find does. A space the document itself holds still counts. \p{Ideographic}
+// leaves out the iteration marks 々 and 〻, small katakana and halfwidth katakana.
+const CJK = /[\p{Ideographic}\u3005\u303b\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]/u;
+const CJK_WRAP = new RegExp(`(${CJK.source})\n(?=${CJK.source})`, "gu");
+
 /**
- * Lowercased search text with each whitespace run, line ends included, read as one space, and a
- * hyphen that ends a line between letters dropped, as pdf.js's own find does. `owner` maps each
- * character back to the run it came from.
+ * Lowercased search text with each whitespace run, line ends included, read as one space, except a
+ * line end between ideographs or kana, which is dropped, as is a hyphen that ends a line between
+ * letters, as pdf.js's own find does. `owner` maps each UTF-16 code unit back to the run it came
+ * from.
  */
 function pdfFindText(runs: readonly string[]) {
   const chars = runs.flatMap((run, index) =>
@@ -111,6 +119,9 @@ function pdfFindText(runs: readonly string[]) {
   const owner: number[] = [];
   for (let index = 0; index < chars.length; index++) {
     const { char, run } = chars[index]!;
+    if (char === "\n" && CJK.test(last) && CJK.test(chars[index + 1]?.char ?? "")) continue;
+    // Any other line-end hyphen after a non-space keeps its hyphen and drops the line end.
+    if (char === "\n" && chars[index - 1]?.char === "-" && /\S/.test(text.at(-2) ?? " ")) continue;
     if (/\s/.test(char)) {
       if (!text.endsWith(" ")) {
         text += " ";
@@ -143,6 +154,8 @@ export function pdfFindIncludes(text: string, query: string) {
   if (!needle.trim()) return false;
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+    .replace(CJK_WRAP, "$1")
+    .replace(/(\S-)\n/gu, "$1")
     .replace(/\s+/g, " ")
     .includes(needle);
 }

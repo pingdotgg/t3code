@@ -3461,6 +3461,8 @@
     " igen."
   ],
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
+  "806f44c2bf6a1aa6": "T3 Code-verktyg",
+  "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -3649,6 +3651,7 @@
     ]
   ],
   "a413c99814db28ad": "Godkännande av push-hooks",
+  "c28f422543af48ca": "Tillåt alltid i det här projektet",
   "a27e1df3756e7612": "Köra det här repositoryts push-hooks?",
   "cd0fd292769f4198": "Hook-fil",
   "86fd5e56fce46f08": "Konfigurerad hook",
@@ -10115,6 +10118,9 @@
     " token"
   ],
   "5e304d3afa0b58f1": "Avbröts av en omstyrning",
+  "4e3942af3dfcf2dc": "Synkronisera minikartan med systemljudet",
+  "73b77a70fe8f8de2": "När minikartan visas följer den automatiskt allt ljud på enheten, inklusive samtal och aviseringar. Skärmåtkomst krävs för att starta. Videon stoppas omedelbart. Ljudet stannar på enheten och sparas aldrig.",
+  "823d3d690f50920d": "Det gick inte att starta synkroniseringen med systemljudet. Kontrollera behörigheterna för skärmen och systemljudet.",
   "a060187e70ab99ff": "Ny modell",
   "9c02cb24883723b8": "Ny",
   "6be60e9733a1cef6": "Ta bort från favoriter",
@@ -15345,6 +15351,7 @@
   "7b11edc242a29002": "Granskar",
   "5fdab46eb9ca236f": "Skapade av mig",
   "bfe64d19a9ab2aa8": "Redo för merge",
+  "414c9ade40857df8": "Nummer",
   "b6edb2d330721604": "Väntar på mig",
   "331f9006b4859f9c": "Nyaste visas",
   "982b7558f3bba684": "Äldsta visas",
@@ -17377,6 +17384,9 @@
   "7e162f5e585f704e": "Tråd: stoppa",
   "fc6b079f314157b8": "Tråd: föregående",
   "1c49865d3474a6fc": "Tråd: nästa",
+  "b81f5fc9003057ee": "Tråd: föregående omgång",
+  "173fd40dfa216f55": "Tråd: nästa omgång",
+  "30d79ff11cedf981": "Tråd: Växla mellan läst och oläst",
   "f3d8f81de0f3f663": "Tråd: markera som klar",
   "81af34b9e2bb4ed7": "Tråd: fäst",
   "8298dd9ebe225f36": "Tråd: generera om titel",
@@ -20605,7 +20615,10 @@
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
   "66029954dc3532cb": "MCP-servrar",
-  "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
   "50c4ca8304c74866": ["Det gick inte att ta bort ", ["server"]],
@@ -20641,8 +20654,10 @@
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
   "599789f783e8fee1": "Ingen inloggning",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
   "87f474254f5564fe": "Avstängd i inställningarna.",
@@ -20769,6 +20784,7 @@
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "0387aace40c65bee": ["Sluta använda din ", ["name"], "-fil; filen ligger kvar på disken"],
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "07eef13e9bd59a25": "Lägg till ord, avgränsade med kommatecken",
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
   "77c7740b0f77268b": ["Alias för ", ["term"]],
@@ -23464,20 +23480,20 @@
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " hour"],
-        "other": ["Removed in ", ["count"], " hours"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " hour"]],
+        ["other", ["Removed in ", ["count"], " hours"]]
+      ]
     ]
   ],
   "2cc7ffc78bba4f25": [
     [
       "count",
       "plural",
-      {
-        "one": ["Removed in ", ["count"], " day"],
-        "other": ["Removed in ", ["count"], " days"]
-      }
+      [
+        ["one", ["Removed in ", ["count"], " day"]],
+        ["other", ["Removed in ", ["count"], " days"]]
+      ]
     ]
   ],
   "3a9a42c6fa646c3d": "Kept",
@@ -23584,10 +23600,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " working chat"],
-        "other": [["count"], " working chats"]
-      }
+      [
+        ["one", [["count"], " working chat"]],
+        ["other", [["count"], " working chats"]]
+      ]
     ],
     "?"
   ],
@@ -23596,10 +23612,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " chat"],
-        "other": [["count"], " chats"]
-      }
+      [
+        ["one", [["count"], " chat"]],
+        ["other", [["count"], " chats"]]
+      ]
     ]
   ],
   "3e04770161628ecb": ["Sent to ", ["sent"], " of ", ["total"], " chats"],
@@ -23609,10 +23625,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " arbetande chatt kan hänga"],
-        "other": [["count"], " arbetande chattar kan hänga"]
-      }
+      [
+        ["one", [["count"], " arbetande chatt kan hänga"]],
+        ["other", [["count"], " arbetande chattar kan hänga"]]
+      ]
     ]
   ],
   "56d22d7c1b72e1f4": "Kopiera alla statusar",
@@ -23623,10 +23639,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " arbetande chatt"],
-        "other": [["count"], " arbetande chattar"]
-      }
+      [
+        ["one", [["count"], " arbetande chatt"]],
+        ["other", [["count"], " arbetande chattar"]]
+      ]
     ]
   ],
   "c0e1f61c03995996": "Flottavla",
@@ -23649,10 +23665,10 @@
   "256148f1a73c1d67": "Trådstatus",
   "960c52b8d97eea57": [
     "Uppdaterad ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "bfcd232c96847018": "Inaktuell: agenten avslutade en tur utan att uppdatera den",
   "24c29dc81a9727f2": "Watch report from T3 Code",
@@ -23668,17 +23684,17 @@
   "646ff18e0ba315d4": ["Steg ", ["stage"], " av 5: ", ["label"]],
   "164c63296a3d4a7a": [
     "Öppna PR:er: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "cabf89766b7449bf": [
     "+ ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " till"
   ],
   "ace3070cbeb32e31": "Visa färre",
@@ -23693,81 +23709,81 @@
   "8e757bef52493ad8": "Filtrera trådar…",
   "a199f6918cd06b5b": "Datorer",
   "90145810350a8ddc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " av ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " anslutna"
   ],
   "754ec4c33ae929da": "Inga datorer än",
   "24016f2edd108619": [
     "(hänger: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ")"
   ],
   "a7b5adcf1d705297": "Aktiva",
   "f5182f0c1ffa133d": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " arbetar · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " väntar"
   ],
   "00805707e7ed5605": [
     "Hänger: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "6fb3eb1e0158e499": "inga hänger",
   "4ee642b724e9c184": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " öppna"
   ],
   "6f3e68d9e5b7671c": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " röda"
   ],
   "440c8fb03c23f3ff": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " godkända · ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " misslyckade · ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " väntande · ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " med konflikter"
   ],
   "59c46d0d663e3c45": "Behöver dig",
@@ -23775,36 +23791,36 @@
   "83c0eab512111049": "inget att göra",
   "23013afba1ff6b49": [
     "Alla ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "0b9acfc11b5396a8": [
     "Behöver dig ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "3319567fd8d37ba0": [
     "Hänger ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "d150a16c8d58975d": "Flottavla",
   "21b5248adea8de85": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " aktiva trådar på ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " datorer"
   ],
   "fcdded087d285db9": "Snoozade",
@@ -23818,33 +23834,33 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " subagent arbetar men har tystnat. Öppna den nedan."],
-        "other": [["count"], " subagenter arbetar men har tystnat. Öppna dem nedan."]
-      }
+      [
+        ["one", [["count"], " subagent arbetar men har tystnat. Öppna den nedan."]],
+        ["other", [["count"], " subagenter arbetar men har tystnat. Öppna dem nedan."]]
+      ]
     ]
   ],
   "76ebeff087d8d544": "Stoppa",
   "f608a58d8de75e34": "Markera som klar",
   "1cb7e9314951a54b": "Behöver dig",
   "47fedf856adfa7e8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " av ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " trådar"
   ],
   "e5ff225a62d928d4": "Öppna",
   "69ccb6a858467b23": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " (offline)"
   ],
   "491f4d10460234b1": "Öppna chatten",
@@ -23852,10 +23868,10 @@
   "595576742f378db8": "Kopiera status",
   "185e3b779b140406": [
     "Hänger kanske: arbetar, men inget har hänt på ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     ". Öppna chatten för att se var den stannade, eller stoppa den."
   ],
   "fadf481cb5115a45": "Mål",
@@ -23865,46 +23881,46 @@
   "795e66c93c11575a": "Leverans",
   "3d742fc9deeadccd": [
     "Steg ",
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     "/5: ",
-    {
-      "i": 2,
-      "v": "v"
-    }
+    [
+      ["i", 2],
+      ["v", "v"]
+    ]
   ],
   "77a555de454039b2": "Inga pull requests än",
   "78fd6b4fbfd33603": "Subagenter",
   "1a224fab72467c32": [
-    {
-      "i": 1,
-      "v": "v"
-    },
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
     " körs, ",
-    {
-      "i": 2,
-      "v": "v"
-    },
+    [
+      ["i", 2],
+      ["v", "v"]
+    ],
     " klara, ",
-    {
-      "i": 3,
-      "v": "v"
-    },
+    [
+      ["i", 3],
+      ["v", "v"]
+    ],
     " misslyckade, ",
-    {
-      "i": 4,
-      "v": "v"
-    },
+    [
+      ["i", 4],
+      ["v", "v"]
+    ],
     " hänger"
   ],
   "85f1e1b8e9713552": [
     "Hänger, tyst i ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "8e7ae3fc51d5c565": "Hybrid",
   "de3b74ab2069799a": "Kanban",
@@ -23943,10 +23959,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " gästmeddelande väntar på dig"],
-        "other": [["count"], " gästmeddelanden väntar på dig"]
-      }
+      [
+        ["one", [["count"], " gästmeddelande väntar på dig"]],
+        ["other", [["count"], " gästmeddelanden väntar på dig"]]
+      ]
     ]
   ],
   "0c86fa2f4a55ccbe": ["Arbetar, men har varit tyst i ", ["duration"]],
@@ -23967,10 +23983,10 @@
     [
       "count",
       "plural",
-      {
-        "one": [["count"], " core"],
-        "other": [["count"], " cores"]
-      }
+      [
+        ["one", [["count"], " core"]],
+        ["other", [["count"], " cores"]]
+      ]
     ]
   ],
   "2a6bc8a2f4e05c87": "Disk",
@@ -23981,19 +23997,19 @@
   "daf802fbb3946f23": "Starta",
   "002e08a6fe614f42": [
     "Cloud compute managed by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "b22057a9ff79dbbf": "Cloud controls unavailable. The manager must be connected and configured.",
   "f3425f228269c2cc": [
     "Compute:",
     " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "231ae246bfa0654a": "Namespace-värden togs inte bort överallt",
   "8aa3e63837e48e5f": "Namespace-värden sparades inte överallt",
@@ -24046,10 +24062,10 @@
   "aba29e77e52bca46": "Delete",
   "fb68cf01a449afd9": [
     "Cloud machines · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
+    [
+      ["i", 1],
+      ["v", "v"]
+    ]
   ],
   "2cd6e111a59cabdb": "Cloud machines could not be loaded. Refresh to try again.",
   "f00370b0b513b497": "Cloud machine connections",
@@ -24102,5 +24118,92 @@
   "89b3a2f026b680a3": "tab shortcut saved prompt status check progress empty composer insert",
   "956adcc722552806": "Borttagen",
   "8dfeb75b0dddc6a1": [["name"], ", ", ["status"]],
-  "b7767ed5e231a2b5": [["start"], " to now"]
+  "b7767ed5e231a2b5": [["start"], " to now"],
+  "b4ed5e8267765416": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Ställde in en hemskärmswidget ", ["count"], " gång"]],
+        ["other", ["Ställde in hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "47aa325158f38dbc": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"]],
+        ["other", ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "b987a78de71290c0": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Listade hemskärmswidgetar ", ["count"], " gång"]],
+        ["other", ["Listade hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "a08fea400d088350": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Försökte lista hemskärmswidgetar ", ["count"], " gång"]],
+        ["other", ["Försökte lista hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "08021c171417a26b": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Tog bort en hemskärmswidget ", ["count"], " gång"]],
+        ["other", ["Tog bort hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "e80093ecda79faa5": [
+    [
+      "count",
+      "plural",
+      [
+        ["one", ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"]],
+        ["other", ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]]
+      ]
+    ]
+  ],
+  "c9dfe145a351c5d0": "Hemskärmswidget",
+  "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
+  "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
+  "6bfbb7478e35f0f6": "ordlistan",
+  "08af79b31299d04c": [
+    [
+      ["i", 1],
+      ["v", "v"]
+    ],
+    [
+      ["t", "span"],
+      ["i", 2],
+      [
+        "c",
+        [
+          " via ",
+          [
+            ["i", 3],
+            ["v", "v"]
+          ]
+        ]
+      ]
+    ]
+  ],
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet."
 }

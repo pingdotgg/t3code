@@ -85,7 +85,8 @@ export async function readProvisionedSkills(
         NodePath.join(directory.path, "SKILL.md"),
         "utf8",
       ).catch(() => undefined);
-      const frontmatter = contents === undefined ? undefined : parseSkillFrontmatter(contents);
+      const frontmatter =
+        contents === undefined ? undefined : await parseSkillFrontmatter(contents);
       if (!frontmatter) continue;
       for (const driver of bundle.agents ?? ALL_DRIVERS) {
         const skill = entryFor[driver](directory.name, frontmatter);

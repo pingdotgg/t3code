@@ -6,6 +6,7 @@ import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type PreviewEvent,
+  ScheduledTaskId,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalMetadataStreamEvent,
@@ -27,8 +28,10 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   type PreparedConnection,
@@ -46,10 +49,12 @@ import {
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
   selectEnvironmentQueryData,
+  createEnvironmentRpcCommand,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
   type QueryAnswerHandler,
 } from "./runtime.ts";
+import { isThreadLifecycleOfflineFailure } from "./threadLifecycleOverlay.ts";
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),
@@ -2492,3 +2497,53 @@ describe("persisted environment queries", () => {
       }),
   );
 });
+
+// A box whose workspace is gone never grants a session, so settle and delete must fail offline.
+it.effect(
+  "fails a command on a removed workspace as offline instead of waiting for its grant",
+  () =>
+    Effect.gen(function* () {
+      const removed = EnvironmentId.make("removed-box");
+      const target = new BearerConnectionTarget({
+        environmentId: removed,
+        label: "removed box",
+        connectionId: "bearer:removed-box",
+        workspaceStatus: "missing",
+      });
+      const entries = yield* SubscriptionRef.make<
+        ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>
+      >(new Map([[removed, { target, profile: Option.none(), enabled: true }]]));
+      const runtime = Atom.runtime(
+        Layer.succeed(
+          EnvironmentRegistry.EnvironmentRegistry,
+          EnvironmentRegistry.EnvironmentRegistry.of({
+            entries,
+            run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+        ),
+      );
+      let calls = 0;
+      const command = createEnvironmentRpcCommand(runtime, {
+        label: "test.delete",
+        tag: WS_METHODS.scheduledTasksDelete,
+        execute: () =>
+          Effect.sync(() => {
+            calls++;
+            return { id: ScheduledTaskId.make("task") };
+          }),
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+
+      const exit = yield* Effect.exit(
+        command.run(registry, {
+          environmentId: removed,
+          input: { id: ScheduledTaskId.make("task") },
+        }),
+      );
+
+      const error = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
+      expect(Option.isSome(error) && isThreadLifecycleOfflineFailure(error.value)).toBe(true);
+      expect(calls).toBe(0);
+    }).pipe(Effect.scoped),
+);

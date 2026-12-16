@@ -28,20 +28,21 @@ const layerHtmlRender = (
   installed: Effect.Effect<Option.Option<string>> = Effect.succeed(
     Option.fromUndefinedOr(executable),
   ),
-) =>
-  HtmlRender.layer.pipe(
+) => {
+  const browser =
+    executable === undefined
+      ? Effect.die("This test has no preview browser.")
+      : Effect.succeed(executable);
+  return HtmlRender.layer.pipe(
     Layer.provideMerge(ThreadViewers.layer),
     Layer.provide(
       Layer.succeed(
         PreviewBrowser.PreviewBrowser,
         PreviewBrowser.PreviewBrowser.of({
-          executable:
-            executable === undefined
-              ? Effect.die("This test has no preview browser.")
-              : Effect.succeed(executable),
-          executableWithin: () => Effect.die("HTML render does not use a shared install wait."),
+          executable: browser,
+          executableWithin: () => browser,
           installed,
-          chromeForTesting: Effect.die("HTML render does not use Chrome for Testing."),
+          chromeForTesting: browser,
         }),
       ),
     ),
@@ -49,6 +50,7 @@ const layerHtmlRender = (
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-html-render-" })),
     Layer.provideMerge(NodeServices.layer),
   );
+};
 const layerTest = layerHtmlRender();
 
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -431,6 +433,7 @@ describe("HtmlRender", () => {
         .publish({ localImages: true, threadId, path: huge, title: "X", height: 200 })
         .pipe(Effect.flip);
       expect(tooLarge).toBeInstanceOf(HtmlRender.HtmlRenderFileTooLargeError);
+      expect(tooLarge.message).toBe(`${huge} is 25.1 MiB; a page must be at most 25.0 MiB.`);
     }).pipe(Effect.provide(layerTest)),
   );
 
