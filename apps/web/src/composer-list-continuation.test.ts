@@ -100,6 +100,15 @@ describe("composer list indentation", () => {
   });
 
   it.each([
+    ["- a\n* [ ] b\n+\tc", "  - a\n  * [ ] b\n  +\tc"],
+    ["- a\n- b\n", "  - a\n  - b\n"],
+  ])("indents every bullet of a fully selected flat list %j by two spaces", (value, expected) => {
+    const edit = listIndentForTab(value, 0, value.length)!;
+    expect(applyEdit(value, edit)).toBe(expected);
+    expect(edit.cursorAfter).toBe(expected.length);
+  });
+
+  it.each([
     ["- a\n- b\n  - c\n- d", "- a\n  - b\n    - c\n- d"],
     ["1. a\n2. b\n3. c\n4. d", "1. a\n   1. b\n   2. c\n2. d"],
     ["1. a\n2. b\n   1. x\n   2. y\n3. c", "1. a\n   1. b\n      1. x\n      2. y\n   2. c"],
