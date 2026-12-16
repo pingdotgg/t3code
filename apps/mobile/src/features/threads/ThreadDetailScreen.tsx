@@ -325,6 +325,7 @@ export interface ThreadDetailScreenProps {
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
   readonly selectedThreadQueueCount: number;
+  readonly selectedThreadPendingAcknowledgmentCount?: number;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
   readonly dispatchingMessageId: MessageId | null;
   readonly serverConfig: T3ServerConfig | null;
@@ -2214,6 +2215,9 @@ function ThreadDetailBody(
                         }
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
+                        pendingAcknowledgmentCount={
+                          props.selectedThreadPendingAcknowledgmentCount ?? 0
+                        }
                         activeThreadBusy={props.activeThreadBusy}
                         redirectsApproval={
                           props.activePendingApprovals.length > 0 &&

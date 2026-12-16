@@ -1095,6 +1095,7 @@ export function useThreadComposerState(input: {
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
     selectedThreadQueueCount,
+    selectedThreadPendingAcknowledgmentCount: pendingAcknowledgments.length,
     selectedThreadQueuedMessages,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,

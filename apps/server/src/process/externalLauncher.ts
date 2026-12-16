@@ -574,26 +574,36 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
   if (command === undefined) {
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
+  const parsedTarget = position === undefined ? parseTargetPathAndPosition(target) : Option.none();
+  // Without a position, `a.js:12` is a diagnostic suffix unless that literal name exists.
+  const fileManagerTarget =
+    Option.isSome(parsedTarget) &&
+    !(yield* (yield* FileSystem.FileSystem).exists(target).pipe(Effect.orElseSucceed(() => true)))
+      ? parsedTarget.value.path
+      : target;
 
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.
     const exists = yield* (yield* FileSystem.FileSystem)
-      .exists(target)
+      .exists(fileManagerTarget)
       .pipe(Effect.orElseSucceed(() => true));
     if (!exists) {
-      return yield* new ExternalLauncherRevealTargetMissingError({ editor: editorDef.id, target });
+      return yield* new ExternalLauncherRevealTargetMissingError({
+        editor: editorDef.id,
+        target: fileManagerTarget,
+      });
     }
-    return yield* resolveFileManagerRevealLaunch(target, platform, env, command);
+    return yield* resolveFileManagerRevealLaunch(fileManagerTarget, platform, env, command);
   }
 
   return {
     editor: editorDef.id,
-    target,
+    target: fileManagerTarget,
     command,
     args:
       command === "explorer.exe" && env.WSL_DISTRO_NAME !== undefined
-        ? [yield* resolveWslFileManagerPath(target, env.WSL_DISTRO_NAME)]
-        : [target],
+        ? [yield* resolveWslFileManagerPath(fileManagerTarget, env.WSL_DISTRO_NAME)]
+        : [fileManagerTarget],
   };
 });
 

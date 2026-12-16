@@ -146,7 +146,7 @@
     "535237db2b": "macOS 仅打包单份 ONNX Runtime：本 fork 已裁剪 onnxruntime-node 原生依赖",
     "dbb52db1be": "Windows 启动 npm 安装的 Claude wrapper：本 fork 已退役原生 Windows",
     "0d33aab4ed": "Windows 使用 System32 tar 解压归档：本 fork 已退役原生 Windows",
-    "40b855b184": "Windows 逗号/分号分隔路径链接：本 fork 已退役原生 Windows"
+    "876a5e709d": "移动端 Android 建议采纳光标定位：依赖已跳过的 5f21365eea"
   },
   "optionalCommits": {
     "49f8de130a": "Windows 内联路径解析：本 fork 已退役原生 Windows",

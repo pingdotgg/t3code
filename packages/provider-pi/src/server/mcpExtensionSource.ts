@@ -870,7 +870,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
     const orchestration =
-      env(SUBAGENT_DELEGATION_MODE_ENV) === "native" && pi.getActiveTools().includes("subagent")
+      env(SUBAGENT_DELEGATION_MODE_ENV) !== "mcp" && pi.getActiveTools().includes("subagent")
         ? ORCHESTRATION_INSTRUCTIONS_NATIVE
         : ORCHESTRATION_INSTRUCTIONS_MCP;
     const instructions =

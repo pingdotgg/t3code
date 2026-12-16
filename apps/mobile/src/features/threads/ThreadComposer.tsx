@@ -169,6 +169,7 @@ export interface ThreadComposerProps {
   readonly offersSideChat?: boolean;
   readonly serverConfig: T3ServerConfig | null;
   readonly queueCount: number;
+  readonly pendingAcknowledgmentCount?: number;
   readonly activeThreadBusy: boolean;
   /** Sending declines a pending approval and redirects the agent, so `/side` is plain text. */
   readonly redirectsApproval: boolean;
@@ -342,6 +343,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       !hasContent &&
       queuedEdit === null &&
       props.queueCount === 0 &&
+      (props.pendingAcknowledgmentCount ?? 0) === 0 &&
       !props.interactionLocked &&
       !props.sendBlockedReason,
     props.serverConfig,
