@@ -332,7 +332,7 @@ describe("ThreadTitleRegenerationService", () => {
             kind: { type: "initial", messageId: MessageId.make("audio:message") },
           }),
         );
-        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust("30 seconds");
         assert.equal(harness.generateThreadTitle.mock.calls.length, 0);
         const threads = yield* ThreadManagement.ThreadManagementService;
         const { messages } = yield* threads.getThreadRecords(threadId, ["messages"]);

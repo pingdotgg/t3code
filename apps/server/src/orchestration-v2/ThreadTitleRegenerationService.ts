@@ -59,8 +59,10 @@ type Outcome =
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
-// Leaves the rest of INITIAL_TITLE_TIMEOUT for generation; past it the recording's metadata names the thread.
-const AUDIO_REPLY_WAIT = "20 seconds";
+// Past this the recording's metadata names the thread. Kept outside INITIAL_TITLE_TIMEOUT and its
+// retries so a slow reply still leaves generation its full budget.
+const AUDIO_REPLY_WAIT = "45 seconds";
+const isAudio = (attachment: ChatAttachment) => /^audio\//i.test(attachment.mimeType);
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -161,9 +163,46 @@ const make = Effect.gen(function* () {
       : { title, history: context.message };
   });
 
+  // An audio-only opener says nothing to the title generator; the agent's first reply does.
+  const waitForAudioReply = Effect.fn("ThreadTitleRegenerationService.waitForAudioReply")(
+    function* (threadId: ThreadId, requestId: CommandId, messageId: MessageId) {
+      const { thread, messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+        messageIds: [messageId],
+      });
+      const opener = messages.find((candidate) => candidate.id === messageId);
+      if (
+        thread.titleRegeneration?.requestId !== requestId ||
+        opener === undefined ||
+        opener.streaming ||
+        (!isAttachmentOnlyBootstrapPrompt(opener.text) && opener.text.trim() !== "") ||
+        opener.attachments.length === 0 ||
+        !opener.attachments.every(isAudio)
+      ) {
+        return Option.none<OrchestrationV2ConversationMessage>();
+      }
+      // Replay also covers replies committed before the title worker claimed the request.
+      return yield* threads.streamStoredEventsFrom({ threadId, eventType: "message.updated" }).pipe(
+        Stream.map(({ event }) => (event.type === "message.updated" ? event.payload : undefined)),
+        Stream.dropWhile((candidate) => candidate?.id !== messageId),
+        Stream.filter(
+          (candidate): candidate is NonNullable<typeof candidate> =>
+            candidate?.role === "assistant" && !candidate.streaming && !!candidate.text.trim(),
+        ),
+        Stream.runHead,
+        Effect.timeoutOption(AUDIO_REPLY_WAIT),
+        Effect.map(Option.flatten),
+      );
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => Option.none())),
+  );
+
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    const audioReply =
+      input.kind.type === "initial"
+        ? yield* waitForAudioReply(input.threadId, input.requestId, input.kind.messageId)
+        : Option.none();
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -197,34 +236,7 @@ const make = Effect.gen(function* () {
                 message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
                 attachments: message.attachments,
               };
-        if (
-          !context.message.trim() &&
-          context.attachments.some((attachment) => /^audio\//i.test(attachment.mimeType))
-        ) {
-          // Replay also covers replies committed before the title worker claimed the request.
-          const reply = yield* threads
-            .streamStoredEventsFrom({ threadId: input.threadId, eventType: "message.updated" })
-            .pipe(
-              Stream.map(({ event }) =>
-                event.type === "message.updated" ? event.payload : undefined,
-              ),
-              Stream.dropWhile((candidate) => candidate?.id !== messageId),
-              Stream.filter(
-                (candidate): candidate is NonNullable<typeof candidate> =>
-                  candidate?.role === "assistant" &&
-                  !candidate.streaming &&
-                  !!candidate.text.trim(),
-              ),
-              Stream.runHead,
-              Effect.timeoutOption(AUDIO_REPLY_WAIT),
-              Effect.map(Option.flatten),
-            );
-          const current = yield* threads.getThreadRecords(input.threadId, []);
-          if (current.thread.titleRegeneration?.requestId !== input.requestId) {
-            return { status: "stale" as const };
-          }
-          if (Option.isSome(reply)) context = formatThreadTitleContext([reply.value]);
-        }
+        if (Option.isSome(audioReply)) context = formatThreadTitleContext([audioReply.value]);
       } else {
         context = formatThreadTitleContext(
           projection.messages.filter((message) => !message.streaming),
