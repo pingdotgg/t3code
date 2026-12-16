@@ -664,16 +664,22 @@ function parseListPrefix(line: string): { prefix: ListLinePrefix; markerLength: 
 
 /** Only changed top-level paragraphs can acquire a literal list prefix outside an input rule. */
 function listNormalizationPlugin(isComposing: () => boolean) {
-  let pending = new Set<number>();
-  const key = new PluginKey("composerListNormalization");
-  return new Plugin({
+  const key = new PluginKey<Set<number>>("composerListNormalization");
+  return new Plugin<Set<number>>({
     key,
+    state: {
+      init: () => new Set<number>(),
+      apply(tr, value) {
+        const next = tr.getMeta(key) as Set<number> | undefined;
+        return new Set(next ?? value);
+      },
+    },
     props: {
       handleDOMEvents: {
         // ProseMirror tags the DOM flush after compositionend as composition, so nothing else would normalize.
         compositionend(view) {
           setTimeout(() => {
-            if (!view.isDestroyed && !view.composing && pending.size > 0) {
+            if (!view.isDestroyed && !view.composing && (key.getState(view.state)?.size ?? 0) > 0) {
               view.dispatch(view.state.tr);
             }
           });
@@ -682,22 +688,25 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       },
     },
     appendTransaction(transactions, oldState, state) {
+      const prior = key.getState(oldState) ?? new Set<number>();
+      const pending = key.getState(state)!;
+      pending.clear();
       // Tiptap's undoInputRule (Backspace right after a rule) restores the typed text on purpose.
       const undoesInputRule = oldState.plugins.some(
         (plugin) => plugin.spec.isInputRules && plugin.getState(oldState),
       );
       if (undoesInputRule || transactions.some(isHistoryTransaction)) {
-        pending.clear();
         return null;
       }
-      if (pending.size === 0 && !transactions.some((tr) => tr.docChanged)) return null;
+      if (prior.size === 0 && !transactions.some((tr) => tr.docChanged)) return null;
       const changes = combineTransactionSteps(oldState.doc, [...transactions]);
-      pending = new Set(
-        [...pending].flatMap((pos) => {
-          const mapped = changes.mapping.mapResult(pos, 1);
-          return mapped.deleted ? [] : [mapped.pos];
-        }),
-      );
+      for (const pos of prior) {
+        if (pos < 0 || pos > oldState.doc.content.size) continue;
+        const mapped = changes.mapping.mapResult(pos, 1);
+        if (!mapped.deleted && mapped.pos >= 0 && mapped.pos <= state.doc.content.size) {
+          pending.add(mapped.pos);
+        }
+      }
       for (const { newRange } of getChangedRanges(changes)) {
         state.doc.nodesBetween(newRange.from, newRange.to, (node, pos) => {
           if (node.type.name !== "paragraph") return false;
@@ -714,7 +723,7 @@ function listNormalizationPlugin(isComposing: () => boolean) {
       const tr = state.tr;
       for (const pos of [...pending].sort((a, b) => b - a)) {
         pending.delete(pos);
-        if (state.doc.resolve(pos).depth !== 0) continue;
+        if (pos < 0 || pos > state.doc.content.size || state.doc.resolve(pos).depth !== 0) continue;
         const node = state.doc.nodeAt(pos);
         if (node?.type.name !== "paragraph") continue;
         const text = paragraphText(node);
@@ -773,8 +782,16 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         joinCompatibleLists(tr, pos + tr.doc.nodeAt(pos)!.nodeSize);
         joinCompatibleLists(tr, pos);
       }
-      pending = new Set([...pending].map((pos) => tr.mapping.map(pos, 1)));
-      return tr.docChanged ? tr : null;
+      if (!tr.docChanged) return null;
+      const mapped = new Set(
+        [...pending].flatMap((pos) => {
+          const result = tr.mapping.mapResult(pos, 1);
+          return result.deleted || result.pos < 0 || result.pos > tr.doc.content.size
+            ? []
+            : [result.pos];
+        }),
+      );
+      return tr.setMeta(key, mapped);
     },
   });
 }
