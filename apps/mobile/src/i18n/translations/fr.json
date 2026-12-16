@@ -12172,7 +12172,7 @@
   "99d18c196f32dd0e": ["Masquer ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Monter ", ["tab"]],
   "4f64e3b547e31a00": ["Descendre ", ["tab"]],
-  "2e6a07a7d9171845": ["Les notifications nécessitent ", ["product"], " dans ce build de l’app."],
+  "c9c36170b18eddf7": "Les notifications push en arrière-plan ne sont pas disponibles dans cette app.",
   "ef321515d35aa916": "Installez un build plus récent de l’app pour activer les notifications",
   "a4003c18149ab034": "Les notifications des agents ne sont pas disponibles sur cette plateforme.",
   "5446e5374cd0f737": "Rechercher dans les licences open source",

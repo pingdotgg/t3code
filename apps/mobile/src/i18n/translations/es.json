@@ -12122,11 +12122,7 @@
   "99d18c196f32dd0e": ["Ocultar ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Subir ", ["tab"]],
   "4f64e3b547e31a00": ["Bajar ", ["tab"]],
-  "2e6a07a7d9171845": [
-    "Las notificaciones requieren ",
-    ["product"],
-    " en esta compilación de la app."
-  ],
+  "c9c36170b18eddf7": "Las notificaciones push en segundo plano no están disponibles en esta app.",
   "ef321515d35aa916": "Instala una compilación más reciente de la app para activar las notificaciones",
   "a4003c18149ab034": "Las notificaciones de agentes no están disponibles en esta plataforma.",
   "5446e5374cd0f737": "Buscar licencias de código abierto",

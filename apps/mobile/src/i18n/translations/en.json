@@ -11926,7 +11926,7 @@
   "99d18c196f32dd0e": ["Hide ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Move ", ["tab"], " up"],
   "4f64e3b547e31a00": ["Move ", ["tab"], " down"],
-  "2e6a07a7d9171845": ["Notifications require ", ["product"], " in this app build."],
+  "c9c36170b18eddf7": "Background push notifications are not available in this app.",
   "ef321515d35aa916": "Install a newer app build to enable notifications",
   "a4003c18149ab034": "Agent notifications are unavailable on this platform.",
   "5446e5374cd0f737": "Search open-source licenses",

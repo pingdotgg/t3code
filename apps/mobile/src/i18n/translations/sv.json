@@ -12016,7 +12016,7 @@
   "99d18c196f32dd0e": ["Dölj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Flytta upp ", ["tab"]],
   "4f64e3b547e31a00": ["Flytta ned ", ["tab"]],
-  "2e6a07a7d9171845": ["Aviseringar kräver ", ["product"], " i den här appversionen."],
+  "c9c36170b18eddf7": "Push-notiser i bakgrunden är inte tillgängliga i den här appen.",
   "ef321515d35aa916": "Installera en nyare appversion för att aktivera aviseringar",
   "a4003c18149ab034": "Agentaviseringar är inte tillgängliga på den här plattformen.",
   "5446e5374cd0f737": "Sök licenser för öppen källkod",

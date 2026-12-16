@@ -199,7 +199,7 @@ export function SettingsNotificationsRouteScreen() {
           contentContainerClassName="px-5 pt-4"
         >
           <Text className="text-base text-foreground-muted">
-            {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
+            {gt`Background push notifications are not available in this app.`}
           </Text>
         </ScrollView>
       </SettingsScreen>
