@@ -107,6 +107,7 @@ interface TextTree {
     readonly href?: unknown;
     readonly alt?: unknown;
     readonly dataInlineCode?: unknown;
+    readonly dataBareDrivePath?: unknown;
   };
   readonly children?: ReadonlyArray<TextTree>;
 }
@@ -152,6 +153,7 @@ function markdownThreadFindText(
     renderInsights = false,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -160,6 +162,7 @@ function markdownThreadFindText(
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
     windowsDrivePaths: boolean | undefined;
+    homeDirectory: string | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -175,15 +178,22 @@ function markdownThreadFindText(
       : insightProcessor
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  const resolvedPaths = (hrefs: string[]) =>
+    hrefs.flatMap((href) => {
+      const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
+      return resolved ? [resolved.position.path] : [];
+    });
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
-      (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+    ...resolvedPaths(
+      extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
+        (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+      ),
     ),
-    ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
-  ].flatMap((href) => {
-    const resolved = resolveMarkdownFileLink(href, cwd);
-    return resolved ? [resolved.position.path] : [];
-  });
+    // Inline `C:\x` that chat keeps as code is not a chip, so it takes no part in naming.
+    ...resolvedPaths(
+      extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
+    ).filter((path) => windowsDrivePaths !== false || !isWindowsDrivePath(path)),
+  ];
   const parentSuffixes = buildFileLinkParentSuffixByPath(paths);
   const segments: string[] = [];
   let text = "";
@@ -249,10 +259,10 @@ function markdownThreadFindText(
       ) {
         candidate = inlineCodeFilePathCandidate(labelText(node));
       }
-      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
-      // Chat shows inline `C:\x` as code on a host that cannot open drive paths.
+      let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
+      // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
       if (
-        node.tagName === "code" &&
+        (node.tagName === "code" || node.properties?.dataBareDrivePath !== undefined) &&
         windowsDrivePaths === false &&
         resolved &&
         isWindowsDrivePath(resolved.position.path)
@@ -347,6 +357,7 @@ export function searchablePlanSegments(
   cwd?: string,
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
@@ -354,6 +365,7 @@ export function searchablePlanSegments(
       cwd,
       theme,
       windowsDrivePaths,
+      homeDirectory,
     }),
   ];
 }
@@ -364,6 +376,7 @@ export function searchableMessageSegments(
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
+  homeDirectory?: string,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -375,6 +388,7 @@ export function searchableMessageSegments(
       skills,
       theme,
       windowsDrivePaths,
+      homeDirectory,
     });
   }
   if (message.role !== "assistant") return null;
@@ -387,5 +401,6 @@ export function searchableMessageSegments(
     renderInsights: true,
     theme,
     windowsDrivePaths,
+    homeDirectory,
   });
 }

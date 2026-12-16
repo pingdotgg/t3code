@@ -120,18 +120,59 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         `;
       }
 
+      const projectIconJson = JSON.stringify({ kind: "emoji", emoji: "🦊" });
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          command_id, causation_event_id, correlation_id, actor_kind, payload_json, metadata_json
+        ) VALUES (
+          'v1:project.created', 'project', ${PROJECT_ID}, 0, 'project.created',
+          '2026-01-01T00:00:00.000Z', 'command:project.created', NULL, 'command:project.created',
+          'client', ${JSON.stringify({
+            projectId: PROJECT_ID,
+            title: "Cutover project",
+            workspaceRoot: workspace,
+            defaultModelSelection: null,
+            faviconPath: null,
+            projectIcon: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          })}, '{}'
+        ), (
+          'v1:project.meta-updated', 'project', ${PROJECT_ID}, 1, 'project.meta-updated',
+          '2026-01-10T00:00:00.000Z', 'command:project.meta-updated', NULL, 'command:project.meta-updated',
+          'client', ${JSON.stringify({
+            projectId: PROJECT_ID,
+            defaultThreadEnvMode: "worktree",
+            autoPull: true,
+            faviconPath: "brand/icon.svg",
+            projectIcon: { kind: "emoji", emoji: "🦊" },
+            updatedAt: "2026-01-10T00:00:00.000Z",
+          })}, '{}'
+        )
+      `;
       yield* sql`
         INSERT INTO projection_projects (
-          project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at
+          project_id, title, workspace_root, default_thread_env_mode, auto_pull,
+          favicon_path, project_icon_json, scripts_json, created_at, updated_at, deleted_at
         ) VALUES (
           ${PROJECT_ID},
           'Cutover project',
           ${workspace},
+          'worktree',
+          1,
+          'brand/icon.svg',
+          ${projectIconJson},
           '[]',
           '2026-01-01T00:00:00.000Z',
           '2026-01-10T00:00:00.000Z',
           NULL
         )
+      `;
+      yield* sql`
+        INSERT INTO projection_state (projector, last_applied_sequence, updated_at)
+        VALUES ('projection.projects', 2, '2026-01-10T00:00:00.000Z')
       `;
 
       const insertThread = (input: {
