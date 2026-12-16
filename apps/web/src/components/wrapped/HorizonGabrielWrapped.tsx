@@ -867,15 +867,6 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
           setActive(null);
         }}
       >
-        <defs>
-          <filter id="hgGlow" x="-300%" y="-300%" width="700%" height="700%">
-            <feGaussianBlur stdDeviation="5" />
-          </filter>
-          <filter id="hgScanGlow" x="-800%" y="-5%" width="1700%" height="110%">
-            <feGaussianBlur stdDeviation="7" />
-          </filter>
-        </defs>
-
         {fleet.map((g, gi) => (
           <g
             key={g.key}
@@ -923,15 +914,6 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
         ))}
 
         <g className="hz-scan" style={{ ...cssVars({ "--from": `${-px}px` }), ...d(420) }}>
-          <rect
-            x={px - 4}
-            y={scanTop}
-            width={8}
-            height={hy - scanTop}
-            fill={SKY}
-            opacity="0.55"
-            filter="url(#hgScanGlow)"
-          />
           <rect x={px - 1} y={scanTop} width={2} height={hy - scanTop} fill="#E8FAFF" />
         </g>
 
@@ -945,14 +927,6 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
                 ...(active !== null && active !== gi ? { filter: "opacity(0.3)" } : {}),
               }}
             >
-              <circle
-                cx={peak.x}
-                cy={peak.y}
-                r={peak.trunk ? 9 : 7}
-                fill={SKY}
-                opacity="0.7"
-                filter="url(#hgGlow)"
-              />
               <circle
                 cx={peak.x}
                 cy={peak.y}
@@ -1043,10 +1017,14 @@ function FleetBeat({ model, vp, onHold }: BeatProps) {
 const CORAL = "#FB7185";
 
 function TimeBeat({ model, vp }: BeatProps) {
-  const { w, h, m, portrait, hy } = vp;
+  const { w, h, m, portrait, hy, top, hero } = vp;
   const heroInfo = formatHoursHero(model.activeAgentSeconds);
   const soloInfo = deriveSoloShare(model.longestTurnSeconds);
   const stops = Math.max(0, model.interruptedRuns);
+  const fullDays = model.activeAgentSeconds / 86_400;
+  const workWeeks = model.activeAgentSeconds / (40 * 3600);
+  const daysStr = fullDays >= 10 ? fullDays.toFixed(1) : fullDays.toFixed(1);
+  const weeksStr = workWeeks >= 10 ? workWeeks.toFixed(1) : workWeeks.toFixed(1);
 
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
@@ -1056,6 +1034,7 @@ function TimeBeat({ model, vp }: BeatProps) {
   for (let i = 0; i <= 24 * sub; i++) ticks.push(i);
 
   const solo = portrait ? clamp(34, w * 0.095, 50) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
+  const statNum = clamp(42, Math.min(w * 0.048, h * 0.084), 84);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(14px, 1.15cqw, 17px)";
 
   return (
@@ -1071,6 +1050,55 @@ function TimeBeat({ model, vp }: BeatProps) {
           worked autonomously.
         </p>
       </div>
+
+      {!portrait && model.activeAgentSeconds >= 3600 ? (
+        <div
+          className="hz-abs hz-fade"
+          style={{
+            right: m,
+            top: Math.round(top + hero * 0.08),
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "flex-end",
+            gap: 24,
+            ...d(420),
+          }}
+        >
+          <div style={{ textAlign: "right" }}>
+            <div
+              className="hg-num"
+              style={{
+                fontSize: statNum,
+                fontWeight: 700,
+                letterSpacing: "-0.055em",
+                lineHeight: 0.96,
+              }}
+            >
+              {daysStr}d
+            </div>
+            <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+              24-hour days
+            </div>
+          </div>
+          <div style={{ width: 96, height: 1, background: "rgba(255,255,255,0.14)" }} />
+          <div style={{ textAlign: "right" }}>
+            <div
+              className="hg-num"
+              style={{
+                fontSize: statNum,
+                fontWeight: 700,
+                letterSpacing: "-0.055em",
+                lineHeight: 0.96,
+              }}
+            >
+              {weeksStr}w
+            </div>
+            <div className="hz-mono" style={{ marginTop: 8, fontSize: labelSize }}>
+              40-hour workweeks
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <div
         className="hz-abs"
