@@ -199,6 +199,13 @@ export function makeAntigravityAcpAdapterFlavor(
   ];
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
+      const { projectMcpServerNames, ...runtimeInput } = input;
+      const eagerMcpServers = [
+        "t3-code",
+        ...[...new Set(projectMcpServerNames ?? [])]
+          .filter((name) => name !== "t3-code")
+          .toSorted(),
+      ];
       const scope = yield* Scope.fork(yield* Effect.scope);
       const profileMcpLogFile =
         profileDirectory === undefined
@@ -215,11 +222,11 @@ export function makeAntigravityAcpAdapterFlavor(
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...input,
+            ...runtimeInput,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
-            eagerMcpServers: ["t3-code"],
+            eagerMcpServers,
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
