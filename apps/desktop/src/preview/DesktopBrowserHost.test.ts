@@ -993,7 +993,7 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("tells a download the person clicked from one the agent's input started", () =>
+  it.effect("tells a person's input from the agent's, for downloads and pointer lock", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
@@ -1007,6 +1007,7 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(false);
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",
@@ -1019,6 +1020,7 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(true);
     }),
   );
 

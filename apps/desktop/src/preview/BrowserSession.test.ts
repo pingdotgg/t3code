@@ -78,6 +78,7 @@ vi.mock("electron", () => ({
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as BrowserSession from "./BrowserSession.ts";
+import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const { showMessageBox, showErrorBox } = vi.hoisted(() => ({
   showMessageBox: vi.fn<
@@ -99,9 +100,23 @@ const layerDialog = Layer.succeed(ElectronDialog.ElectronDialog, {
   showMessageBoxSync: () => Effect.die("unused"),
   showErrorBox: (title, content) => Effect.sync(() => showErrorBox(title, content)),
 });
+const relayedInputSources = new Set<unknown>();
+const layerBrowserHost = Layer.effect(
+  DesktopBrowserHost.DesktopBrowserHost,
+  Effect.map(DesktopBrowserHost.make, (host) => ({
+    ...host,
+    relayedInputLately: (source: Electron.WebContents) => relayedInputSources.has(source),
+  })),
+);
 const layer = BrowserSession.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerDialog, ElectronApp.layer),
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      layerDialog,
+      ElectronApp.layer,
+      layerBrowserHost,
+    ),
   ),
 );
 
@@ -112,6 +127,7 @@ const layerDarwin = BrowserSession.layer.pipe(
       NodeCrypto.layer,
       layerDialog,
       ElectronApp.layer,
+      layerBrowserHost,
       Layer.succeed(HostProcess.Platform, "darwin"),
     ),
   ),
@@ -395,6 +411,40 @@ describe("BrowserSession", () => {
           checkHandler(null, permission) as boolean,
           `check handler should deny ${permission}`,
         );
+      }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("denies pointer lock to a page the agent or a viewer just drove", () =>
+    Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
+      const partition = yield* browserSessions.getPartition("scope-a");
+      yield* browserSessions.getSession("scope-a");
+      const browserSession = sessions.get(partition);
+      assert.isDefined(browserSession);
+      const requestHandler = browserSession.setPermissionRequestHandler.mock.calls[0]?.[0];
+      const checkHandler = browserSession.setPermissionCheckHandler.mock.calls[0]?.[0];
+      assert.isFunction(requestHandler);
+      assert.isFunction(checkHandler);
+
+      const guest = {};
+      const requestAllows = (): boolean => {
+        let granted: boolean | undefined;
+        requestHandler(guest, "pointerLock", (value: boolean) => {
+          granted = value;
+        });
+        assert.isDefined(granted);
+        return granted;
+      };
+
+      assert.isTrue(requestAllows());
+      assert.isTrue(checkHandler(guest, "pointerLock") as boolean);
+      relayedInputSources.add(guest);
+      try {
+        assert.isFalse(requestAllows());
+        assert.isFalse(checkHandler(guest, "pointerLock") as boolean);
+      } finally {
+        relayedInputSources.delete(guest);
       }
     }).pipe(Effect.provide(layer)),
   );

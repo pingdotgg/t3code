@@ -20,6 +20,7 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import { m } from "../i18n/messages.ts";
 import { resolveSpellCheckerLanguages } from "../window/SpellCheckerLanguages.ts";
+import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const PREVIEW_PARTITION_PREFIX = "persist:t3code-preview-";
 /** Ephemeral partitions omit persist: but retain a product prefix so the webview gate recognizes them. */
@@ -33,7 +34,6 @@ const ALLOWED_PREVIEW_PERMISSIONS: ReadonlySet<string> = new Set([
   "clipboard-sanitized-write",
   // DesktopWindow confines HTML fullscreen to the guest's webview.
   "fullscreen",
-  "pointerLock",
   // Loopback requests already succeed in Electron 44; permission-aware sign-in widgets query first.
   "loopback-network",
   // Deny local-fonts to untrusted previews: it exposes installed-font fingerprints and file bytes.
@@ -359,6 +359,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
+  const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
+  // CDP input counts as a user gesture, so an agent's click would otherwise lock the person's pointer.
+  const allowsPointerLock = (requester: WebContents | null) =>
+    requester === null || !browserHost.relayedInputLately(requester);
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   // One prompt at a time, so a page cannot stack dialogs by looping a deep link.
   let permissionPromptOpen = false;
@@ -901,11 +905,16 @@ ${{ url: truncateForPrompt(url) }}`),
                 );
                 return;
               }
+              if (permission === "pointerLock") {
+                callback(allowsPointerLock(webContents));
+                return;
+              }
               callback(ALLOWED_PREVIEW_PERMISSIONS.has(permission));
             },
           );
           browserSession.setPermissionCheckHandler(
-            (_webContents, permission, requestingOrigin, details) => {
+            (webContents, permission, requestingOrigin, details) => {
+              if (permission === "pointerLock") return allowsPointerLock(webContents);
               if (permission === "clipboard-read" || permission === "geolocation") {
                 return (
                   permissionDecisions[permission].get(permissionOrigin(requestingOrigin) ?? "") ===
