@@ -15,6 +15,7 @@ import type {
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1903,41 +1904,50 @@ export const readAntigravityPendingReply = Effect.fn("readAntigravityPendingRepl
     readonly deferred?: AcpDeferredReplyCheck | undefined;
   }) {
     if (!NATIVE_ID.test(input.sessionId)) return false;
-    const read = async (): Promise<boolean> => {
+    const { deferred } = input;
+    const read = async (): Promise<
+      | { readonly kind: "inbox" }
+      | { readonly kind: "step"; readonly lastStep: TranscriptStep }
+      | undefined
+    > => {
       const profileRoot = await antigravityProfileRoot(input.profileDirectory);
-      if (profileRoot === undefined) return false;
-      const { deferred } = input;
+      if (profileRoot === undefined) return undefined;
       if (!deferred?.replyOpen && (await hasUnreadWakingInboxMessage(profileRoot, input.sessionId)))
-        return true;
+        return { kind: "inbox" };
       const lastStep = await readLastTranscriptLine(profileRoot, input.sessionId);
-      if (lastStep === undefined) return false;
-      if (deferred !== undefined) {
-        const created = parseTranscriptTimestamp(lastStep.created_at);
-        const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
-        // A whole-second timestamp can predate the turn by up to 999 ms.
-        const since = Math.max(
-          Math.floor(deferred.turnStartedAt / 1000) * 1000,
-          deferred.inactivityCutoff,
-        );
-        if (at !== undefined && at >= since && at <= deferred.now) {
-          if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
-            return isRunningStep(lastStep);
-          if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
-            return !deferred.replyOpen && lastStep.status === "DONE";
-        }
-        if (deferred.replyOpen) return false;
-      }
-      if (lastStep.type !== "SYSTEM_MESSAGE") return false;
-      return (
-        lastStep.content === undefined ||
-        lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
-        !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
-      );
+      return lastStep === undefined ? undefined : { kind: "step", lastStep };
     };
-    return yield* Effect.tryPromise({
+    const evidence = yield* Effect.tryPromise({
       try: read,
       catch: (cause) => new AntigravityChildWorkReadError({ cause }),
-    }).pipe(Effect.orElseSucceed(() => false));
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (evidence === undefined) return false;
+    if (evidence.kind === "inbox") return true;
+    const { lastStep } = evidence;
+    if (deferred !== undefined) {
+      const created = parseTranscriptTimestamp(lastStep.created_at);
+      const at = created === undefined ? undefined : DateTime.toEpochMillis(created);
+      // A whole-second timestamp can predate the turn by up to 999 ms.
+      const since = Math.max(
+        Math.floor(deferred.turnStartedAt / 1000) * 1000,
+        deferred.inactivityCutoff,
+      );
+      // Sample after reading so a step written across a second boundary during I/O is not future.
+      const readAt = Math.max(deferred.now, yield* Clock.currentTimeMillis);
+      if (at !== undefined && at >= since && at <= readAt) {
+        if (lastStep.type === "PLANNER_RESPONSE" && lastStep.source === "MODEL")
+          return isRunningStep(lastStep);
+        if (lastStep.type === "CHECKPOINT" && lastStep.source === "SYSTEM")
+          return !deferred.replyOpen && lastStep.status === "DONE";
+      }
+      if (deferred.replyOpen) return false;
+    }
+    if (lastStep.type !== "SYSTEM_MESSAGE") return false;
+    return (
+      lastStep.content === undefined ||
+      lastStep.content.includes(`priority=${HIGH_PRIORITY_MESSAGE}`) ||
+      !lastStep.content.includes(`priority=${LOW_PRIORITY_MESSAGE}`)
+    );
   },
 );
 
