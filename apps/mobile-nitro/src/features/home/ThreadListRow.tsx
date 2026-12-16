@@ -13,24 +13,24 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  layoutThreadListV2RowMenuActions,
-  resolveThreadListV2ProviderDrivers,
-  resolveThreadListV2RowStatus,
-  resolveThreadListV2SnoozeGateExpiryMs,
-  resolveThreadListV2SnoozeMenuSelection,
-  resolveThreadListV2SnoozePresets,
-  resolveThreadListV2Status,
-  resolveThreadListV2SwipeActions,
+  layoutThreadListRowMenuActions,
+  resolveThreadListProviderDrivers,
+  resolveThreadListRowStatus,
+  resolveThreadListSnoozeGateExpiryMs,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozePresets,
+  resolveThreadListStatus,
+  resolveThreadListSwipeActions,
   resolveThreadSwipeButtons,
   hasDefaultThreadSwipes,
   type ThreadSwipePreferences,
   threadHasUnseenCompletion,
-  threadListV2ListItemsAreEqual,
+  threadListRowsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
-  type ThreadListV2Status,
-  type ThreadListV2ThreadListItem,
-  type ThreadListV2Variant,
+  type ThreadListStatus,
+  type ThreadListThreadRow,
+  type ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   listedThreadGroups,
@@ -58,7 +58,7 @@ import {
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { msg, type Msg } from "gt-i18n";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
@@ -98,13 +98,15 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
+  HighlightedTitle,
   renderThreadRowToken,
+  searchTitleParts,
   ThreadRowLines,
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
 } from "./ThreadRowLines.tsx";
 
-// apps/mobile's ThreadListV2Row (features/threads/thread-list-v2-items.tsx) and its metrics: body
+// apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -126,7 +128,7 @@ const SLIM_CONTAINER_LAYOUT = {
   paddingTop: 8,
   paddingBottom: 8,
 };
-// apps/mobile's sidebar pane (thread-list-v2-row-appearance): rows are rounded cards inset 8 pt
+// apps/mobile's sidebar pane (thread-list-row-appearance): rows are rounded cards inset 8 pt
 // from the column edges with 12 pt of their own padding, and no dividers.
 const SIDEBAR_ROW_RADIUS = Platform.OS === "android" ? 20 : 12;
 const SIDEBAR_ROW_LAYOUT = { marginLeft: 8, marginRight: 8 } as const;
@@ -277,6 +279,13 @@ const SELECTION_CHECKBOX_LAYOUT = {
   alignItems: "center" as const,
   justifyContent: "center" as const,
 };
+const SELECTION_ICON_CHECKBOX_LAYOUT = {
+  width: PROJECT_ICON_SIZE,
+  height: PROJECT_ICON_SIZE,
+  borderWidth: 2,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+};
 const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
 /** A row whose environment is checking in. */
@@ -372,6 +381,8 @@ export interface ThreadRowContext {
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
+  /** The typed search, which titles bold at once; searchQuery lags it until messages answer. */
+  readonly titleQuery: string;
   readonly rowLayout: SidebarRowLayout;
   readonly threadSwipes: ThreadSwipePreferences;
   readonly selected: boolean;
@@ -421,7 +432,7 @@ const snoozePresetsBySettings = new WeakMap<
   {
     minute: string;
     resolve: MessageResolver;
-    presets: ReturnType<typeof resolveThreadListV2SnoozePresets>;
+    presets: ReturnType<typeof resolveThreadListSnoozePresets>;
     entries: MenuEntry[];
   }
 >();
@@ -434,7 +445,7 @@ function rowSnoozeMenu(
   const key = settings ?? defaultSnoozePresets;
   const cached = snoozePresetsBySettings.get(key);
   if (cached?.minute === minute && cached.resolve === resolve) return cached;
-  const presets = resolveThreadListV2SnoozePresets(
+  const presets = resolveThreadListSnoozePresets(
     { secondary: "snooze", now: minute, presets: settings },
     resolve,
   );
@@ -460,7 +471,7 @@ type StatusEntry = {
 
 const CONNECTION_STATUS = { icon: "wifi.slash", color: (theme: Theme) => theme.muted };
 
-const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
+const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
   connecting: { ...CONNECTION_STATUS, label: msg({ context: "connection status" })`Connecting` },
   reconnecting: {
     ...CONNECTION_STATUS,
@@ -557,7 +568,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   ]);
 }
 
-type StatusThread = Parameters<typeof resolveThreadListV2RowStatus>[0] &
+type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<EnvironmentThreadShell, "goal" | "runtime" | "titleRegeneration">;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
@@ -566,7 +577,7 @@ function threadCardStatus(
   wokeAt: string | null,
   { selected, syncing = false, multiSelected }: CardContext,
 ) {
-  const status = resolveThreadListV2RowStatus(thread);
+  const status = resolveThreadListRowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && wokeAt !== null;
   const busy = status === "preparing" || status === "working" || status === "waiting";
@@ -712,6 +723,7 @@ type CardContext = Pick<
   | "providerInstance"
   | "searchMatch"
   | "searchQuery"
+  | "titleQuery"
   | "rowLayout"
   | "selected"
   | "syncing"
@@ -740,6 +752,8 @@ interface ThreadCardProps {
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
+  /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
+  readonly projectIconReplacement?: ReactNode;
 }
 
 function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext) {
@@ -753,7 +767,7 @@ function threadCardProvider(thread: EnvironmentThreadShell, context: CardContext
   return {
     instance,
     iconUrl,
-    historyDrivers: resolveThreadListV2ProviderDrivers(thread, context.providers).slice(0, -1),
+    historyDrivers: resolveThreadListProviderDrivers(thread, context.providers).slice(0, -1),
     nameLabel: providerInstanceNameLabel({
       provider: instance.driverKind,
       iconUrl,
@@ -790,11 +804,11 @@ function slimIssuesContent(
 
 function threadCardError(
   thread: EnvironmentThreadShell,
-  status: ThreadListV2Status,
+  status: ThreadListStatus,
   theme: Theme,
   tone: ThreadRowTone,
 ) {
-  const rawStatus = resolveThreadListV2Status(thread);
+  const rawStatus = resolveThreadListStatus(thread);
   const text = thread.runtime?.lastError;
   return (rawStatus === "failed" || rawStatus === "limited") && text
     ? {
@@ -830,12 +844,14 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   return (
     <ThreadRowLines
       layout={outline?.differences.layout ?? context.rowLayout}
+      projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
         environmentId: thread.environmentId,
         title: thread.title,
         titleColor: card.muteTitle ? tone.muted : tone.foreground,
         titleDimmed: thread.titleRegeneration != null,
+        searchQuery: context.titleQuery,
         recede: card.recede,
         fade: card.fade,
         project:
@@ -1010,6 +1026,7 @@ function defaultThreadCard(
 ) {
   const { thread, context, live } = props;
   const card = threadCardStatus(thread, props.wokeAt, context);
+  const cardTitleParts = searchTitleParts(thread.title, context.titleQuery);
   const pr = threadPrBadge(thread);
   const provider = threadCardProvider(thread, context);
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
@@ -1022,33 +1039,49 @@ function defaultThreadCard(
       <View layout={TOP_ROW_LAYOUT}>
         {project === null ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-            <ProjectFavicon
-              environmentId={thread.environmentId}
-              projectTitle={project.title}
-              workspaceRoot={project.workspaceRoot}
-              faviconPath={project.faviconPath}
-              projectIcon={project.projectIcon}
-              size={PROJECT_ICON_SIZE}
-              opacity={fadeOpacity}
-              {...(context.projectIconFallbacks === undefined
-                ? {}
-                : { fallbackProjects: context.projectIconFallbacks })}
+            {props.projectIconReplacement ?? (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={project.title}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={fadeOpacity}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
+          </View>
+        )}
+        {cardTitleParts === null ? (
+          <Text
+            fontSize={16}
+            lineHeight={TITLE_LINE_HEIGHT}
+            fontWeight={card.recede ? "regular" : "medium"}
+            color={card.muteTitle ? tone.muted : tone.foreground}
+            numberOfLines={2}
+            layout={CARD_TITLE_LAYOUT}
+            style={
+              card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
+            }
+          >
+            {thread.title}
+          </Text>
+        ) : (
+          <View layout={FLEX_ONE_LAYOUT}>
+            <HighlightedTitle
+              parts={cardTitleParts}
+              color={card.muteTitle ? tone.muted : tone.foreground}
+              style={
+                card.fade || thread.titleRegeneration != null
+                  ? OPACITY_DIM_STYLE
+                  : OPACITY_FULL_STYLE
+              }
             />
           </View>
         )}
-        <Text
-          fontSize={16}
-          lineHeight={TITLE_LINE_HEIGHT}
-          fontWeight={card.recede ? "regular" : "medium"}
-          color={card.muteTitle ? tone.muted : tone.foreground}
-          numberOfLines={2}
-          layout={CARD_TITLE_LAYOUT}
-          style={
-            card.fade || thread.titleRegeneration != null ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE
-          }
-        >
-          {thread.title}
-        </Text>
         <View layout={STATUS_CLUSTER_LAYOUT}>
           {props.hasQueuedMessages ? (
             <Icon name="tray.and.arrow.up" size={12} color={tone.muted} opacity={fadeOpacity} />
@@ -1217,13 +1250,13 @@ function ThreadGroupRail(props: {
 }
 
 export interface ThreadRowData {
-  readonly item: ThreadListV2ThreadListItem;
+  readonly item: ThreadListThreadRow;
   readonly context: ThreadRowContext;
 }
 
 export function threadRowsEqual(left: ThreadRowData, right: ThreadRowData): boolean {
   return (
-    threadListV2ListItemsAreEqual(left.item, right.item) &&
+    threadListRowsAreEqual(left.item, right.item) &&
     threadRowContextsEqual(left.context, right.context)
   );
 }
@@ -1244,17 +1277,18 @@ function ThreadListRowView(props: ThreadRowData) {
   const triageOnly = !denied && !canOperate;
 
   const regenerating = thread.titleRegeneration != null;
+  const folderTitleParts = searchTitleParts(thread.title, context.titleQuery);
 
   // The snooze gate only changes at the queued-turn grace expiry, so wake just past it.
   const snoozeGateExpiryMs = context.snoozeSupported
-    ? resolveThreadListV2SnoozeGateExpiryMs(thread, { now: thread.latestUserMessageAt ?? "" })
+    ? resolveThreadListSnoozeGateExpiryMs(thread, { now: thread.latestUserMessageAt ?? "" })
     : null;
   const snoozeGateNowMs = useNowAfter(snoozeGateExpiryMs === null ? null : snoozeGateExpiryMs + 1);
   const resolveSwipeActions = () => {
     const snoozeGateNow = new Date(snoozeGateNowMs).toISOString();
     return {
       snoozeGateNow,
-      actions: resolveThreadListV2SwipeActions({
+      actions: resolveThreadListSwipeActions({
         variant,
         settlementSupported: context.settlementSupported,
         snoozeSupported: context.snoozeSupported,
@@ -1264,7 +1298,7 @@ function ThreadListRowView(props: ThreadRowData) {
     };
   };
   const resolveSnoozeMenu = (
-    swipeActions: ReturnType<typeof resolveThreadListV2SwipeActions>,
+    swipeActions: ReturnType<typeof resolveThreadListSwipeActions>,
     snoozeGateNow: string,
   ) =>
     swipeActions.secondary === "snooze"
@@ -1399,7 +1433,7 @@ function ThreadListRowView(props: ThreadRowData) {
       return;
     }
     const { actions: swipeActions, snoozeGateNow } = resolveSwipeActions();
-    const selection = resolveThreadListV2SnoozeMenuSelection({
+    const selection = resolveThreadListSnoozeMenuSelection({
       event: id,
       displayedPresets: resolveSnoozeMenu(swipeActions, snoozeGateNow)?.presets ?? [],
       now: new Date(),
@@ -1520,18 +1554,19 @@ function ThreadListRowView(props: ThreadRowData) {
 
   const selectionMode = context.selectionMode;
   const multiSelected = selectionMode && context.multiSelected;
-  const selectionCheckbox = selectionMode ? (
-    <View
-      layout={SELECTION_CHECKBOX_LAYOUT}
-      style={{
-        cornerRadius: 11,
-        background: multiSelected ? theme.primary : undefined,
-        borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
-      }}
-    >
-      {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
-    </View>
-  ) : null;
+  const renderSelectionCheckbox = (matchProjectIcon: boolean) =>
+    selectionMode ? (
+      <View
+        layout={matchProjectIcon ? SELECTION_ICON_CHECKBOX_LAYOUT : SELECTION_CHECKBOX_LAYOUT}
+        style={{
+          cornerRadius: matchProjectIcon ? PROJECT_ICON_SIZE / 2 : 11,
+          background: multiSelected ? theme.primary : undefined,
+          borderColor: multiSelected ? theme.primary : theme.variables["--color-secondary-border"],
+        }}
+      >
+        {multiSelected ? <Icon name="checkmark" size={12} color={theme.primaryForeground} /> : null}
+      </View>
+    ) : null;
 
   const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
@@ -1601,7 +1636,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const folderCard = inFolder ? threadCardStatus(thread, item.item.wokeAt, context) : null;
   const syncDimmed =
     context.syncing === true &&
-    (folderCard?.syncDimmed ?? resolveThreadListV2RowStatus(thread) === "ready");
+    (folderCard?.syncDimmed ?? resolveThreadListRowStatus(thread) === "ready");
   const syncStyle = syncDimmed ? OPACITY_SYNC_STYLE : OPACITY_FULL_STYLE;
   const usesCustomLayout =
     variant === "card" &&
@@ -1611,6 +1646,17 @@ function ThreadListRowView(props: ThreadRowData) {
     firstIssue !== undefined &&
     !context.rowLayout.hidden.some((token) => token.id === "issues");
   const grouped = outline !== undefined;
+  const replacesProjectIcon =
+    selectionMode &&
+    !grouped &&
+    project !== null &&
+    (variant === "card"
+      ? !usesCustomLayout ||
+        (["top", "middle", "bottom"] as const).some((line) =>
+          context.rowLayout[line].some((token) => token.id === "projectIcon"),
+        )
+      : !inFolder);
+  const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
@@ -1656,6 +1702,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
+            ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
           },
           theme,
           m,
@@ -1674,35 +1721,51 @@ function ThreadListRowView(props: ThreadRowData) {
         }
         style={syncStyle}
       >
-        {selectionCheckbox}
-        {inFolder || project === null ? null : (
-          <ProjectFavicon
-            environmentId={thread.environmentId}
-            projectTitle={projectTitle}
-            workspaceRoot={project.workspaceRoot}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            size={PROJECT_ICON_SIZE}
-            opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
-            {...(context.projectIconFallbacks === undefined
-              ? {}
-              : { fallbackProjects: context.projectIconFallbacks })}
-          />
+        {replacesProjectIcon ? (
+          selectionCheckbox
+        ) : (
+          <>
+            {selectionCheckbox}
+            {inFolder || project === null ? null : (
+              <ProjectFavicon
+                environmentId={thread.environmentId}
+                projectTitle={projectTitle}
+                workspaceRoot={project.workspaceRoot}
+                faviconPath={project.faviconPath}
+                projectIcon={project.projectIcon}
+                size={PROJECT_ICON_SIZE}
+                opacity={context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY}
+                {...(context.projectIconFallbacks === undefined
+                  ? {}
+                  : { fallbackProjects: context.projectIconFallbacks })}
+              />
+            )}
+          </>
         )}
         <View layout={FLEX_ONE_LAYOUT}>
-          <Text
-            fontSize={16}
-            lineHeight={TITLE_LINE_HEIGHT}
-            fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
-            color={
-              tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
-            }
-            numberOfLines={1}
-            iosRenderer="core-text"
-            style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
-          >
-            {thread.title}
-          </Text>
+          {folderTitleParts === null ? (
+            <Text
+              fontSize={16}
+              lineHeight={TITLE_LINE_HEIGHT}
+              fontWeight={inFolder && !folderCard?.recede ? "medium" : "regular"}
+              color={
+                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+              }
+              numberOfLines={1}
+              iosRenderer="core-text"
+              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            >
+              {thread.title}
+            </Text>
+          ) : (
+            <HighlightedTitle
+              parts={folderTitleParts}
+              color={
+                tone.status ?? (inFolder && !folderCard?.muteTitle ? tone.foreground : tone.muted)
+              }
+              style={regenerating || folderCard?.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            />
+          )}
           {context.searchMatch === undefined ? null : (
             <SearchMatchExcerpt
               match={context.searchMatch}
@@ -1758,7 +1821,7 @@ function ThreadListRowView(props: ThreadRowData) {
     );
 
   const bodyWithSelection =
-    selectionMode && cardLayout ? (
+    selectionMode && cardLayout && !replacesProjectIcon ? (
       <View layout={cardLayout} style={syncStyle}>
         <View layout={SELECTION_WRAP_LAYOUT}>
           <View layout={SELECTION_CHECKBOX_WRAP_LAYOUT}>{selectionCheckbox}</View>
@@ -1891,7 +1954,7 @@ function prColor(theme: Theme, pr: NonNullable<ReturnType<typeof threadPrBadge>>
 /** apps/mobile's row menu, nested the way it nests it on iOS. */
 function threadRowMenu(input: {
   readonly thread: EnvironmentThreadShell;
-  readonly variant: ThreadListV2Variant;
+  readonly variant: ThreadListVariant;
   readonly snoozed: boolean;
   readonly context: ThreadRowContext;
   readonly regenerating: boolean;
@@ -2093,8 +2156,8 @@ function threadRowMenu(input: {
     destructive: [DELETE],
   };
   const trailingWithArchive = [...copy, ...autoSettle, ARCHIVE];
-  const layout = (parts: Parameters<typeof layoutThreadListV2RowMenuActions<RowMenuAction>>[0]) =>
-    layoutThreadListV2RowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
+  const layout = (parts: Parameters<typeof layoutThreadListRowMenuActions<RowMenuAction>>[0]) =>
+    layoutThreadListRowMenuActions<RowMenuAction>(parts, m).map(toMenuEntry);
   if (input.snoozed) {
     return layout({
       ...shared,

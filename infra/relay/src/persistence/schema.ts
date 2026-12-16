@@ -185,6 +185,7 @@ export const relayDeliveryAttempts = pgTable(
   },
   (table) => [
     index("idx_relay_delivery_attempts_created").on(table.createdAt),
+    index("idx_relay_delivery_attempts_user").on(table.userId),
     uniqueIndex("idx_relay_delivery_attempts_source_job").on(table.sourceJobId),
   ],
 );
