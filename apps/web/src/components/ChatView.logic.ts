@@ -81,13 +81,7 @@ import {
   type CodexArtifactTemplate,
 } from "@t3tools/shared/codexArtifactTemplates";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  type ChatMessage,
-  isImageAttachment,
-  type SessionPhase,
-  type Thread,
-  type TurnDiffSummary,
-} from "../types";
+import { type ChatMessage, type SessionPhase, type Thread, type TurnDiffSummary } from "../types";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -767,9 +761,9 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (!isImageAttachment(attachment)) continue;
-    if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
-    previewUrls.push(attachment.previewUrl);
+    const previewUrl = "previewUrl" in attachment ? attachment.previewUrl : undefined;
+    if (typeof previewUrl !== "string" || !previewUrl.startsWith("blob:")) continue;
+    previewUrls.push(previewUrl);
   }
   return previewUrls;
 }
@@ -1627,6 +1621,9 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
+          ...(attachment.file !== null && typeof URL !== "undefined" && videoMimeType(attachment)
+            ? { previewUrl: URL.createObjectURL(attachment.file) }
+            : {}),
           ...(attachment.source ? { source: attachment.source } : {}),
         },
   );
