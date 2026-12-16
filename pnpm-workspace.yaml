@@ -341,6 +341,9 @@ patchedDependencies:
   # Its warning pill's window took the status bar, keeping the iPhone Duo's clock in the rail over sheets.
   nitro-ui-dev@0.6.1: patches/nitro-ui-dev@0.6.1.patch
   nitro-ui-runtime@0.6.1: patches/nitro-ui-runtime@0.6.1.patch
+  # Android builds Cronet from the embedded provider without listing Play Services' providers, and keeps
+  # its HTTP cache in memory instead of setting up a disk cache before the first request.
+  nitro-networking@0.6.1: patches/nitro-networking@0.6.1.patch
 
 # Unmet peers fail resolution, so a pin outside a dependency's peer range is
 # caught when the lockfile changes instead of scrolling past as a warning.

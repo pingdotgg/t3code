@@ -1,8 +1,41 @@
 diff --git a/android/CMakeLists.txt b/android/CMakeLists.txt
-index 963b4a76571eed790f8312a0fdc2c435c09ad7dc..9ee7f0b925f816b53308963cd41d994e0b55712b 100644
+index 963b4a76571eed790f8312a0fdc2c435c09ad7dc..a0965664c0f381aa211b45d8b74e0f5e5382b9a4 100644
 --- a/android/CMakeLists.txt
 +++ b/android/CMakeLists.txt
-@@ -108,7 +108,10 @@ if(NITRO_UI_DEV_TOOLS)
+@@ -26,6 +26,12 @@ string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O3 -DNDEBUG")
+ add_subdirectory("${NITRO_HERMES}/hermes" hermes EXCLUDE_FROM_ALL)
+ set(CMAKE_C_FLAGS_DEBUG "${NITRO_UI_C_FLAGS_DEBUG}")
+ set(CMAKE_CXX_FLAGS_DEBUG "${NITRO_UI_CXX_FLAGS_DEBUG}")
++# Everything below links into NitroUIRuntime. ART only looks up its JNI entry points by name, and every
++# other native is registered by pointer, so the rest of its symbols stay out of the dynamic symbol table.
++set(CMAKE_C_VISIBILITY_PRESET hidden)
++set(CMAKE_CXX_VISIBILITY_PRESET hidden)
++set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
++add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffunction-sections;-fdata-sections>")
+ 
+ add_subdirectory("${NITRO_UI_LAYOUT}" layout EXCLUDE_FROM_ALL)
+ # Static Hermes uses NDEBUG to select the VM object layout.
+@@ -93,6 +99,19 @@ add_library(NitroUIRuntime SHARED
+ )
+ target_include_directories(NitroUIRuntime PRIVATE "${NITRO_UI_RUNTIME}/Sources/NitroUIRuntimeCxx" "${NITRO_UI_RUNTIME}/Sources/NitroUIRuntimeCxx/include")
+ target_link_libraries(NitroUIRuntime PRIVATE NitroUILayout NitroLayoutProvider NitroUICore NitroUINetworking NitroUIRenderer NitroUINavigation NitroModules)
++set(NITRO_UI_RUNTIME_EXPORTS "${CMAKE_CURRENT_SOURCE_DIR}/NitroUIRuntime.map")
++target_link_options(NitroUIRuntime PRIVATE
++  "-Wl,--gc-sections"
++  "-Wl,--exclude-libs,ALL"
++  "-Wl,--version-script=${NITRO_UI_RUNTIME_EXPORTS}"
++)
++# Bionic reads RELR from API 28 (Android tags) and 30 (standard tags); older releases cannot load it.
++if(ANDROID_PLATFORM_LEVEL GREATER_EQUAL 28)
++  target_link_options(NitroUIRuntime PRIVATE "-Wl,--pack-dyn-relocs=android+relr")
++else()
++  target_link_options(NitroUIRuntime PRIVATE "-Wl,--pack-dyn-relocs=android")
++endif()
++set_property(TARGET NitroUIRuntime APPEND PROPERTY LINK_DEPENDS "${NITRO_UI_RUNTIME_EXPORTS}")
+ if(NITRO_UI_FRAMEWORK_SOURCE)
+   set_source_files_properties("${NITRO_UI_FRAMEWORK_SOURCE}" PROPERTIES
+     GENERATED TRUE
+@@ -108,7 +127,10 @@ if(NITRO_UI_DEV_TOOLS)
    target_compile_definitions(NitroUIRuntime PRIVATE NITRO_UI_DEV_TOOLS)
  endif()
  
@@ -14,6 +47,19 @@ index 963b4a76571eed790f8312a0fdc2c435c09ad7dc..9ee7f0b925f816b53308963cd41d994e
  target_include_directories(NitroUIRuntime PRIVATE "${NITRO_UI_RENDERER}/android/src/main/cpp")
  target_link_libraries(NitroUIRuntime PRIVATE jnigraphics android)
  
+diff --git a/android/NitroUIRuntime.map b/android/NitroUIRuntime.map
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8b7672c1ebdbd3807ee431983a3a4db88e3d952
+--- /dev/null
++++ b/android/NitroUIRuntime.map
+@@ -0,0 +1,7 @@
++{
++  global:
++    JNI_OnLoad;
++    Java_*;
++  local:
++    *;
++};
 diff --git a/android/src/main/cpp/AndroidRuntime.cpp b/android/src/main/cpp/AndroidRuntime.cpp
 index 0862ffde54335b9d43bd89761bab0e433e194a4a..ce093b9a49479d28f939791f73be8407eb6a9978 100644
 --- a/android/src/main/cpp/AndroidRuntime.cpp
@@ -70,3 +116,42 @@ index 7bf1c879a1b8c2c2f9aa624df4f8b9b4320eb926..6813c26940171acb1d6cdc2598224edc
      margelo::nitro::runtime::AndroidRuntime::registerNatives();
      nitroUIRegisterAppNatives();
    });
+diff --git a/android/src/main/java/com/margelo/nitroui/runtime/JSRuntime.kt b/android/src/main/java/com/margelo/nitroui/runtime/JSRuntime.kt
+index 5b7e2863442f3a98ee8f54990564179a35760a1a..4b54c192de527297aabf47306637b3eda8304ae6 100644
+--- a/android/src/main/java/com/margelo/nitroui/runtime/JSRuntime.kt
++++ b/android/src/main/java/com/margelo/nitroui/runtime/JSRuntime.kt
+@@ -8,6 +8,7 @@ import com.facebook.soloader.nativeloader.NativeLoader
+ import com.facebook.soloader.nativeloader.SystemDelegate
+ import com.margelo.nitro.core.RuntimeResources
+ import com.margelo.nitro.networking.HybridNetworking
++import java.util.concurrent.atomic.AtomicBoolean
+ import kotlin.concurrent.thread
+ 
+ /** A Hermes runtime confined to Android's main Looper. Close it when its session ends. */
+@@ -79,17 +80,22 @@ class JSRuntime(context: Context) : AutoCloseable {
+ }
+ 
+ /** Loads the native runtime once. A failed load is retried, so the runtime's creator sees its error. */
+-internal object RuntimeLibrary {
++object RuntimeLibrary {
+   private val library = lazy {
+     NativeLoader.initIfUninitialized(SystemDelegate())
+     System.loadLibrary("NitroUIRuntime")
+   }
++  private val preloading = AtomicBoolean(false)
+ 
+-  fun load() = library.value
++  internal fun load() = library.value
+ 
+-  /** Starts loading the library in the background, so creating the first runtime does not wait for it. */
++  /**
++   * Starts loading the library in the background, so creating the first runtime does not wait for it.
++   * Call it on the main thread, as early as `Application.onCreate()`. Library loads are serialized, so
++   * load any library NitroUIRuntime depends on first.
++   */
+   fun preload() {
+-    if (library.isInitialized()) return
++    if (library.isInitialized() || !preloading.compareAndSet(false, true)) return
+     // NativeLoader initialization is not thread-safe, so only the library load leaves this thread.
+     NativeLoader.initIfUninitialized(SystemDelegate())
+     thread(name = "NitroUILibrary") { runCatching { library.value } }
