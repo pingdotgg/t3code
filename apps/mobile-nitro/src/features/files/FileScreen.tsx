@@ -350,13 +350,18 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       ) : props.view === "pdf" ? (
         <PdfFilePreview url={url} contentKey={contentKey} onRetry={refresh} />
       ) : props.view === "video" ? (
-        <VideoFilePreview url={url} media={{ name: props.title }} />
+        <VideoFilePreview
+          key={contentKey ?? "pending"}
+          url={url}
+          media={{ name: props.title }}
+          onRetry={refresh}
+        />
       ) : props.view === "audio" ? (
-        <AudioFilePreview url={url} />
+        <AudioFilePreview url={url} onRetry={refresh} />
       ) : props.view === "epub" ? (
         <EpubFilePreview key={contentKey ?? "pending"} url={url} name={props.title} />
       ) : (
-        <ZipArchiveView name={props.title} url={url} />
+        <ZipArchiveView name={props.title} url={url} onRetry={refresh} />
       )}
     </View>
   );

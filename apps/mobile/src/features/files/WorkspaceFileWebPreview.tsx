@@ -16,12 +16,15 @@ import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 
-export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
+export function WorkspaceFileWebPreview(props: {
+  readonly uri: string | null;
+  readonly onRetry?: () => void;
+}) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
-  return <DocumentWebPreview key={props.uri} uri={props.uri} />;
+  return <DocumentWebPreview key={props.uri} uri={props.uri} onRetry={props.onRetry} />;
 }
 
 function isOtherSiteWebLink(url: string, documentUri: string): boolean {
@@ -33,7 +36,7 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
   }
 }
 
-function DocumentWebPreview(props: { readonly uri: string }) {
+function DocumentWebPreview(props: { readonly uri: string; readonly onRetry?: () => void }) {
   const headerInset = useContentTopInset();
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
@@ -48,7 +51,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
   if (isPdfPreviewUri(props.uri)) {
     return (
       <View className="flex-1" style={{ paddingTop: headerInset }}>
-        <PdfPreview uri={props.uri} />
+        <PdfPreview uri={props.uri} onRetry={props.onRetry} />
       </View>
     );
   }

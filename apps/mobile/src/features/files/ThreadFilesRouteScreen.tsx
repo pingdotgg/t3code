@@ -334,7 +334,7 @@ function FileContent(props: {
   }
 
   if (props.activeMode === "preview" && isBrowserFile) {
-    return <WorkspaceFileWebPreview uri={props.previewUri} />;
+    return <WorkspaceFileWebPreview uri={props.previewUri} onRetry={props.onRetryPreview} />;
   }
 
   if (props.fileError && props.fileContents === null) {
