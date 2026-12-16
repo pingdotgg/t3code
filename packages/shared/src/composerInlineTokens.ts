@@ -315,17 +315,7 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
-  // `$` is the only ASCII currency symbol (`\p{Sc}`); skip regex scan for plain ASCII without `$`.
-  let mayHaveSkill = text.includes("$");
-  if (!mayHaveSkill) {
-    for (let i = 0; i < text.length; i += 1) {
-      if (text.charCodeAt(i) > 0x7f) {
-        mayHaveSkill = true;
-        break;
-      }
-    }
-  }
-  if (mayHaveSkill) {
+  if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
       const fullMatch = match[0];
       const prefix = match[1] ?? "";

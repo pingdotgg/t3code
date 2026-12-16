@@ -10,6 +10,7 @@ import {
   TERMINAL_PALETTES,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
+  terminalOutputReplayLineEdits,
   terminalOutputResumeText,
   terminalOutputSpans,
   type TerminalOutputState,
@@ -44,6 +45,11 @@ describe("appendTerminalOutput", () => {
       "\u001b[2A\u001b[2Klayer a: done\n\u001b[2Klayer b: done\n",
     ];
     expect(feed(frames).text).toBe("layer a: done\nlayer b: done\n");
+  });
+
+  it("inserts cells without overwriting the rest of command output", () => {
+    expect(feed(["task: ready\r\u001b[6C\u001b[2@✓ "]).text).toBe("task: ✓ ready");
+    expect(feed(["abcd\r\u001b[2C\u001b[@X"]).text).toBe("abXcd");
   });
 
   it("erases only the requested columns without moving the cursor", () => {
@@ -168,6 +174,12 @@ describe("appendTerminalOutput under adversarial output", () => {
 
   it("keeps a combining mark that ends exactly where an overwrite starts", () => {
     expect(feed(["ab\u0301cd\u001b[3GX"]).text).toBe("ab\u0301Xd");
+  });
+
+  it("moves back one tab stop per backtab count, as saved output does", () => {
+    const line = "0123456789abcdefghij\u001b[ZX\u001b[2ZY\u001b[9ZZ";
+    expect(feed([line]).text).toBe("Z1234567Y9abcdefXhij");
+    expect(feed([line]).text).toBe(terminalOutputReplayLineEdits(line));
   });
 });
 
