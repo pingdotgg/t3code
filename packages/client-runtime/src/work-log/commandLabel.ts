@@ -406,11 +406,22 @@ function quotedParamFrame(text: string, braceIndex: number) {
   return QUOTED_DEFAULT_PARAM.test(text) ? '"}' : "}";
 }
 
+type ShellSyntax = {
+  redirections: Map<number, boolean>;
+  tokenEnds?: number[];
+  hasCommandSubstitution: boolean;
+};
+
 // Like bash, `$((`/`((` is arithmetic only when its first inner `)` is directly followed by `)`.
 // Otherwise it is reread as a command substitution or subshell: in place when the arithmetic scan
 // saw no `#` or `<<` (the only syntax read differently), else from that opening, skipping
 // openings already settled inside it so every opening is decided once and the scan stays linear.
-function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | null) {
+function quotedExpansionEnd(
+  text: string,
+  start: number,
+  quote: ShellQuote | null,
+  syntax?: ShellSyntax,
+) {
   const open = quote === '"' && text[start] === "$" ? text[start + 1] : undefined;
   if (open !== "(" && open !== "{") return open === "$" ? start + 1 : start;
   const stack: string[] = [];
@@ -419,6 +430,7 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
   const arithmetic: { dirty: boolean }[] = [];
   const settledEnd = new Map<number, number>();
   const push = (frame: string, at = -1) => {
+    if (syntax && frame === "$)") syntax.hasCommandSubstitution = true;
     stack.push(frame);
     opens.push(at);
     if (frame === "$)" || frame === "w)") heredocFrames.push([]);
@@ -524,11 +536,8 @@ function quotedExpansionEnd(text: string, start: number, quote: ShellQuote | nul
   return text.length;
 }
 
-function tokenizeShellCommand(
-  command: string,
-  redirections?: Map<number, boolean>,
-  tokenEnds?: number[],
-): string[] | null {
+function tokenizeShellCommand(command: string, syntax?: ShellSyntax): string[] | null {
+  const { redirections, tokenEnds } = syntax ?? {};
   const input = command.trim();
   const tokens: string[] = [];
   let current = "";
@@ -613,11 +622,14 @@ function tokenizeShellCommand(
       tokenStarted = true;
       continue;
     }
+    if (syntax && character === "`" && (quote === null || quote === '"')) {
+      syntax.hasCommandSubstitution = true;
+    }
     if (quote !== null) {
       if (character === (quote === "$'" ? "'" : quote)) {
         quote = null;
       } else {
-        const end = quotedExpansionEnd(input, index, quote);
+        const end = quotedExpansionEnd(input, index, quote, syntax);
         current += end === index ? character : input.slice(index, end + 1);
         index = end;
       }
@@ -654,6 +666,9 @@ function tokenizeShellCommand(
       (character === "$" || (inParameterWord && (character === "<" || character === ">"))) &&
       input[index + 1] === "("
     ) {
+      if (syntax && character === "$" && input[index + 2] !== "(") {
+        syntax.hasCommandSubstitution = true;
+      }
       current += `${character}(`;
       substitutionDepth += 1;
       tokenStarted = true;
@@ -1503,7 +1518,8 @@ function literalCommandAliasProgramName(command: string): string | null {
     const commandSplit = splitFirstShellCommand(commandWithoutComments);
     const redirections = new Map<number, boolean>();
     const firstCommand = withoutShellLineContinuations(commandSplit.firstCommand);
-    const tokens = tokenizeShellCommand(firstCommand, redirections);
+    const syntax = { redirections, hasCommandSubstitution: false };
+    const tokens = tokenizeShellCommand(firstCommand, syntax);
     if (tokens === null) return null;
 
     let commandIndex = tokens[0] === "do" || tokens[0] === "then" ? 1 : 0;
@@ -1523,6 +1539,7 @@ function literalCommandAliasProgramName(command: string): string | null {
     const aliasName = referencedCommandAlias(tokens[commandIndex] ?? "");
     const aliasedProgram = aliasName ? aliases.get(aliasName) : undefined;
     if (aliasedProgram) return aliasedProgram;
+    if (syntax.hasCommandSubstitution) return null;
 
     const leadingToken = tokens[0];
     if (leadingToken === "fi" || leadingToken === "done" || leadingToken === "esac") {
@@ -1749,7 +1766,8 @@ function parseCommandProgramName(
   const redirections = new Map<number, boolean>();
   const commandText = withoutShellLineContinuations(commandSplit.firstCommand).trim();
   const tokenEnds: number[] = [];
-  const tokens = tokenizeShellCommand(commandText, redirections, tokenEnds);
+  const syntax = { redirections, tokenEnds, hasCommandSubstitution: false };
+  const tokens = tokenizeShellCommand(commandText, syntax);
   if (tokens === null) return null;
   if (
     tokens.length === 1 &&
@@ -1999,6 +2017,12 @@ function parseCommandProgramName(
       ) &&
       commandSplit.remainingCommand
     ) {
+      if (
+        syntax.hasCommandSubstitution &&
+        /^(?:declare|export|local|readonly|typeset)$/u.test(tokenProgram)
+      ) {
+        return null;
+      }
       return commandProgramNameInternal(
         commandSplit.remainingCommand,
         depth,
@@ -2023,6 +2047,9 @@ function parseCommandProgramName(
     }
     if (
       !tokenProgram ||
+      (tokenProgram === "sleep" &&
+        commandSplit.remainingCommand &&
+        commandWithoutLeadingShellComments(commandSplit.remainingCommand)) ||
       (isUnqualifiedToken && NON_DESCRIPTIVE_SHELL_PROGRAMS.has(tokenProgram)) ||
       NON_PROGRAM_PREFIX_CHARACTERS.includes(tokenProgram[0] ?? "") ||
       NON_PROGRAM_SUFFIX_CHARACTERS.includes(tokenProgram.at(-1) ?? "") ||
@@ -2035,6 +2062,7 @@ function parseCommandProgramName(
   }
 
   if ((sawAssignment || sawRedirection) && wrapper === null && commandSplit.remainingCommand) {
+    if (sawAssignment && syntax.hasCommandSubstitution) return null;
     return commandProgramNameInternal(
       commandSplit.remainingCommand,
       depth,
