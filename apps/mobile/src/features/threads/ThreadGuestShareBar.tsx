@@ -14,7 +14,7 @@ import {
   type ThreadGuestShare,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { msg, useGT, type M, mSource } from "gt-react-native";
+import { msg, useGT, useMessages, type M } from "gt-react-native";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { View } from "react-native";
 
@@ -66,6 +66,7 @@ export function ThreadGuestShareBar(props: {
   readonly canOperateThread: boolean;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
 
   const { threadRef } = props;
   const gt = useGT();
@@ -103,7 +104,7 @@ export function ThreadGuestShareBar(props: {
           input: { threadId: threadRef.threadId },
         }).then((result) => {
           setBusy(false);
-          alertOnFailure(gt`Could not stop sharing`, result, mSource);
+          alertOnFailure(gt`Could not stop sharing`, result, m);
         });
       },
     });
@@ -136,6 +137,7 @@ export function ThreadGuestPendingMessage(props: {
   readonly renderAttachments: (attachments: ReadonlyArray<ChatAttachment>) => ReactNode;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
 
   const { threadRef, guestName, message } = props;
   const gt = useGT();
@@ -163,7 +165,7 @@ export function ThreadGuestPendingMessage(props: {
     alertOnFailure(
       decision === "send" ? gt`Could not send guest message` : gt`Could not dismiss guest message`,
       result,
-      mSource,
+      m,
     );
   };
 

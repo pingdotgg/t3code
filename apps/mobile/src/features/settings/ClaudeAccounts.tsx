@@ -299,6 +299,7 @@ function ClaudeAccountForm({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const [draft, setDraft] = useState(initial);
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
   const guard = useProviderDraftGuard();
@@ -314,12 +315,15 @@ function ClaudeAccountForm({
     else if (!pending) onDone();
   }
   function save() {
-    const plan = planClaudeAccountSave({
-      providerInstances: environment.serverConfig.settings.providerInstances,
-      policy: environment.serverConfig.managedPolicy,
-      instanceId,
-      draft,
-    });
+    const plan = planClaudeAccountSave(
+      {
+        providerInstances: environment.serverConfig.settings.providerInstances,
+        policy: environment.serverConfig.managedPolicy,
+        instanceId,
+        draft,
+      },
+      m,
+    );
     if ("error" in plan) {
       setError(t(plan.error));
       return;

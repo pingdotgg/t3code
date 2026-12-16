@@ -93,7 +93,7 @@ import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { msg, useGT, useMessages, plural, part, type Msg, mSource } from "gt-react-native";
+import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
 import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Platform,
@@ -788,6 +788,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   readonly onToggle: (heading: ThreadListGroupHeading) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { heading } = props;
   const { projectIconSize } = useThreadRowMetrics();
   const sidebarPane = props.pane === "sidebar";
@@ -819,9 +820,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   ];
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     if (nativeEvent.event === GROUP_MENU_ACTION_IDS.rename)
-      renameThreadGroup(heading.group, mSource);
+      renameThreadGroup(heading.group, messages);
     if (nativeEvent.event === GROUP_MENU_ACTION_IDS.ungroup)
-      ungroupThreadGroup(heading.group, mSource);
+      ungroupThreadGroup(heading.group, messages);
   };
   const accessibilityLabel = [
     heading.group.name,

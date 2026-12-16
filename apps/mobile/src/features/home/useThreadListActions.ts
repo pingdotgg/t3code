@@ -7,7 +7,7 @@ import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
-import { msg, part, plural, useMessages, type M, mSource } from "gt-react-native";
+import { msg, part, plural, useMessages, type M } from "gt-react-native";
 import { useRef } from "react";
 
 import { withThreadDismissal } from "./thread-dismissal";
@@ -147,6 +147,7 @@ function useThreadActionExecutor(
   onCompleted?: (action: ThreadListAction, thread: EnvironmentThreadShell) => void,
 ) {
   const t = useUiTranslation();
+  const m = useMessages();
   const archiveMutation = useAtomCommand(threadEnvironment.archive, { reportFailure: false });
   const unarchiveMutation = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
   const deleteMutation = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
@@ -162,7 +163,7 @@ function useThreadActionExecutor(
     onSucceeded?: (value: unknown) => void,
   ) => {
     const triage = action === "settle" || action === "unsettle";
-    if (!checkThreadOperationPermission(thread, actionFailureTitle(action, mSource), t, triage))
+    if (!checkThreadOperationPermission(thread, actionFailureTitle(action, m), t, triage))
       return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
     // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
@@ -179,7 +180,7 @@ function useThreadActionExecutor(
         !environmentConfigLoaded(thread.environmentId)
       ) {
         Dialog.alert(
-          actionFailureTitle(action, mSource),
+          t(actionFailureTitle(action, m)),
           t(
             "This environment's server does not support settling yet. Update the server to use Settle.",
           ),
@@ -188,7 +189,7 @@ function useThreadActionExecutor(
       }
       if (action === "archive" && !threadCanArchive(thread.runtime)) {
         Dialog.alert(
-          t(actionFailureTitle(action, mSource)),
+          t(actionFailureTitle(action, m)),
           t("This thread is working. Interrupt it first, then try again."),
         );
         return false;
@@ -225,8 +226,8 @@ function useThreadActionExecutor(
       );
       if (result._tag === "Failure") {
         Dialog.alert(
-          t(actionFailureTitle(action, mSource)),
-          t(actionFailureMessage(action, result.cause, mSource)),
+          t(actionFailureTitle(action, m)),
+          t(actionFailureMessage(action, result.cause, m)),
         );
         return false;
       }
@@ -253,8 +254,9 @@ function confirmThreadDeletion(
   executeAction: (action: ThreadListAction, thread: EnvironmentThreadShell) => Promise<boolean>,
   thread: EnvironmentThreadShell,
   t: ReturnType<typeof useUiTranslation>,
+  m: M,
 ) {
-  if (!checkThreadOperationPermission(thread, actionFailureTitle("delete", mSource), t)) return;
+  if (!checkThreadOperationPermission(thread, actionFailureTitle("delete", m), t)) return;
   const title = t("Delete thread?");
   const message = t("“{title}” will be permanently deleted, including its terminal history.", {
     title: thread.title,
@@ -945,7 +947,7 @@ export function useThreadListActions(): {
   };
 
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread, t);
+    confirmThreadDeletion(executeAction, thread, t, m);
 
   const settleThreads = async (inputThreads: ReadonlyArray<EnvironmentThreadShell>) => {
     const threads = deduplicateLiveThreads(inputThreads);
@@ -1756,6 +1758,7 @@ export function useArchivedThreadListActions(
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
 } {
   const t = useUiTranslation();
+  const m = useMessages();
   const handleCompleted = (_action: ThreadListAction, thread: EnvironmentThreadShell) => {
     onCompleted(thread);
   };
@@ -1764,7 +1767,7 @@ export function useArchivedThreadListActions(
     void executeAction("unarchive", thread);
   };
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
-    confirmThreadDeletion(executeAction, thread, t);
+    confirmThreadDeletion(executeAction, thread, t, m);
 
   return { unarchiveThread, confirmDeleteThread };
 }

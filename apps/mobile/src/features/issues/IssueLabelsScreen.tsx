@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import type { IssueLabelCandidate } from "@t3tools/contracts";
+import { useMessages } from "gt-react-native";
 
 import { useEffect, useState } from "react";
 
@@ -27,6 +28,7 @@ import { issueCommandError, useIssueAccess } from "./issuePresentation";
 
 export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
   const t = useUiTranslation();
+  const m = useMessages();
 
   const navigation = useNavigation();
   const target = issueTarget(route.params);
@@ -64,14 +66,14 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
         const sent = { ...current, written: labels };
         setStored(sent);
         void update({ ...target, input: { ...target.input, labels } }).then((response) => {
-          const failure = issueCommandError(response);
+          const failure = issueCommandError(response, m);
           if (failure === null) return refreshIssueLists(target.environmentId);
           // Picks made after this write was sent are kept.
           setStored((latest) => issuePicksAfterFailedWrite(latest, sent));
           Dialog.alert(t("Couldn't change labels"), failure);
         });
       }),
-    [navigation, detail, draft, current, setStored, update, target, t],
+    [navigation, detail, draft, current, setStored, update, target, t, m],
   );
   return (
     <IssueCandidatesSheet

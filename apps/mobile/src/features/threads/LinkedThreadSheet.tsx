@@ -55,6 +55,7 @@ function ActivityRow(props: {
 }) {
   const { activity, target } = props;
   const gt = useGT();
+  const m = useMessages();
   const [open, setOpen] = useState(false);
   const row = activity.projectedItem;
   // The stream leaves long output out; an open row reads its item in full through the link.
@@ -98,7 +99,7 @@ function ActivityRow(props: {
       : shownItem.type === "reasoning"
         ? shownItem.text
         : fetchedItem
-          ? formatItemFullDetail(row, fetchedItem)
+          ? formatItemFullDetail(row, fetchedItem, m)
           : (activity.getFullDetail() ?? activity.detail);
   const output = !open
     ? null

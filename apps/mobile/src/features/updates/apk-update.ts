@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
-import { mSource, msg } from "gt-react-native";
+import { getMessages, mSource, msg } from "gt-react-native";
 
 const ApkUpdateManifest = Schema.Struct({
   packageName: Schema.NonEmptyString,
@@ -75,11 +75,12 @@ export function createApkUpdater(options: {
   let autoInstallPending = false;
   let permissionRequired = false;
 
-  const fail = (error: unknown) => {
-    options.onStateChange({
-      status: "error",
-      message: error instanceof Error ? error.message : mSource(msg("Could not update the app.")),
-    });
+  const fail = async (error: unknown) => {
+    const message =
+      error instanceof Error
+        ? error.message
+        : (await getMessages().catch(() => mSource))(msg("Could not update the app."));
+    options.onStateChange({ status: "error", message });
   };
 
   const install = (requestPermission = true): Promise<void> => {
@@ -107,7 +108,7 @@ export function createApkUpdater(options: {
       } catch (error) {
         if (pending !== update) return;
         pending = undefined;
-        fail(error);
+        await fail(error);
       } finally {
         installation = undefined;
       }
@@ -189,7 +190,7 @@ export function createApkUpdater(options: {
       } catch (error) {
         if (!signal.aborted) {
           if (pending) await foreground();
-          else fail(error);
+          else await fail(error);
         }
       } finally {
         inFlight = undefined;

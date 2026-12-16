@@ -23,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import * as Cause from "effect/Cause";
-import { msg, useMessages, type M, mSource } from "gt-react-native";
+import { getMessages, msg, useMessages, type M, mSource } from "gt-react-native";
 
 import { AsyncResult } from "effect/reactivity";
 
@@ -58,10 +58,15 @@ const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
   refreshStatus: vcsEnvironment.refreshStatus,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
-  onRefreshed: (result) =>
-    setPendingConnectionError(
-      AsyncResult.isFailure(result) ? refreshFailureMessage(result.cause, mSource) : null,
-    ),
+  onRefreshed: (result) => {
+    if (AsyncResult.isSuccess(result)) {
+      setPendingConnectionError(null);
+      return;
+    }
+    void getMessages()
+      .then((m) => setPendingConnectionError(refreshFailureMessage(result.cause, m)))
+      .catch(() => setPendingConnectionError(refreshFailureMessage(result.cause, mSource)));
+  },
 });
 
 export function useSelectedThreadGitActions(

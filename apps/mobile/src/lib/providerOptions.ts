@@ -6,24 +6,32 @@ import type {
   ProviderOptionSelection,
   ServerProviderModel,
 } from "@t3tools/contracts";
+import { mSource } from "gt-react-native";
 import { getProviderOptionDisplayLabel } from "@t3tools/client-runtime/model-traits";
+import type { MessageResolver } from "../i18n/messages";
 import {
   buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
 
-export function resolveProviderOptionDescriptors(input: {
-  readonly capabilities: ModelCapabilities | null | undefined;
-  readonly selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-}): ReadonlyArray<ProviderOptionDescriptor> {
+export function resolveProviderOptionDescriptors(
+  input: {
+    readonly capabilities: ModelCapabilities | null | undefined;
+    readonly selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+  },
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<ProviderOptionDescriptor> {
   if (!input.capabilities) {
     return [];
   }
   return getProviderOptionDescriptors({
     caps: input.capabilities,
     selections: withImplicitFastModeDefault(input.capabilities, input.selections),
-  }).map((descriptor) => ({ ...descriptor, label: getProviderOptionDisplayLabel(descriptor) }));
+  }).map((descriptor) => ({
+    ...descriptor,
+    label: getProviderOptionDisplayLabel(descriptor, resolve),
+  }));
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */

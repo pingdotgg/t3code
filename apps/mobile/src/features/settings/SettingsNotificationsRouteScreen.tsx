@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg, useGT, useMessages, getMessages } from "gt-react-native";
+import { msg, useGT, useMessages, getMessages, type M } from "gt-react-native";
 import { agentActivityPrivacyDisclosure } from "@t3tools/shared/agentAwarenessCopy";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -130,13 +130,14 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
 function canManageConnect(
   environmentId: EnvironmentId,
   scope: typeof AuthRelayConfigureScope | typeof AuthRelayWriteScope,
+  m: M,
 ) {
   const policy = appAtomRegistry.get(
     serverEnvironment.configValueAtom(environmentId),
   )?.managedPolicy;
   return (
     readEnvironmentScope(environmentId, scope) &&
-    managedCapabilityDenial(policy, "connect") === undefined
+    managedCapabilityDenial(policy, "connect", m) === undefined
   );
 }
 
@@ -416,9 +417,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           linkEnvironment: linkEnvironmentWithPreference,
           saveLocalPreference,
           canConfigureEnvironment: (id) =>
-            canManageConnect(id, AuthRelayConfigureScope) &&
-            canManageConnect(id, AuthRelayWriteScope),
-          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope),
+            canManageConnect(id, AuthRelayConfigureScope, m) &&
+            canManageConnect(id, AuthRelayWriteScope, m),
+          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope, m),
           enabled: true,
           previousEnabled: liveActivitiesPreferenceEnabled,
           clerkToken: tokenResult.value,
@@ -509,9 +510,9 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           linkEnvironment: linkEnvironmentWithPreference,
           saveLocalPreference,
           canConfigureEnvironment: (id) =>
-            canManageConnect(id, AuthRelayConfigureScope) &&
-            canManageConnect(id, AuthRelayWriteScope),
-          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope),
+            canManageConnect(id, AuthRelayConfigureScope, m) &&
+            canManageConnect(id, AuthRelayWriteScope, m),
+          canUpdateEnvironment: (id) => canManageConnect(id, AuthRelayWriteScope, m),
           enabled: false,
           previousEnabled: liveActivitiesPreferenceEnabled,
           clerkToken: token,
