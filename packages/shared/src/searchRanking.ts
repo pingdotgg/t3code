@@ -35,7 +35,12 @@ export function scoreSubsequenceMatch(
   let previousMatchIndex = -1;
   let gapPenalty = 0;
 
-  for (let valueIndex = 0, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
+  const first =
+    queryCodePoint! < 0xd800 || queryCodePoint! > 0xdfff
+      ? value.indexOf(String.fromCodePoint(queryCodePoint!))
+      : 0;
+  if (first < 0) return null;
+  for (let valueIndex = first, valueStep = 1; valueIndex < value.length; valueIndex += valueStep) {
     const valueCodePoint = value.codePointAt(valueIndex)!;
     valueStep = valueCodePoint > 0xffff ? 2 : 1;
     if (valueCodePoint !== queryCodePoint) {
