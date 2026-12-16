@@ -249,9 +249,10 @@ describe("shared agent activity policy", () => {
     });
     expect(next?.activeCount).toBe(1);
     expect(next?.subtitle).toBe("Agent work in progress");
+    // An unread result sorts above running work, matching the inbox.
     expect(next?.activities).toMatchObject([
-      { threadId: "thread-active", phase: "running" },
       { threadId: "thread-done", phase: "completed", status: "Done" },
+      { threadId: "thread-active", phase: "running" },
     ]);
     expect(next?.updatedAt).toBe("1970-01-01T00:59:00.000Z");
   });
