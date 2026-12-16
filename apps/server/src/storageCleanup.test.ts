@@ -2547,9 +2547,14 @@ describe("worktree removal leftovers", () => {
         ];
         const worktree = path.join(project, "branch.removing-QwE456");
         yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "look-alike", worktree]);
+        const bare = path.join(project, "bare.removing-BaR123");
+        yield* fixture.command(fixture.repo, ["init", "--bare", bare]);
+        const bucket = path.join(fixture.config.worktreesDir, "repo.removing-BuC123");
+        yield* fs.makeDirectory(path.join(bucket, "branch", ".git"), { recursive: true });
         for (const folder of [young, ...lookAlikes])
           yield* fs.makeDirectory(folder, { recursive: true });
-        for (const folder of [stale, worktree, ...lookAlikes]) yield* fs.utimes(folder, 1, 1);
+        for (const folder of [stale, worktree, bare, bucket, ...lookAlikes])
+          yield* fs.utimes(folder, 1, 1);
 
         expect(notKept(yield* fixture.service.runNow)).toEqual([
           {
@@ -2565,7 +2570,7 @@ describe("worktree removal leftovers", () => {
           },
         ]);
         expect(yield* fs.exists(stale)).toBe(false);
-        for (const folder of [young, worktree, ...lookAlikes])
+        for (const folder of [young, worktree, bare, bucket, ...lookAlikes])
           expect(yield* fs.exists(folder)).toBe(true);
       }),
     ),
