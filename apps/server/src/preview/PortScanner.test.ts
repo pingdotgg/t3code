@@ -874,6 +874,64 @@ effectIt.effect.each(["linux", "darwin"] as const)(
   },
 );
 
+// https://github.com/pingdotgg/t3code/issues/57211
+effectIt.effect.each(["linux", "darwin"] as const)(
+  "does not pin a session on a stdio MCP server Codex runs in its own process group on %s",
+  (platform) => {
+    // `codex app-server` starts each stdio MCP server as the leader of a new process group, with
+    // the thread id T3 Code passes in its env. The server opens a loopback port for itself.
+    const thread = ThreadId.make("thread-agent");
+    const missing = FileSystem.makeNoop({});
+    const procFiles: Record<string, string> = {
+      "/proc/4300/environ": "PATH=/usr/bin\0",
+      "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
+      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+      "/proc/4500/stat": "4500 (node) S 4300 4500 4500 0",
+    };
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? "p4500\ncnode\nn127.0.0.1:56858\n"
+                    : input.args.includes("-E")
+                      ? `4500 4300 4500 node firecrawl-local mcp ${PortScanner.AGENT_THREAD_ENV}=${thread}\n`
+                      : input.args.includes("pid=,ppid=")
+                        ? `4500 4300\n`
+                        : `4300 ${process.pid} 4300\n4500 4300 4500\n`,
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      // A pinned session is never closed, so a pending provider update waits on it forever.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 effectIt.effect("stops only a job's own process group", () =>
   Effect.sync(() => {
     const serverPid = 100;
