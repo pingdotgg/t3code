@@ -18,7 +18,7 @@ function threadRowMetrics(baseFontSize: number) {
   const offset = Platform.OS === "ios" ? 2 * scale : 0;
   const titleText = { marginTop: -offset, marginBottom: offset };
   const titleLine = { minHeight: titleLineHeight, justifyContent: "center" } as const;
-  const trailing = { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 } as const;
+  const trailing = { flexDirection: "row", alignItems: "center", gap: 6 } as const;
   const metadata = { flexDirection: "row", alignItems: "center", marginTop: 4 } as const;
 
   // One object per line shape, so a re-rendered row hands the native view the layout it already has.
