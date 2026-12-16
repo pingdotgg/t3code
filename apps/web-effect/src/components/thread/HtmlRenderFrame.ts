@@ -1,4 +1,5 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { Html } from "effect/ui/html";
 import { HTML_RENDER_FULLSCREEN_PARAM, htmlRenderFileName } from "@t3tools/shared/htmlRender";
 import * as Effect from "effect/Effect";
@@ -257,7 +258,10 @@ export const HtmlRenderFrame = Html.component({
                               "mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80",
                             )
                             .children(
-                              h.span.class("truncate").children(props.title),
+                              h.span
+                                .class("truncate")
+                                .attr("dir", textDirection(props.title))
+                                .children(props.title),
                               h.div.class("flex shrink-0 items-center gap-1").children(
                                 overlayButton(
                                   h,
