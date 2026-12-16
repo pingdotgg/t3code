@@ -14341,5 +14341,9 @@
   "35191466396e93e0": ["+", ["percent"], "% now"],
   "eb1790e015a8b351": ["+", ["percent"], "% Resets momentarily"],
   "8e371011c030c973": ["+", ["percent"], "% in ", ["duration"]],
-  "69b9a667f6add019": ["Reference in ", ["source"]]
+  "69b9a667f6add019": ["Reference in ", ["source"]],
+  "03e2a1a563e63bdd": ["Open ", ["product"], " to refresh"],
+  "411b7bb1f166a143": [["count"], " more threads · Open ", ["product"]],
+  "6364778bdff4867d": "Sign in to see agent activity",
+  "4dd477a63fc7e647": "Activity count unavailable"
 }

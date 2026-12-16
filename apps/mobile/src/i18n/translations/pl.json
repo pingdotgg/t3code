@@ -15694,5 +15694,9 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "03e2a1a563e63bdd": ["Otwórz ", ["product"], ", aby odświeżyć"],
+  "411b7bb1f166a143": ["Jeszcze ", ["count"], " wątków · Otwórz ", ["product"]],
+  "6364778bdff4867d": "Zaloguj się, aby zobaczyć aktywność agentów",
+  "4dd477a63fc7e647": "Liczba aktywności jest niedostępna"
 }

@@ -14562,5 +14562,9 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "03e2a1a563e63bdd": ["Abra ", ["product"], " para atualizar"],
+  "411b7bb1f166a143": ["Mais ", ["count"], " conversas · Abrir ", ["product"]],
+  "6364778bdff4867d": "Entre para ver a atividade dos agentes",
+  "4dd477a63fc7e647": "Contagem de atividades indisponível"
 }

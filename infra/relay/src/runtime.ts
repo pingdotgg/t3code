@@ -17,6 +17,7 @@ import { RelayApi } from "@t3tools/contracts/relay";
 import * as AccountDeletion from "./accounts/AccountDeletion.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as AgentActivityRows from "./agentActivity/AgentActivityRows.ts";
+import * as AgentWidgetRefresh from "./agentActivity/AgentWidgetRefresh.ts";
 import * as ApnsClient from "./agentActivity/ApnsClient.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
@@ -75,6 +76,7 @@ const layerRelayApi = Layer.mergeAll(
   RelayHttpApi.layerHealthApi,
   RelayHttpApi.layerMetadataApi,
   RelayHttpApi.layerMobileApi,
+  RelayHttpApi.layerWidgetApi,
   RelayHttpApi.layerClientApi,
   RelayHttpApi.layerTokenApi,
   RelayHttpApi.layerDpopClientApi,
@@ -110,7 +112,7 @@ export const layerRelayRuntime = Layer.empty.pipe(
   ),
   Layer.provideMerge(ManagedEndpointProvider.layer),
   Layer.provideMerge(DpopProofs.layer),
-  Layer.provideMerge(ApnsDeliveries.layer),
+  Layer.provideMerge(ApnsDeliveries.layer.pipe(Layer.provideMerge(AgentWidgetRefresh.layer))),
   Layer.provideMerge(
     FcmDeliveries.layer.pipe(
       Layer.provideMerge(

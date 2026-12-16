@@ -14623,5 +14623,9 @@
   "35191466396e93e0": ["+", ["percent"], " % maintenant"],
   "eb1790e015a8b351": ["+", ["percent"], " % Réinitialisation imminente"],
   "8e371011c030c973": ["+", ["percent"], " % dans ", ["duration"]],
-  "69b9a667f6add019": ["Référence dans ", ["source"]]
+  "69b9a667f6add019": ["Référence dans ", ["source"]],
+  "03e2a1a563e63bdd": ["Ouvrir ", ["product"], " pour actualiser"],
+  "411b7bb1f166a143": [["count"], " fils de plus · Ouvrir ", ["product"]],
+  "6364778bdff4867d": "Connectez-vous pour voir l’activité des agents",
+  "4dd477a63fc7e647": "Nombre d’activités indisponible"
 }

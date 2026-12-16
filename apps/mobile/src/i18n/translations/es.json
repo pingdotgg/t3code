@@ -14578,5 +14578,9 @@
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "03e2a1a563e63bdd": ["Abre ", ["product"], " para actualizar"],
+  "411b7bb1f166a143": [["count"], " hilos más · Abre ", ["product"]],
+  "6364778bdff4867d": "Inicia sesión para ver la actividad de los agentes",
+  "4dd477a63fc7e647": "Recuento de actividad no disponible"
 }

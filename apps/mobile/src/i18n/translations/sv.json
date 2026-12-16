@@ -14427,5 +14427,9 @@
   "35191466396e93e0": ["+", ["percent"], " % nu"],
   "eb1790e015a8b351": ["+", ["percent"], " % Återställs strax"],
   "8e371011c030c973": ["+", ["percent"], " % om ", ["duration"]],
-  "69b9a667f6add019": ["Referens i ", ["source"]]
+  "69b9a667f6add019": ["Referens i ", ["source"]],
+  "03e2a1a563e63bdd": ["Öppna ", ["product"], " för att uppdatera"],
+  "411b7bb1f166a143": [["count"], " fler trådar · Öppna ", ["product"]],
+  "6364778bdff4867d": "Logga in för att se agentaktivitet",
+  "4dd477a63fc7e647": "Antalet aktiviteter är inte tillgängligt"
 }

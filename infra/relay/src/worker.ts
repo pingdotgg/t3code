@@ -13,6 +13,7 @@ import * as Redacted from "effect/Redacted";
 import * as HttpMiddleware from "effect/http/HttpMiddleware";
 
 import * as AccountEmails from "./accounts/AccountEmails.ts";
+import * as AgentWidgetRefresh from "./agentActivity/AgentWidgetRefresh.ts";
 import * as AgentActivityPublisher from "./agentActivity/AgentActivityPublisher.ts";
 import * as ApnsDeliveries from "./agentActivity/ApnsDeliveries.ts";
 import * as ApnsDeliveryQueue from "./agentActivity/ApnsDeliveryQueue.ts";
@@ -210,6 +211,13 @@ export const layer = Api.make(
         },
       },
     );
+    const widgetRevocationRateLimit = yield* Cloudflare.RateLimit("WIDGET_REVOCATION_RATE_LIMIT", {
+      namespaceId: 1006,
+      simple: {
+        limit: AgentWidgetRefresh.WIDGET_REVOCATION_RATE_LIMIT.limit,
+        period: AgentWidgetRefresh.WIDGET_REVOCATION_RATE_LIMIT.periodSeconds,
+      },
+    });
     const mobileSourceMaps = yield* Cloudflare.R2.ReadBucket(observability.mobileSourceMaps);
     const mobileTelemetryToken = yield* observability.mobileTelemetryIngestToken.token;
     const mobileTracesUrl = yield* observability.traces.otelTracesEndpoint;
@@ -359,6 +367,14 @@ export const layer = Api.make(
           layerApnsQueueSender,
           layerFcmQueueSender,
           layerTunnelReleaseQueueSender,
+          Layer.succeed(AgentWidgetRefresh.WidgetRevocationRateLimiter, {
+            // Bound unauthenticated tombstone writes across every token and source; failures retain native retries.
+            allow: widgetRevocationRateLimit.limit({ key: `${stage}:widget-revocations` }).pipe(
+              Effect.map((result) => result.success),
+              Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext),
+              Effect.orElseSucceed(() => false),
+            ),
+          }),
         ),
       ),
       Layer.provideMerge(IdentityProvider.layerClerk),
