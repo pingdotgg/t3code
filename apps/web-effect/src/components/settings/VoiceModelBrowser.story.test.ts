@@ -220,6 +220,24 @@ describe("Voice model test", () => {
     }),
   );
 
+  it.effect("a silent test shows a quiet note that clears itself, as apps/web (#56593)", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TranscriptionTest, props);
+      s.shared(I18n, { locale: "en" })
+        .resolve(CheckDictation, TranscriptionTestMessage.CheckedAvailable({ available: true }))
+        .send(TranscriptionTestMessage.PressedTest())
+        .resolve(StartTest, TranscriptionTestMessage.StartedRecording())
+        .send(TranscriptionTestMessage.PressedFinish())
+        .resolve(FinishTest, TranscriptionTestMessage.Transcribed({ transcript: "" }));
+      assert.strictEqual(s.model.phase, "silent");
+      assert.isNull(s.model.transcript);
+      assert.deepStrictEqual(s.subscriptions, ["transcription-test-quiet"]);
+      s.send(TranscriptionTestMessage.ElapsedQuietNoSpeech());
+      assert.strictEqual(s.model.phase, "idle");
+      assert.deepStrictEqual(s.subscriptions, []);
+    }),
+  );
+
   it.effect("an environment that can't transcribe says so in a toast", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(TranscriptionTest, props);

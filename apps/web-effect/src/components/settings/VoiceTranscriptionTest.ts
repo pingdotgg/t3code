@@ -13,7 +13,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
-import { SpeechControls } from "../composer/ComposerVoice.ts";
+import { QUIET_NO_SPEECH_MS, QuietNoSpeech, SpeechControls } from "../composer/ComposerVoice.ts";
 import {
   dictationAvailable,
   finishDictation,
@@ -25,7 +25,8 @@ import { modelCard } from "./VoiceModelCard.ts";
 // apps/web's TranscriptionTest: the selected model's card gets a "Test model" button that records
 // through the same dictation path the composer uses, without cleanup, and shows the transcript.
 
-const Phase = Schema.Literals(["idle", "starting", "recording", "transcribing"]);
+// `silent`: apps/web's useQuietNoSpeech note for a recording that heard nothing.
+const Phase = Schema.Literals(["idle", "starting", "recording", "transcribing", "silent"]);
 
 const Preview = Schema.Struct({ committed: Schema.String, tentative: Schema.String });
 
@@ -52,6 +53,7 @@ export const TranscriptionTestMessage = UiSchema.TaggedEnum({
   ReceivedPreview: { preview: Schema.NullOr(Preview) },
   PressedFinish: {},
   Transcribed: { transcript: Schema.String },
+  ElapsedQuietNoSpeech: {},
   PressedCancel: {},
   PressedClose: {},
   Cancelled: {},
@@ -207,37 +209,51 @@ export const TranscriptionTest = Html.component({
         $.model.phase !== "recording"
           ? $.model
           : $.evolve({ phase: "transcribing" }).run(FinishTest.make({})),
-      Transcribed: ($, { transcript }) => $.evolve({ phase: "idle", preview: null, transcript }),
+      // Silence is not a failure: a quiet note that clears itself, as apps/web.
+      Transcribed: ($, { transcript }) =>
+        transcript.trim().length === 0
+          ? $.evolve({ phase: "silent", preview: null })
+          : $.evolve({ phase: "idle", preview: null, transcript }),
+      ElapsedQuietNoSpeech: ($) =>
+        $.model.phase === "silent" ? $.evolve({ phase: "idle" }) : $.model,
       PressedCancel: ($) =>
-        $.model.phase === "idle"
-          ? $.model
+        $.model.phase === "idle" || $.model.phase === "silent"
+          ? $.evolve({ phase: "idle" })
           : $.evolve({ phase: "idle", preview: null }).run(CancelTest.make({})),
       PressedClose: ($) =>
         $.evolve({ phase: "idle", preview: null, showTranscript: false, transcript: null }).run(
-          ...($.model.phase === "idle" ? [] : [CancelTest.make({})]),
+          ...($.model.phase === "idle" || $.model.phase === "silent" ? [] : [CancelTest.make({})]),
         ),
       Cancelled: ($) => $.model,
       PressedSelect: ($) => $.emit(TranscriptionTestEvents.PressedSelect()),
       PressedDelete: ($) => $.emit(TranscriptionTestEvents.PressedDelete()),
       PressedCancelDownload: ($) => $.emit(TranscriptionTestEvents.PressedCancelDownload()),
     },
-    subscriptions: ({ model }) =>
-      model.phase === "recording"
-        ? [
-            Subscription.make(
-              "transcription-test-preview",
-              Stream.unwrap(
-                Effect.map(ComposerApi.ComposerApi, (api) =>
-                  api.voice.activity.pipe(
-                    Stream.map((activity) => activity.preview),
-                    Stream.changes,
-                    Stream.map((preview) => TranscriptionTestMessage.ReceivedPreview({ preview })),
-                  ),
-                ),
+    subscriptions: ({ model }) => [
+      model.phase === "silent" &&
+        Subscription.make(
+          "transcription-test-quiet",
+          Stream.fromEffect(
+            Effect.as(
+              Effect.sleep(QUIET_NO_SPEECH_MS),
+              TranscriptionTestMessage.ElapsedQuietNoSpeech(),
+            ),
+          ),
+        ),
+      model.phase === "recording" &&
+        Subscription.make(
+          "transcription-test-preview",
+          Stream.unwrap(
+            Effect.map(ComposerApi.ComposerApi, (api) =>
+              api.voice.activity.pipe(
+                Stream.map((activity) => activity.preview),
+                Stream.changes,
+                Stream.map((preview) => TranscriptionTestMessage.ReceivedPreview({ preview })),
               ),
             ),
-          ]
-        : [],
+          ),
+        ),
+    ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
@@ -248,19 +264,21 @@ export const TranscriptionTest = Html.component({
         .children(
           model.phase === "idle"
             ? null
-            : // apps/web's ComposerSpeechControls: the mic that becomes Stop, as the composer's.
-              SpeechControls(h, {
-                voice: model.phase,
-                error: null,
-                m,
-                shortcut: null,
-                disabled: false,
-                size: "default",
-                onStart: TranscriptionTestMessage.PressedTest(),
-                onStop: TranscriptionTestMessage.PressedFinish(),
-                onCancel: TranscriptionTestMessage.PressedCancel(),
-                onSkip: TranscriptionTestMessage.PressedFinish(),
-              }),
+            : model.phase === "silent"
+              ? QuietNoSpeech(h, m)
+              : // apps/web's ComposerSpeechControls: the mic that becomes Stop, as the composer's.
+                SpeechControls(h, {
+                  voice: model.phase,
+                  error: null,
+                  m,
+                  shortcut: null,
+                  disabled: false,
+                  size: "default",
+                  onStart: TranscriptionTestMessage.PressedTest(),
+                  onStop: TranscriptionTestMessage.PressedFinish(),
+                  onCancel: TranscriptionTestMessage.PressedCancel(),
+                  onSkip: TranscriptionTestMessage.PressedFinish(),
+                }),
           model.available === true
             ? model.phase === "idle"
               ? Button(h, {
