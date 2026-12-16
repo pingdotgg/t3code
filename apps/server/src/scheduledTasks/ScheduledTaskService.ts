@@ -161,6 +161,12 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
   },
 ) {}
 
+/** Fires when the base URL above changes, so open clients get the new webhook URLs. */
+export class ScheduledTaskWebhookOriginChanges extends Context.Reference<Stream.Stream<void>>(
+  "t3/scheduledTasks/ScheduledTaskWebhookOriginChanges",
+  { defaultValue: () => Stream.empty },
+) {}
+
 class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
   "WebhookDeliverySkipped",
   { reason: Schema.String },
@@ -547,6 +553,7 @@ export const layer = Layer.effect(
     const secretRequests = yield* SecretRequests.SecretRequests;
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
+    const webhookOriginChanges = yield* ScheduledTaskWebhookOriginChanges;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
@@ -1961,7 +1968,9 @@ export const layer = Layer.effect(
           const subscription = yield* PubSub.subscribe(changesPubSub);
           return Stream.concat(
             Stream.fromEffect(list()),
-            Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list())),
+            Stream.merge(Stream.fromSubscription(subscription), webhookOriginChanges).pipe(
+              Stream.mapEffect(() => list()),
+            ),
           );
         }),
       );

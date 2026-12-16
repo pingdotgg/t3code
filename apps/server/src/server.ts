@@ -205,6 +205,7 @@ import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
   ScheduledTaskWebhookOrigin,
+  ScheduledTaskWebhookOriginChanges,
   WEBHOOK_ROUTE_PREFIX,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import * as PublicAccess from "./publicAccess/PublicAccess.ts";
@@ -666,6 +667,18 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   }),
 ).pipe(Layer.provide(layerPublicAccess));
 
+const layerScheduledTaskWebhookOriginChanges = Layer.effect(
+  ScheduledTaskWebhookOriginChanges,
+  Effect.gen(function* () {
+    const publicAccess = yield* PublicAccess.PublicAccess;
+    // The first emission is the current value; a subscriber lists on its own.
+    return publicAccess.changes.pipe(
+      Stream.drop(1),
+      Stream.map(() => undefined),
+    );
+  }),
+).pipe(Layer.provide(layerPublicAccess));
+
 const layerTaskFolders = TaskFolders.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -691,6 +704,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(UsageLimitSources.layerResetFallback),
   Layer.provide(layerTaskFolders),
   Layer.provide(layerScheduledTaskWebhookOrigin),
+  Layer.provide(layerScheduledTaskWebhookOriginChanges),
   Layer.provide(ProviderUsageAnalytics.layer),
   Layer.provide(layerCheckpointStore),
   Layer.provide(layerGitWorkflow),

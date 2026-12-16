@@ -46,6 +46,7 @@ import {
   parseTunnelUrl,
   readZrokUrl,
   type ForegroundTunnel,
+  type TunnelCommand,
 } from "./tunnelProviders.ts";
 
 /** The file `t3 status` and `t3 pair` read while the server runs. */
@@ -207,10 +208,9 @@ const make = Effect.gen(function* () {
   const setTunnel = (value: PublicAccessStatus) => SubscriptionRef.set(tunnelState, value);
 
   const spawnFirst = Effect.fn("PublicAccess.spawnFirst")(function* (
-    executables: ReadonlyArray<string>,
-    args: ReadonlyArray<string>,
+    candidates: TunnelCommand["candidates"],
   ) {
-    for (const executable of executables) {
+    for (const { executable, args } of candidates) {
       const spawned = yield* spawner
         .spawn(ChildProcess.make(executable, [...args], { stdin: "ignore" }))
         .pipe(
@@ -231,7 +231,7 @@ const make = Effect.gen(function* () {
     localPort: number,
   ) {
     const command = foregroundTunnelCommand(tunnel, localPort);
-    const child = yield* spawnFirst(command.executables, command.args);
+    const child = yield* spawnFirst(command.candidates);
     if (Option.isNone(child)) return { kind: "cli-missing" as const };
     const found = yield* Deferred.make<string>();
     const zrok = { armed: false };
@@ -305,7 +305,7 @@ const make = Effect.gen(function* () {
 
   const runTailscale = Effect.fn("PublicAccess.runTailscale")(
     function* (args: ReadonlyArray<string>) {
-      const child = yield* spawnFirst([tailscaleExecutable], args);
+      const child = yield* spawnFirst([{ executable: tailscaleExecutable, args }]);
       if (Option.isNone(child)) return Option.none<{ code: number; output: string }>();
       const collect = (stream: Stream.Stream<Uint8Array, unknown>) =>
         stream.pipe(

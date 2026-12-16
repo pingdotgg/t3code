@@ -83,6 +83,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
     }).pipe(Effect.provide(layerServerSecretStore())),
   );
 
+  it.effect("keeps the environment key pair readable so a second start still works", () =>
+    Effect.gen(function* () {
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      yield* secretStore.set(
+        "cloud-link-ed25519-key-pair",
+        new TextEncoder().encode("local key pair"),
+      );
+
+      assert.isTrue(Option.isSome(yield* secretStore.get("cloud-link-ed25519-key-pair")));
+      assert.isTrue(Option.isNone(yield* secretStore.get("cloud-link-revoked")));
+    }).pipe(Effect.provide(layerServerSecretStore())),
+  );
+
   it.effect("refuses a name that would leave the secrets directory", () =>
     Effect.gen(function* () {
       const secretStore = yield* ServerSecretStore.ServerSecretStore;

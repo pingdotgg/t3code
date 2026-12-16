@@ -68,26 +68,37 @@ https://my-mac.tail1234.ts.net:8443/
 
 describe("tunnel commands", () => {
   it("points every provider at loopback", () => {
-    expect(foregroundTunnelCommand({ provider: "cloudflared" }, 3773).args).toEqual([
+    expect(foregroundTunnelCommand({ provider: "cloudflared" }, 3773).candidates[0]?.args).toEqual([
       "tunnel",
       "--no-autoupdate",
       "--url",
       "http://127.0.0.1:3773",
     ]);
-    expect(foregroundTunnelCommand({ provider: "zrok" }, 3773).args).toEqual([
-      "share",
-      "public",
-      "http://127.0.0.1:3773",
-      "--headless",
+    const zrok = (name?: string) =>
+      foregroundTunnelCommand({ provider: "zrok", ...(name === undefined ? {} : { name }) }, 3773)
+        .candidates;
+    expect(zrok()).toEqual([
+      { executable: "zrok", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
+      { executable: "zrok2", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
     ]);
-    expect(foregroundTunnelCommand({ provider: "zrok", name: "hooks" }, 3773).args).toEqual([
-      "share",
-      "reserved",
-      "hooks",
-      "--headless",
+    // zrok 2 has no `share reserved`: a name made with `zrok2 create name` is shared with -n.
+    expect(zrok("hooks")).toEqual([
+      { executable: "zrok", args: ["share", "reserved", "hooks", "--headless"] },
+      {
+        executable: "zrok2",
+        args: [
+          "share",
+          "public",
+          "http://127.0.0.1:3773",
+          "--name-selection",
+          "public:hooks",
+          "--headless",
+        ],
+      },
     ]);
     expect(
-      foregroundTunnelCommand({ provider: "ngrok", name: "me.ngrok-free.app" }, 3773).args,
+      foregroundTunnelCommand({ provider: "ngrok", name: "me.ngrok-free.app" }, 3773).candidates[0]
+        ?.args,
     ).toEqual([
       "http",
       "3773",

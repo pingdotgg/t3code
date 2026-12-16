@@ -73,8 +73,10 @@ only commits. `main` stays as it was.
     all already stand down on it; `allowsPublicAccess` keeps the old formula, and the policy summary's
     `connect` field now means public access). `hasCloudPublicConfig` in `cloud/publicConfig.ts` is the
     constant `false`, and `relayUrlConfig` and `cloudCliOAuthConfig` fail whatever the environment holds. `ServerSecretStore.get` and `remove` ignore every
-    `cloud-*` secret (`cloud/dormantConnectSecrets.ts`), so stored relay secrets are neither found nor
-    deleted. `binCli.ts` lists no `connect` (the `cloudEnabled` seam only serves upstream's tests),
+    `cloud-*` secret except the local `cloud-link-ed25519-*` key pair (`cloud/dormantConnectSecrets.ts`),
+    so stored relay secrets are neither found nor deleted. The key pair stays readable because every
+    start creates it; hiding it crashes the second start. `serverSettings.ts` refuses a non-null
+    `publicAccess` patch when the policy forbids public access. `binCli.ts` lists no `connect` (the `cloudEnabled` seam only serves upstream's tests),
     `cli/up.ts` has no `--connect` flag, `cli/auth.ts` does not list `connect-device`, and
     `layerScheduledTaskWebhookOrigin` in `server.ts` reads the public URL instead of the relay.
   - Web, desktop, mobile: `hasCloudPublicConfig` in `apps/web/src/cloud/publicConfig.ts` and
@@ -90,7 +92,9 @@ only commits. `main` stays as it was.
     `PublicAccessSection.tsx`, `packages/client-runtime/src/state/publicAccess.ts`, and
     `docs/user/expose-host.md`. The additive contract fields are `publicAccess` in the server
     settings (and its patch, which needs the access scope) and in the server config snapshot, which
-    `ws.ts` resends when it changes. `ScheduledTaskWebhookOrigin.relayHookBaseUrl` keeps its name but
+    `ws.ts` resends when it changes (`packages/contracts/src/{settings,server,index,publicAccess}.ts`).
+    `apps/desktop` still bundles `@clerk/electron` and `DesktopClerk`; it stays inert because the
+    build bakes no key, so leave it. `ScheduledTaskWebhookOrigin.relayHookBaseUrl` keeps its name but
     now holds `<public URL>/api/hooks`.
   - `docs/user/t3-connect-troubleshooting.md` stays deleted: resolve a modify/delete conflict by
     deleting it, and likewise `apps/server/src/cli/up.connect.test.ts`, which only tests the removed

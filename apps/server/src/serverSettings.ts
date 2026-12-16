@@ -1519,6 +1519,15 @@ const make = Effect.gen(function* () {
             managedBy: managedPolicy?.organization,
           });
         }
+        // The summary's `connect: false` means no public access; clearing it stays allowed.
+        if (managedPolicy?.limits?.connect === false && patch.publicAccess != null) {
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "write-managed-setting",
+            managedSetting: "publicAccess",
+            managedBy: managedPolicy?.organization,
+          });
+        }
         const vettedProviders = managedProviders.vetWrite(current, vetted.settings);
         if (vettedProviders._tag === "Locked") {
           return yield* new ServerSettingsError({

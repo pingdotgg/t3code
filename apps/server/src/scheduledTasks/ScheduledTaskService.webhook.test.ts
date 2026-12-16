@@ -14,7 +14,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -103,6 +105,10 @@ const withService = <A, E>(
     readonly gate?: Deferred.Deferred<void>;
     readonly gateForTask?: (input: LaunchInput) => Deferred.Deferred<void> | undefined;
     readonly relayHookBaseUrl?: string;
+    readonly webhookOrigin?: {
+      readonly read: Effect.Effect<{ readonly relayHookBaseUrl: string | null }>;
+      readonly changes: Stream.Stream<void>;
+    };
     readonly sql?: SqlClient.SqlClient;
     readonly workers?: Map<string, Effect.Effect<void>>;
     readonly policy?: ManagedPolicyDocument;
@@ -182,7 +188,12 @@ const withService = <A, E>(
       }),
       Layer.succeed(
         ScheduledTaskService.ScheduledTaskWebhookOrigin,
-        Effect.succeed({ relayHookBaseUrl: options.relayHookBaseUrl ?? null }),
+        options.webhookOrigin?.read ??
+          Effect.succeed({ relayHookBaseUrl: options.relayHookBaseUrl ?? null }),
+      ),
+      Layer.succeed(
+        ScheduledTaskService.ScheduledTaskWebhookOriginChanges,
+        options.webhookOrigin?.changes ?? Stream.empty,
       ),
       ManagedPolicy.layerTest(options.policy),
     );
@@ -243,6 +254,41 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
       assert.notEqual(next, frame);
     }),
   ),
+);
+
+it.effect("re-emits the task list with the new webhook URL when the public URL changes", () =>
+  Effect.gen(function* () {
+    const base = yield* Ref.make<string | null>("https://a.example.com/api/hooks");
+    const changed = yield* Queue.unbounded<void>();
+    return yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* webhookTaskInput());
+          const urls = yield* service.subscribeList().pipe(
+            Stream.map(
+              (result) => result.tasks.find((entry) => entry.id === task.id)?.webhook?.url,
+            ),
+            Stream.tap((url) =>
+              url === null
+                ? Effect.void
+                : Ref.set(base, null).pipe(Effect.andThen(Queue.offer(changed, undefined))),
+            ),
+            Stream.take(2),
+            Stream.runCollect,
+          );
+          assert.deepEqual(Array.from(urls), [
+            `https://a.example.com/api/hooks/${encodeURIComponent(task.id)}/${task.webhook!.path.split("/").at(-1)}`,
+            null,
+          ]);
+        }),
+      {
+        webhookOrigin: {
+          read: Ref.get(base).pipe(Effect.map((relayHookBaseUrl) => ({ relayHookBaseUrl }))),
+          changes: Stream.fromQueue(changed),
+        },
+      },
+    );
+  }),
 );
 
 it("builds the relay hook URL from the managed tunnel's key, never the environment id", () => {

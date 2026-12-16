@@ -1916,6 +1916,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
 
+    it.effect("refuses a public URL write when the policy forbids public access", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+
+        const rejected = yield* service
+          .updateSettings({ publicAccess: { url: "https://t3.example.com" } })
+          .pipe(Effect.flip);
+        assert.equal(rejected.operation, "write-managed-setting");
+        assert.equal(rejected.managedSetting, "publicAccess");
+        assert.isUndefined((yield* service.getSettings).publicAccess);
+
+        yield* service.updateSettings({ defaultAutoPull: true });
+        yield* service.updateSettings({ publicAccess: null });
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            schemaVersion: 1,
+            organization: "Example Corp",
+            limits: { connect: false },
+          }),
+        ),
+      ),
+    );
+
     it.effect("lays locks over the user's own and per-project values without persisting them", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;

@@ -18,7 +18,7 @@ This build does not include T3 Connect, so you bring the network path yourself. 
 
   Helpers never install a CLI or sign in for you. Install it and sign in once (steps below), then turn the helper on. Check the result with `t3 status`, which shows the public URL and the tunnel state.
 
-In the examples, `<port>` is the port your T3 Code server listens on. `t3 status` prints it.
+In the examples, `<port>` is the port your T3 Code server listens on: 3773 by default, or the `--port` you started it with.
 
 ## Local network (LAN)
 
@@ -65,30 +65,36 @@ Or let T3 Code run it:
 t3 environment tunnel tailscale-funnel --port 8443
 ```
 
-The default Funnel port is 8443, so Funnel can run next to Tailscale HTTPS on 443. Turning the helper off (`t3 environment tunnel off`) never removes your Tailscale Serve routes. Funnel gives you a stable `https://<machine>.<tailnet>.ts.net:8443` address, which works for webhooks.
+The default Funnel port is 8443, so Funnel can run next to Tailscale HTTPS (which serves on 443). Turning the helper off (`t3 environment tunnel off`) never removes your Tailscale Serve routes. Funnel gives you a stable `https://<machine>.<tailnet>.ts.net:8443` address, which works for webhooks.
 
 ## zrok
 
-Sign in once with `zrok enable <token>`.
+Sign in once with `zrok enable <token>`. zrok 2 installs its binary as `zrok2` and changed how reserved shares work, so each command below is given for both. The helper runs whichever you have installed.
 
 **Ephemeral share**: a new address on each start.
 
 ```sh
-zrok share public http://127.0.0.1:<port> --headless
+zrok share public http://127.0.0.1:<port> --headless    # zrok 1
+zrok2 share public http://127.0.0.1:<port> --headless   # zrok 2
 ```
 
-**Reserved share**: a stable address. Recommended for webhooks.
+**Reserved name**: a stable address. Recommended for webhooks.
 
 ```sh
+# zrok 1
 zrok reserve public http://127.0.0.1:<port> --unique-name mything
 zrok share reserved mything --headless
+
+# zrok 2: create the name once, then share with it
+zrok2 create name mything
+zrok2 share public http://127.0.0.1:<port> --name-selection public:mything --headless
 ```
 
 With the helper:
 
 ```sh
 t3 environment tunnel zrok                  # ephemeral
-t3 environment tunnel zrok --name mything   # reserved
+t3 environment tunnel zrok --name mything   # reserved (zrok 2: create the name first)
 ```
 
 ## ngrok
@@ -147,7 +153,7 @@ Scheduled tasks with **On webhook** get a URL of the form `https://<public-url>/
 
 Use an address that does not change, because the sender stores the URL you register:
 
-- a reserved zrok share
+- a reserved zrok name
 - an ngrok static domain
 - Tailscale Funnel
 - your own domain, through a named cloudflared tunnel or a reverse proxy
@@ -159,7 +165,7 @@ Ephemeral tunnel URLs (zrok ephemeral, cloudflared quick tunnels, ngrok without 
 - A public URL exposes the login and pairing endpoints to the internet. Pairing codes and sessions are still required to use anything.
 - Treat pairing links and codes as passwords. Don't paste them into chats, logs, or screenshots.
 - The webhook's secret token is part of its path. Where the sender supports it, turn on **Require signature** (HMAC) on the task so a leaked URL alone is not enough. **Rotate** replaces the token.
-- Webhook requests are limited to 60 per minute.
+- Each webhook task accepts at most 60 requests per minute.
 - Revoke devices and sessions you no longer use in **Settings → Sharing & access** (or `t3 auth session revoke <id>`).
 - Prefer HTTPS. Every option above except plain port forwarding gives you it.
 - To stop exposing the host, clear the public URL and turn the tunnel helper off. A [managed policy](./managed-policy.md#clients-and-public-access) can forbid public access with `"connect": false`.
@@ -167,6 +173,6 @@ Ephemeral tunnel URLs (zrok ephemeral, cloudflared quick tunnels, ngrok without 
 ## Troubleshooting
 
 - **The helper says the CLI is missing or not signed in.** T3 Code runs the CLI installed on the host. Install it and sign in as described above, then run `t3 status`.
-- **The address does not answer.** Open it in a browser on another network. Confirm the tunnel process is running and that its port matches `t3 status`.
+- **The address does not answer.** Open it in a browser on another network. Confirm the tunnel process is running and that it points at the port your T3 Code server listens on.
 - **Paired devices stopped connecting after a restart.** The tunnel address probably changed. Use a stable address or re-pair.
 - **Webhooks stopped arriving.** Compare the address registered with the sender to the one on the task. Check **Deliveries** from the task's menu.

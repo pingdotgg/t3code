@@ -9,12 +9,15 @@ const DEFAULT_FUNNEL_PORT = 8443;
 export const FUNNEL_PORTS: ReadonlyArray<number> = [443, 8443, 10000];
 
 // Checked by hand: cloudflared 2026.12.0 prints the trycloudflare.com URL in a banner.
-// ngrok 3.x, zrok 1.x (zrok 2 names its binary `zrok2`) and Tailscale 1.9x follow their documentation;
-// those CLIs were not installed where this was written.
+// zrok 2 (`zrok2` 2.x) was checked by hand against its --help: it has no `share reserved`, a
+// reserved name is made with `zrok2 create name` and shared with `-n <namespace>:<name>`. ngrok 3.x,
+// zrok 1.x and Tailscale 1.9x follow their documentation; they were not installed where this was written.
 export interface TunnelCommand {
-  /** Executable names to try in order; the first one on PATH wins. */
-  readonly executables: ReadonlyArray<string>;
-  readonly args: ReadonlyArray<string>;
+  /** Executables to try in order; the first one on PATH wins, with its own arguments. */
+  readonly candidates: ReadonlyArray<{
+    readonly executable: string;
+    readonly args: ReadonlyArray<string>;
+  }>;
 }
 
 const loopbackTarget = (port: number) => `http://127.0.0.1:${port}`;
@@ -31,30 +34,57 @@ export function foregroundTunnelCommand(
   switch (tunnel.provider) {
     case "cloudflared":
       return {
-        executables: ["cloudflared"],
-        args: ["tunnel", "--no-autoupdate", "--url", loopbackTarget(localPort)],
+        candidates: [
+          {
+            executable: "cloudflared",
+            args: ["tunnel", "--no-autoupdate", "--url", loopbackTarget(localPort)],
+          },
+        ],
       };
     case "ngrok":
       return {
-        executables: ["ngrok"],
-        args: [
-          "http",
-          String(localPort),
-          "--log",
-          "stdout",
-          "--log-format",
-          "json",
-          ...(tunnel.name === undefined ? [] : ["--url", tunnel.name]),
+        candidates: [
+          {
+            executable: "ngrok",
+            args: [
+              "http",
+              String(localPort),
+              "--log",
+              "stdout",
+              "--log-format",
+              "json",
+              ...(tunnel.name === undefined ? [] : ["--url", tunnel.name]),
+            ],
+          },
         ],
       };
-    case "zrok":
+    case "zrok": {
+      const target = loopbackTarget(localPort);
+      const name = tunnel.name;
       return {
-        executables: ["zrok", "zrok2"],
-        args:
-          tunnel.name === undefined
-            ? ["share", "public", loopbackTarget(localPort), "--headless"]
-            : ["share", "reserved", tunnel.name, "--headless"],
+        candidates: [
+          {
+            executable: "zrok",
+            args:
+              name === undefined
+                ? ["share", "public", target, "--headless"]
+                : ["share", "reserved", name, "--headless"],
+          },
+          {
+            executable: "zrok2",
+            args: [
+              "share",
+              "public",
+              target,
+              ...(name === undefined
+                ? []
+                : ["--name-selection", name.includes(":") ? name : `public:${name}`]),
+              "--headless",
+            ],
+          },
+        ],
       };
+    }
   }
 }
 

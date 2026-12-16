@@ -15532,7 +15532,7 @@
   "320abbac2c297ca3": "启用网络访问？",
   "e3f8e8aa11137a18": "停用网络访问？",
   "3b8f7de77090e308": "允许你的其他设备通过网络连接 T3 Code。设备配对后即可获得访问权限。T3 Code 将重启。",
-  "c54e82dfb776c756": "通过本地网络连接的设备将断开连接。T3 Connect、Tailscale HTTPS 等现有隧道仍可使用。T3 Code 将重启。",
+  "d56e60dcdc872739": "通过本地网络连接的设备将断开连接。Tailscale HTTPS 等现有隧道仍可使用。T3 Code 将重启。",
   "cbe80eca0e698d0a": "重启并启用",
   "2628614d596fcd69": "重启并停用",
   "a2d5eb6f5a1d67ea": "关闭 WSL 并切回 Windows？",
