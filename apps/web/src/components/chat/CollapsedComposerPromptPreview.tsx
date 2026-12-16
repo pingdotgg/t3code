@@ -2,7 +2,6 @@ import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSk
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import { parseNativeAppMention } from "@t3tools/shared/nativeAppMentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -34,7 +33,7 @@ type Theme = "light" | "dark";
 
 // Upload progress and PR state stay with the editor, so the row shows each reference by kind.
 const CONTEXT_REFERENCE_ICONS: Record<
-  ComposerDraftContextRecord["kind"],
+  Exclude<ComposerDraftContextRecord["kind"], "app">,
   (label: string, theme: Theme) => ReactElement
 > = {
   image: () => <ImageIcon />,
@@ -85,10 +84,6 @@ function renderSegments(
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
-      case "application": {
-        const mention = parseNativeAppMention(segment.href);
-        return mention ? <NativeAppChip key={key} {...mention} /> : segment.source;
-      }
       case "citation":
         return (
           <ContextChip key={key} kind="citation">
@@ -109,6 +104,7 @@ function renderSegments(
         );
       case "context-reference": {
         const entry = resolvedContextRecord(props.contextRecords, segment.kind, segment.contextId);
+        if (entry?.kind === "app") return <NativeAppChip key={key} record={entry.record} />;
         return entry ? (
           <ContextChipShell
             key={key}

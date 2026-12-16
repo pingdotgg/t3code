@@ -288,14 +288,6 @@ describe("wordsHast", () => {
     ).toBe(
       '<ul dir="ltr">\n<li>foo<br>\n<span data-leading-whitespace="">  </span>bar</li>\n</ul>',
     );
-    // An @-mentioned app keeps its link, so the sent message shows its chip.
-    expect(
-      wordsHtml("use [Spotify](t3-app://v1?name=Spotify&bundleId=com.spotify.client)", {
-        extensions: { userMessage: true },
-      }),
-    ).toBe(
-      '<p dir="ltr">use <a href="t3-app://v1?name=Spotify&#x26;bundleId=com.spotify.client">Spotify</a></p>',
-    );
   });
 
   it("gives elements the source positions components read", () => {

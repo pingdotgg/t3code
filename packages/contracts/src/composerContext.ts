@@ -29,6 +29,7 @@ export const COMPOSER_CONTEXT_KINDS = [
   "skill",
   "thread",
   "environment",
+  "app",
   "response",
 ] as const;
 export type KnownComposerContextKind = (typeof COMPOSER_CONTEXT_KINDS)[number];
@@ -246,6 +247,20 @@ export const EnvironmentContextRecord = Schema.Struct({
 });
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
+/** A desktop app on one of the user's machines, mentioned so the agent drives it with Computer Use. */
+export const AppContextRecord = Schema.Struct({
+  ...recordBase,
+  kind: Schema.Literal("app"),
+  environmentId: EnvironmentId,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(255)),
+  bundleId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(255))),
+  launchPath: Schema.optionalKey(ShortString),
+});
+export type AppContextRecord = typeof AppContextRecord.Type;
+
+/** An @-mentioned machine or an app on one; web drafts keep both together. */
+export type MachineMentionRecord = EnvironmentContextRecord | AppContextRecord;
+
 /**
  * An earlier assistant response the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
@@ -301,6 +316,7 @@ export const KnownComposerContextRecord = Schema.Union([
   SkillContextRecord,
   ThreadContextRecord,
   EnvironmentContextRecord,
+  AppContextRecord,
   ResponseContextRecord,
 ]);
 export type KnownComposerContextRecord = typeof KnownComposerContextRecord.Type;

@@ -439,7 +439,18 @@ export const McpToolUseCase = Schema.Struct({
   /** Empty to resume a top-level thread without side-chat context after its last tool result. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
-  promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
+  promptContext: Schema.optional(
+    Schema.Struct({
+      records: Schema.Array(ComposerContextRecord),
+      /** The thread's machine and the names of linked ones, for app mentions on another machine. */
+      machines: Schema.optional(
+        Schema.Struct({
+          environmentId: Schema.String,
+          linked: Schema.Record(Schema.String, Schema.String),
+        }),
+      ),
+    }),
+  ),
   expect: McpToolUseExpect,
   /**
    * The checks for `--arm raw`, when its right outcome differs, as when only T3 can watch a PR.
@@ -1366,7 +1377,22 @@ export const buildMessages = (sample: Sample) => {
   const userText =
     testCase.promptContext === undefined
       ? testCase.prompt
-      : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+      : projectComposerContextForProvider({
+          text: testCase.prompt,
+          records: testCase.promptContext.records,
+          machines:
+            testCase.promptContext.machines === undefined
+              ? undefined
+              : {
+                  environmentId: EnvironmentId.make(testCase.promptContext.machines.environmentId),
+                  linked: new Map(
+                    Object.entries(testCase.promptContext.machines.linked).map(([id, label]) => [
+                      EnvironmentId.make(id),
+                      label,
+                    ]),
+                  ),
+                },
+        });
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),

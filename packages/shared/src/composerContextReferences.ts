@@ -15,7 +15,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { type NativeAppMentionMachines, projectNativeAppMentions } from "./nativeAppMentions.ts";
+import { type NativeAppMentionMachines, nativeAppProviderHint } from "./nativeAppMentions.ts";
 import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
 import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
@@ -375,7 +375,10 @@ function formatElementDetails(element: ElementContextDetails): string[] {
   return lines;
 }
 
-function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
+function formatComposerContextProviderPayload(
+  record: KnownComposerContextRecord,
+  machines: NativeAppMentionMachines | undefined,
+): string {
   switch (record.kind) {
     case "image":
     case "file":
@@ -455,6 +458,12 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       );
       return lines.join("\n");
     }
+    case "app":
+      return [
+        `name: ${record.name}`,
+        ...(record.bundleId !== undefined ? [`bundleId: ${record.bundleId}`] : []),
+        nativeAppProviderHint(record, machines),
+      ].join("\n");
     case "environment":
       return [
         `label: ${record.label}`,
@@ -468,13 +477,14 @@ function formatEnvelopeEntry(
   kind: ComposerContextKind,
   contextId: ComposerContextId,
   record: ComposerContextRecord | undefined,
+  machines: NativeAppMentionMachines | undefined,
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
   if (!record) return `${open} unavailable="true"/>`;
   const body =
     "payload" in record
       ? JSON.stringify(record.payload)
-      : formatComposerContextProviderPayload(record);
+      : formatComposerContextProviderPayload(record, machines);
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
@@ -483,8 +493,7 @@ export function projectComposerContextForProvider(input: {
   records: ReadonlyArray<ComposerContextRecord>;
   machines?: NativeAppMentionMachines | undefined;
 }): string {
-  // Like an unbound context link, an application link in code is an example.
-  const text = projectNativeAppMentions(input.text, codeRanges(input.text, true), input.machines);
+  const { text } = input;
   const occurrences = collectComposerContextReferences(text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(text);
   const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
@@ -516,6 +525,7 @@ export function projectComposerContextForProvider(input: {
       record?.kind ?? occurrence.kind,
       occurrence.contextId,
       record,
+      input.machines,
     );
     entries.push(entry);
   }

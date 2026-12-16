@@ -57,7 +57,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
     const promptMessages = [...carriedSteers, providerMessage];
-    const machines = promptMessages.some((part) => mentionsNativeApp(part.text))
+    const machines = promptMessages.some((part) => mentionsNativeApp(part.context?.records ?? []))
       ? yield* input.appMentionMachines
       : undefined;
     const promptText = promptMessages

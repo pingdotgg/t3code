@@ -1,7 +1,7 @@
 import type {
   ChatAttachment,
   ComposerContextId,
-  EnvironmentContextRecord,
+  MachineMentionRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -38,7 +38,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   terminals: Map<string, TerminalContextDraft>;
   reviewComments: Map<string, ReviewCommentContext>;
   threads: Map<string, ThreadContextRecord>;
-  environments: Map<string, EnvironmentContextRecord>;
+  environments: Map<string, MachineMentionRecord>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {

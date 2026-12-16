@@ -454,7 +454,7 @@ export const layer: Layer.Layer<
                   projectComposerContextForProvider({
                     text: message.text,
                     records: message.context?.records ?? [],
-                    machines: mentionsNativeApp(message.text)
+                    machines: mentionsNativeApp(message.context?.records ?? [])
                       ? yield* appMentionMachines
                       : undefined,
                   }),

@@ -17,8 +17,11 @@ import type {
   ChatImageAttachment,
   ComposerContextId,
   ComposerContextRecord,
+  AppContextRecord,
+  CuaApplication,
   EnvironmentContextRecord,
   EnvironmentId,
+  MachineMentionRecord,
   FileContextRecord,
   ImageContextRecord,
   KnownComposerContextRecord,
@@ -429,11 +432,30 @@ export function responseContextRecord(
   };
 }
 
-/** One record per machine: mentioning the same machine twice reuses the chip. */
+/** One record per machine or app: mentioning it twice reuses the chip. */
 export function environmentContextReference(
-  record: EnvironmentContextRecord,
+  record: MachineMentionRecord,
 ): ComposerContextReference {
-  return { kind: "environment", contextId: record.contextId, label: record.label };
+  return { kind: record.kind, contextId: record.contextId, label: record.label };
+}
+
+export function appContextRecord(
+  app: CuaApplication,
+  environmentId: EnvironmentId,
+): AppContextRecord {
+  return {
+    version: 1,
+    kind: "app",
+    contextId: toKindScopedComposerContextId(
+      "app",
+      `${environmentId}:${app.bundleId ?? app.launchPath ?? app.name}`,
+    ),
+    label: sanitizeComposerContextLabel(app.name, "app"),
+    environmentId,
+    name: app.name,
+    ...(app.bundleId !== undefined ? { bundleId: app.bundleId } : {}),
+    ...(app.launchPath !== undefined ? { launchPath: app.launchPath } : {}),
+  };
 }
 
 export function environmentContextRecord(
@@ -644,7 +666,7 @@ export function buildMessageContext(input: {
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
-  environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  environmentContexts?: ReadonlyArray<MachineMentionRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {

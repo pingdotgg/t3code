@@ -1,5 +1,4 @@
-import { EnvironmentId, type CuaApplication } from "@t3tools/contracts";
-import { formatNativeAppMention } from "@t3tools/shared/nativeAppMentions";
+import { type AppContextRecord, EnvironmentId, type CuaApplication } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { AppWindowIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -50,16 +49,26 @@ export function NativeAppIcon({
   );
 }
 
-export function NativeAppChip(props: { app: CuaApplication; environmentId: string }) {
+/** Inline chip for a mentioned desktop app, in the composer and in sent messages. */
+export function NativeAppChip(props: {
+  record: Pick<AppContextRecord, "environmentId" | "name" | "bundleId" | "launchPath">;
+  copyMarkdown?: string;
+}) {
   const gt = useGT();
+  const { record } = props;
+  const app = {
+    name: record.name,
+    ...(record.bundleId !== undefined ? { bundleId: record.bundleId } : {}),
+    ...(record.launchPath !== undefined ? { launchPath: record.launchPath } : {}),
+  };
   return (
     <ContextChip
       kind="mention"
-      title={gt`Application: ${{ name: props.app.name }}`}
-      data-markdown-copy={formatNativeAppMention(props.app, props.environmentId)}
+      title={gt`Application: ${{ name: record.name }}`}
+      data-markdown-copy={props.copyMarkdown}
     >
-      <NativeAppIcon {...props} />
-      <ContextChipLabel>{props.app.name}</ContextChipLabel>
+      <NativeAppIcon app={app} environmentId={record.environmentId} />
+      <ContextChipLabel>{record.name}</ContextChipLabel>
     </ContextChip>
   );
 }
