@@ -11,6 +11,7 @@ import {
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -248,6 +249,42 @@ it.effect(
           pendingBackgroundTasks: [{ taskId: "running-task", kind: "subagent" }],
         },
       });
+      // A scheduled check's blank reply is quiet; a report is not.
+      const checks = new Map<string, ThreadId>();
+      for (const [name, reply] of [
+        ["quiet-check", " \n\t "],
+        ["reported-check", "Host is offline."],
+      ] as const) {
+        const threadId = yield* createThread(name);
+        const runId = yield* createRun(threadId);
+        checks.set(name, threadId);
+        for (const [id, role, text] of [
+          [`message:${runId}`, "user", "Report outages only."],
+          [`message:${runId}:reply`, "assistant", reply],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make(`event:${id}`),
+            type: "message.updated",
+            threadId,
+            occurredAt: old,
+            payload: {
+              createdBy: "agent",
+              creationSource: "server",
+              id: MessageId.make(id),
+              threadId,
+              runId,
+              nodeId: null,
+              role,
+              text,
+              attachments: [],
+              streaming: false,
+              ...(role === "user" ? { scheduledTaskId: ScheduledTaskId.make("task:check") } : {}),
+              createdAt: old,
+              updatedAt: old,
+            },
+          });
+        }
+      }
       const candidates = yield* store.getSettlementCandidates();
       const shell = yield* store.getShellSnapshot({ location: "active" });
       const eligible = candidates.filter((thread) =>
@@ -255,7 +292,21 @@ it.effect(
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
-        new Set([idle, completed, queued, snoozed, woke, background, persistent, rolledBack]),
+        new Set([
+          idle,
+          completed,
+          queued,
+          snoozed,
+          woke,
+          background,
+          persistent,
+          rolledBack,
+          ...checks.values(),
+        ]),
+      );
+      assert.deepEqual(
+        candidates.filter((thread) => thread.latestRunQuiet).map((thread) => thread.id),
+        [checks.get("quiet-check")],
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
@@ -268,6 +319,13 @@ it.effect(
       for (const candidate of candidates) {
         const expected = shell.threads.find((thread) => thread.id === candidate.id)!;
         assert.deepEqual(candidate.pendingBackgroundTasks, expected.pendingBackgroundTasks);
+        const memory = ProjectionStore.threadShellFromProjection(
+          yield* store.getThreadProjection(candidate.id),
+        );
+        assert.deepEqual(
+          [expected.latestRunQuiet, memory.latestRunQuiet],
+          [candidate.latestRunQuiet, candidate.latestRunQuiet],
+        );
         const settings = {
           pullRequest: null,
           nowMs: DateTime.toEpochMillis(now),
@@ -519,5 +577,64 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
       }
     }
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: settlement candidate sweep walks active shell index without temp sort", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    yield* createThread("archived-thread", { archivedAt: old });
+    yield* createThread("settled-thread", { settledOverride: "settled", settledAt: old });
+    yield* createThread("pinned-thread", { pinnedAt: old });
+    const older = yield* createThread("eligible-older", { updatedAt: old });
+    const newer = yield* createThread("eligible-newer", { updatedAt: now });
+
+    const statements: Array<string> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        const end = span.end.bind(span);
+        span.end = (endTime, exit) => {
+          end(endTime, exit);
+          const query = span.attributes.get("db.query.text");
+          if (typeof query === "string") statements.push(query);
+        };
+        return span;
+      },
+    });
+    const sweep = yield* store.getSettlementCandidates().pipe(Effect.withTracer(tracer));
+    const single = yield* store.getSettlementCandidates(newer).pipe(Effect.withTracer(tracer));
+
+    const candidateQueries = statements.filter((statement) =>
+      statement.includes("FROM orchestration_v2_projection_threads t"),
+    );
+    assert.lengthOf(candidateQueries, 2);
+
+    const sql = yield* SqlClient.SqlClient;
+    const sweepPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${candidateQueries[0]!}`,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(sweepPlan, "orchestration_v2_projection_threads_active_shell_idx");
+    assert.notInclude(sweepPlan, "TEMP B-TREE");
+
+    const singlePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${candidateQueries[1]!}`,
+      [newer],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(singlePlan, "SEARCH t USING INDEX");
+    assert.notInclude(singlePlan, "TEMP B-TREE");
+
+    assert.deepEqual(
+      sweep.map((thread) => thread.id),
+      [older, newer],
+    );
+    assert.deepEqual(
+      single.map((thread) => thread.id),
+      [newer],
+    );
   }).pipe(Effect.provide(layerSql)),
 );

@@ -187,8 +187,8 @@ export function defaultWorkspaceMode(
 
 /**
  * Saves the thread with its first message to the outbox, which creates it as apps/mobile's outbox
- * delivers a new task. Resolves why it could not be saved or the server refused it, else whether
- * it waits for its environment (`queued`) rather than being on the server already.
+ * delivers a new task. Resolves once it is saved: why it could not be, else whether it waits for
+ * its environment (`queued`) rather than starting now.
  */
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
@@ -242,6 +242,8 @@ export async function startNewChat(input: {
       attachments: input.attachments.map((attachment) => ({
         type: attachment.kind === "image" ? "image" : "file",
         name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
       })),
     },
     mNow,
@@ -272,9 +274,9 @@ export async function startNewChat(input: {
       : {}),
     createdAt: new Date().toISOString(),
   });
-  if (outcome._tag === "Failed") {
+  if (outcome === null) {
     chips.restore();
-    return { failure: outcome.message };
+    return { failure: mNow(msg("The task could not be saved to the outbox.")) };
   }
   armLiveActivityForLocalWork({
     environmentId,
@@ -287,9 +289,15 @@ export async function startNewChat(input: {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
     }
   }
+  return { failure: null, queued: outcome.queued };
+}
+
+/** Starts the next draft once the sent one has left the screen, so it never shows blank. */
+export function resetNewChat(sent: NewChatDraft): void {
+  // A draft opened since is the user's next thread; only the one sent is replaced.
+  if (appAtomRegistry.get(newChatDraftAtom)?.threadId !== sent.threadId) return;
   appAtomRegistry.set(
     newChatDraftAtom,
-    readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
+    readPreferences().useLastProjectForNewThreads ? freshDraft(sent) : freshDraft(),
   );
-  return { failure: null, queued: outcome._tag === "Queued" };
 }

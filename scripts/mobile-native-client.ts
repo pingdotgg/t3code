@@ -24,7 +24,6 @@ const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: S
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
 const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(NativeClientRecord));
 const encodeOutput = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const isNotLink = Schema.is(Schema.Struct({ code: Schema.Literal("EINVAL") }));
 const decodeSimulators = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     Schema.Struct({
@@ -41,7 +40,7 @@ export type NativeClientRecord = typeof NativeClientRecord.Type;
 export type NativeClientStatus = "compatible" | "missing" | "unknown" | "stale";
 export class NativeClientError extends Schema.TaggedError<NativeClientError>()(
   "NativeClientError",
-  { message: Schema.String },
+  { message: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
 export function clientStatus(
@@ -100,25 +99,19 @@ export const hashBundle = Effect.fn("hashBundle")(function* (root: string) {
   const visit = Effect.fn("mobile-native-client.visit")(function* (
     relative: string,
   ): Effect.fn.Return<void, FileSystemError, FileSystem.FileSystem | Digest.Digest> {
-    const names = (yield* fs.readDirectory(path.join(root, relative))).sort((a, b) =>
-      a.localeCompare(b, "en"),
+    const children = (yield* fs.readDirectoryEntries(path.join(root, relative))).toSorted((a, b) =>
+      a.name.localeCompare(b.name, "en"),
     );
-    for (const name of names) {
+    for (const { name, type } of children) {
       const key = path.join(relative, name);
       const absolute = path.join(root, key);
-      // FileSystem.stat follows links; readLink distinguishes them without following a cycle.
-      const link = yield* fs.readLink(absolute).pipe(
-        Effect.catchIf(
-          (error) => isNotLink(error.reason.cause),
-          () => Effect.succeed(null),
-        ),
-      );
-      if (link !== null) {
+      const kind = type === "Unknown" ? (yield* fs.lstat(absolute)).type : type;
+      if (kind === "SymbolicLink") {
+        const link = yield* fs.readLink(absolute);
         entries.push(`link:${key}:${link}`);
         continue;
       }
-      const info = yield* fs.stat(absolute);
-      if (info.type === "Directory") {
+      if (kind === "Directory") {
         entries.push(`directory:${key}`);
         yield* visit(key);
       } else {
@@ -726,10 +719,11 @@ const buildIosOnEas = Effect.fn("nativeClient.buildIosOnEas")(function* (staging
   // Fail before any work when neither builder is available.
   yield* command("npx", ["-y", easCli, "whoami"]).pipe(
     Effect.mapError(
-      () =>
+      (cause) =>
         new NativeClientError({
           message:
             "iOS builds need Xcode on macOS, or an EAS login (`npx eas-cli login`, or EXPO_TOKEN) to build in the cloud.",
+          cause,
         }),
     ),
   );
@@ -1365,24 +1359,23 @@ const installIntoSession = Effect.fn("nativeClient.installIntoSession")(function
       )
     : Effect.succeed(false);
   const fetched = yield* downloadOnDevice;
-  const artifact = fetched
-    ? { source: "remote" as const, buildMs: 0 }
-    : yield* Effect.gen(function* () {
-        const local = yield* resolveArtifact(home, platform, deviceAbi, current).pipe(
-          Effect.tapError(() => reportTelemetry(home, task, "failed", 0)),
-        );
-        // A build just shared the client, so the device can fetch it now too.
-        if (local.source === "build" && (yield* downloadOnDevice)) return local;
-        yield* Console.error(`Installing into agent-device session ${session}...`);
-        yield* command(
-          node,
-          [agentDevice, "install", bundleId, local.file, ...target],
-          true,
-          workspace,
-          agentDeviceEnvironment,
-        );
-        return local;
-      });
+  const installLocal = Effect.gen(function* () {
+    const local = yield* resolveArtifact(home, platform, deviceAbi, current).pipe(
+      Effect.tapError(() => reportTelemetry(home, task, "failed", 0)),
+    );
+    // A build just shared the client, so the device can fetch it now too.
+    if (local.source === "build" && (yield* downloadOnDevice)) return local;
+    yield* Console.error(`Installing into agent-device session ${session}...`);
+    yield* command(
+      node,
+      [agentDevice, "install", bundleId, local.file, ...target],
+      true,
+      workspace,
+      agentDeviceEnvironment,
+    );
+    return local;
+  });
+  const artifact = fetched ? { source: "remote" as const, buildMs: 0 } : yield* installLocal;
   if (metro) {
     const url = encodeURIComponent(metro);
     // Nitro's dev launcher reads its server from a launch argument, not a link.

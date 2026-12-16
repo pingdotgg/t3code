@@ -104,6 +104,13 @@ describe("html preview lane", () => {
     expect(wide(1200).htmlPreview).toEqual({ left: 48, width: 1104 });
     expect(wide(1600, {}, 1600).htmlPreview).toEqual({ left: 48, width: 1504 });
   });
+  it("widens after a player on the left of chat", () => {
+    const result = wide(1600, { preview: { ...preview, width: 240, position: { x: 12, y: 200 } } });
+    const frame = result.frame!;
+    expect(frame.x + frame.width).toBeLessThan(result.chat.left);
+    expect(result.htmlPreview.width).toBeGreaterThan(result.chat.width);
+    expect(result.htmlPreview.left).toBeGreaterThanOrEqual(frame.x + frame.width + 12);
+  });
 });
 
 describe("workspace card beside chat", () => {

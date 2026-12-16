@@ -1,7 +1,7 @@
 import type { ResourceTelemetryProcess, ResourceTelemetrySourceStatus } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { formatFixed } from "../../lib/formatBytes";
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
@@ -70,7 +70,20 @@ export function formatCpuPercent(value: number): string {
   return formatFixed(Number(value.toFixed(1)), 1);
 }
 
-export function formatCpuTime(seconds: number, resolve: MessageResolver = m): string {
+export function formatDurationSeconds(value: number): string {
+  const rounded = Number(value.toFixed(2));
+  return formatFixed(rounded, Number.isInteger(rounded) ? 0 : 2);
+}
+
+export function formatDurationMicros(value: number): string {
+  // Pick the unit after rounding so 999,995 µs never renders as "1000 ms".
+  if (Math.round(value) < 1_000) return `${Math.round(value)} µs`;
+  const milliseconds = value / 1_000;
+  if (Number(milliseconds.toFixed(2)) < 1_000) return `${formatDurationSeconds(milliseconds)} ms`;
+  return `${formatDurationSeconds(value / 1_000_000)} s`;
+}
+
+export function formatCpuTime(seconds: number, resolve: MessageResolver = mSource): string {
   const format = (value: number, digits: number) =>
     formatFixed(value, Number.isInteger(value) ? 0 : digits);
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
@@ -96,7 +109,10 @@ export function formatCpuTime(seconds: number, resolve: MessageResolver = m): st
   );
 }
 
-export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResolver = m): string {
+export function formatHistoryWindowLabel(
+  windowMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
@@ -104,7 +120,10 @@ export function formatHistoryWindowLabel(windowMs: number, resolve: MessageResol
     : resolve(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
 }
 
-export function formatSamplingStatus(intervalMs: number, resolve: MessageResolver = m): string {
+export function formatSamplingStatus(
+  intervalMs: number,
+  resolve: MessageResolver = mSource,
+): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return resolve(msg("Sampling on demand"));
   if (intervalMs < 1_000) {

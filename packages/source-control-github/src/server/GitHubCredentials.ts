@@ -334,14 +334,13 @@ export const make = Effect.gen(function* () {
 
   const cache = yield* Cache.makeWith(lookup, {
     capacity: 32,
+    // A timeout is remembered like a missing login: a gh that hangs once (e.g. on a stuck
+    // keyring) hangs for the next reader too, and each retry holds a gh slot for the full timeout.
     timeToLive: (exit) =>
       Exit.isSuccess(exit)
         ? TOKEN_TTL
         : Exit.findErrorOption(exit).pipe(
-              Option.exists(
-                (error) =>
-                  error._tag === "GitHubCliFailedError" || error._tag === "GitHubCliTimeoutError",
-              ),
+              Option.exists((error) => error._tag === "GitHubCliFailedError"),
             )
           ? Duration.zero
           : MISSING_TTL,

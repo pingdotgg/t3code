@@ -32,7 +32,7 @@ export type AttachmentUploadStatus =
   /** `retrying` marks an upload started again after it failed. */
   | { readonly status: "uploading"; readonly progress: number; readonly retrying?: true }
   | { readonly status: "ready" }
-  | { readonly status: "failed"; readonly reason: string };
+  | { readonly status: "failed"; readonly reason: string; readonly i18nMessage?: MarkedText };
 
 const uploading = (progress: number, retry: boolean): AttachmentUploadStatus =>
   retry ? { status: "uploading", progress, retrying: true } : { status: "uploading", progress };
@@ -130,7 +130,13 @@ export function createAttachmentUploadRegistry<Request>(options: {
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
       Effect.tap(() => Effect.sync(() => setOwnStatus(owner, key.id, { status: "ready" }))),
       Effect.tapError((error) =>
-        Effect.sync(() => setOwnStatus(owner, key.id, { status: "failed", reason: error.message })),
+        Effect.sync(() =>
+          setOwnStatus(owner, key.id, {
+            status: "failed",
+            reason: error.message,
+            ...(error.i18nMessage ? { i18nMessage: error.i18nMessage } : {}),
+          }),
+        ),
       ),
     );
   };

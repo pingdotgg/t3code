@@ -312,7 +312,13 @@ function restoreParagraph(
 // The alert plugin reads the marker from the first text, and drops the marker's line.
 function startsWithAlertMarker(paragraph: MarkdownNode): boolean {
   const first = paragraph.children?.[0];
-  return first?.type === "text" && GITHUB_ALERT_MARKER.test(first.value ?? "");
+  const match = first?.type === "text" ? GITHUB_ALERT_MARKER.exec(first.value ?? "") : null;
+  return (
+    match !== null &&
+    (/[\r\n]$/.test(match[0]) ||
+      paragraph.children?.length === 1 ||
+      paragraph.children?.[1]?.type === "break")
+  );
 }
 
 function visit(
