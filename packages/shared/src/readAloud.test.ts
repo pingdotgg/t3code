@@ -434,6 +434,10 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
   const padded = `  ${text}\n`;
   for (const span of splitReadAloudSpans(padded, 20))
     expect(padded.slice(span.start, span.start + span.text.length)).toBe(span.text);
+  expect(splitReadAloudText('He said "Done." Then we (all) left.', 23)).toEqual([
+    'He said "Done."',
+    "Then we (all) left.",
+  ]);
   const zh = "我修复了这个错误。测试全部通过。现在可以合并了。";
   expect(splitReadAloudText(zh, 20)).toEqual([
     "我修复了这个错误。测试全部通过。",
