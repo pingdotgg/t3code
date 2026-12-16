@@ -1008,6 +1008,15 @@ describe("DesktopBrowserHost", () => {
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
       expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(false);
+      // T3's own title watch evaluates in the page; that activates nothing there.
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({ id: 3, method: "Runtime.evaluate", params: { expression: "0" } }),
+        }),
+      );
+      expect(host.relayedInputLately(debuggee.tab.webContents)).toBe(false);
       yield* host.handleCommandLine(
         encodeJson({
           type: "cdp",

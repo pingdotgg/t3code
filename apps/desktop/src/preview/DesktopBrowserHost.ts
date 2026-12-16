@@ -30,6 +30,9 @@ const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBr
 const lineEncoder = new TextEncoder();
 const AGENT_INPUT_COMMAND =
   /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
+/** Relayed input that can activate the page; a pointer travelling over a stream does not. */
+const RELAYED_GESTURE_COMMAND = /"method":"Input\./;
+const POINTER_TRAVEL_COMMAND = /"type":"mouse(?:Moved|Wheel)"/;
 /** The same commands as above, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
@@ -151,6 +154,8 @@ interface AttachedTab {
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
   agentInputAt: number;
+  /** When relayed input that can activate the page last reached it; T3's own evaluations never do. */
+  relayedGestureAt: number;
   /** When the agent last drove the page with no person's input through a viewer since. */
   agentLedAt: number;
   focusEmulated: boolean;
@@ -225,7 +230,7 @@ export class DesktopBrowserHost extends Context.Service<
     /** Whether the client draws the guest at full detail while it is captured. */
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
-    /** Whether the agent's or a viewer's input reached the page lately, not a person's at this window. */
+    /** Whether the agent's or a viewer's clicks or keys reached the page lately, not a person's at this window. */
     readonly relayedInputLately: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
@@ -877,6 +882,7 @@ export const make = Effect.gen(function* () {
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
       agentInputAt: Number.NEGATIVE_INFINITY,
+      relayedGestureAt: Number.NEGATIVE_INFINITY,
       agentLedAt: Number.NEGATIVE_INFINITY,
       focusEmulated: false,
       focusChange: null,
@@ -1054,8 +1060,12 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.value.size);
         return;
       }
-      if (AGENT_INPUT_COMMAND.test(command.value.message)) tab.agentInputAt = performance.now();
-      relayFor(tab).receive(command.value.message);
+      const { message } = command.value;
+      if (AGENT_INPUT_COMMAND.test(message)) tab.agentInputAt = performance.now();
+      if (RELAYED_GESTURE_COMMAND.test(message) && !POINTER_TRAVEL_COMMAND.test(message)) {
+        tab.relayedGestureAt = performance.now();
+      }
+      relayFor(tab).receive(message);
     });
 
   const humanStartedDownload = (source: Electron.WebContents) => {
@@ -1065,7 +1075,7 @@ export const make = Effect.gen(function* () {
 
   const relayedInputLately = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentInputAt <= AGENT_INPUT_WINDOW_MS;
+    return tab !== undefined && performance.now() - tab.relayedGestureAt <= AGENT_INPUT_WINDOW_MS;
   };
 
   const agentLedPage = (source: Electron.WebContents) => {
