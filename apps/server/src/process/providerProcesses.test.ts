@@ -177,3 +177,57 @@ describe.runIf(HostProcess.Platform.defaultValue() === "linux")("ProviderProcess
     ),
   );
 });
+
+describe.runIf(HostProcess.Platform.defaultValue() === "darwin")(
+  "ProviderProcesses on macOS",
+  () => {
+    it.live("records spawned providers so a restarted server can reap them", () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const context = yield* Layer.build(ProviderProcesses.layer);
+        const register = Context.get(context, ProviderProcesses.ProviderProcesses).register;
+        assert(register !== undefined, "macOS has no provider ownership records");
+
+        const exited = yield* Deferred.make<void>();
+        const child = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const child = NodeChildProcess.spawn(
+              process.execPath,
+              ["-e", "process.stdin.resume()"],
+              {
+                stdio: ["pipe", "ignore", "ignore"],
+              },
+            );
+            child.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
+            return child;
+          }),
+          (child) =>
+            Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
+        );
+        assert(child.pid !== undefined);
+        register(child.pid);
+        const directory = NodePath.join(config.stateDir, "provider-processes");
+        const recorded = NodeFS.readdirSync(directory)
+          .filter((file) => file.endsWith(".json"))
+          .flatMap(
+            (file) =>
+              (
+                JSON.parse(NodeFS.readFileSync(NodePath.join(directory, file), "utf8")) as {
+                  readonly processes: ReadonlyArray<{ readonly pid: number }>;
+                }
+              ).processes,
+          )
+          .map((entry) => entry.pid);
+        expect(recorded).toContain(child.pid);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-darwin-ownership-" }).pipe(
+            Layer.provideMerge(ProcessLauncher.layerServer),
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
+      ),
+    );
+  },
+);
