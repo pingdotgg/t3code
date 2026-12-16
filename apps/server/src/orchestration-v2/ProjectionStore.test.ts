@@ -1427,6 +1427,17 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       "orchestration_v2_projection_provider_turns_attempt_idx",
     );
 
+    const promptQuery = trace.statements.find(
+      (query) =>
+        query.includes("orchestration_v2_projection_turn_items_fold_run_idx") &&
+        query.includes("type = 'user_message'"),
+    );
+    const promptPlan = yield* queryPlan(promptQuery);
+    assert.include(
+      promptPlan.join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+    );
+
     // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
     assert.deepEqual(yield* read(), expected([2, 15]));

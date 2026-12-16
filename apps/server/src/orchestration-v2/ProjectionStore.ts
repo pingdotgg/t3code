@@ -4981,12 +4981,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return [...new Set([...recent.map((row) => row.run_id), ...keep.keepRunIds])];
     });
 
+    // The fold index holds each row's type. Reject tool output before fetching its payload page.
+    // The inline flag is always nonnegative; its predicate makes migration 139's index eligible.
     const readCommandPrompts = (threadId: ThreadId, runIds: ReadonlyArray<string>) =>
       sql<PayloadRow>`
         SELECT payload_json
         FROM orchestration_v2_projection_turn_items
-          INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
-        WHERE thread_id = ${threadId} AND type = 'user_message'
+          INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+        WHERE thread_id = ${threadId} AND type = 'user_message' AND inline_work_output >= 0
           AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
 
