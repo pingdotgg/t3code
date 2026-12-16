@@ -960,6 +960,7 @@ export const make = Effect.gen(function* () {
           driver: providerThread.driver,
           providerInstanceId: providerThread.providerInstanceId,
           occurredAt: now,
+          ...(needsIdle ? {} : { backgroundRosterOnly: true as const }),
           payload: {
             ...providerThread,
             status: needsIdle ? "idle" : providerThread.status,
