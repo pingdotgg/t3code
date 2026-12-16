@@ -2,7 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { makeEnvironmentHttpApiGroupClient, makeEnvironmentHttpApiUrlBuilder } from "./http.ts";
+import {
+  executeEnvironmentHttpRequest,
+  LocalNetworkBlockProbe,
+  makeEnvironmentHttpApiGroupClient,
+  makeEnvironmentHttpApiUrlBuilder,
+} from "./http.ts";
 
 const recordingClient = (requested: Array<string>) =>
   HttpClient.make((request, url) => {
@@ -37,6 +42,30 @@ describe("environment HTTP API clients", () => {
       expect(makeEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
         "https://b.test/.well-known/t3/environment",
       );
+    }),
+  );
+});
+
+describe("executeEnvironmentHttpRequest", () => {
+  const unreachable = (probe?: boolean) =>
+    executeEnvironmentHttpRequest(
+      "http://192.168.1.20:3773/api",
+      1_000,
+      Effect.fail("net::ERR_ADDRESS_UNREACHABLE"),
+    ).pipe(
+      Effect.flip,
+      probe === undefined
+        ? (effect) => effect
+        : Effect.provideService(LocalNetworkBlockProbe, {
+            mayBeBlocked: () => Effect.succeed(probe),
+          }),
+    );
+
+  it.effect("points at Local Network privacy only when the probe says it may be blocked", () =>
+    Effect.gen(function* () {
+      expect((yield* unreachable(true)).message).toContain("Privacy & Security → Local Network");
+      expect((yield* unreachable(false)).message).toMatch(/^Failed to fetch remote environment/);
+      expect((yield* unreachable()).message).toMatch(/^Failed to fetch remote environment/);
     }),
   );
 });
