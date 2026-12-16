@@ -6640,6 +6640,90 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps a tree only a local commit still needs when it repacks a partial clone", () =>
+      Effect.gen(function* () {
+        const seed = yield* makeTmpDir("git-vcs-driver-remote-");
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(seed);
+        const fetched = Array.from({ length: 51 }, (_, index) => `fetched-${index}`);
+        yield* git(seed, ["switch", "-c", "fetched"]);
+        for (const file of fetched) yield* writeTextFile(seed, file, file);
+        yield* git(seed, ["add", "."]);
+        yield* git(seed, ["commit", "-m", "fetched"]);
+        yield* git(seed, ["switch", initialBranch]);
+        yield* git(remote, [
+          "clone",
+          "--bare",
+          "--config",
+          "uploadpack.allowFilter=true",
+          seed,
+          ".",
+        ]);
+        yield* git(cwd, ["clone", "--filter=blob:none", NodeURL.pathToFileURL(remote).href, "."]);
+        yield* git(cwd, ["config", "user.email", "test@test.com"]);
+        yield* git(cwd, ["config", "user.name", "Test"]);
+
+        // Enough siblings that the remote sends its next tree as a delta of this one.
+        for (let index = 0; index < 18; index++) {
+          yield* writeTextFile(cwd, `root-${index}`, `${index}\n`);
+        }
+        yield* writeTextFile(cwd, "dir/leaf/file", "leaf\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "pushed"]);
+        const leaf = yield* git(cwd, ["rev-parse", "HEAD:dir/leaf"]);
+        yield* git(cwd, ["push", "origin", initialBranch]);
+        yield* git(cwd, ["switch", "-c", "local"]);
+        yield* writeTextFile(cwd, "dir/local", "local\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "local"]);
+        yield* git(cwd, ["switch", initialBranch]);
+
+        yield* git(seed, ["pull", "--ff-only", remote, initialBranch]);
+        yield* git(seed, ["rm", "-r", "-q", "dir"]);
+        yield* git(seed, ["commit", "-m", "removed"]);
+        yield* git(seed, ["push", remote, initialBranch]);
+        const noLazyFetch = { GIT_NO_LAZY_FETCH: "1" };
+        yield* git(cwd, ["fetch", "origin"], noLazyFetch);
+
+        const objects = NodePath.join(cwd, ".git", "objects");
+        const pastCruftExpiry = 1_704_067_200;
+        for (const directory of NodeFS.readdirSync(objects)) {
+          if (!/^[0-9a-f]{2}$/.test(directory)) continue;
+          for (const name of NodeFS.readdirSync(NodePath.join(objects, directory))) {
+            NodeFS.utimesSync(
+              NodePath.join(objects, directory, name),
+              pastCruftExpiry,
+              pastCruftExpiry,
+            );
+          }
+        }
+        yield* git(cwd, ["gc", "--quiet", "--cruft", "--no-prune"]);
+        yield* gitWithStdin(
+          cwd,
+          ["cat-file", "--batch"],
+          fetched.map((file) => `origin/fetched:${file}\n`).join(""),
+        );
+
+        const { driver, releaseRepack, repackExits } = yield* makeRepackDriver(cwd);
+        yield* Deferred.succeed(releaseRepack, undefined);
+        yield* driver.statusDetailsRemote(cwd);
+        assert.equal(yield* Queue.take(repackExits), 0);
+
+        const gitOffline = (args: ReadonlyArray<string>) =>
+          driver.execute({
+            operation: "GitVcsDriver.test.git",
+            cwd,
+            args,
+            env: noLazyFetch,
+            allowNonZeroExit: true,
+          });
+        assert.equal((yield* gitOffline(["cat-file", "-t", leaf])).stdout.trim(), "tree");
+        const nextGc = yield* gitOffline(["gc", "--quiet"]);
+        assert.equal(nextGc.exitCode, 0, nextGc.stderr);
+      }),
+    );
+
     it.effect("returns refreshed upstream status while repacking fetched objects", (ctx) =>
       Effect.gen(function* () {
         if (!gitAtLeast(41))
