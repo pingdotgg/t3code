@@ -11,23 +11,15 @@ import {
   botNativeIosSfSymbol,
   botSymbolName,
   buildMobileBotSupervisionPatch,
-  countMobileOpenCircuits,
-  countMobileWatchdogAttention,
   filterMobileNonBotProjects,
   formatMobileCompactAge,
   formatMobileTokenUsage,
   isMobileBotSupervisionEligible,
-  isMobileBotSupervisionThreadEligible,
   isMobileBotThread,
   isMobileThreadSupervisedByBot,
   mobileContextUsagePercent,
-  mobileContractLinePreview,
-  mobileWatchdogTone,
   mobileWechatHeader,
-  parseMobileLaneContract,
   rankMobileInboxItems,
-  rankMobileWatchdogTargets,
-  withMobileBotTarget,
 } from "./bot.logic";
 
 const ENVIRONMENT_ID = "env-1" as EnvironmentId;
@@ -268,104 +260,6 @@ function botSettings(
 
 const OTHER_THREAD_ID = "thread-2" as ThreadId;
 
-describe("isMobileBotSupervisionThreadEligible", () => {
-  it("accepts an ordinary active thread", () => {
-    expect(isMobileBotSupervisionThreadEligible(supervisionThread())).toBe(true);
-  });
-
-  it("rejects legacy bot, archived and unlisted lineages", () => {
-    expect(
-      isMobileBotSupervisionThreadEligible(supervisionThread({ id: "bot:123" as ThreadId })),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({ archivedAt: "2026-01-01T00:00:00.000Z" }),
-      ),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({
-          lineage: { ...BASE_LINEAGE, relationshipToParent: "subagent" },
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({ lineage: { ...BASE_LINEAGE, sideChat: true } }),
-      ),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({ lineage: { ...BASE_LINEAGE, workflowStep: true } }),
-      ),
-    ).toBe(false);
-    // A fork stays in the list and remains eligible.
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({ lineage: { ...BASE_LINEAGE, relationshipToParent: "fork" } }),
-      ),
-    ).toBe(true);
-  });
-
-  it("rejects threads that are moving away or that have ended", () => {
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({
-          handoff: {
-            state: "departing",
-            handoffId: "handoff-1",
-            environmentId: ENVIRONMENT_ID,
-            label: "Remote",
-          },
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({
-          handoff: {
-            state: "departed",
-            handoffId: "handoff-1",
-            environmentId: ENVIRONMENT_ID,
-            label: "Remote",
-            threadId: OTHER_THREAD_ID,
-          },
-        }),
-      ),
-    ).toBe(false);
-    // A pending handoff has not left yet, so supervision is still meaningful.
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({
-          handoff: {
-            state: "pending",
-            handoffId: "handoff-1",
-            environmentId: ENVIRONMENT_ID,
-            label: "Remote",
-          },
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      isMobileBotSupervisionThreadEligible(supervisionThread({ settledOverride: "settled" })),
-    ).toBe(false);
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({ settledAt: "2026-01-01T00:00:00.000Z" }),
-      ),
-    ).toBe(false);
-    // Re-activating a settled thread keeps it eligible.
-    expect(
-      isMobileBotSupervisionThreadEligible(
-        supervisionThread({
-          settledOverride: "active",
-          settledAt: "2026-01-01T00:00:00.000Z",
-        }),
-      ),
-    ).toBe(true);
-  });
-});
-
 describe("isMobileBotSupervisionEligible", () => {
   it("requires the Bot switch and excludes its own thread", () => {
     expect(isMobileBotSupervisionEligible(supervisionThread(), botSettings())).toBe(true);
@@ -490,84 +384,6 @@ describe("Supervision summary helpers", () => {
     expect(formatMobileCompactAge("2026-01-01T09:00:00.000Z", now)).toBe("3h");
     expect(formatMobileCompactAge("2025-12-29T12:00:00.000Z", now)).toBe("3d");
     expect(formatMobileCompactAge(null, now)).toBe("");
-  });
-
-  it("reads a lane contract summary", () => {
-    const summary = parseMobileLaneContract(
-      [
-        "# Bot Lane: Ship it",
-        "",
-        "- Branch: feat/ship",
-        "",
-        "## Goal",
-        "",
-        "Ship the build.",
-        "",
-        "## User Constraints",
-        "",
-        "- No force pushes.",
-        "",
-        "## Watchdog State",
-        "",
-        "- Health: healthy",
-      ].join("\n"),
-    );
-    expect(summary).toEqual({
-      title: "Ship it",
-      branch: "feat/ship",
-      goal: "Ship the build.",
-      userConstraints: "- No force pushes.",
-      watchdogState: "- Health: healthy",
-    });
-    expect(parseMobileLaneContract(null).goal).toBeNull();
-  });
-
-  it("previews the first meaningful contract line without a list marker", () => {
-    expect(mobileContractLinePreview("\n- Initial prompt: ship it\nmore")).toBe(
-      "Initial prompt: ship it",
-    );
-    expect(mobileContractLinePreview("* Health: healthy")).toBe("Health: healthy");
-    expect(mobileContractLinePreview("  ")).toBeNull();
-    expect(mobileContractLinePreview(null)).toBeNull();
-  });
-
-  it("orders watchdog targets and counts attention", () => {
-    const targets = [
-      {
-        title: "Calm",
-        targetKind: "supervised_thread",
-        healthStatus: "healthy",
-        circuitState: "closed",
-      },
-      { title: "Bot", targetKind: "bot_router", healthStatus: "healthy", circuitState: "closed" },
-      {
-        title: "Stuck",
-        targetKind: "supervised_thread",
-        healthStatus: "circuit_open",
-        circuitState: "open",
-      },
-    ] as never;
-    expect(rankMobileWatchdogTargets(targets).map((target) => target.title)).toEqual([
-      "Bot",
-      "Stuck",
-      "Calm",
-    ]);
-    expect(countMobileWatchdogAttention(targets)).toBe(1);
-    expect(countMobileOpenCircuits(targets)).toBe(1);
-    const all = withMobileBotTarget(
-      {
-        title: "Bot",
-        targetKind: "bot_router",
-        healthStatus: "stalled",
-        circuitState: "closed",
-      } as never,
-      targets,
-    );
-    expect(countMobileWatchdogAttention(all)).toBe(2);
-    expect(countMobileOpenCircuits(all)).toBe(1);
-    expect(mobileWatchdogTone("stalled")).toBe("danger");
-    expect(mobileWatchdogTone("degraded")).toBe("attention");
-    expect(mobileWatchdogTone("healthy")).toBe("healthy");
   });
 
   it("ranks inbox items and drops resolved ones", () => {

@@ -51,7 +51,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { appendComposerDraftText, getComposerDraftSnapshot } from "../../state/use-composer-drafts";
 import { InspectorSheetContext } from "../layout/inspector-sheet-context";
 import { BotInboxCard, BotSettledReceiptRow } from "./BotInboxCard";
-import { buildMobileBotSupervisionPatch, formatMobileCompactAge } from "./bot.logic";
+import { formatMobileCompactAge } from "./bot.logic";
+import { updateMobileBotSupervision } from "./botSupervisionUpdates";
 import { useMobileBotInboxActions } from "./useMobileBotInboxActions";
 
 export type BotMissionTab = "queue" | "fleet";
@@ -352,9 +353,6 @@ export function BotMissionInspector(props: {
   const runWatchdogAction = useAtomCommand(serverEnvironment.botWatchdogAction, {
     reportFailure: false,
   });
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    reportFailure: false,
-  });
   const mutateWorkItem = useAtomCommand(serverEnvironment.mutateWorkItem, {
     reportFailure: false,
   });
@@ -487,11 +485,9 @@ export function BotMissionInspector(props: {
   const updateSupervision = async (threadId: ThreadId, action: "pause" | "resume", key: string) => {
     if (!canUpdateSettings || rowBusyKey !== null) return;
     setRowBusyKey(key);
-    const result = await updateSettings({
-      environmentId: props.environmentId,
-      input: { patch: buildMobileBotSupervisionPatch(fleetSettings, threadId, action) },
-    });
+    const result = await updateMobileBotSupervision(props.environmentId, threadId, action);
     setRowBusyKey(null);
+    if (result === null) return;
     if (result._tag === "Success") {
       refreshRowActions();
       return;
@@ -842,11 +838,12 @@ export function BotMissionInspector(props: {
       )}
       <View className="flex-row items-center gap-2 pt-1">
         <Button
-          label={gt`Probe now`}
+          label={gt`Refresh`}
           size="inline"
           tone="secondary"
           loading={watchdogQuery.isPending}
           onPress={() => {
+            setNowMs(Date.now());
             watchdogQuery.refresh();
             overviewQuery.refresh();
           }}
@@ -1089,6 +1086,22 @@ export function BotMissionInspector(props: {
                             void updateSupervision(row.threadId, "pause", `${row.threadId}:pause`)
                           }
                         />
+                        {row.muted ? (
+                          <Button
+                            label={gt`Unmute`}
+                            size="inline"
+                            tone="secondary"
+                            loading={rowBusyKey === `${row.threadId}:unmute`}
+                            disabled={rowBusyKey !== null || !canAct}
+                            onPress={() =>
+                              void runFleetWatchdogAction(
+                                row.threadId,
+                                "unmute",
+                                `${row.threadId}:unmute`,
+                              )
+                            }
+                          />
+                        ) : null}
                         <Button
                           label={gt`Open thread`}
                           size="inline"

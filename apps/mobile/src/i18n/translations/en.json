@@ -6571,7 +6571,7 @@
   "8636e6cf0be28bb9": "Recovery",
   "9246d8f23e15ed09": "Auto-retry active",
   "a2311120dfc3ae5c": "No self-check reported yet.",
-  "a43bb2b7cba9d50b": "Probe now",
+  "91d4bb5c268624f3": "Refresh",
   "2babc78ba287574b": [["running"], " running · ", ["waiting"], " waiting"],
   "b9a76837f247181c": "No active threads",
   "8e35ba5f778a277c": ["Threads ", ["name"], " supervises appear here."],

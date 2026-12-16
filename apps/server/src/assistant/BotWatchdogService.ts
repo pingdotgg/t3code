@@ -68,7 +68,7 @@ import { BotLaneStateStore } from "./BotLaneStateStore.ts";
 import { BotSemanticInspector } from "./BotSemanticInspector.ts";
 import * as BotService from "./BotService.ts";
 import { BotSupervisionLaneService } from "./BotSupervisionLaneService.ts";
-import { BOT_FOLDER } from "./botCharter.ts";
+import { resolveBotWorkspaceDir } from "./botCharter.ts";
 
 /** 30s–60s zero-token deterministic probe. */
 const WATCHDOG_TIER1_INTERVAL: Duration.Duration = Duration.seconds(45);
@@ -191,8 +191,10 @@ const emptyWatchdogState = (): WatchdogState => ({
   targets: [],
 });
 
-function isCleanTargetForReset(state: TargetState): boolean {
-  const expectedHealth = state.mutedUntilMs !== null ? "muted" : "healthy";
+function isCleanTargetForReset(state: TargetState, nowMs: number): boolean {
+  const stillMuted = state.mutedUntilMs !== null && state.mutedUntilMs > nowMs;
+  if (state.mutedUntilMs !== null && !stillMuted) return false;
+  const expectedHealth = stillMuted ? "muted" : "healthy";
   return (
     state.healthStatus === expectedHealth &&
     state.circuitState === "closed" &&
@@ -587,9 +589,11 @@ const make = Effect.gen(function* () {
 
   const stateFilePath = Effect.fnUntraced(function* () {
     const scratchRoot = yield* managedFolders.scratchRoot;
-    const botWorkspaceDir = Option.isSome(scratchRoot)
-      ? path.join(scratchRoot.value, BOT_FOLDER)
-      : path.resolve(config.baseDir, BOT_FOLDER);
+    const botWorkspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
     return path.join(botWorkspaceDir, "watchdog-state.json");
   });
 
@@ -869,7 +873,7 @@ const make = Effect.gen(function* () {
     const state =
       botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
     if (state === undefined || state === null) return;
-    if (isCleanTargetForReset(state)) return;
+    if (isCleanTargetForReset(state, nowMs)) return;
     const hadWatchdogEscalation =
       state.circuitState === "open" ||
       state.healthStatus === "awaiting_confirmation" ||

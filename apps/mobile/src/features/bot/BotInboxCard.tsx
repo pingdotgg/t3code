@@ -1,4 +1,7 @@
-import { BOT_ROUTER_INBOX_KIND_LABELS } from "@t3tools/client-runtime/bot-inbox";
+import {
+  BOT_ROUTER_INBOX_KIND_LABELS,
+  canDismissBotRouterInboxItem,
+} from "@t3tools/client-runtime/bot-inbox";
 import type { MenuAction } from "@react-native-menu/menu";
 import type { BotRouterInboxItem, ProjectId, ThreadId } from "@t3tools/contracts";
 import { part, plural, useGT, useMessages } from "gt-react-native";
@@ -100,7 +103,7 @@ export function BotInboxCard({
     null;
   const canDismiss =
     inbox.permissions.canDismiss &&
-    item.kind !== "triage_proposal" &&
+    canDismissBotRouterInboxItem(item) &&
     item.kind !== "milestone_ready" &&
     item.kind !== "mention";
   const awaitingPlanBody =

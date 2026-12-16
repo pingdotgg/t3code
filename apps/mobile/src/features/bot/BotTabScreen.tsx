@@ -74,16 +74,23 @@ export function BotRouteScreen({
   const tabActive = tabActivity?.active ?? true;
   const botTargets = useActiveBotTargets();
   const resolvedActiveTarget = useActiveBotTarget();
-  const pendingCount = useActiveBotPendingCount();
   const preferredEnvironmentId = usePreferredBotEnvironmentId();
   const workspaceEnvironmentId = useWorkspaceBotEnvironmentId();
-  // Only a thread's explicit push names a host that may open while offline. The bottom tab and
-  // sidebar push Bot without params, so a stale remembered host must not outrank the live target.
+  // An explicit route param (deep link or thread push) names a host that may open while offline,
+  // unless the reader switches hosts inside this screen.
   const routeEnvironmentId = route.params?.environmentId ?? null;
+  const [manualOverride, setManualOverride] = useState<{
+    readonly forRouteEnvironmentId: EnvironmentId | null;
+    readonly environmentId: EnvironmentId;
+  } | null>(null);
+  const overriddenOffRoute =
+    manualOverride !== null &&
+    manualOverride.forRouteEnvironmentId === routeEnvironmentId &&
+    manualOverride.environmentId !== routeEnvironmentId;
   const explicitEnvironment = useBotEnvironmentSnapshot(routeEnvironmentId);
   const explicitTarget =
     routeEnvironmentId !== null &&
-    preferredEnvironmentId === routeEnvironmentId &&
+    !overriddenOffRoute &&
     explicitEnvironment?.present === true &&
     explicitEnvironment.config?.settings.botEnabled === true
       ? {
@@ -96,15 +103,18 @@ export function BotRouteScreen({
     readonly target: ActiveBotTarget | null;
     readonly preferredEnvironmentId: EnvironmentId | null;
     readonly workspaceEnvironmentId: EnvironmentId | null | undefined;
+    readonly routeEnvironmentId: EnvironmentId | null;
   }>(() => ({
     target: explicitTarget ?? resolvedActiveTarget,
     preferredEnvironmentId,
     workspaceEnvironmentId,
+    routeEnvironmentId,
   }));
   const pinnedEnvironment = useBotEnvironmentSnapshot(pinnedState.target?.environmentId ?? null);
   const selectionChanged =
     preferredEnvironmentId !== pinnedState.preferredEnvironmentId ||
-    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId;
+    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId ||
+    routeEnvironmentId !== pinnedState.routeEnvironmentId;
   const activeTarget = reconcilePinnedBotTarget({
     pinned: pinnedState.target,
     pinnedEnvironment,
@@ -115,12 +125,14 @@ export function BotRouteScreen({
   if (
     activeTarget !== pinnedState.target ||
     preferredEnvironmentId !== pinnedState.preferredEnvironmentId ||
-    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId
+    workspaceEnvironmentId !== pinnedState.workspaceEnvironmentId ||
+    routeEnvironmentId !== pinnedState.routeEnvironmentId
   ) {
     setPinnedState({
       target: activeTarget,
       preferredEnvironmentId,
       workspaceEnvironmentId,
+      routeEnvironmentId,
     });
   }
   const fallbackBotName = useActiveBotName();
@@ -128,6 +140,7 @@ export function BotRouteScreen({
     activeTarget !== null ? effectiveBotName(activeTarget.settings.botName) : fallbackBotName;
 
   const activeEnvironmentId = activeTarget?.environmentId ?? null;
+  const pendingCount = useActiveBotPendingCount(activeEnvironmentId);
   const activeEnvironment = useBotEnvironmentSnapshot(activeEnvironmentId);
   const activeConnectionState = activeEnvironment?.connectionState ?? null;
   const wechatEnabled = activeTarget?.settings.botWechatEnabled === true;
@@ -377,10 +390,15 @@ export function BotRouteScreen({
         subtitle: effectiveBotName(target.settings.botName),
         selected: target.environmentId === activeTarget.environmentId,
         onPress: () => {
+          setManualOverride({
+            forRouteEnvironmentId: routeEnvironmentId,
+            environmentId: target.environmentId,
+          });
           setPinnedState({
             target,
             preferredEnvironmentId: target.environmentId,
             workspaceEnvironmentId,
+            routeEnvironmentId,
           });
           setPreferredBotEnvironmentId(target.environmentId);
         },

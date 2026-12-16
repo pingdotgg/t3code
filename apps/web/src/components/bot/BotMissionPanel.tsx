@@ -4,6 +4,8 @@ import {
   countOpenCircuits,
   countWatchdogAttention,
   formatRecoveryCount,
+  isBotSupervisionEligible,
+  isThreadSupervisedByBot,
   watchdogTone,
   withBotTarget,
   type BotMissionFleetModel,
@@ -13,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/bot";
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
+  canDismissBotRouterInboxItem,
   type BotRouterUpdateGroup,
 } from "@t3tools/client-runtime/bot-inbox";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -196,23 +199,31 @@ export function BotMissionPanel({
   variant = "docked",
 }: BotMissionPanelProps) {
   const gt = useGT();
-  const [nowMs] = useState(() => Date.now());
+  const [uncontrolledTab, setUncontrolledTab] = useState<BotMissionPanelTab>("queue");
+  const activeTab = controlledTab ?? uncontrolledTab;
+  const isFleetTab = activeTab === "fleet";
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const setActiveTab = (tab: BotMissionPanelTab) => {
+    if (tab === "fleet") setNowMs(Date.now());
+    onTabChange?.(tab);
+    if (controlledTab === undefined) setUncontrolledTab(tab);
+  };
   const serverConfigs = useServerConfigs();
   const serverConfig = serverConfigs.get(environmentId);
   const settings = serverConfig?.settings;
   const threads = useQuietThreadShells();
   const projects = useProjects();
   const watchdogQuery = useEnvironmentQuery(
-    serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }),
+    isFleetTab ? serverEnvironment.botWatchdogSnapshot({ environmentId, input: {} }) : null,
   );
   const workItemsSupported = serverConfig?.workItems === true;
   const workItemsQuery = useEnvironmentQuery(
-    workItemsSupported
+    isFleetTab && workItemsSupported
       ? serverEnvironment.workItemsLive({ environmentId, input: { limit: 100 } })
       : null,
   );
   const fleet =
-    settings === undefined
+    !isFleetTab || settings === undefined
       ? EMPTY_FLEET
       : buildBotMissionFleet({
           environmentId,
@@ -224,18 +235,22 @@ export function BotMissionPanel({
           workItems: workItemsQuery.data?.items ?? EMPTY_WORK_ITEMS,
           nowMs,
         });
+  const activeFleetCount = isFleetTab
+    ? fleet.activeRows.length
+    : settings === undefined
+      ? 0
+      : threads.filter(
+          (thread) =>
+            thread.environmentId === environmentId &&
+            isBotSupervisionEligible(thread, settings) &&
+            isThreadSupervisedByBot(thread.id, settings),
+        ).length;
   const todoProjects = filterNonBotProjects(projects, threads, serverConfigs).filter(
     (project) =>
       project.environmentId === environmentId && !project.isScratch && project.archivedAt === null,
   );
   const todoProject: MissionTodoProject | null =
     todoProjects[0] === undefined ? null : { id: todoProjects[0].id, title: todoProjects[0].title };
-  const [uncontrolledTab, setUncontrolledTab] = useState<BotMissionPanelTab>("queue");
-  const activeTab = controlledTab ?? uncontrolledTab;
-  const setActiveTab = (tab: BotMissionPanelTab) => {
-    onTabChange?.(tab);
-    if (controlledTab === undefined) setUncontrolledTab(tab);
-  };
   const needsYou = inbox.buckets.needsYou;
 
   return (
@@ -295,9 +310,9 @@ export function BotMissionPanel({
             )}
           >
             <span className="truncate">{gt`Active & deliveries`}</span>
-            {fleet.activeRows.length > 0 ? (
+            {activeFleetCount > 0 ? (
               <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-secondary px-1 text-2xs font-medium tabular-nums text-muted-foreground">
-                {fleet.activeRows.length}
+                {activeFleetCount}
               </span>
             ) : null}
           </button>
@@ -313,7 +328,7 @@ export function BotMissionPanel({
           overviewLoading={overviewLoading}
           overviewError={overviewError}
           onRetryOverview={onRetryOverview}
-          activeCount={fleet.activeRows.length}
+          activeCount={activeFleetCount}
           onOpenLane={onOpenLane}
         />
       ) : (
@@ -324,9 +339,15 @@ export function BotMissionPanel({
           watchdog={watchdogQuery.data}
           watchdogPending={watchdogQuery.isPending}
           watchdogError={watchdogQuery.error}
-          refreshWatchdog={() => watchdogQuery.refresh()}
+          refreshWatchdog={() => {
+            setNowMs(Date.now());
+            watchdogQuery.refresh();
+          }}
           workItemsSupported={workItemsSupported}
-          refreshWorkItems={() => workItemsQuery.refresh()}
+          refreshWorkItems={() => {
+            setNowMs(Date.now());
+            workItemsQuery.refresh();
+          }}
           onOpenLane={onOpenLane}
           onOpenLedger={onOpenLedger}
           onRefreshOverview={onRetryOverview}
@@ -618,16 +639,13 @@ function MissionDecisionCard({
     delivery.canSkipRelease === true &&
     inbox.permissions.canSkipRelease &&
     inbox.permissions.canRefreshDelivery;
-  const canDismissItem =
-    inbox.permissions.canDismiss &&
-    item.kind !== "delivery_attention" &&
-    item.kind !== "triage_proposal";
+  const canDismissItem = inbox.permissions.canDismiss && canDismissBotRouterInboxItem(item);
   const showOpenRequirement = delivery !== undefined;
   const showOpenSupervision = laneExists && laneThreadId !== null;
   const showOnboardingOverflow =
     onboardingKinds &&
     (showOpenRequirement || showRefreshInMenu || showOpenSupervision || canDismissItem);
-  const showTriageOverflow = triage !== undefined && inbox.permissions.canActOnTriage;
+  const showTriageOverflow = triage !== undefined;
   const canMute = inbox.permissions.canAct && targetThreadId !== null;
   const showApprovalActions = item.kind === "approval" && approvalLive;
 
@@ -892,18 +910,22 @@ function MissionDecisionCard({
                   <MenuItem onClick={() => setTriageExpanded((value) => !value)}>
                     {triageExpanded ? gt`Hide details` : gt`Details`}
                   </MenuItem>
-                  <MenuItem
-                    disabled={anyBusy}
-                    onClick={() => void inbox.runTriageAction(item, "clarify")}
-                  >
-                    {gt`Clarify`}
-                  </MenuItem>
-                  <MenuItem
-                    disabled={anyBusy}
-                    onClick={() => void inbox.runTriageAction(item, "ignore")}
-                  >
-                    {gt`Ignore`}
-                  </MenuItem>
+                  {inbox.permissions.canActOnTriage ? (
+                    <>
+                      <MenuItem
+                        disabled={anyBusy}
+                        onClick={() => void inbox.runTriageAction(item, "clarify")}
+                      >
+                        {gt`Clarify`}
+                      </MenuItem>
+                      <MenuItem
+                        disabled={anyBusy}
+                        onClick={() => void inbox.runTriageAction(item, "ignore")}
+                      >
+                        {gt`Ignore`}
+                      </MenuItem>
+                    </>
+                  ) : null}
                 </MenuPopup>
               </Menu>
             ) : null}
@@ -1199,7 +1221,7 @@ function MissionFleetTab({
                   onClick={refreshWatchdog}
                 >
                   {watchdogPending ? <Spinner size="xs" /> : null}
-                  {gt`Probe now`}
+                  {gt`Refresh`}
                 </Button>
                 <Button
                   size="xs"

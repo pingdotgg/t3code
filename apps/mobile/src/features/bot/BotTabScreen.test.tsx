@@ -26,6 +26,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     overview: null as unknown,
     memory: null as unknown,
     pendingCount: 0,
+    pendingCountByEnv: new Map<string, number>(),
     threadRoute: null as {
       readonly botTab?: {
         readonly title?: string;
@@ -158,7 +159,10 @@ vi.mock("../../state/bot", () => {
       const name = activeTarget()?.settings.botName;
       return typeof name === "string" ? name : "Bot";
     },
-    useActiveBotPendingCount: () => mocks.pendingCount,
+    useActiveBotPendingCount: (environmentId?: string | null) =>
+      environmentId != null && mocks.pendingCountByEnv.has(environmentId)
+        ? (mocks.pendingCountByEnv.get(environmentId) ?? 0)
+        : mocks.pendingCount,
     usePreferredBotEnvironmentId: () => mocks.preferredEnvironmentId,
     useWorkspaceBotEnvironmentId: () => mocks.workspaceEnvironmentId,
     useBotEnvironmentSnapshot: (environmentId: string | null) => {
@@ -418,6 +422,7 @@ beforeEach(() => {
   mocks.setPreferredBotEnvironmentId.mockClear();
   mocks.preferredEnvironmentId = null;
   mocks.workspaceEnvironmentId = undefined;
+  mocks.pendingCountByEnv.clear();
   mocks.environments = [];
   mocks.serverConfigs.clear();
   mocks.overview = null;
@@ -812,6 +817,35 @@ it("shows a connecting state while the Bot environment reconnects", () => {
 
   expect(container.textContent).toContain("Connecting to Gmac Air");
   expect(container.textContent).not.toContain("Starting 七喜");
+});
+
+it("honors a deep-linked environmentId route param and reads that host's pending count", () => {
+  mocks.environments = [
+    { environmentId: "env:a", connectionState: "connected" },
+    { environmentId: "env:b", connectionState: "connected" },
+  ];
+  mocks.serverConfigs.set("env:a", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Alpha", botThreadId: null },
+    environment: { label: "Machine A" },
+  });
+  mocks.serverConfigs.set("env:b", {
+    settings: { ...DEFAULT_SERVER_SETTINGS, botEnabled: true, botName: "Beta", botThreadId: null },
+    environment: { label: "Machine B" },
+  });
+  mocks.preferredEnvironmentId = "env:a";
+  mocks.pendingCountByEnv.set("env:a", 0);
+  mocks.pendingCountByEnv.set("env:b", 4);
+
+  renderScreen("env:b");
+
+  expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
+  expect(container.textContent).toContain("Machine B · 4 need your call");
+
+  // Also works when no preferred environment is saved and Machine A is the default.
+  mocks.preferredEnvironmentId = null;
+  renderScreen("env:b");
+  expect(container.querySelector('[data-testid="appbar-title"]')?.textContent).toBe("Beta");
+  expect(container.textContent).toContain("Machine B · 4 need your call");
 });
 
 // Keep fixture imports referenced for type checking.

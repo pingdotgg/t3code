@@ -226,6 +226,19 @@ export interface BotInboxPrimaryPermissions {
 }
 
 /**
+ * Live-derived requests, deliveries, and persisted triage cards are not dismissed through the
+ * generic inbox dismiss RPC (triage uses its own ignore flow; requests and deliveries clear live).
+ */
+export function canDismissBotRouterInboxItem(item: Pick<BotRouterInboxItem, "kind">): boolean {
+  return (
+    item.kind !== "approval" &&
+    item.kind !== "user_input" &&
+    item.kind !== "delivery_attention" &&
+    item.kind !== "triage_proposal"
+  );
+}
+
+/**
  * Web and mobile must agree on which single action is primary for a card. Kept pure so both
  * surfaces render the same hierarchy without comparing translated labels.
  */

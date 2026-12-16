@@ -85,7 +85,7 @@ import { BotIssueTriageService, canonicalizeIssueUrl } from "./BotIssueTriageSer
 import { BotLaneStateStore } from "./BotLaneStateStore.ts";
 import { deriveDeliveryAttention } from "./botDeliveryDerivation.ts";
 import { resolveBotModelSelection, resolveRuntimeModeForProvider } from "./BotService.ts";
-import { BOT_FOLDER } from "./botCharter.ts";
+import { resolveBotWorkspaceDir } from "./botCharter.ts";
 
 const MAX_INBOX_ITEMS = 100;
 const MAX_DELIVERY_BLOCKERS = 20;
@@ -385,9 +385,11 @@ const make = Effect.gen(function* () {
 
   const inboxStatePath = Effect.fnUntraced(function* () {
     const scratchRoot = yield* managedFolders.scratchRoot;
-    const botWorkspaceDir = Option.isSome(scratchRoot)
-      ? path.join(scratchRoot.value, BOT_FOLDER)
-      : path.resolve(config.baseDir, BOT_FOLDER);
+    const botWorkspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
     return path.join(botWorkspaceDir, "router-inbox-state.json");
   });
 
@@ -894,9 +896,11 @@ const make = Effect.gen(function* () {
       };
     }
     const scratchRoot = yield* managedFolders.scratchRoot;
-    const workspaceDir = Option.isSome(scratchRoot)
-      ? path.join(scratchRoot.value, BOT_FOLDER)
-      : path.resolve(config.baseDir, BOT_FOLDER);
+    const workspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
     return {
       projectId: botShell.projectId,
       workspaceDir,

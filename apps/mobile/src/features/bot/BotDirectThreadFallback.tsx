@@ -6,7 +6,7 @@ import { useGT } from "gt-react-native";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { Inspector, useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
-import type { BotTabChromeProps } from "../threads/ThreadRouteScreen";
+import type { BotTabChromeProps } from "./bot-tab-chrome.types";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { BotMemorySheet } from "./BotMemorySheet";
 import { BotMissionInspector, type BotMissionTab } from "./BotMissionInspector";

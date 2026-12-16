@@ -1,28 +1,11 @@
 import {
   buildBotSupervisionPatch,
-  contractLinePreview,
-  countOpenCircuits,
-  countWatchdogAttention,
   filterNonBotProjects,
   isBotSupervisionEligible,
-  isBotSupervisionThreadEligible,
   isBotThread,
   isThreadSupervisedByBot,
-  parseLaneContract,
-  rankWatchdogTargets,
-  summarizeBotStatus,
-  watchdogTone,
-  withBotTarget,
-  type BotStatusSummary,
-  type BotSupervisionThread,
-  type LaneContractSummary,
-  type WatchdogTone,
 } from "@t3tools/client-runtime/bot";
-import {
-  rankBotRouterInboxItems,
-  resolveBotSupervisionLaneState,
-  type BotSupervisionLaneState,
-} from "@t3tools/client-runtime/bot-inbox";
+import { rankBotRouterInboxItems } from "@t3tools/client-runtime/bot-inbox";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -31,7 +14,6 @@ import {
   DEFAULT_BOT_ICON,
   type BotIconId,
   type BotRouterInboxItem,
-  type BotSupervisionLaneSummary,
   type EnvironmentId,
   type ServerSettings,
   type WechatState,
@@ -225,28 +207,10 @@ export function formatMobileCompactAge(
   return `${Math.floor(hours / 24)}d`;
 }
 
-export type MobileLaneContractSummary = LaneContractSummary;
-export const parseMobileLaneContract = parseLaneContract;
-
-export const mobileContractLinePreview = contractLinePreview;
-export const withMobileBotTarget = withBotTarget;
-
-export type MobileWatchdogTone = WatchdogTone;
-export const mobileWatchdogTone = watchdogTone;
-
-export const rankMobileWatchdogTargets = rankWatchdogTargets;
-export const countMobileWatchdogAttention = countWatchdogAttention;
-export const countMobileOpenCircuits = countOpenCircuits;
-
 export function rankMobileInboxItems(items: readonly BotRouterInboxItem[]): BotRouterInboxItem[] {
   return rankBotRouterInboxItems(items);
 }
 
-export type MobileBotStatus = BotStatusSummary;
-export const summarizeMobileBotStatus = summarizeBotStatus;
-
-export type MobileBotSupervisionThread = BotSupervisionThread;
-export const isMobileBotSupervisionThreadEligible = isBotSupervisionThreadEligible;
 export const isMobileBotSupervisionEligible = isBotSupervisionEligible;
 export const isMobileThreadSupervisedByBot = isThreadSupervisedByBot;
 export const buildMobileBotSupervisionPatch = buildBotSupervisionPatch;
@@ -265,15 +229,4 @@ export function filterMobileNonBotProjects<
   serverConfigs: ReadonlyMap<EnvironmentId, { readonly settings: ServerSettings }>,
 ): P[] {
   return filterNonBotProjects(projects, threads, serverConfigs);
-}
-
-export const BOT_LANE_DOT_CLASS: Readonly<Record<BotSupervisionLaneState, string>> = {
-  failed: "bg-danger-foreground",
-  attention: "bg-warning-foreground",
-  running: "bg-adaptive-emerald-600-400",
-  idle: "bg-foreground-muted/50",
-};
-
-export function botLaneDotClass(lane: BotSupervisionLaneSummary): string {
-  return BOT_LANE_DOT_CLASS[resolveBotSupervisionLaneState(lane)];
 }

@@ -213,19 +213,21 @@ export function activeBotPendingDecisionCount(
   return resolveBotPendingDecisionCount(overview);
 }
 
-export function useActiveBotPendingCount(): number {
+export function useActiveBotPendingCount(environmentId?: EnvironmentId | null): number {
   const target = useActiveBotTarget();
+  const targetEnvironmentId =
+    environmentId !== undefined ? environmentId : (target?.environmentId ?? null);
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
   const connected =
-    target !== null &&
+    targetEnvironmentId !== null &&
     environments.some(
       (environment) =>
-        environment.environmentId === target.environmentId &&
+        environment.environmentId === targetEnvironmentId &&
         environment.connectionState === "connected",
     );
   const queryAtom =
-    connected && target !== null
-      ? serverEnvironment.botRouterOverview({ environmentId: target.environmentId, input: {} })
+    connected && targetEnvironmentId !== null
+      ? serverEnvironment.botRouterOverview({ environmentId: targetEnvironmentId, input: {} })
       : EMPTY_BOT_ROUTER_OVERVIEW_ATOM;
   const result = useAtomValue(
     queryAtom as Atom.Atom<AsyncResult.AsyncResult<BotRouterOverviewSnapshot | null, unknown>>,

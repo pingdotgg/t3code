@@ -1,5 +1,6 @@
 import {
   BOT_ROUTER_INBOX_KIND_LABELS,
+  canDismissBotRouterInboxItem,
   type BotRouterUpdateGroup,
 } from "@t3tools/client-runtime/bot-inbox";
 import { partitionBotLedgerItems } from "@t3tools/client-runtime/bot-ledger";
@@ -149,10 +150,7 @@ function CompactDecisionCard({
           : gt`All required pull requests for #${{ issueId: delivery.issueId }} are merged; create an MCM plan for ${{ count: delivery.changedServices }} changed services or skip release to finish.`
       : null;
   const summaryBody = awaitingPlanBody ?? item.summary;
-  const canDismissItem =
-    inbox.permissions.canDismiss &&
-    item.kind !== "delivery_attention" &&
-    item.kind !== "triage_proposal";
+  const canDismissItem = inbox.permissions.canDismiss && canDismissBotRouterInboxItem(item);
   const showRefreshInMenu =
     delivery !== undefined &&
     delivery.canRefreshDelivery &&

@@ -37,6 +37,8 @@ const state = vi.hoisted(() => ({
   configs: new Map() as ReadonlyMap<string, unknown>,
   settings: null as Record<string, unknown> | null,
   memoryContent: "- Remember the deploy checklist\n",
+  canActOnTriage: true,
+  queryKinds: [] as string[],
   commands: {} as Record<string, ReturnType<typeof vi.fn>>,
   toasts: [] as unknown[],
   refreshOverview: vi.fn(),
@@ -55,7 +57,8 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomValue: (() => true) as never,
+  useAtomValue: ((atom: { readonly kind?: string }) =>
+    atom?.kind === "actOnTriage" ? state.canActOnTriage : true) as never,
 }));
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -66,6 +69,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: ((atom: { readonly __kind?: string } | null) => {
+    if (atom?.__kind !== undefined) state.queryKinds.push(atom.__kind);
     const base = {
       dataUpdatedAt: 1,
       error: null as string | null,
@@ -327,6 +331,8 @@ function reset(overrides: { readonly settings?: Record<string, unknown> } = {}) 
   ];
   state.configs = new Map([[ENV, { settings: state.settings, workItems: true }]]);
   state.memoryContent = "- Remember the deploy checklist\n";
+  state.canActOnTriage = true;
+  state.queryKinds = [];
   state.commands = {};
   state.toasts = [];
   state.refreshOverview.mockClear();
@@ -477,7 +483,7 @@ it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
 
   await userEvent.click(page.getByRole("button", { name: "1 attention" }));
   await expect.element(page.getByText("Bot self-check")).toBeVisible();
-  await userEvent.click(page.getByRole("button", { name: "Probe now" }));
+  await userEvent.click(page.getByRole("button", { name: "Refresh" }));
   expect(state.refreshWatchdog).toHaveBeenCalledTimes(1);
   await expect.element(page.getByRole("link", { name: "Full diagnostics" })).toBeVisible();
 
@@ -531,4 +537,49 @@ it("opens Memory & instructions in a slide-over drawer and switches tabs", async
 
   await userEvent.click(page.getByRole("button", { name: "Standing instructions" }));
   await expect.element(page.getByText("Always keep changes small.")).toBeVisible();
+});
+
+it("keeps triage details expandable for read-only viewers and defers fleet queries off the queue tab", async () => {
+  reset();
+  state.canActOnTriage = false;
+  state.overview = overview([
+    {
+      id: "triage:ro",
+      kind: "triage_proposal",
+      targetThreadId: null,
+      targetTitle: "Check the invoice job",
+      laneThreadId: null,
+      summary: "New issue needs review.",
+      detail: null,
+      requestId: null,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      resolvedAt: null,
+      triage: {
+        projectId: PROJECT_ID,
+        projectTitle: "Project One",
+        tracker: "github",
+        host: "github.com",
+        scope: "org/repo",
+        issueKey: "99",
+        displayKey: "#99",
+        issueUrl: "https://github.com/org/repo/issues/99",
+        title: "Check the invoice job",
+        problemSummary: "Invoice sync skipped yesterday.",
+        suspectedFiles: ["src/invoice.ts"],
+        missingInfo: "Missing tenant id",
+        clarificationPrompt: "",
+      },
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  expect(state.queryKinds).not.toContain("watchdog");
+  expect(state.queryKinds).not.toContain("workItems");
+
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  await expect.element(page.getByRole("menuitem", { name: "Details" })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Clarify");
+  expect(screen.container.textContent).not.toContain("Ignore");
+  await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+  await expect.element(page.getByText("src/invoice.ts")).toBeVisible();
 });

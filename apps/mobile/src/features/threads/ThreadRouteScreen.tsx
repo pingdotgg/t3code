@@ -11,7 +11,6 @@ import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTu
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar } from "../../components/ui/AppBar";
-import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
   StackActions,
   useIsFocused,
@@ -63,6 +62,8 @@ import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vc
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { BotDirectThreadFallback } from "../bot/BotDirectThreadFallback";
+import type { BotTabChromeProps } from "../bot/bot-tab-chrome.types";
+export type { BotTabChromeProps } from "../bot/bot-tab-chrome.types";
 import { useBarOverlap } from "../../components/ui/useBarInset";
 import { Platform, Pressable, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
@@ -192,19 +193,6 @@ const UNREACHABLE_WAIT_SETTLE_MS = 1_000;
 
 // The inspector pane's bar belongs to ThreadInspectorHeader; the fallback must not draw its own.
 const InspectorHeaderShownContext = createContext(false);
-
-export interface BotTabChromeProps {
-  readonly title: string;
-  readonly subtitle?: string | null;
-  readonly actions: ReadonlyArray<AppBarAction>;
-  readonly menus?: ReadonlyArray<AppBarMenu>;
-  /** In-stream Bot decision cards; the thread feed renders it at the end of the conversation. */
-  readonly feedFooter?: ReactNode;
-  /** The queue dock drawn directly above the composer. */
-  readonly composerAccessory?: ReactNode;
-  /** Compact one-line pending queue banner drawn directly below the AppBar. */
-  readonly topBanner?: ReactNode;
-}
 
 function BotTopBannerSlot(props: { readonly banner?: ReactNode }) {
   const overlap = useBarOverlap();

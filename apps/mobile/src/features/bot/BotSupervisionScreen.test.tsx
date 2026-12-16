@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId, WorkItemId } from "@t3tools/contracts";
-import { act, type ReactNode } from "react";
+import { act, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -24,6 +24,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     serverConfigs: new Map() as ReadonlyMap<string, { readonly settings: unknown }>,
     onOpenThread: vi.fn(),
     appendDraft: vi.fn(),
+    updateSupervision: vi.fn(async () => ({ _tag: "Success", value: {} })),
     mailbox: {} as Record<string, ReturnType<typeof vi.fn>>,
     commands: {} as Record<string, ReturnType<typeof vi.fn>>,
     canRespond: true,
@@ -316,9 +317,13 @@ vi.mock("../../state/use-composer-drafts", () => ({
   appendComposerDraftText: mocks.appendDraft,
   getComposerDraftSnapshot: () => ({ text: "" }),
 }));
+// oxlint-disable-next-line t3code/no-mock-soup-in-tests -- isolates the serialized supervision updater inside this mocked harness.
+vi.mock("./botSupervisionUpdates", () => ({
+  updateMobileBotSupervision: (...args: unknown[]) =>
+    (mocks.updateSupervision as (...args: unknown[]) => unknown)(...args),
+}));
 
-import { BotMissionInspector } from "./BotMissionInspector";
-import { BotSupervisionScreen } from "./BotSupervisionScreen";
+import { BotMissionInspector, type BotMissionTab } from "./BotMissionInspector";
 
 const ENV = EnvironmentId.make("env:1");
 const PROJECT = ProjectId.make("proj:1");
@@ -524,6 +529,8 @@ beforeEach(() => {
   mocks.serverConfigs = new Map([[ENV, { settings: fleetSettings }]]);
   mocks.onOpenThread.mockClear();
   mocks.appendDraft.mockClear();
+  mocks.updateSupervision.mockReset();
+  mocks.updateSupervision.mockResolvedValue({ _tag: "Success", value: {} });
   mocks.canRespond = true;
   mocks.commands = {};
   mocks.mailbox = {};
@@ -532,18 +539,21 @@ afterEach(() => {
   act(() => root.unmount());
 });
 
-const renderPanel = () =>
-  act(() =>
-    root.render(
-      <BotSupervisionScreen
-        embedded
-        environmentId={ENV}
-        botName="Bot"
-        onClose={() => {}}
-        onOpenThread={mocks.onOpenThread}
-      />,
-    ),
+function StatefulMissionInspector() {
+  const [activeTab, setActiveTab] = useState<BotMissionTab>("queue");
+  return (
+    <BotMissionInspector
+      embedded
+      environmentId={ENV}
+      botName="Bot"
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      onOpenThread={mocks.onOpenThread}
+    />
   );
+}
+
+const renderPanel = () => act(() => root.render(<StatefulMissionInspector />));
 
 const renderInspector = () =>
   act(() =>
@@ -601,6 +611,7 @@ describe("BotMissionInspector queue tab", () => {
     expect(buttonByLabel("Allow")).toBeDefined();
     expect(buttonByLabel("Decline")).toBeDefined();
     expect(buttonByLabel("Allow for session")).toBeDefined();
+    expect(menuButton("dismiss")).toBeNull();
 
     await act(async () => buttonByLabel("Allow")!.click());
     expect(respondApproval).toHaveBeenCalledWith({
@@ -876,9 +887,9 @@ describe("BotMissionInspector fleet tab", () => {
     expect(health).toBeDefined();
     act(() => health!.click());
     expect(container.textContent).toContain("Bot self-check");
-    expect(buttonByLabel("Probe now")).toBeDefined();
+    expect(buttonByLabel("Refresh")).toBeDefined();
     mocks.refresh.mockClear();
-    act(() => buttonByLabel("Probe now")!.click());
+    act(() => buttonByLabel("Refresh")!.click());
     expect(mocks.refresh).toHaveBeenCalled();
   });
 
@@ -938,8 +949,6 @@ describe("BotMissionInspector fleet tab", () => {
   });
 
   it("opens a thread from the fleet row and pauses supervision from the drawer", async () => {
-    const updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
-    mocks.commands.updateSettings = updateSettings;
     mocks.threadShells = [threadShell()];
     mocks.overview = {
       ...overview,
@@ -967,17 +976,54 @@ describe("BotMissionInspector fleet tab", () => {
     act(() => buttonByLabel("Supervision")!.click());
     expect(container.textContent).toContain("No supervision events yet.");
     await act(async () => buttonByLabel("Pause supervision")!.click());
-    expect(updateSettings).toHaveBeenCalledWith({
+    expect(mocks.updateSupervision).toHaveBeenCalledWith(ENV, THREAD, "pause");
+  });
+
+  it("offers Unmute inside the drawer for a muted row whose circuit is closed", async () => {
+    const runAction = vi.fn(async () => ({ _tag: "Success", value: { ok: true } }));
+    mocks.commands.watchdogAction = runAction;
+    mocks.watchdog = {
+      enabled: true,
+      botTarget: null,
+      targets: [
+        {
+          threadId: THREAD,
+          title: "Quiet work",
+          targetKind: "supervised_thread",
+          healthStatus: "muted",
+          circuitState: "closed",
+          faultKind: null,
+          recoveryCount: 0,
+          maxRecoveryAttempts: 3,
+          lastErrorFingerprint: null,
+          lastErrorSummary: null,
+          nextRetryAt: null,
+          mutedUntil: "2099-01-01T00:00:00Z",
+          lastCheckedAt: "2026-01-01T00:00:00Z",
+          lastRecoveredAt: null,
+          lanePath: null,
+          confirmationReason: null,
+          tier2Status: "disabled",
+          tier2CheckedAt: null,
+          tier2Summary: null,
+        },
+      ],
+      logs: [],
+      updatedAt: "2026-01-01T00:00:00Z",
+      tier1IntervalSeconds: 45,
+    };
+    mocks.threadShells = [threadShell({ title: "Quiet work" })];
+    openFleet();
+
+    act(() => buttonByLabel("Supervision")!.click());
+    await act(async () => buttonByLabel("Unmute")!.click());
+    expect(runAction).toHaveBeenCalledWith({
       environmentId: ENV,
-      input: {
-        patch: { botExcludedThreadIds: [THREAD], botWatchedThreadIds: [] },
-      },
+      input: { threadId: THREAD, action: "unmute" },
     });
   });
 
   it("collapses paused supervision and resumes with one click", async () => {
-    const updateSettings = vi.fn(async () => ({ _tag: "Success", value: {} }));
-    mocks.commands.updateSettings = updateSettings;
     mocks.serverConfigs = new Map([
       [
         ENV,
@@ -998,12 +1044,7 @@ describe("BotMissionInspector fleet tab", () => {
     expect(container.textContent).not.toContain("Resume");
     act(() => buttonContaining("Paused supervision")!.click());
     await act(async () => buttonByLabel("Resume")!.click());
-    expect(updateSettings).toHaveBeenCalledWith({
-      environmentId: ENV,
-      input: {
-        patch: { botExcludedThreadIds: [], botWatchedThreadIds: [THREAD] },
-      },
-    });
+    expect(mocks.updateSupervision).toHaveBeenCalledWith(ENV, THREAD, "resume");
   });
 
   it("lists todos with Start thread and Archive and creates a todo from the dock", async () => {
@@ -1078,17 +1119,6 @@ describe("BotMissionInspector fleet tab", () => {
       }),
     });
   });
-});
-
-describe("BotSupervisionScreen wrapper", () => {
-  it("renders the shared mission panel and opens threads through the route callback", () => {
-    renderPanel();
-    expect(buttonByLabel("Needs your call")).toBeDefined();
-    expect(container.textContent).toContain("Fix the narrow card");
-    act(() => menuButton("details")!.click());
-    expect(container.textContent).toContain("The card overflows on narrow screens.");
-  });
-
   it("keeps the Missing row out of triage details when nothing is missing", async () => {
     mocks.overview = {
       ...overview,

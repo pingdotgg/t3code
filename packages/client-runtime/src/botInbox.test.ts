@@ -18,6 +18,7 @@ import {
   BOT_ROUTER_INBOX_KIND_LABELS,
   BOT_SUPERVISION_LANE_ERROR_LABEL,
   BOT_SUPERVISION_VIEWS,
+  canDismissBotRouterInboxItem,
   compareBotSupervisionLanes,
   formatBotInboxPrimaryActionLabel,
   formatBotInboxSettledActionLabel,
@@ -438,6 +439,19 @@ describe("bot inbox action labels", () => {
     for (const kind of Object.keys(expected) as BotInboxActionKind[]) {
       expect(formatBotInboxSettledActionLabel(kind)).toBe(expected[kind]);
     }
+  });
+
+  it("only allows dismissing persisted inbox kinds, never live-derived or triage items", () => {
+    expect(canDismissBotRouterInboxItem({ kind: "approval" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "user_input" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "delivery_attention" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "triage_proposal" })).toBe(false);
+    expect(canDismissBotRouterInboxItem({ kind: "lane_attention" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "issue_create_confirm" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "watchdog_circuit_open" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "watchdog_confirmation" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "milestone_ready" })).toBe(true);
+    expect(canDismissBotRouterInboxItem({ kind: "mention" })).toBe(true);
   });
 
   it("counts pending decisions from the router overview for shared badges", () => {

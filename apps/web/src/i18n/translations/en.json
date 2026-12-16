@@ -8735,10 +8735,9 @@
   "76b63f4fcd986e04": "Memory & instructions",
   "d336bdb0ec5d0dcb": ["Persistent notes and standing rules for ", ["name"], "."],
   "e749183a72c72396": "Memory and instructions",
-  "9a7160012020a576": "Memory",
+  "11bb353b70461541": "Memory",
   "14b7df4c939f4784": "Could not save memory note",
   "6878cea65f1d7cbd": "Could not update Bot memory",
-  "11bb353b70461541": "Memory",
   "114765cb2e0986c8": "Add memory note",
   "c926a2c4934610fb": "Edit MEMORY.md",
   "46e81ea785a740b7": "Remember a preference, convention, or constraint…",
@@ -8800,7 +8799,6 @@
   "e7f1785d27e596ae": ["Could not update ", ["name"], " supervision"],
   "0e3c254f7269f5ca": [["name"], " self-check"],
   "335ad398251af445": ["Recovery ", ["count"]],
-  "a43bb2b7cba9d50b": "Probe now",
   "533ed95fd4e86bd7": "Full diagnostics",
   "2c0767849064ba16": "No active supervision sessions.",
   "c944c3df7077dad9": "Diagnosis",
@@ -14448,6 +14446,7 @@
       }
     ]
   ],
+  "9a7160012020a576": "Memory",
   "5fe784fb6801ba4f": "Read",
   "bee56e236c1fdeee": "Write",
   "bfbd9339bbb8bc6f": "Available when this page runs inside the desktop app.",

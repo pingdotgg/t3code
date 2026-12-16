@@ -168,9 +168,6 @@ function outcomeForItems(
   ) {
     return "failed";
   }
-  if (items.some((item) => item.event.type === "thread.needs_input")) {
-    return "updated";
-  }
   return "completed";
 }
 
@@ -188,12 +185,6 @@ function summaryForItems(items: ReadonlyArray<PendingWakeItem>): typeof TrimmedN
     switch (item.event.type) {
       case "thread.run_settled":
         return TrimmedNonEmptyString.make(`Thread "${item.thread.title}" ${item.event.outcome}`);
-      case "thread.needs_input":
-        return TrimmedNonEmptyString.make(
-          item.event.kind === "approval"
-            ? `Thread "${item.thread.title}" awaits approval`
-            : `Thread "${item.thread.title}" asked a question`,
-        );
       case "pr.watch_wake":
         return TrimmedNonEmptyString.make(
           item.event.summary.trim() || `Watched PR update on "${item.thread.title}"`,
@@ -222,8 +213,6 @@ function formatWakeItem(item: PendingWakeItem, threadLink: string, autoRemediate
         return `- ${threadLink} (${thread.id}): Run failed (runId: ${event.runId}). ${guidance}`;
       }
       return `- ${threadLink} (${thread.id}): Run completed (runId: ${event.runId}). Read the outcome with \`t3_thread_read\` and report concise results or follow up as needed.`;
-    case "thread.needs_input":
-      return `- ${threadLink} (${thread.id}): Waiting for human input (requestId: ${event.requestId}).`;
     case "pr.watch_wake": {
       const prs = event.pullRequests.map((pr) => `${pr.repository}#${pr.number}`).join(", ");
       const guidance = autoRemediate

@@ -18119,6 +18119,22 @@ describe("Bot Wave 2 supervision regressions", () => {
           assert.isNotNull(muted?.mutedUntil);
           assert.isTrue(yield* watchdog.isCircuitOpen(failingId));
           assert.isTrue(yield* watchdog.isMuted(mutedId));
+
+          // Once a mute expires, a completed run must clear the stale mute instead of skipping reset.
+          yield* TestClock.adjust("31 minutes");
+          yield* watchdog.handleThreadMilestone(
+            makeSettledMilestone({
+              threadId: mutedId,
+              projectId,
+              runId: RunId.make("run:muted-expired-done"),
+              outcome: "completed",
+            }),
+          );
+          const unmuted = (yield* watchdog.getSnapshot()).targets.find(
+            (target) => target.threadId === mutedId,
+          );
+          assert.equal(unmuted?.healthStatus, "healthy");
+          assert.isNull(unmuted?.mutedUntil);
         }).pipe(Effect.provide(fixture2.layer));
 
         const resetThreadId = ThreadId.make("thread:watchdog-reset-noop");
