@@ -92,16 +92,9 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail, inspectorRepeatsLabel } from "./V2ItemInspector.logic";
 
-const NO_TARGET_ENVIRONMENT = Atom.make(null);
-const NO_TARGET_THREAD_TITLE = Atom.make<string | null>(null);
-const targetThreadTitleAtomFamily = Atom.family((key: string) => {
-  const [environmentId, threadId] = JSON.parse(key) as [EnvironmentId, ThreadId];
-  const ref = scopeThreadRef(environmentId, threadId);
-  return Atom.make((get) => {
-    const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-    return shell === null ? null : shell.title.trim();
-  }).pipe(Atom.setIdleTTL(5 * 60_000));
-});
+const NO_TARGET = Atom.make(null);
+const readShellTitle = (shell: { readonly title: string } | null) =>
+  shell === null ? null : shell.title.trim();
 const readThreadTitles = (result: AsyncResult.AsyncResult<Record<ThreadId, string>, unknown>) =>
   AsyncResult.getOrElse(result, () => null);
 
@@ -116,14 +109,13 @@ export function useThreadReadTarget(
   const connectionPhase = useAtomValue(
     canNavigate && remote
       ? environmentPresentations.presentationAtom(ref.environmentId)
-      : NO_TARGET_ENVIRONMENT,
+      : NO_TARGET,
     (environment) => environment?.connection.phase ?? null,
   );
   const connected = connectionPhase === "connected";
   const shellTitle = useAtomValue(
-    canNavigate && ref !== null
-      ? targetThreadTitleAtomFamily(JSON.stringify([ref.environmentId, ref.threadId]))
-      : NO_TARGET_THREAD_TITLE,
+    canNavigate && ref !== null ? environmentThreadShells.quietThreadShellAtom(ref) : NO_TARGET,
+    readShellTitle,
   );
   const titles = useEnvironmentQuerySelector(
     canNavigate && ref && shellTitle === null && (!remote || connected)
