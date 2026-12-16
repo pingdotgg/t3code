@@ -260,6 +260,10 @@ export const ProjectMutation = Schema.Union([
     commandId: CommandId,
     projectId: ProjectId,
     force: Schema.optional(Schema.Boolean),
+    // The threads a confirm counted: a forced delete refuses when the project gained one since.
+    expectedThreadIds: Schema.optional(Schema.Array(ThreadId)),
+    // The shell sequence those threads were read at: a thread changed after it was not confirmed.
+    snapshotSequence: Schema.optional(NonNegativeInt),
   }),
 ]);
 export type ProjectMutation = typeof ProjectMutation.Type;
@@ -335,7 +339,7 @@ export const ProjectSearchContentsResult = Schema.Struct({
 export type ProjectSearchContentsResult = typeof ProjectSearchContentsResult.Type;
 
 export const ProjectListEntriesInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  cwd: NonBlankString,
   directoryPath: Schema.optional(Schema.String),
 });
 export type ProjectListEntriesInput = typeof ProjectListEntriesInput.Type;
@@ -406,7 +410,7 @@ export class ProjectSearchEntriesError extends Schema.TaggedError<ProjectSearchE
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(
     props: ProjectEntriesFailureContext & {
       readonly cwd: string;
@@ -437,7 +441,7 @@ export class ProjectSearchContentsError extends Schema.TaggedError<ProjectSearch
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(
     props: ProjectEntriesFailureContext & {
       readonly cwd: string;
@@ -457,16 +461,16 @@ export class ProjectSearchContentsError extends Schema.TaggedError<ProjectSearch
 export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntriesError>()(
   "ProjectListEntriesError",
   {
-    cwd: Schema.optional(TrimmedNonEmptyString),
+    cwd: Schema.optional(NonBlankString),
     failure: Schema.optional(ProjectEntriesFailure),
-    normalizedCwd: Schema.optional(TrimmedNonEmptyString),
+    normalizedCwd: Schema.optional(NonBlankString),
     timeout: Schema.optional(TrimmedNonEmptyString),
     detail: Schema.optional(TrimmedNonEmptyString),
     message: TrimmedNonEmptyString,
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(props: ProjectEntriesFailureContext & { readonly cwd: string }) {
     super({
       ...props,
@@ -543,7 +547,7 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(props: ProjectFileFailureContext) {
     super({
       ...props,
@@ -608,7 +612,7 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
-  // @effect-diagnostics-next-line overriddenSchemaConstructor:off
+  // oxlint-disable-next-line effecttsgo/overridden-schema-constructor -- derives `message` from the other fields so callers do not pass it
   constructor(props: ProjectFileFailureContext) {
     super({
       ...props,
