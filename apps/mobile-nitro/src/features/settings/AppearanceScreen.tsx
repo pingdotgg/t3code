@@ -102,6 +102,18 @@ const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
   },
 ];
 
+const fontSizeFormats = new Map<string, Intl.NumberFormat>();
+
+/** Terminal font sizes have one decimal; Hermes takes milliseconds to build a formatter. */
+function fontSizeFormat(locale: string) {
+  let format = fontSizeFormats.get(locale);
+  if (format === undefined) {
+    format = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    fontSizeFormats.set(locale, format);
+  }
+  return format;
+}
+
 function themeName(
   option: { readonly id: string; readonly label: string },
   resolve: MessageResolver,
@@ -126,18 +138,15 @@ function Bar(props: {
   readonly color: string;
   readonly trailing?: boolean;
 }) {
-  const bar = (
+  return (
     <View
-      layout={{ flex: props.fraction, height: props.height }}
+      layout={{
+        width: `${props.fraction * 100}%`,
+        height: props.height,
+        alignSelf: props.trailing ? "flex-end" : "flex-start",
+      }}
       style={{ background: props.color, cornerRadius: props.height / 2 }}
     />
-  );
-  const rest = <View layout={{ flex: 1 - props.fraction }} />;
-  return (
-    <View layout={{ flexDirection: "row" }}>
-      {props.trailing ? rest : bar}
-      {props.trailing ? bar : rest}
-    </View>
   );
 }
 
@@ -151,16 +160,16 @@ function PreviewPane(props: { readonly tokens: Theme }) {
         style={{ background: t.card }}
       >
         <View layout={{ width: 5, height: 5 }} style={{ background: t.primary, cornerRadius: 3 }} />
-        <View layout={{ flex: 1, height: 3 }} style={{ background: t.tertiary, cornerRadius: 2 }} />
+        <View layout={{ flex: 1, height: 3 }} style={{ background: t.muted, cornerRadius: 2 }} />
       </View>
       <View layout={{ flex: 1, justifyContent: "space-between", padding: 4 }}>
         <View layout={{ gap: 3 }}>
-          <Bar fraction={0.72} height={5} color={t.subtle} />
-          <Bar fraction={0.46} height={5} color={t.subtle} />
+          <Bar fraction={0.72} height={5} color={t.subtleStrong} />
+          <Bar fraction={0.46} height={5} color={t.subtleStrong} />
         </View>
         <View layout={{ gap: 3, paddingBottom: 6 }}>
           <Bar fraction={0.78} height={10} color={t.userBubble} trailing />
-          <Bar fraction={0.38} height={3} color={t.tertiary} trailing />
+          <Bar fraction={0.38} height={3} color={t.muted} trailing />
         </View>
       </View>
     </View>
@@ -188,7 +197,7 @@ function ModeCard(props: {
     >
       <View
         layout={{ width: 56, height: 96, alignSelf: "center", padding: 3, borderWidth: 1.5 }}
-        style={{ borderColor: theme.border, cornerRadius: 16, background: theme.sheet }}
+        style={{ borderColor: theme.border, cornerRadius: 16, background: theme.drawer }}
       >
         <View
           layout={{ flex: 1, flexDirection: "row", overflow: "hidden" }}
@@ -205,7 +214,7 @@ function ModeCard(props: {
       <Text
         fontSize={16}
         fontWeight={props.selected ? "bold" : "regular"}
-        color={props.selected ? theme.foreground : theme.secondary}
+        color={props.selected ? theme.foreground : theme.muted}
         textAlign="center"
       >
         {props.label}
@@ -214,16 +223,30 @@ function ModeCard(props: {
   );
 }
 
-function previewColorsFor(
+const orbGradients = new Map<string, readonly [string, string, string]>();
+
+/** The orb's gradient stops: its accent and action colors over its mixed base. */
+function orbGradient(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
 ) {
-  if (themeId === "material-you" && systemPalettes !== null) {
-    const p = systemPalettes[appearance];
-    return { canvas: p.surface, accent: p.tertiary, messageAction: p.primary };
+  const system =
+    themeId === "material-you" && systemPalettes !== null ? systemPalettes[appearance] : null;
+  const key =
+    system === null
+      ? `${themeId}:${appearance}`
+      : `${themeId}:${appearance}:${system.surface}:${system.tertiary}:${system.primary}`;
+  let stops = orbGradients.get(key);
+  if (stops === undefined) {
+    const colors =
+      system === null
+        ? getMobileThemePreviewColors(themeId, appearance)
+        : { canvas: system.surface, accent: system.primary, messageAction: system.tertiary };
+    stops = [colors.accent, mixThemePreviewBase(colors, appearance), colors.messageAction];
+    orbGradients.set(key, stops);
   }
-  return getMobileThemePreviewColors(themeId, appearance);
+  return stops;
 }
 
 /** The theme's preview orb: its accent and action colors over its mixed base. */
@@ -235,7 +258,7 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const colors = previewColorsFor(props.themeId, props.appearance, props.systemPalettes);
+  const stops = orbGradient(props.themeId, props.appearance, props.systemPalettes);
   return (
     <Pressable
       onPress={props.onPress}
@@ -255,11 +278,7 @@ function Orb(props: {
             props.appearance === "dark" ? "rgba(255, 255, 255, 0.14)" : "rgba(0, 0, 0, 0.1)",
           background: {
             type: "linear-gradient",
-            colors: [
-              colors.accent,
-              mixThemePreviewBase(colors, props.appearance),
-              colors.messageAction,
-            ],
+            colors: [...stops],
             locations: [0, 0.55, 1],
             start: { x: 0.15, y: 0.1 },
             end: { x: 0.9, y: 1 },
@@ -283,7 +302,7 @@ function Orb(props: {
           <Icon
             name={props.appearance === "light" ? "sun.max" : "moon"}
             size={12}
-            color={theme.foreground}
+            color={theme.icon}
           />
         </View>
       ) : null}
@@ -369,7 +388,7 @@ function FontSizeSliderRow(props: {
         <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
           {props.label}
         </Text>
-        <Text fontSize={15} color={theme.secondary}>
+        <Text fontSize={15} color={theme.muted}>
           {props.valueLabel}
         </Text>
       </View>
@@ -452,7 +471,7 @@ function FontMenuRow<Id extends string>(props: {
       <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
         {props.label}
       </Text>
-      <Text fontSize={15} color={theme.secondary}>
+      <Text fontSize={15} color={theme.muted}>
         {selected === undefined ? "" : m(selected.label)}
       </Text>
       <Icon name="chevron.up.chevron.down" size={12} color={theme.chevron} />
@@ -554,10 +573,7 @@ export function AppearanceScreen() {
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
-  const terminalFontSizeFormat = new Intl.NumberFormat(locale, {
-    minimumFractionDigits: 1,
-    maximumFractionDigits: 1,
-  });
+  const terminalFontSizeFormat = fontSizeFormat(locale);
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
   const availableThemes = MOBILE_THEME_OPTIONS.filter(

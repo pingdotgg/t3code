@@ -15,7 +15,7 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
+import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import {
@@ -523,10 +523,9 @@ function LinkedThreadsRow(props: Rows["linkedThreads"]) {
 /** apps/mobile's WorkflowRunsAbout under the linked threads: the runs about this issue. */
 function WorkflowRunsRow(props: Rows["workflowRuns"]) {
   const { params } = useIssueContext();
-  const { environmentId, input } = issueTarget(params);
+  const { input } = issueTarget(params);
   return (
     <WorkflowRunsAbout
-      environmentId={environmentId}
       item={{
         subject: props.detail.url,
         issue: { ...input, host: params.host ?? props.detail.host },
@@ -652,10 +651,12 @@ function EventRow(props: Rows["event"]) {
       }}
     >
       <Avatar actor={event.actor} size={18} />
-      <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
+      <Text fontSize={12} color={theme.muted} numberOfLines={0} layout={{ flex: 1 }}>
         {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
-      {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
+      {source === undefined ? null : (
+        <Icon name="arrow.up.right" size={10} color={theme.primaryText} />
+      )}
       <Text fontSize={11} color={theme.tertiary}>
         {relativeTime(event.createdAt, props.nowMs)}
       </Text>
@@ -795,7 +796,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
       });
   };
 
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const [rows] = useState(() => new ListDataSource<Rows>());
   const canReact = access?.react === true;
   const shownError = mutationError ?? olderCommentsError ?? (detail ? detailError : null);
 

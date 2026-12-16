@@ -55,6 +55,20 @@ describe("resolveNitroApplicationActiveWakeup", () => {
       }),
     ).toBe("application-active-probe");
   });
+
+  it("does not treat the launch's first activation as a return from the background", () => {
+    const launchedAtMs = 1_700_000_000_000;
+    const input = {
+      nativeBackgroundDurationMs: undefined,
+      fallbackBackgroundedAtMs: launchedAtMs,
+      launchedAtMs,
+    };
+    expect(resolveNitroApplicationActiveWakeup({ ...input, nowMs: launchedAtMs + 300 })).toBeNull();
+    // Started in the background by the system, shown a minute later.
+    expect(resolveNitroApplicationActiveWakeup({ ...input, nowMs: launchedAtMs + 60_000 })).toBe(
+      "application-active-long",
+    );
+  });
 });
 
 describe("createForegroundReturnTracker", () => {

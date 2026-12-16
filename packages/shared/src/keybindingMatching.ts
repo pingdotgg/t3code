@@ -46,9 +46,14 @@ export const EVENT_CODE_SHORTCUT_KEYS: Readonly<Record<string, string>> = {
   Slash: "/",
 };
 
-// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) are absent.
+// macOS US layout Option+letter glyphs (Option+P types "π"). Dead keys (E, I, N, U) report
+// "Dead" alone, but their spacing accent when Cmd is also held (Safari's Cmd+Option+E is "´").
 const US_MAC_OPTION_GLYPH_LETTERS: ReadonlyMap<string, string> = new Map([
   ["å", "a"],
+  ["´", "e"],
+  ["ˆ", "i"],
+  ["˜", "n"],
+  ["¨", "u"],
   ["∫", "b"],
   ["ç", "c"],
   ["∂", "d"],
@@ -121,14 +126,36 @@ export function duplicateSymbolLetterKey(
   return event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
 }
 
+// Shift+"[" types "{" (US, JIS, ABNT2); AltGr and unshifted (Programmer Dvorak) braces stay braces.
+export function shiftedBracketKey(event: Pick<ShortcutEventLike, "key" | "shiftKey" | "altKey">) {
+  if (!event.shiftKey || event.altKey) return undefined;
+  return event.key === "{" ? "[" : event.key === "}" ? "]" : undefined;
+}
+
+// French AZERTY types "." on Shift+Comma. Dvorak puts comma and period on
+// letter keys, where falling back to Ctrl+Shift+E would open the effort picker.
+export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
+  if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return undefined;
+  if (event.code === "Comma" && event.key === ".") return ",";
+  if (!event.code?.startsWith("Key")) return undefined;
+  return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
   allowDottedIFallback = false,
 ): Set<string> {
+  const punctuation = ctrlShiftPunctuationKey(event);
+  if (punctuation) {
+    // Keep saved Dvorak "<" and ">" bindings. On AZERTY, "." would match the opposite direction.
+    return new Set(event.key === "." ? [punctuation] : [punctuation, event.key]);
+  }
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
+  const bracketKey = shiftedBracketKey(event);
+  if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
   const typesCharacter = event.key.length === 1 || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
@@ -174,7 +201,9 @@ export function createKeybindingShortcutMatcher(
   const isMac = isMacPlatform(platform);
   const letterKey = duplicateSymbolLetterKey(event, keyboardLayoutMap);
   const keys =
-    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+    !isMac &&
+    event.getModifierState?.("AltGraph") &&
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
       ? new Set<string>()
       : letterKey
         ? new Set([letterKey])

@@ -73,6 +73,7 @@ describe("agentWorkingDirectories", () => {
         item: { type: "command_execution", input },
       })),
       { sourceThreadId: "thread", sourceItemId: `item-${commands.length}` },
+      "/home/user/project",
     );
 
   it("lists the folders commands above the reply changed into, the latest first", () => {
@@ -87,8 +88,10 @@ describe("agentWorkingDirectories", () => {
         'bash -co "cd /work/ignored-co"',
         "cd -P /work/repo-a # not this; cd /work/commented",
         'cat <<< "text"; cd /work/repo-c\npwd',
+        "cd ~/repo-f:1-2 && cd '~/quoted' && cd ~other/repo",
       ),
     ).toEqual([
+      "/home/user/repo-f:1-2",
       "/work/repo-c",
       "/work/repo-a",
       "/work/repo-e",
@@ -96,6 +99,24 @@ describe("agentWorkingDirectories", () => {
       "/work/my repo",
       "/work/repo-b",
     ]);
+  });
+
+  it("reads cd ~ as the home folder, and cd ~\\folder only in a Windows workspace", () => {
+    expect(directories("cd ~ && cd ~\\ignored")).toEqual(["/home/user"]);
+    expect(
+      agentWorkingDirectories(
+        [
+          {
+            sourceThreadId: "t",
+            sourceItemId: "a",
+            item: { type: "command_execution", input: "cd ~; cd ~\\repo" },
+          },
+          { sourceThreadId: "t", sourceItemId: "b", item: { type: "agent_message" } },
+        ],
+        { sourceThreadId: "t", sourceItemId: "b" },
+        "C:\\Users\\me\\project",
+      ),
+    ).toEqual(["C:\\Users\\me\\repo", "C:\\Users\\me"]);
   });
 });
 

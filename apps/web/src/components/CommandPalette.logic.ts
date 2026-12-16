@@ -39,8 +39,8 @@ import {
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { type ReactNode } from "react";
-import { msg } from "gt-react";
-import { m, type MessageResolver } from "../i18n/messages";
+import { mSource, msg } from "gt-react";
+import type { MessageResolver } from "../i18n/messages";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
@@ -54,7 +54,7 @@ export function buildLinkedThreadActionItems(
     icon: ReactNode;
     runThread: (thread: Pick<SidebarThreadSummary, "environmentId" | "id">) => Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   return input.threads.map((thread) => ({
     kind: "action",
@@ -226,6 +226,8 @@ export interface CommandPaletteItem {
   /** The title as plain text, for searching, when `title` is styled. */
   readonly searchTitle?: string;
   readonly description?: ReactNode;
+  /** Keeps project paths and thread details on their own line. */
+  readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
@@ -392,7 +394,7 @@ export function buildCommandPaletteProjectMetadata(
     readonly projects: ReadonlyArray<Pick<Project, "environmentId" | "title" | "workspaceRoot">>;
     readonly locationByEnvironmentId: ReadonlyMap<EnvironmentId, { readonly label: string }>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ) {
   const searchTerms: string[] = [];
   const environmentLabels = new Set<string>();
@@ -433,6 +435,7 @@ export function buildProjectActionItems(input: {
       ],
       title: project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
+      descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
       ...(pin ? { pin } : {}),
@@ -451,6 +454,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "environmentId"
   | "id"
   | "lineage"
+  | "latestUserMessageAt"
   | "modelSelection"
   | "projectId"
   | "runtime"
@@ -464,7 +468,6 @@ export type BuildThreadActionItemsThread = Pick<
       | "linkedPullRequest"
       | "branchPullRequest"
       | "opens"
-      | "latestUserMessageAt"
       | "latestUserAuthoredMessageAt"
       | "delegatedFrom"
       | "handoff"
@@ -488,7 +491,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
   const visibleThreads = filterSearchableThreads(input.threads);
@@ -524,17 +527,15 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         value: `thread:${thread.environmentId}:${thread.id}`,
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
+        // The shell itself keys the subject cache, so a copy would rebuild it every time.
         threadSearch: threadSearchSubject(
-          {
-            ...thread,
-            latestUserMessageAt: thread.latestUserMessageAt ?? null,
-            opens: thread.opens ?? null,
-          },
+          thread,
           searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,
         description,
+        descriptionBelow: true,
         timestamp: formatRelativeTimeLabel(
           thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
           undefined,
@@ -617,7 +618,7 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     now?: number;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
@@ -787,7 +788,7 @@ export function buildBrowseGroups(
     browseUp: () => void | Promise<void>;
     browseTo: (name: string) => void | Promise<void>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const items: CommandPaletteActionItem[] = [];
 
@@ -861,7 +862,7 @@ export function buildRootGroups(
     actionItems: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>;
     recentThreadItems: ReadonlyArray<CommandPaletteActionItem>;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
   const groups: CommandPaletteGroup[] = [];
   if (input.actionItems.length > 0) {
@@ -879,7 +880,7 @@ export function buildRootGroups(
 
 export function getCommandPaletteInputPlaceholder(
   mode: CommandPaletteMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (mode) {
     case "root":
@@ -933,7 +934,7 @@ export type AddProjectCloneFlow =
 
 export function remoteProjectInputPlaceholder(
   flow: AddProjectCloneFlow | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (!flow) return null;
   if (flow.step === "confirm") return null;
@@ -947,12 +948,12 @@ export function remoteProjectInputPlaceholder(
 
 export function buildPaletteRemoteSourceReadiness(
   discovery: SourceControlDiscoveryResult | null,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): AddProjectRemoteSourceReadiness {
   return buildAddProjectRemoteSourceReadiness(discovery, resolve);
 }
 
-export function errorMessage(error: unknown, resolve: MessageResolver = m): string {
+export function errorMessage(error: unknown, resolve: MessageResolver = mSource): string {
   return (
     (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
     resolve(msg("An error occurred."))

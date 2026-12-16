@@ -1,4 +1,5 @@
 import { FILESYSTEM_METADATA_BATCH_LIMIT } from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/shared/fileLinks";
 import {
   isAbsolutePath,
   isNetworkPath,
@@ -230,8 +231,17 @@ function cdOperands(script: string): Array<string> {
   return operands;
 }
 
-function literalDirectory(operand: string): string | null {
-  const path = /^["']/.test(operand) ? operand.slice(1, -1) : operand;
+function literalDirectory(operand: string, workspaceRoot: string): string | null {
+  // The shell keeps a quoted `~/` as written, so only a bare one means the home folder.
+  const isHome =
+    operand.startsWith("~/") || (isWindowsAbsolutePath(workspaceRoot) && operand.startsWith("~\\"));
+  const path = /^["']/.test(operand)
+    ? operand.slice(1, -1)
+    : operand === "~"
+      ? (expandHomePath("~/", workspaceRoot)?.slice(0, -1) ?? operand)
+      : isHome
+        ? (expandHomePath(operand, workspaceRoot) ?? operand)
+        : operand;
   // The shell would expand these, and only it knows to what.
   if (!isAbsolutePath(path) || /[$`*?[\]{}"']/.test(path)) return null;
   // Search roots are local directories; the server stats each one.
@@ -254,6 +264,7 @@ export function agentWorkingDirectories(
     TimelineItemSource & { readonly item: { readonly type: string; readonly input?: unknown } }
   >,
   reply: TimelineItemSource,
+  workspaceRoot: string,
 ): ReadonlyArray<string> {
   const directories = new Set<string>();
   const replyIndex = items.findIndex(
@@ -263,7 +274,7 @@ export function agentWorkingDirectories(
     const item = items[index]?.item;
     if (item?.type !== "command_execution" || typeof item.input !== "string") continue;
     for (const operand of cdOperands(item.input).reverse()) {
-      const directory = literalDirectory(operand);
+      const directory = literalDirectory(operand, workspaceRoot);
       if (directory !== null) directories.add(directory);
       if (directories.size === FILESYSTEM_METADATA_BATCH_LIMIT) return [...directories];
     }
