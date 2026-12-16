@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -240,6 +240,52 @@ describe("ExpandedImageDialog", () => {
     }
     expect(redPixels).toBeGreaterThan(0);
     expect(bluePixels).toBe(0);
+  });
+
+  it("returns focus to its opener in a thread pop-out when closed", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    // A pop-out's nodes are made by the main document, as `threadPopoutStore` arranges.
+    const opener = document.createElement("button");
+    popoutWindow.document.body.append(opener);
+    opener.focus();
+    const src = document.createElement("canvas").toDataURL("image/png");
+    // Like the real host, closing unmounts the dialog.
+    function Host() {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <ExpandedImageDialog
+          preview={{ images: [{ src, name: "shot.png", mimeType: "image/png" }], index: 0 }}
+          onClose={() => setOpen(false)}
+        />
+      ) : null;
+    }
+
+    await using _screen = await render(
+      createPortal(
+        <OwnerWindowContext value={popoutWindow}>
+          <PortalContainerContext value={popoutWindow.document.body}>
+            <Host />
+          </PortalContainerContext>
+        </OwnerWindowContext>,
+        popoutWindow.document.body,
+      ),
+      { router: false },
+    );
+
+    const closeButton = await vi.waitFor(() => {
+      const button = popoutWindow.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close image preview"]',
+      );
+      if (button === null) throw new Error("waiting for Close image preview button");
+      return button;
+    });
+    await act(async () => {
+      closeButton.click();
+    });
+
+    expect(popoutWindow.document.activeElement).toBe(opener);
   });
 
   it("handles image annotation keyboard shortcuts in a thread pop-out", async () => {
