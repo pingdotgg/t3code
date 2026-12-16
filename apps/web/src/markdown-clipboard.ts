@@ -1201,6 +1201,8 @@ function emptyListBoundary(
       }
       return boundary;
     }
+    // A block copied from its attribute, like a diagram, holds only skipped chrome yet is selected.
+    if (node instanceof Element && node.hasAttribute("data-markdown-copy")) return boundary;
     if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
@@ -1212,14 +1214,8 @@ function emptyListBoundary(
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
     ) {
       boundary = node;
-    } else if (
-      node instanceof Element &&
-      startsLine(node) &&
-      !node.closest("table") &&
-      !node.hasAttribute("data-markdown-copy")
-    ) {
+    } else if (node instanceof Element && startsLine(node) && !node.closest("table")) {
       // A triple-click ends at the start of the next block; cloned, it copies as an empty shell.
-      // A block copied from its attribute, like a diagram, holds only skipped chrome yet is selected.
       boundary = node;
     }
     remaining = next(node);
