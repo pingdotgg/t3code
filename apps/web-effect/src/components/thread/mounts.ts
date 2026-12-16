@@ -20,6 +20,7 @@ import {
   transitionThreadHistoryAutoLoad,
 } from "@t3tools/client-runtime/state/threads";
 import { MessagesSquare, Quote, Volume2 } from "lucide";
+import type { MinimapGutterBand } from "./messages.ts";
 import { createPageScrollController, getTimelinePageScrollKey } from "./pageScroll.ts";
 
 import { findRangesIn, revealFolded } from "../../lib/findRuns.ts";
@@ -806,33 +807,83 @@ export const RevealCitation = Mount.makeStream(
     ),
 );
 
-/** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */
-export const ForwardMinimapWheel = Mount.make(
-  "ForwardMinimapWheel",
+/** apps/web: the arrows fit at 46px; from 48px the rail shows without hover. */
+const minimapGutterBand = (gutter: number): MinimapGutterBand =>
+  gutter >= 48 ? "persistent" : gutter >= 46 ? "navigation" : gutter > 0 ? "narrow" : "none";
+
+/**
+ * apps/web TimelineMinimap's frame: the minimap fills the gutter left of the chat lane, from the
+ * header's top to the timeline's bottom, and a wheel over it scrolls the timeline beside it
+ * (forwardWheelToTimeline). Sizes are written here so resizing never re-renders the thread;
+ * only a change of band (what fits in the gutter) is reported.
+ */
+export const TrackMinimapGutter = Mount.makeStream(
+  "TrackMinimapGutter",
   { args: {} },
   (node: HTMLElement) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        const onWheel = (event: WheelEvent) => {
-          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
-          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
-          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
-          const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
-          if (!timeline) return;
-          event.preventDefault();
-          const unit =
-            event.deltaMode === WheelEvent.DOM_DELTA_LINE
-              ? 16
-              : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
-                ? timeline.clientHeight
-                : 1;
-          timeline.scrollBy({ top: event.deltaY * unit });
-        };
-        node.addEventListener("wheel", onWheel, { passive: false });
-        return onWheel;
-      }),
-      (onWheel) => Effect.sync(() => node.removeEventListener("wheel", onWheel)),
-    ).pipe(Effect.as(Component.noop)),
+    Stream.callback<MinimapGutterBand>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const canvas = node.parentElement;
+          const view = node.ownerDocument.defaultView;
+          const timelineOf = () =>
+            canvas?.querySelector<HTMLElement>("[data-thread-timeline]") ?? null;
+          const onWheel = (event: WheelEvent) => {
+            // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
+            const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+            if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
+            const timeline = timelineOf();
+            if (!timeline) return;
+            event.preventDefault();
+            const unit =
+              event.deltaMode === WheelEvent.DOM_DELTA_LINE
+                ? 16
+                : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                  ? timeline.clientHeight
+                  : 1;
+            timeline.scrollBy({ top: event.deltaY * unit });
+          };
+          node.addEventListener("wheel", onWheel, { passive: false });
+          let reported: MinimapGutterBand | null = null;
+          const measure = () => {
+            const timeline = timelineOf();
+            const lane = timeline?.querySelector<HTMLElement>("[data-timeline-lane]");
+            if (!canvas || !timeline || !lane) return;
+            const frame = canvas.getBoundingClientRect();
+            // A kept-alive thread in the background measures 0; its last layout stands.
+            if (frame.width === 0) return;
+            const gutter = Math.max(0, lane.getBoundingClientRect().left - frame.left);
+            const bottom = Math.max(0, frame.bottom - timeline.getBoundingClientRect().bottom);
+            node.style.width = `${gutter}px`;
+            node.style.bottom = `${bottom}px`;
+            const band = minimapGutterBand(gutter);
+            if (band !== reported) {
+              reported = band;
+              Queue.offerUnsafe(queue, band);
+            }
+          };
+          if (!canvas || !view) return { onWheel, observer: null, attributes: null };
+          // The lane moves when the canvas resizes, the composer grows, or the details card or a
+          // floating preview changes the lane's insets on the canvas.
+          const observer = new view.ResizeObserver(measure);
+          observer.observe(canvas);
+          const timeline = timelineOf();
+          if (timeline) observer.observe(timeline);
+          const attributes = new MutationObserver(measure);
+          attributes.observe(canvas, {
+            attributes: true,
+            attributeFilter: ["style", "data-details-inline"],
+          });
+          return { onWheel, observer, attributes };
+        }),
+        ({ onWheel, observer, attributes }) =>
+          Effect.sync(() => {
+            node.removeEventListener("wheel", onWheel);
+            observer?.disconnect();
+            attributes?.disconnect();
+          }),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
 );
 
 // apps/web CommandOutputPanel FOLLOW_SLACK_PX: this close to the bottom still counts as following.

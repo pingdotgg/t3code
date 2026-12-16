@@ -1778,9 +1778,11 @@ code {
   font-size: 0.75rem;
 }
 
-/* Page headers clear the floating sidebar toggle while the sidebar is collapsed (unlayered so it beats px-*). */
+/* Page headers, and the minimap arrows beside them, clear the floating sidebar toggle while the sidebar is collapsed (unlayered so it beats px-*). */
 [data-sidebar-state="collapsed"] .workspace-titlebar,
-[data-sidebar-drag-state="collapsed"] .workspace-titlebar {
+[data-sidebar-drag-state="collapsed"] .workspace-titlebar,
+[data-sidebar-state="collapsed"] .timeline-minimap-inset,
+[data-sidebar-drag-state="collapsed"] .timeline-minimap-inset {
   padding-left: var(--workspace-titlebar-content-left);
 }
 
@@ -1792,7 +1794,8 @@ code {
 }
 
 /* apps/web: while a drag previews collapsing the sidebar, the header follows at once. */
-[data-sidebar-drag-state] .workspace-titlebar {
+[data-sidebar-drag-state] .workspace-titlebar,
+[data-sidebar-drag-state] .timeline-minimap-inset {
   transition: none !important;
 }
 
