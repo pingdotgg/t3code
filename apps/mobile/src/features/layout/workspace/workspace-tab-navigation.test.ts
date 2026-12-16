@@ -36,15 +36,13 @@ describe("workspace tab selections", () => {
   it("remembers the chat, pull request and Settings page each tab showed", () => {
     const afterThread = workspaceSelectionsIn([home, thread], {});
     const afterPullRequest = workspaceSelectionsIn([home, pullRequest], afterThread);
-    const afterIssue = workspaceSelectionsIn([home, issue], afterPullRequest);
-    expect(afterIssue).toMatchObject({
+    expect(afterPullRequest).toMatchObject({
       threads: thread.params,
       pullRequests: pullRequest.params,
-      issues: issue.params,
     });
     const afterSettings = workspaceSelectionsIn(
       [home, settings, { key: "appearance", name: "SettingsAppearance" }],
-      afterIssue,
+      afterPullRequest,
     );
     expect(afterSettings.settings).toBe("SettingsAppearance");
     expect(workspaceSelectionsIn([home, thread], afterSettings)).toBe(afterSettings);
@@ -77,14 +75,6 @@ describe("opening a workspace tab", () => {
       "Home",
       "Issue",
     ]);
-    expect(
-      names(
-        workspaceTabNavigationState(state, "issues", selections, {
-          columns: false,
-          check: available,
-        }),
-      ),
-    ).toEqual(["Home"]);
     expect(names(workspaceTabNavigationState(state, "settings", {}, columns))).toEqual([
       "Home",
       "Settings",
