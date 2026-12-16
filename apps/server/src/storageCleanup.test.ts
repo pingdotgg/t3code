@@ -404,6 +404,11 @@ const cleanupFixture = (
       readonly branch: string;
       readonly options: Parameters<GitManager.GitManager["Service"]["branchPullRequest"]>[1];
     }> = [];
+    const commitPullRequestCalls: Array<{
+      readonly cwd: string;
+      readonly commit: string;
+      readonly options: Parameters<GitManager.GitManager["Service"]["commitPullRequest"]>[1];
+    }> = [];
     const backgroundGitWorkFlags: Array<boolean> = [];
     const backgroundVcsProcessFlags: Array<boolean> = [];
     let fullStatusCalls = 0;
@@ -708,13 +713,18 @@ const cleanupFixture = (
             branchPullRequestCalls.push({ branch: input.branch, options });
             return branchPullRequests[input.branch] ?? null;
           }),
-        commitPullRequest: (input: { commit: string }) =>
-          Effect.sync(
-            () =>
+        commitPullRequest: (
+          input: { readonly cwd: string; readonly commit: string },
+          options?: Parameters<GitManager.GitManager["Service"]["commitPullRequest"]>[1],
+        ) =>
+          Effect.sync(() => {
+            commitPullRequestCalls.push({ cwd: input.cwd, commit: input.commit, options });
+            return (
               Object.values(branchPullRequests).find(
                 (pullRequest) => pullRequest.headSha === input.commit,
-              ) ?? null,
-          ),
+              ) ?? null
+            );
+          }),
       } as unknown as GitManager.GitManager["Service"]),
       Effect.provideService(TerminalManager.TerminalManager, {
         listMetadata: Effect.sync(() => terminals),
@@ -833,6 +843,10 @@ const cleanupFixture = (
       branchPullRequestCalls: () => [...branchPullRequestCalls],
       clearBranchPullRequestCalls: () => {
         branchPullRequestCalls.length = 0;
+      },
+      commitPullRequestCalls: () => [...commitPullRequestCalls],
+      clearCommitPullRequestCalls: () => {
+        commitPullRequestCalls.length = 0;
       },
       setPullRequestListResult: (next: PullRequestListResult) => {
         pullRequestListResult = next;
@@ -2756,6 +2770,112 @@ describe("merged local branch cleanup", () => {
         }),
       ),
   );
+
+  it.effect(
+    "reuses default remote tracking ref refreshes across merged-branch and worktree cleanup within one sweep",
+    () =>
+      runCleanupTest(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW_MS);
+          const fixture = yield* cleanupFixture(
+            { ...disabledCleanup, worktreeOnMerge: true, worktreeUnchanged: true },
+            { autoDeleteMergedBranches: true },
+          );
+          const remote = yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+          yield* fixture.command(remote, ["init", "--bare", "-b", "main"]);
+          yield* fixture.command(fixture.repo, ["remote", "add", "origin", remote]);
+          yield* fixture.command(fixture.repo, ["push", "-u", "origin", "main"]);
+
+          const projectTwo = yield* fixture.fs.realPath(
+            yield* fixture.fs.makeTempDirectoryScoped({ prefix: "cleanup-project-two-" }),
+          );
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "project-two-root",
+            projectTwo,
+          ]);
+          const worktreeTwo = `${fixture.config.worktreesDir}/feature-two`;
+          yield* fixture.command(fixture.repo, [
+            "worktree",
+            "add",
+            "-b",
+            "feature-two",
+            worktreeTwo,
+          ]);
+
+          for (const [index, worktreePath] of [fixture.worktree, worktreeTwo].entries()) {
+            yield* fixture.fs.writeFileString(
+              `${worktreePath}/unmerged-${index}.txt`,
+              "unmerged\n",
+            );
+            yield* fixture.command(worktreePath, ["add", "."]);
+            yield* fixture.command(worktreePath, ["commit", "-m", `unmerged ${index}`]);
+          }
+
+          fixture.setProjectRoots([fixture.repo, projectTwo]);
+          fixture.setThreads([
+            shell({
+              id: ThreadId.make("thread-1"),
+              projectId: ProjectId.make("project-1"),
+              branch: "feature",
+              worktreePath: fixture.worktree,
+              settledAt: at(-2 * DAY_MS),
+            }),
+            shell({
+              id: ThreadId.make("thread-2"),
+              projectId: ProjectId.make("project-2"),
+              branch: "feature-two",
+              worktreePath: worktreeTwo,
+              settledAt: at(-2 * DAY_MS),
+            }),
+          ]);
+
+          const first = yield* fixture.service.runNow;
+          expect(first.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(2);
+          expect(fixture.fetchCalls()).toBe(0);
+
+          const advanceRemoteMain = (message: string) =>
+            Effect.gen(function* () {
+              const commit = (yield* fixture.command(fixture.repo, [
+                "--git-dir",
+                remote,
+                "-c",
+                "user.name=Cleanup test",
+                "-c",
+                "user.email=cleanup@example.test",
+                "commit-tree",
+                "refs/heads/main^{tree}",
+                "-p",
+                "refs/heads/main",
+                "-m",
+                message,
+              ])).stdout.trim();
+              yield* fixture.command(fixture.repo, [
+                "--git-dir",
+                remote,
+                "update-ref",
+                "refs/heads/main",
+                commit,
+              ]);
+            });
+
+          yield* advanceRemoteMain("remote advance 1");
+          const second = yield* fixture.service.runNow;
+          expect(second.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(4);
+          expect(fixture.fetchCalls()).toBe(1);
+
+          yield* advanceRemoteMain("remote advance 2");
+          const third = yield* fixture.service.runNow;
+          expect(third.counts.failed).toBe(0);
+          expect(fixture.integratedBranchChecks()).toBe(6);
+          expect(fixture.fetchCalls()).toBe(2);
+        }),
+      ),
+  );
 });
 
 it.live("removes a worktree whose ignored folder holds a gitfile pointing nowhere", () =>
@@ -3792,6 +3912,106 @@ describe("subagent worktree ownership", () => {
         const report = yield* fixture.service.runNow;
         expect(report.entries[0]).toMatchObject({ outcome: "removed" });
         expect(yield* fs.exists(worktree)).toBe(false);
+      }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+
+  it.effect(
+    "reuses repositoryCwd and refreshes commitPullRequest once per repository across detached worktrees",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeAfterDays: 30,
+          worktreeSettledAfterDays: null,
+        });
+        const { repo, worktree, command, fs } = fixture;
+        const path = yield* Path.Path;
+        const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+        yield* command(remote, ["init", "--bare", "-b", "main"]);
+        yield* command(repo, ["remote", "add", "origin", remote]);
+        yield* command(repo, ["push", "origin", "main"]);
+        const worktreeTwo = `${fixture.config.worktreesDir}/worktree-two`;
+        yield* command(repo, ["worktree", "add", "--detach", worktreeTwo, "main"]);
+
+        yield* command(worktree, ["checkout", "--detach", "main"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "detached one\n");
+        yield* command(worktree, ["commit", "-am", "detached one"]);
+        const firstHead = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* command(worktreeTwo, ["checkout", "--detach", firstHead]);
+
+        fixture.setThreads([
+          shell({
+            id: ThreadId.make("thread-1"),
+            branch: "t3/review-pr-1",
+            worktreePath: worktree,
+            status: "completed",
+            settledAt: at(-DAY_MS),
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-DAY_MS),
+          }),
+          shell({
+            id: ThreadId.make("thread-2"),
+            branch: "t3/review-pr-2",
+            worktreePath: worktreeTwo,
+            status: "completed",
+            settledAt: at(-DAY_MS),
+            createdAt: at(-3 * DAY_MS),
+            updatedAt: at(-DAY_MS),
+          }),
+        ]);
+
+        const sameCommitReport = yield* fixture.service.runNow;
+        expect(
+          sameCommitReport.entries.filter(
+            (entry) => entry.kind === "worktree" && entry.outcome === "kept",
+          ),
+        ).toHaveLength(2);
+        expect(fixture.commitPullRequestCalls()).toEqual([
+          { cwd: path.resolve(repo), commit: firstHead, options: { refresh: true } },
+        ]);
+
+        yield* fs.writeFileString(`${worktreeTwo}/tracked.txt`, "detached two\n");
+        yield* command(worktreeTwo, ["commit", "-am", "detached two"]);
+        const secondHead = (yield* command(worktreeTwo, ["rev-parse", "HEAD"])).stdout.trim();
+        fixture.setBranchPullRequests({
+          "pr-1": {
+            number: 11,
+            title: "Reviewed work 1",
+            url: "https://github.com/example/repo/pull/11",
+            baseRef: "main",
+            headRef: "pr-1",
+            headSha: firstHead,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+          "pr-2": {
+            number: 12,
+            title: "Reviewed work 2",
+            url: "https://github.com/example/repo/pull/12",
+            baseRef: "main",
+            headRef: "pr-2",
+            headSha: secondHead,
+            state: "merged",
+            repositoryKey: null,
+            updatedAt: "2026-06-08T12:00:00.000Z",
+          } as GitManager.GitBranchPullRequest,
+        });
+        fixture.clearCommitPullRequestCalls();
+
+        const distinctCommitReport = yield* fixture.service.runNow;
+        expect(
+          distinctCommitReport.entries.filter(
+            (entry) => entry.kind === "worktree" && entry.outcome === "removed",
+          ),
+        ).toHaveLength(2);
+        const calls = fixture.commitPullRequestCalls();
+        expect(calls.every((call) => call.cwd === path.resolve(repo))).toBe(true);
+        expect(calls.map((call) => call.options)).toEqual([{ refresh: true }, undefined]);
+        expect(new Set(calls.map((call) => call.commit))).toEqual(new Set([firstHead, secondHead]));
       }).pipe(Effect.provide(cleanupTestLayer)),
   );
 

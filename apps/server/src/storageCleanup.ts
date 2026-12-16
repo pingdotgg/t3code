@@ -559,6 +559,9 @@ const make = Effect.gen(function* () {
   const orphanSizes = new Map<string, number | null>();
   // Pull request lookups shared by worktree and branch cleanup within one sweep.
   const sweepPullRequests = new Map<string, GitManager.GitBranchPullRequest | null>();
+  // Default remote-tracking ref refreshes shared by branch and worktree cleanup within one sweep.
+  // Failures are cached too, so one broken repository costs one fetch per sweep.
+  const sweepRefreshedDefaultRefs = new Map<string, Exit.Exit<void, GitCommandError>>();
   // Unmerged (repo, branch, sha) PR proofs reused across automatic sweeps until TTL, merge, or manual run.
   const unmergedBranchPrCache = new Map<
     string,
@@ -1895,8 +1898,6 @@ const make = Effect.gen(function* () {
         );
     const snapshot = yield* readThreads();
     const threadsById = new Map(snapshot.threads.map((thread) => [thread.id, thread]));
-    // Failures are cached too, so one broken repository costs one fetch per sweep.
-    const refreshedDefaultRefs = new Map<string, Map<string, Exit.Exit<void, GitCommandError>>>();
     const defaultBranches = new Map<string, string | null>();
     // Every worktree of a repository shares one primary remote; resolve it once per sweep.
     const primaryRemotes = new Map<string, string | null>();
@@ -1965,6 +1966,27 @@ const make = Effect.gen(function* () {
             }),
         );
       });
+    const commitPullRequestsByRepositoryCommit = new Map<string, ResolvedBranchPullRequest>();
+    const refreshedCommitPullRequestRepos = new Set<string>();
+    const resolveCommitPullRequest = (repositoryCwd: string, commit: string) =>
+      Effect.suspend(() => {
+        const repoKey = pathKey(repositoryCwd);
+        const key = `${repoKey}\0${commit}`;
+        const cached = commitPullRequestsByRepositoryCommit.get(key);
+        if (cached !== undefined) return Effect.succeed(cached);
+        const refresh = trigger === "manual" && !refreshedCommitPullRequestRepos.has(repoKey);
+        return Effect.tap(
+          gitManager.commitPullRequest(
+            { cwd: repositoryCwd, commit },
+            refresh ? { refresh: true } : undefined,
+          ),
+          (pullRequest) =>
+            Effect.sync(() => {
+              commitPullRequestsByRepositoryCommit.set(key, pullRequest);
+              if (refresh) refreshedCommitPullRequestRepos.add(repoKey);
+            }),
+        );
+      });
     const integrationReason = Effect.fn("StorageCleanup.integrationReason")(function* (
       worktreePath: string,
       repositoryCwd: string,
@@ -2021,10 +2043,8 @@ const make = Effect.gen(function* () {
         }
         if (branch === null) return { eligible: false, reason: "default branch is unavailable" };
         defaultRef = `refs/remotes/${remote}/${branch}`;
-        const refreshed =
-          refreshedDefaultRefs.get(repositoryCwd) ??
-          new Map<string, Exit.Exit<void, GitCommandError>>();
-        let refresh = refreshed.get(defaultRef);
+        const refreshKey = `${pathKey(repositoryCwd)}\0${defaultRef}`;
+        let refresh = sweepRefreshedDefaultRefs.get(refreshKey);
         if (refresh === undefined) {
           refresh = yield* Effect.exit(
             git.fetchRemoteTrackingBranch({
@@ -2033,8 +2053,7 @@ const make = Effect.gen(function* () {
               remoteBranch: branch,
             }),
           );
-          refreshed.set(defaultRef, refresh);
-          refreshedDefaultRefs.set(repositoryCwd, refreshed);
+          sweepRefreshedDefaultRefs.set(refreshKey, refresh);
         }
         yield* refresh;
       }
@@ -2089,10 +2108,7 @@ const make = Effect.gen(function* () {
         remote !== null
       ) {
         // A review checkout sits on the pull request's head, under a branch name of its own.
-        const pullRequest = yield* gitManager.commitPullRequest({
-          cwd: worktreePath,
-          commit: head.commitSha,
-        });
+        const pullRequest = yield* resolveCommitPullRequest(repositoryCwd, head.commitSha);
         if (
           storageCleanupPullRequestMerged(pullRequest, {
             branch: pullRequest?.headRef ?? "",
@@ -3812,7 +3828,6 @@ const make = Effect.gen(function* () {
       (directory) =>
         fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory))),
     );
-    const repositories = new Set<string>();
     const enabled = (settings: ServerSettings, projectId: ProjectId) => {
       const effective = resolveProjectSettings(settings, projectId).settings;
       return effective.worktreeCleanup?.mode !== "off" && effective.autoDeleteMergedBranches;
@@ -3975,6 +3990,7 @@ const make = Effect.gen(function* () {
     const uniqueTargets: Array<{
       readonly project: (typeof enabledProjects)[number];
       readonly cwd: string;
+      readonly cwds: string[];
       readonly common: string;
       readonly projectEntry: {
         readonly kind: "branch";
@@ -3989,21 +4005,27 @@ const make = Effect.gen(function* () {
       };
       readonly repoEntries: StorageCleanupReportEntry[];
     }> = [];
+    const targetsByCommon = new Map<string, (typeof uniqueTargets)[number]>();
     for (const probed of probedProjects) {
       if (probed._tag === "skip") continue;
       if (probed._tag === "error") {
         orderedSlots.push({ entries: [probed.entry] });
         continue;
       }
-      if (repositories.has(probed.common)) continue;
-      repositories.add(probed.common);
+      const existing = targetsByCommon.get(probed.common);
+      if (existing !== undefined) {
+        existing.cwds.push(probed.cwd);
+        continue;
+      }
       const repoEntries: StorageCleanupReportEntry[] = [];
       orderedSlots.push({ entries: repoEntries });
-      uniqueTargets.push({ ...probed, repoEntries });
+      const target = { ...probed, cwds: [probed.cwd], repoEntries };
+      targetsByCommon.set(probed.common, target);
+      uniqueTargets.push(target);
     }
     const repoOutcomes = yield* Effect.forEach(
       uniqueTargets,
-      ({ project, cwd, common, projectEntry, repoEntries }) => {
+      ({ project, cwd, cwds, common, projectEntry, repoEntries }) => {
         let repoWaitingOnSession = false;
         let repoWaitingOnTerminal = false;
         return Effect.gen(function* () {
@@ -4062,6 +4084,14 @@ const make = Effect.gen(function* () {
                 remoteHeads.set(name, /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : null);
               }
             }
+            const recordRefreshedDefaultRef = (
+              trackingRef: string,
+              refresh: Exit.Exit<void, GitCommandError>,
+            ) => {
+              for (const targetCwd of cwds) {
+                sweepRefreshedDefaultRefs.set(`${pathKey(targetCwd)}\0${trackingRef}`, refresh);
+              }
+            };
             for (const name of ["main", "master"] as const) {
               const remoteSha = remoteHeads.get(name);
               if (remoteSha === undefined) continue;
@@ -4071,10 +4101,15 @@ const make = Effect.gen(function* () {
                   ? Option.none()
                   : yield* git.resolveCommit({ cwd, revision: trackingRef }).pipe(Effect.option);
               if (Option.isSome(local) && local.value.commitSha.toLowerCase() === remoteSha) {
+                recordRefreshedDefaultRef(trackingRef, Exit.void);
                 baseSet.add(local.value.commitSha);
                 continue;
               }
-              yield* git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name });
+              const refreshExit = yield* Effect.exit(
+                git.fetchRemoteTrackingBranch({ cwd, remoteName: remote, remoteBranch: name }),
+              );
+              recordRefreshedDefaultRef(trackingRef, refreshExit);
+              yield* refreshExit;
               baseRefs.push(trackingRef);
             }
           }
@@ -5528,6 +5563,7 @@ const make = Effect.gen(function* () {
     // Per-sweep PR lookups are stale by definition; a manual sweep also clears the
     // cross-sweep negative cache so the user sees fresh answers.
     sweepPullRequests.clear();
+    sweepRefreshedDefaultRefs.clear();
     if (trigger === "manual") unmergedBranchPrCache.clear();
     for (const [key, entry] of unmergedBranchPrCache)
       // A backwards wall-clock jump would otherwise keep the entry forever.

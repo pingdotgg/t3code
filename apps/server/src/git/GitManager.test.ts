@@ -1475,16 +1475,72 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const commit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       // A tag on the same commit is not a pull request, whatever number its name holds.
       yield* runGit(repoDir, ["push", "origin", "HEAD:refs/tags/v9", "HEAD:refs/pull/42/head"]);
-      const { manager, providerCalls } = yield* makeManager();
+      const gitCommands: string[] = [];
+      const { manager, providerCalls } = yield* makeManager({ gitCommands });
       const references = () =>
         providerCalls.flatMap((call) =>
           call.operation === "getChangeRequest" ? [call.reference] : [],
         );
+      const lsRemoteCommands = () => gitCommands.filter((args) => args.startsWith("ls-remote "));
 
       expect(yield* manager.commitPullRequest({ cwd: repoDir, commit: base })).toBeNull();
       expect(references()).toEqual([]);
       expect(yield* manager.commitPullRequest({ cwd: repoDir, commit })).not.toBeNull();
       expect(references()).toEqual(["42"]);
+      expect(lsRemoteCommands()).toEqual(["ls-remote --refs -- origin refs/pull/*/head"]);
+
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Second reviewed work"]);
+      const secondCommit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/43/head"]);
+      expect(yield* manager.commitPullRequest({ cwd: repoDir, commit: secondCommit })).toBeNull();
+      expect(lsRemoteCommands()).toHaveLength(1);
+      expect(
+        yield* manager.commitPullRequest({ cwd: repoDir, commit: secondCommit }, { refresh: true }),
+      ).not.toBeNull();
+      expect(references()).toEqual(["42", "43"]);
+      expect(lsRemoteCommands()).toHaveLength(2);
+
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Third reviewed work"]);
+      const thirdCommit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/44/head"]);
+      yield* manager.invalidateStatus(repoDir);
+      expect(
+        yield* manager.commitPullRequest({ cwd: repoDir, commit: thirdCommit }),
+      ).not.toBeNull();
+      expect(references()).toEqual(["42", "43", "44"]);
+      expect(lsRemoteCommands()).toHaveLength(3);
+    }),
+  );
+
+  it.effect("does not cache transient remote ref listing failures in commitPullRequest", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "--detach"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Reviewed work"]);
+      const commit = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/42/head"]);
+
+      const gitCommands: string[] = [];
+      const { manager, providerCalls } = yield* makeManager({ gitCommands });
+      const offlineRemoteDir = `${remoteDir}.offline`;
+      yield* fs.rename(remoteDir, offlineRemoteDir);
+      const error = yield* manager.commitPullRequest({ cwd: repoDir, commit }).pipe(Effect.flip);
+      expect(error._tag).toBe("GitCommandError");
+
+      yield* fs.rename(offlineRemoteDir, remoteDir);
+      const pullRequest = yield* manager.commitPullRequest({ cwd: repoDir, commit });
+      expect(pullRequest).not.toBeNull();
+      expect(
+        providerCalls.flatMap((call) =>
+          call.operation === "getChangeRequest" ? [call.reference] : [],
+        ),
+      ).toEqual(["42"]);
+      expect(gitCommands.filter((args) => args.startsWith("ls-remote "))).toHaveLength(2);
     }),
   );
 

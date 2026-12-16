@@ -275,10 +275,13 @@ export class GitManager extends Context.Service<
      * The pull request whose head the primary remote publishes at this commit, for a checkout
      * that is on no branch. Null when the host publishes no such ref or none is at the commit.
      */
-    readonly commitPullRequest: (input: {
-      readonly cwd: string;
-      readonly commit: string;
-    }) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
+    readonly commitPullRequest: (
+      input: {
+        readonly cwd: string;
+        readonly commit: string;
+      },
+      options?: { readonly refresh?: boolean },
+    ) => Effect.Effect<GitBranchPullRequest | null, GitManagerServiceError>;
     /** Whether T3 checked this pull request out onto the branch, which ties it to later threads. */
     readonly checkedOutPullRequest: (input: {
       readonly cwd: string;
@@ -405,6 +408,15 @@ type GitActionProgressEmitter = (event: GitActionProgressPayload) => Effect.Effe
 
 function isNotGitRepositoryError(error: GitCommandError): boolean {
   return isNonRepositoryGitStderr(error.message);
+}
+
+function changeRequestHeadRefPattern(headRef: (number: number) => string): string | null {
+  const sample = headRef(1);
+  const first = sample.indexOf("1");
+  if (first === -1 || sample.indexOf("1", first + 1) !== -1) return null;
+  const prefix = sample.slice(0, first);
+  const suffix = sample.slice(first + 1);
+  return headRef(2) === `${prefix}2${suffix}` ? `${prefix}*${suffix}` : null;
 }
 
 interface RememberedPrLookupValue {
@@ -2306,6 +2318,50 @@ export const make = Effect.gen(function* () {
     },
   );
   const getPrLookup = (key: string) => detachStackFrame(Cache.get(prLookupCache, key));
+  const commitPullRequestRemoteRefsCache = yield* Cache.makeWith(
+    (key: string) =>
+      Effect.gen(function* () {
+        const [cacheCwd = "", remoteName = "", providerKind = "", pattern = ""] =
+          key.split("\u0000");
+        const headRef = sourceControlDefinitions.definitions.find(
+          (definition) => definition.kind === providerKind,
+        )?.changeRequestHeadRef;
+        const numbersByCommit = new Map<string, number>();
+        if (headRef === undefined) return numbersByCommit;
+        // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
+        yield* gitCore.execute({
+          operation: "GitManager.commitPullRequest.remoteRefs",
+          cwd: cacheCwd,
+          args: ["ls-remote", "--refs", "--", remoteName, ...(pattern === "" ? [] : [pattern])],
+          timeoutMs: 20_000,
+          maxOutputBytes: 64 * 1024,
+          appendTruncationMarker: true,
+          keepLineCallbacksAfterTruncation: true,
+          progress: {
+            onStdoutLine: (line) =>
+              Effect.sync(() => {
+                const [objectName, ref] = line.trim().split("\t");
+                if (
+                  objectName === undefined ||
+                  ref === undefined ||
+                  numbersByCommit.has(objectName)
+                ) {
+                  return;
+                }
+                const candidate = Number(/\d+/.exec(ref)?.[0]);
+                if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) {
+                  numbersByCommit.set(objectName, candidate);
+                }
+              }),
+          },
+        });
+        return numbersByCommit;
+      }),
+    {
+      capacity: 32,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? PR_LOOKUP_CACHE_TTL : Duration.zero),
+    },
+  );
   interface LastKnownPr {
     readonly pr: ReturnType<typeof toStatusPr> | null;
     readonly headSha: string | null;
@@ -4758,33 +4814,28 @@ export const make = Effect.gen(function* () {
 
   const commitPullRequest: GitManager["Service"]["commitPullRequest"] = Effect.fn(
     "GitManager.commitPullRequest",
-  )(function* ({ cwd, commit }) {
-    const provider = yield* sourceControlProvider(cwd);
+  )(function* ({ cwd, commit }, options) {
+    const cacheCwd = yield* normalizeStatusCacheKey(cwd);
+    const provider = yield* sourceControlProvider(cacheCwd);
     const headRef = sourceControlDefinitions.get(provider.kind).changeRequestHeadRef;
     if (headRef === undefined) return null;
-    let number: number | null = null;
-    // Git cannot ask a remote for the refs at a commit, so the listing is read line by line.
-    yield* gitCore.execute({
-      operation: "GitManager.commitPullRequest.remoteRefs",
-      cwd,
-      args: ["ls-remote", "--refs", "--", yield* gitCore.resolvePrimaryRemoteName(cwd)],
-      timeoutMs: 20_000,
-      maxOutputBytes: 64 * 1024,
-      appendTruncationMarker: true,
-      keepLineCallbacksAfterTruncation: true,
-      progress: {
-        onStdoutLine: (line) =>
-          Effect.sync(() => {
-            const [objectName, ref] = line.trim().split("\t");
-            if (number !== null || objectName !== commit || ref === undefined) return;
-            const candidate = Number(/\d+/.exec(ref)?.[0]);
-            if (Number.isSafeInteger(candidate) && headRef(candidate) === ref) number = candidate;
-          }),
-      },
-    });
+    const remoteName = yield* gitCore.resolvePrimaryRemoteName(cacheCwd);
+    const pattern = changeRequestHeadRefPattern(headRef);
+    const cacheKey = [
+      cacheCwd,
+      remoteName,
+      provider.kind,
+      pattern ?? "",
+      String(prLookupEpoch(cacheCwd)),
+    ].join("\u0000");
+    if (options?.refresh === true) {
+      yield* Cache.invalidate(commitPullRequestRemoteRefsCache, cacheKey);
+    }
+    const numbersByCommit = yield* Cache.get(commitPullRequestRemoteRefsCache, cacheKey);
+    const number = numbersByCommit.get(commit) ?? null;
     if (number === null) return null;
     const pullRequest = toPullRequestInfo(
-      yield* provider.getChangeRequest({ cwd, reference: String(number) }),
+      yield* provider.getChangeRequest({ cwd: cacheCwd, reference: String(number) }),
     );
     return {
       ...toStatusPr(pullRequest),
