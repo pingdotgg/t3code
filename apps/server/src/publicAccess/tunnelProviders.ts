@@ -52,10 +52,9 @@ export function normalizePublicAccess(
   return { ok: true, value: parsed?.ok === true ? { ...value, url: parsed.url } : value };
 }
 
-// Checked by hand: cloudflared 2026.12.0 prints the trycloudflare.com URL in a banner.
-// zrok 2 (`zrok2` 2.x) was checked by hand against its --help: it has no `share reserved`, a
-// reserved name is made with `zrok2 create name` and shared with `-n <namespace>:<name>`. ngrok 3.x,
-// zrok 1.x and Tailscale 1.9x follow their documentation; they were not installed where this was written.
+// Checked by hand: cloudflared 2026.12.0 and zrok 2.0.x (no `share reserved`; a name is made with
+// `create name` and shared with `--name-selection <namespace>:<name>`; zrok 1 is not supported).
+// ngrok 3.x and Tailscale 1.9x follow their documentation.
 export interface TunnelCommand {
   /** Executables to try in order; the first one on PATH wins, with its own arguments. */
   readonly candidates: ReadonlyArray<{
@@ -109,29 +108,24 @@ export function foregroundTunnelCommand(
         ],
       };
     case "zrok": {
-      const target = loopbackTarget(local);
-      const name = tunnel.name;
+      // zrok 2 ships as `zrok` (Homebrew, the installer script) or `zrok2` and has no `share reserved`:
+      // both take the same arguments, so one argument list serves whichever is installed.
+      const args = [
+        "share",
+        "public",
+        loopbackTarget(local),
+        ...(tunnel.name === undefined
+          ? []
+          : [
+              "--name-selection",
+              tunnel.name.includes(":") ? tunnel.name : `public:${tunnel.name}`,
+            ]),
+        "--headless",
+      ];
       return {
         candidates: [
-          {
-            executable: "zrok",
-            args:
-              name === undefined
-                ? ["share", "public", target, "--headless"]
-                : ["share", "reserved", name, "--headless"],
-          },
-          {
-            executable: "zrok2",
-            args: [
-              "share",
-              "public",
-              target,
-              ...(name === undefined
-                ? []
-                : ["--name-selection", name.includes(":") ? name : `public:${name}`]),
-              "--headless",
-            ],
-          },
+          { executable: "zrok", args },
+          { executable: "zrok2", args },
         ],
       };
     }

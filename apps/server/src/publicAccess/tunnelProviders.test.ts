@@ -103,20 +103,18 @@ describe("tunnel commands", () => {
       { executable: "zrok", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
       { executable: "zrok2", args: ["share", "public", "http://127.0.0.1:3773", "--headless"] },
     ]);
-    // zrok 2 has no `share reserved`: a name made with `zrok2 create name` is shared with -n.
+    // zrok 2 has no `share reserved`: a name made with `zrok create name` is shared with --name-selection.
+    const named = [
+      "share",
+      "public",
+      "http://127.0.0.1:3773",
+      "--name-selection",
+      "public:hooks",
+      "--headless",
+    ];
     expect(zrok("hooks")).toEqual([
-      { executable: "zrok", args: ["share", "reserved", "hooks", "--headless"] },
-      {
-        executable: "zrok2",
-        args: [
-          "share",
-          "public",
-          "http://127.0.0.1:3773",
-          "--name-selection",
-          "public:hooks",
-          "--headless",
-        ],
-      },
+      { executable: "zrok", args: named },
+      { executable: "zrok2", args: named },
     ]);
     expect(
       foregroundTunnelCommand(

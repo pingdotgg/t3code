@@ -77,13 +77,12 @@ tailscale funnel --https=8443 off
 
 ## zrok
 
-Sign in once with `zrok enable <token>`. zrok 2 installs its binary as `zrok2` and changed how reserved shares work, so each command below is given for both. The helper runs whichever you have installed.
+Sign in once with `zrok enable <token>`. zrok 2 (installed as `zrok`, or as `zrok2` by some installers) changed how reserved shares work, so each command below is given for both versions. The helper runs `zrok` or `zrok2`, and supports zrok 2 only for a reserved name.
 
 **Ephemeral share**: a new address on each start.
 
 ```sh
-zrok share public http://127.0.0.1:<port> --headless    # zrok 1
-zrok2 share public http://127.0.0.1:<port> --headless   # zrok 2
+zrok share public http://127.0.0.1:<port> --headless    # zrok 1 and 2 (`zrok2` on some installs)
 ```
 
 **Reserved name**: a stable address. Recommended for webhooks.
@@ -94,15 +93,15 @@ zrok reserve public http://127.0.0.1:<port> --unique-name mything
 zrok share reserved mything --headless
 
 # zrok 2: create the name once, then share with it
-zrok2 create name mything
-zrok2 share public http://127.0.0.1:<port> --name-selection public:mything --headless
+zrok create name mything
+zrok share public http://127.0.0.1:<port> --name-selection public:mything --headless
 ```
 
 With the helper:
 
 ```sh
 t3 environment tunnel zrok                  # ephemeral
-t3 environment tunnel zrok --name mything   # reserved (zrok 2: create the name first)
+t3 environment tunnel zrok --name mything   # reserved (create the name first, zrok 2 only)
 ```
 
 With zrok 2, `--name mything` uses the `public` namespace. Pass `--name <namespace>:<name>` for a name in another namespace.
