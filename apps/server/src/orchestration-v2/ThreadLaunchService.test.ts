@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
@@ -694,6 +695,49 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
           "feature/taken",
           "ThreadLaunchBranchExistsError",
         ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live("a pending provider update does not hold a new worktree past its branch-name timeout", () =>
+  withGitRepo("launch-branch-name-gate-", ({ repo }) =>
+    Effect.gen(function* () {
+      const gate = ProviderInstallationGate.make({
+        isInstalling: () => Effect.succeed(false),
+        hold: () => Effect.void,
+      });
+      const updating = yield* Deferred.make<void>();
+      yield* gate
+        .update(
+          [modelSelection.instanceId],
+          Deferred.succeed(updating, undefined).pipe(Effect.andThen(Effect.never)),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(updating);
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        generateBranchName: () =>
+          gate.execute(modelSelection.instanceId, Effect.succeed({ branch: "generated-branch" })),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:gated-branch-name",
+            thread: "thread:gated-branch-name",
+            message: "Start",
+            workspace: { type: "worktree", baseRef: "main" },
+          }),
+        );
+        const settled = yield* preparationSettled(launched.threadId).pipe(
+          Effect.timeoutOption("30 seconds"),
+        );
+        assert.isTrue(
+          Option.isSome(settled),
+          "launch still preparing 30s after a 20s branch-name timeout",
+        );
+        assert.equal(Option.getOrThrow(settled).runs[0]?.status, "starting");
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
