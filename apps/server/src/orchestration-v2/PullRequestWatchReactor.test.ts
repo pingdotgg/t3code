@@ -102,6 +102,7 @@ const layerWatchSource = (
     watchFingerprint: () => Effect.succeed(null),
     invalidate: () => Effect.void,
     changes: () => Stream.never,
+    withSharedProjectReads: (effect) => effect,
     ...overrides,
   });
 

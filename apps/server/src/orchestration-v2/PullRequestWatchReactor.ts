@@ -288,7 +288,13 @@ export class PullRequestWatchSource extends Context.Service<
   PullRequestWatchSource,
   Pick<
     PullRequestService.PullRequestService["Service"],
-    "detail" | "activity" | "threadComments" | "watchFingerprint" | "invalidate" | "changes"
+    | "detail"
+    | "activity"
+    | "threadComments"
+    | "watchFingerprint"
+    | "invalidate"
+    | "changes"
+    | "withSharedProjectReads"
   >
 >()("t3/orchestration-v2/PullRequestWatchReactor/PullRequestWatchSource") {}
 
@@ -997,10 +1003,13 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     yield* sendHeld;
   }, passes.withPermit);
 
-  const sweep = pass(undefined).pipe(
-    Effect.catchCause(logFailure("pull request watch sweep failed", {})),
-    Effect.withSpan("PullRequestWatchReactor.sweep"),
-  );
+  // Each watched pull request resolves its project, so one sweep reads the project list once.
+  const sweep = pullRequests
+    .withSharedProjectReads(pass(undefined))
+    .pipe(
+      Effect.catchCause(logFailure("pull request watch sweep failed", {})),
+      Effect.withSpan("PullRequestWatchReactor.sweep"),
+    );
 
   const pullRequestOf = (group: WatchGroup) => threadPullRequestKeyOf(group.targets[0]!.link);
 
