@@ -383,3 +383,57 @@ it.effect.each([
     expect(outcomes).toEqual([]);
   }),
 );
+
+it.effect("preserves structured send_conflict details from a linked peer error", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        calls += 1;
+        if (calls === 1) {
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response("", { status: 200, headers: { "mcp-session-id": "session" } }),
+          );
+        }
+        if (calls === 2) {
+          return HttpClientResponse.fromWeb(request, new Response("", { status: 202 }));
+        }
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(
+            JSON.stringify({
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({
+                      code: "send_conflict",
+                      message: "Expected run run:1, but active run is run:2; nothing was sent.",
+                      conflict: {
+                        reason: "stale_expected_run",
+                        activeRunId: "run:2",
+                        latestRunId: "run:2",
+                        expectedRunId: "run:1",
+                      },
+                    }),
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }),
+    );
+    const failed = yield* Effect.flip(yield* probeThrough(http));
+    expect(failed.code).toBe("send_conflict");
+    expect(failed.conflict).toEqual({
+      reason: "stale_expected_run",
+      activeRunId: "run:2",
+      latestRunId: "run:2",
+      expectedRunId: "run:1",
+    });
+  }),
+);

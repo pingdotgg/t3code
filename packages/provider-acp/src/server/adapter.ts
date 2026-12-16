@@ -23,6 +23,7 @@ import {
   type ProviderApprovalOption,
   type ProviderInstanceId,
   type ProviderInteractionMode,
+  type ProviderOptionSelection,
   type ProviderDriverKind,
   type ProviderRequestKind,
   type ProviderThreadId,
@@ -840,6 +841,13 @@ export interface AcpAdapterFlavor {
   readonly hasPendingReply?: (sessionId: string) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
+  /** Provider-reported runtime options active for the settled turn, when genuinely reported. */
+  readonly executedOptions?: (input: {
+    readonly sessionId: string;
+    readonly requestedModel: string;
+    readonly executedModel: string | undefined;
+    readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+  }) => Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   /** Interrupt the local prompt fiber before `session/cancel` (Grok wedged prompts). */
   readonly interruptPromptOnCancel?: boolean;
@@ -11374,19 +11382,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             flavor.executedModel === undefined
               ? undefined
               : yield* flavor.executedModel(context.nativeThreadId);
+          const executedOptions =
+            flavor.executedOptions === undefined
+              ? undefined
+              : yield* flavor.executedOptions({
+                  sessionId: context.nativeThreadId,
+                  requestedModel: context.input.modelSelection.model,
+                  executedModel,
+                  configOptions: yield* runtime.getConfigOptions,
+                });
           const settledTurn = providerTurnPayload(context, settledStatus, now);
-          const turn: OrchestrationV2ProviderTurn =
-            executedModel === undefined
-              ? settledTurn
+          const turn: OrchestrationV2ProviderTurn = {
+            ...settledTurn,
+            ...(executedModel === undefined
+              ? {}
               : {
-                  ...settledTurn,
                   model: executedModel,
                   ...(settledTurn.turnTokenUsage === undefined
                     ? {}
                     : {
                         turnTokenUsage: { ...settledTurn.turnTokenUsage, models: [executedModel] },
                       }),
-                };
+                }),
+            ...(executedOptions === undefined || executedOptions.length === 0
+              ? {}
+              : { executedOptions }),
+          };
           yield* emitProviderEvent({
             type: "provider_turn.updated",
             driver,

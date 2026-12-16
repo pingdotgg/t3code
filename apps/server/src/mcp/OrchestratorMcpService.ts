@@ -1254,11 +1254,24 @@ function runExecutedModel(
     : (latestProviderTurnForAttempt(projection.providerTurns, run.activeAttemptId)?.model ?? null);
 }
 
+function runExecutedOptions(
+  projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
+  run: Pick<OrchestrationV2Run, "activeAttemptId"> | undefined,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (run === undefined) return undefined;
+  const options = latestProviderTurnForAttempt(
+    projection.providerTurns,
+    run.activeAttemptId,
+  )?.executedOptions;
+  return options !== undefined && options.length > 0 ? options : undefined;
+}
+
 function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
+  const executedOptions = runExecutedOptions(projection, run);
   return {
     runId: run.id,
     ordinal: run.ordinal,
@@ -1266,6 +1279,7 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     ...(executedModel === null ? {} : { executedModel }),
+    ...(executedOptions === undefined ? {} : { executedOptions }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -2271,6 +2285,7 @@ const make = Effect.gen(function* () {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const executedOptions = runExecutedOptions(childControls, executionRun);
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2286,6 +2301,7 @@ const make = Effect.gen(function* () {
       providerInstanceId: modelSelection.instanceId,
       model: modelSelection.model,
       executedModel: runExecutedModel(childControls, executionRun),
+      ...(executedOptions === undefined ? {} : { executedOptions }),
       options: modelSelection.options ?? [],
       summary: derivedResult,
       resultContextTransferId,
@@ -2486,6 +2502,9 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      ...(task.executedOptions === undefined || task.executedOptions.length === 0
+        ? {}
+        : { executedOptions: task.executedOptions }),
       options: task.modelSelection?.options ?? [],
       summary: task.result,
       resultContextTransferId: null,
@@ -3258,6 +3277,7 @@ const make = Effect.gen(function* () {
           incrementalThreadRead: true,
           scheduledTasks: true,
           maxBatchThreads: 20,
+          atomicSteerOrStart: true,
         },
       };
     }),
@@ -4156,6 +4176,15 @@ const make = Effect.gen(function* () {
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
       const mode = input.mode ?? "auto";
+      if (
+        mode !== "steer_or_start" &&
+        (input.expectedRunId !== undefined || input.allowStartOnFinishedChild !== undefined)
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "`expectedRunId` and `allowStartOnFinishedChild` are only supported with `mode: 'steer_or_start'`.",
+        );
+      }
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -4180,6 +4209,10 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode,
+          ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+          ...(input.allowStartOnFinishedChild === undefined
+            ? {}
+            : { allowStartOnFinishedChild: input.allowStartOnFinishedChild }),
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
@@ -4189,13 +4222,29 @@ const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)
-              : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
-                  error._tag === "OrchestratorSubagentThreadReadOnlyError"
-                ? failure("thread_not_sendable", error.message)
-                : failure(
-                    "orchestration_error",
-                    `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
+              : error._tag === "OrchestratorSteerOrStartConflictError"
+                ? new OrchestratorMcpFailure({
+                    code: "send_conflict",
+                    message: error.message,
+                    conflict: {
+                      reason: error.reason,
+                      activeRunId: error.activeRunId,
+                      latestRunId: error.latestRunId,
+                      ...(error.expectedRunId === undefined
+                        ? {}
+                        : { expectedRunId: error.expectedRunId }),
+                      ...(error.pendingQuestionRequestIds === undefined
+                        ? {}
+                        : { pendingQuestionRequestIds: error.pendingQuestionRequestIds }),
+                    },
+                  })
+                : error._tag === "OrchestratorSteerBlockedByQuestionError" ||
+                    error._tag === "OrchestratorSubagentThreadReadOnlyError"
+                  ? failure("thread_not_sendable", error.message)
+                  : failure(
+                      "orchestration_error",
+                      `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                    ),
           ),
         );
       return {

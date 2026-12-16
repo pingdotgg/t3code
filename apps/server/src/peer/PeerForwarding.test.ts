@@ -26,8 +26,9 @@ import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
@@ -36,6 +37,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -1018,6 +1020,85 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         expect(failureOf(relayed), name).toMatchObject({ code: "capability_denied" });
       }
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "forwards mode:'steer_or_start' with scoped clientRequestId and rejects stale peer capabilities without fallback",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { a, seen } = yield* setupLinked("full-access");
+
+        // Same clientRequestId forwarded twice produces the exact same scoped key on the target host.
+        const first = yield* a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Atomic steer or start across link",
+          mode: "steer_or_start",
+          clientRequestId: "cross-host-retry-1",
+        });
+        expect(first.isError).toBe(false);
+        const second = yield* a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Atomic steer or start across link",
+          mode: "steer_or_start",
+          clientRequestId: "cross-host-retry-1",
+        });
+        expect(second.isError).toBe(false);
+        const sends = (yield* Ref.get(seen)).sends;
+        expect(sends).toHaveLength(2);
+        expect(sends[0]?.mode).toBe("steer_or_start");
+        expect(sends[0]?.commandId).toBe(sends[1]?.commandId);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses mode:'steer_or_start' against an older peer without fallback", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      let legacyHandled = 0;
+      const legacySendTool = Tool.make("t3_thread_send", {
+        parameters: Schema.Struct({
+          threadId: ThreadId,
+          message: Schema.String,
+          mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+          clientRequestId: Schema.optional(Schema.String),
+        }),
+        success: Schema.Struct({ ok: Schema.Boolean }),
+      });
+      const legacyToolkit = Toolkit.make(legacySendTool);
+      const legacyBox = descriptorOf("environment-legacy-box", "Legacy Box");
+      const legacyPeer = yield* servePeer(
+        legacyBox,
+        McpHttpServer.toolkitRegistration(
+          legacyToolkit,
+          McpToolAccess.toLayer(legacyToolkit, {
+            t3_thread_send: McpToolAccess.reads(() =>
+              Effect.sync(() => {
+                legacyHandled += 1;
+                return { ok: true };
+              }),
+            ),
+          }),
+        ),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, legacyPeer, "full-access");
+
+      const denied = yield* a.call("thread:laptop-full", "t3_thread_send", {
+        environmentId: legacyBox.environmentId,
+        threadId: boxThread,
+        message: "Should fail without fallback",
+        mode: "steer_or_start",
+      });
+      expect(failureOf(denied)).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(failureOf(denied).message).toContain("atomicSteerOrStart");
+      expect(legacyHandled).toBe(0);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

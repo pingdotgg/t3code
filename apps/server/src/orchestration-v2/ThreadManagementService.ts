@@ -90,7 +90,7 @@ import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
-export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
+export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart" | "steer_or_start";
 
 export interface ThreadManagementProvenance {
   readonly createdBy: OrchestrationV2Actor;
@@ -178,6 +178,8 @@ export interface ThreadManagementSendInput {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly mode: ThreadManagementSendMode;
+  readonly expectedRunId?: RunId;
+  readonly allowStartOnFinishedChild?: boolean;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
@@ -974,31 +976,52 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
+    const isSteerOrStart = input.mode === "steer_or_start";
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
-      startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
-    const target =
-      mode === "queue"
-        ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
-            runStatuses: ["running"],
-            runningProviderTurnsOnly: true,
-          });
-    if (target.thread.archivedAt !== null) {
+      !isSteerOrStart && startsNewTurn && (input.mode === "steer" || input.mode === "restart")
+        ? "queue"
+        : input.mode;
+    const target = isSteerOrStart
+      ? {
+          ...(yield* getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          })),
+          providerTurns: [],
+        }
+      : mode === "queue"
+        ? {
+            ...(yield* getProjectThreadRecords(input, [])),
+            runs: [],
+            providerTurns: [],
+            runtimeRequests: [],
+          }
+        : {
+            ...(yield* getProjectThreadRecords(input, ["runs", "providerTurns"], {
+              runStatuses: ["running"],
+              runningProviderTurnsOnly: true,
+            })),
+            runtimeRequests: [],
+          };
+    const replaying = isSteerOrStart ? yield* hasReceipt(input.commandId) : false;
+    if (!replaying && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
       });
     }
     const schemaProblem =
-      input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
+      isSteerOrStart || input.outputSchema === undefined
+        ? null
+        : outputRequestProblem(input.outputSchema, input);
     if (schemaProblem !== null) {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,
         problem: schemaProblem,
       });
     }
-    const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
+    const steerableRun =
+      mode === "queue" || isSteerOrStart ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
     const missingSteeringTarget = explicitSteer && steerableRun === undefined;
     // A command receipt outlives its target turn. Dispatch validates and replays it.
@@ -1013,7 +1036,15 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
+    if (isSteerOrStart) {
+      dispatchMode = {
+        type: "steer_or_start",
+        ...(input.expectedRunId === undefined ? {} : { expectedRunId: input.expectedRunId }),
+        ...(input.allowStartOnFinishedChild === undefined
+          ? {}
+          : { allowStartOnFinishedChild: input.allowStartOnFinishedChild }),
+      };
+    } else if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
       dispatchMode = {
         type: mode === "restart" ? "restart_active" : "steer_active",
         targetRunId: steerableRun.id,
@@ -1029,7 +1060,14 @@ const make = Effect.gen(function* () {
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    if (!missingSteeringTarget && dispatchMode.type !== "steer_active") {
+    const shouldRestoreWorktree = isSteerOrStart
+      ? !replaying &&
+        !startsNewTurn &&
+        target.thread.worktreePath !== null &&
+        !target.runs.some((run) => isActiveRun(run) || run.status === "queued") &&
+        !target.runtimeRequests.some((request) => request.status === "pending")
+      : !missingSteeringTarget && dispatchMode.type !== "steer_active";
+    if (shouldRestoreWorktree) {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(

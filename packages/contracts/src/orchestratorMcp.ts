@@ -268,6 +268,12 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+// Optional: present only when the provider genuinely reported active runtime options (such as effort).
+const OrchestratorMcpExecutedOptions = Schema.Array(ProviderOptionSelection).annotate({
+  description:
+    "Runtime options (for example reasoning effort or service tier) reported by the provider for this run. Omitted when unverified.",
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -292,6 +298,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.NullOr(Schema.String),
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
+  executedOptions: Schema.optional(OrchestratorMcpExecutedOptions),
   options: Schema.optional(Schema.Array(ProviderOptionSelection)),
   summary: Schema.NullOr(Schema.String),
   resultContextTransferId: Schema.NullOr(ContextTransferId),
@@ -576,6 +583,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
+  executedOptions: Schema.optional(OrchestratorMcpExecutedOptions),
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
@@ -616,11 +624,43 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+export const OrchestratorMcpSendConflictReason = Schema.Literals([
+  "queued_runs_present",
+  "blocked_by_pending_request",
+  "unsteerable_active_run",
+  "stale_expected_run",
+  "incompatible_options",
+  "finished_child_requires_permission",
+  "ambiguous_thread_state",
+]);
+export type OrchestratorMcpSendConflictReason = typeof OrchestratorMcpSendConflictReason.Type;
+
+export const OrchestratorMcpSendConflict = Schema.Struct({
+  reason: OrchestratorMcpSendConflictReason,
+  activeRunId: Schema.optional(Schema.NullOr(RunId)),
+  latestRunId: Schema.optional(Schema.NullOr(RunId)),
+  expectedRunId: Schema.optional(RunId),
+  pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+});
+export type OrchestratorMcpSendConflict = typeof OrchestratorMcpSendConflict.Type;
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart", "steer_or_start"])),
+  expectedRunId: Schema.optional(
+    RunId.annotate({
+      description:
+        "With `steer_or_start`: steer this run, or start if idle and still latest; else `send_conflict`.",
+    }),
+  ),
+  allowStartOnFinishedChild: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "With `steer_or_start`: allow starting a new task on a finished child. Default false.",
+    }),
+  ),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -909,6 +949,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     incrementalThreadRead: Schema.Boolean,
     scheduledTasks: Schema.Boolean,
     maxBatchThreads: Schema.Number,
+    /** Absent on older peers that do not support atomic `mode: "steer_or_start"` on `t3_thread_send`. */
+    atomicSteerOrStart: Schema.optional(Schema.Boolean),
   }),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
@@ -1203,6 +1245,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "thread_not_found",
       "run_not_found",
       "thread_not_sendable",
+      "send_conflict",
       "thread_not_interruptible",
       "invalid_request",
       "orchestration_error",
@@ -1210,5 +1253,6 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "target_required",
     ]),
     message: Schema.String,
+    conflict: Schema.optional(OrchestratorMcpSendConflict),
   },
 ) {}

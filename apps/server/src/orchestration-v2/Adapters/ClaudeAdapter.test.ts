@@ -10400,5 +10400,48 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
           );
         }).pipe(Effect.provide(layerAdapterTest)),
     );
+
+    it.effect(
+      "records verified executedOptions from system/init and result frames and omits unverified options",
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const h = yield* makeClaudeHarness();
+              yield* h.startTurn("Check effort reporting.");
+              yield* h.claude.emitAll([
+                F.init({ effort: "xhigh", fast_mode_state: "on" }),
+                F.assistantText("Done."),
+                F.result({ result: "Done." }),
+              ]);
+              assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+              const completedTurn = h.harness
+                .providerTurns()
+                .findLast((turn) => turn.status === "completed");
+              assert.deepEqual(completedTurn?.executedOptions, [
+                { id: "effort", value: "xhigh" },
+                { id: "fastMode", value: true },
+              ]);
+            }),
+          );
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const h = yield* makeClaudeHarness();
+              yield* h.startTurn("No effort reported by CLI.");
+              yield* h.claude.emitAll([
+                F.init(),
+                F.assistantText("Done without init effort."),
+                F.result({ result: "Done without init effort." }),
+              ]);
+              assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+              const completedTurn = h.harness
+                .providerTurns()
+                .findLast((turn) => turn.status === "completed");
+              assert.equal(completedTurn?.executedOptions, undefined);
+            }),
+          );
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
   });
 });

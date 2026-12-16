@@ -2656,6 +2656,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ? undefined
             : subagentSelections.get(nativeThreadId)?.model;
         };
+        const reportedTurnOptions = (nativeThreadId: string) => {
+          if (reroutedThreads.has(nativeThreadId)) return undefined;
+          const options = subagentSelections.get(nativeThreadId)?.options;
+          return options !== undefined && options.length > 0 ? options : undefined;
+        };
         const pendingSubagentTurns = yield* Ref.make(
           new Map<string, ReadonlyArray<PendingCodexSubagentTurnStarted>>(),
         );
@@ -8151,6 +8156,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (goalsByNativeThread.get(nativeThreadId)?.status === "active" ||
                   (activation !== undefined && !activation.stopped));
               const executedModel = reportedTurnModel(nativeThreadId ?? "", input.nativeTurnId);
+              const executedOptions = reportedTurnOptions(nativeThreadId ?? "");
               const completedTurn: OrchestrationV2ProviderTurn = {
                 id: input.context.providerTurnId,
                 providerThreadId: input.context.providerThread.id,
@@ -8177,6 +8183,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   executedModel,
                 ),
                 ...(executedModel === undefined ? {} : { model: executedModel }),
+                ...(executedOptions === undefined ? {} : { executedOptions }),
               };
               if (!holdsForGoal) {
                 yield* emitProviderEvent({
@@ -8906,8 +8913,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           updateSubagentSelection(
                             threadId,
                             resumed.model,
-                            resumed.reasoningEffort,
-                            resumed.serviceTier,
+                            resumed.reasoningEffort ?? null,
+                            resumed.serviceTier ?? null,
                           ),
                         ),
                       )
@@ -9681,7 +9688,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           backgroundCompaction,
                           mcpSession !== undefined,
                         );
-                      }),
+                        reroutedThreads.delete(response.thread.id);
+                      }).pipe(
+                        Effect.andThen(
+                          updateSubagentSelection(
+                            response.thread.id,
+                            response.model,
+                            response.reasoningEffort ?? null,
+                            response.serviceTier ?? null,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
               ),

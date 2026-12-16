@@ -961,7 +961,55 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         .providerTurns()
         .findLast((providerTurn) => providerTurn.status === "completed");
       assert.equal(completed?.model, CODEX_TEST_MODEL_SELECTION.model);
+      assert.equal(completed?.executedOptions, undefined);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "records executedOptions from thread/settings/updated and omits stale options after model/rerouted",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "model-switch-label",
+        });
+        yield* controller.emitNotification("thread/settings/updated", {
+          threadId: nativeThreadId(),
+          threadSettings: {
+            model: "gpt-6.3-astra",
+            effort: "high",
+            serviceTier: "priority",
+            modelProvider: "openai",
+            cwd: "/workspace",
+            approvalPolicy: "never",
+            approvalsReviewer: "user",
+            collaborationMode: { mode: "default", settings: { model: "gpt-6.3-astra" } },
+            sandboxPolicy: { type: "dangerFullAccess" },
+          },
+        });
+        yield* thread.turn("First turn.");
+        const firstCompleted = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(firstCompleted?.model, "gpt-6.3-astra");
+        assert.deepEqual(firstCompleted?.executedOptions, [
+          { id: "reasoningEffort", value: "high" },
+          { id: "serviceTier", value: "priority" },
+        ]);
+
+        // After model/rerouted without fresh thread/settings/updated, stale options are omitted.
+        yield* controller.emitNotification("model/rerouted", {
+          threadId: nativeThreadId(),
+          turnId: "rerouted-turn",
+          fromModel: "gpt-6.3-astra",
+          toModel: "gpt-6-luna",
+          reason: "highRiskCyberActivity",
+        });
+        yield* thread.turn("Second turn.");
+        const secondCompleted = harness
+          .providerTurns()
+          .findLast((providerTurn) => providerTurn.status === "completed");
+        assert.equal(secondCompleted?.executedOptions, undefined);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
@@ -2182,6 +2230,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           cachedInputTokens: 2,
           outputTokens: 5,
           reasoningTokens: 1,
+          models: ["gpt-5.4"],
         });
         assert.isEmpty(assistantMessages(harness));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

@@ -18,6 +18,7 @@ import {
   type OrchestrationV2Subagent,
   type ProjectId,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
   ProviderDriverKind,
   type RunId,
   type ThreadId,
@@ -576,6 +577,7 @@ const make = Effect.gen(function* () {
     stoppedThere: "ran-out" | "stopped" | undefined,
     stopCount?: number,
     executedModel?: string,
+    executedOptions?: ReadonlyArray<ProviderOptionSelection>,
   ) {
     const attempt = yield* random.uuidV4();
     yield* threads
@@ -589,6 +591,9 @@ const make = Effect.gen(function* () {
         ...(stoppedThere === undefined ? {} : { stoppedThere }),
         ...(stopCount === undefined ? {} : { stopCount }),
         ...(executedModel === undefined ? {} : { executedModel }),
+        ...(executedOptions === undefined || executedOptions.length === 0
+          ? {}
+          : { executedOptions }),
       })
       .pipe(
         Effect.catch((error) =>
@@ -752,7 +757,11 @@ const make = Effect.gen(function* () {
     }
     reply = error ?? reply;
     const executedModel = run?.executedModel ?? undefined;
-    if (reply === undefined) return { text: undefined, executedModel };
+    const executedOptions =
+      run?.executedOptions !== undefined && run.executedOptions.length > 0
+        ? run.executedOptions
+        : undefined;
+    if (reply === undefined) return { text: undefined, executedModel, executedOptions };
     let text = reply.text ?? "";
     let textOffset = reply.textTruncated ? (reply.nextTextOffset ?? null) : null;
     while (textOffset !== null) {
@@ -771,6 +780,7 @@ const make = Effect.gen(function* () {
     return {
       text: run === undefined ? text : withExecutedModelNote(text, run.model, run.executedModel),
       executedModel,
+      executedOptions,
     };
   });
 
@@ -1085,6 +1095,7 @@ const make = Effect.gen(function* () {
       "ran-out",
       undefined,
       result.executedModel,
+      result.executedOptions,
     );
     return yield* settled(parentThreadId, taskId);
   });

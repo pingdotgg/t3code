@@ -76,6 +76,7 @@ import * as ProviderEventIngestor from "../ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
 import {
   type AntigravityAdapterOptions,
+  antigravityExecutedOptions,
   makeAntigravityAcpAdapterFlavor,
   makeAntigravityAdapter,
 } from "./AntigravityAdapter.ts";
@@ -3335,4 +3336,48 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it("extracts verified thought_level from Antigravity executedModel without fabricating unverified options", () => {
+    const withThoughtLevel: ReadonlyArray<EffectAcpSchema.SessionConfigOption> = [
+      {
+        id: "thought_level",
+        name: "Thought Level",
+        category: "thought_level",
+        type: "select",
+        currentValue: "xhigh",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "Extra High" },
+        ],
+      },
+    ];
+    assert.deepEqual(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: "gemini-4-neon-high",
+        configOptions: withThoughtLevel,
+      }),
+      [{ id: "thought_level", value: "high" }],
+    );
+    // Do not fabricate thought_level when the model slug itself already ends in -medium or has no option.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-3.5-flash-medium",
+        executedModel: "gemini-3.5-flash-medium",
+        configOptions: [],
+      }),
+      undefined,
+    );
+    // Do not fall back to configOption.currentValue when executedModel was not reported.
+    assert.equal(
+      antigravityExecutedOptions({
+        requestedModel: "gemini-4-neon",
+        executedModel: undefined,
+        configOptions: withThoughtLevel,
+      }),
+      undefined,
+    );
+  });
 });

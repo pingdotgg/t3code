@@ -2,8 +2,10 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderOptionSelection,
   type ProviderSetupError,
 } from "@t3tools/contracts";
+import type * as EffectAcpSchema from "effect-acp/compat";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -72,6 +74,33 @@ import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityC
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
+const ANTIGRAVITY_THOUGHT_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export function antigravityExecutedOptions(input: {
+  readonly requestedModel: string;
+  readonly executedModel: string | undefined;
+  readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+}): ReadonlyArray<ProviderOptionSelection> | undefined {
+  const executedModel = input.executedModel?.trim();
+  if (!executedModel || executedModel === input.requestedModel) return undefined;
+  const separator = executedModel.lastIndexOf("-");
+  if (separator <= 0) return undefined;
+  const suffix = executedModel.slice(separator + 1);
+  if (!ANTIGRAVITY_THOUGHT_LEVELS.has(suffix)) return undefined;
+  const thoughtOption = input.configOptions.find(
+    (option) =>
+      option.type === "select" &&
+      (option.category === "thought_level" || option.id === "thought_level"),
+  );
+  if (thoughtOption?.type !== "select") return undefined;
+  const validChoices = new Set(
+    thoughtOption.options.flatMap((entry) =>
+      "options" in entry ? entry.options.map((choice) => choice.value) : [entry.value],
+    ),
+  );
+  if (!validChoices.has(suffix)) return undefined;
+  return [{ id: thoughtOption.id, value: suffix }];
+}
 
 /** Thread variables reach the driver here; `makeAntigravityAcpRuntime` never reads them. */
 export type AntigravityAdapterRuntimeInput = Omit<
@@ -428,6 +457,7 @@ export function makeAntigravityAcpAdapterFlavor(
             }),
           executedModel: (sessionId: string) =>
             readAntigravityExecutedModel({ profileDirectory, sessionId }),
+          executedOptions: (input) => Effect.succeed(antigravityExecutedOptions(input)),
         }),
   };
 }
