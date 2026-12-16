@@ -27,6 +27,7 @@ export function isWindowsPlatform(platform: string): boolean {
 }
 
 export function normalizeSearchText(value: string): string {
+  if (!/[^\x00-\x7f]/.test(value)) return value.toLowerCase().replace(/\s+/g, " ").trim();
   return value
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
