@@ -135,8 +135,7 @@ export const layer = Layer.effect(
                   WHERE ti.thread_id = b.thread_id
                     AND ti.type = 'user_message'
                     AND ti.type IN ('user_message', 'assistant_message')
-                    AND json_valid(ti.payload_json)
-                    AND json_extract(ti.payload_json, '$.messageId') = json_extract(b.payload_json, '$.userMessageId')
+                    AND ti.message_id = json_extract(b.payload_json, '$.userMessageId')
                   ORDER BY ti.ordinal
                   LIMIT 1
                 )

@@ -1788,7 +1788,7 @@ it.effect("record reads filter notification sources without dropping matching me
     assert.lengthOf(userMessages.messages, 4);
     const ordinalLookup = statements.find((statement) => statement.includes("MIN(ordinal)"));
     // User-only reads must seek the message-ordinal index instead of scanning every turn item.
-    yield* assertReadsThroughMessageOrdinalIndex(ordinalLookup, ["thread_id=?", "<expr>=?"]);
+    yield* assertReadsThroughMessageOrdinalIndex(ordinalLookup, ["thread_id=?", "message_id=?"]);
     // With every user item loaded, the items give the order and the lookup does not run.
     const withItems = traceSqlStatements();
     const ordered = yield* store
@@ -3137,7 +3137,7 @@ const messageOrdinalsReadThroughTheirIndex = Effect.gen(function* () {
     const bounded = narrow.statements.find((statement) =>
       statement.includes("MIN(ordinal) AS ordinal"),
     );
-    yield* assertReadsThroughMessageOrdinalIndex(bounded, ["thread_id=?", "<expr>=?"]);
+    yield* assertReadsThroughMessageOrdinalIndex(bounded, ["thread_id=?", "message_id=?"]);
   }
 });
 
@@ -5218,7 +5218,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
             turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-            parent_item_id, ordinal, type, status, updated_at, payload_json
+            parent_item_id, ordinal, type, status, updated_at, payload_json, message_id
           ) VALUES (
             ${id}, ${threadId}, ${runId}, NULL, NULL, NULL, NULL, ${ordinal},
             ${message ? "user_message" : "command_execution"}, 'completed', ${nowIso},
@@ -5251,7 +5251,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
                     attachments: [],
                   }
                 : { type: "command_execution" }),
-            })}
+            })},
+            ${message ? `message:bounded-sql-history:${ordinal}` : null}
           )
         `;
       }
@@ -5473,11 +5474,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       ) => sql`
         INSERT INTO orchestration_v2_projection_turn_items (
           turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
-          parent_item_id, ordinal, type, status, updated_at, payload_json
+          parent_item_id, ordinal, type, status, updated_at, payload_json, message_id
         ) VALUES (
           ${`turn-item:bounded-sql-history:ordinal-${suffix}`}, ${itemThreadId}, NULL, NULL, NULL,
           NULL, NULL, ${ordinal}, 'user_message', 'completed', ${nowIso},
-          ${encodeUnknownJsonString({ messageId })}
+          ${encodeUnknownJsonString({ messageId })}, ${messageId ?? null}
         )
       `;
       yield* insertMessageItem("duplicate", threadId, 0, lastMessageId);
@@ -6067,7 +6068,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // A cursor on inline output must resolve to its own row, even inside a work group.
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'dynamic_tool',
         payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 't3-code.delegate_task'),
-        inline_work_output = 1 WHERE thread_id = ${threadId} AND ordinal = 4`;
+        inline_work_output = 1, tool_name = 't3-code.delegate_task' WHERE thread_id = ${threadId} AND ordinal = 4`;
       const sharedRunId = "run:bounded-sql-history:1";
       // A work page of rows that have no run leaves their inline output out too.
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET run_id = NULL
@@ -6129,7 +6130,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         WHERE thread_id = ${threadId} AND ordinal >= 100`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'dynamic_tool',
         payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 't3-code.delegate_task'),
-        inline_work_output = 1 WHERE thread_id = ${threadId} AND ordinal = 720`;
+        inline_work_output = 1, tool_name = 't3-code.delegate_task' WHERE thread_id = ${threadId} AND ordinal = 720`;
       const beforeMissingCursor = yield* historyPage(
         threadId,
         encodeThreadHistoryCursor({
@@ -6148,7 +6149,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload_json = json_set(payload_json, '$.status', 'completed', '$.runId', ${sharedRunId})
         WHERE thread_id = ${threadId} AND ordinal >= 100`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'command_execution',
-        payload_json = json_set(payload_json, '$.type', 'command_execution'), inline_work_output = 0
+        payload_json = json_set(payload_json, '$.type', 'command_execution'), inline_work_output = 0, tool_name = NULL
         WHERE thread_id = ${threadId} AND ordinal IN (4, 720)`;
       yield* writeSecondItem({
         ...secondItem,
@@ -13631,7 +13632,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )).map((row) => row.detail);
         assert.isTrue(
           itemPlan.some((detail) =>
-            /USING INDEX orchestration_v2_projection_turn_items_message_ordinal_idx \(thread_id=\? AND <expr>=\?\)/.test(
+            /USING (?:COVERING )?INDEX orchestration_v2_projection_turn_items_message_ordinal_idx \(thread_id=\? AND message_id=\?\)/.test(
               detail,
             ),
           ),
@@ -16827,6 +16828,156 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               typeof op.p4 === "string" &&
               (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
           ),
+        );
+      }),
+  );
+
+  it.effect(
+    "touches thread updated_at without rewriting payload_json while overlaying reads and scoping FTS triggers",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const createdAt = DateTime.makeUnsafe("2026-12-15T10:00:00.000Z");
+        const touchedAt = DateTime.makeUnsafe("2026-12-15T11:30:00.000Z");
+        const unarchivedAt = DateTime.makeUnsafe("2026-12-15T12:00:00.000Z");
+        const threadId = ThreadId.make("thread:column-touch");
+        const runId = RunId.make("run:column-touch");
+        const nodeId = NodeId.make("node:column-touch");
+        const thread = makeThread(threadId, createdAt, { title: "Column Touch" });
+        yield* store.apply(threadCreatedEvent("event:column-touch:thread", thread, createdAt));
+        yield* store.apply({
+          id: EventId.make("event:column-touch:msg"),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: createdAt,
+          payload: {
+            id: MessageId.make("msg:column-touch"),
+            threadId,
+            runId,
+            nodeId,
+            role: "assistant",
+            text: "quizzicalcolumnarsearchterm",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt,
+            updatedAt: createdAt,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:column-touch:node"),
+          type: "node.updated",
+          threadId,
+          runId,
+          nodeId,
+          driver,
+          occurredAt: touchedAt,
+          payload: {
+            id: nodeId,
+            threadId,
+            runId,
+            rootNodeId: nodeId,
+            parentNodeId: null,
+            kind: "root_turn",
+            status: "running",
+            countsForRun: true,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            runtimeRequestId: null,
+            checkpointScopeId: null,
+            startedAt: touchedAt,
+            completedAt: null,
+          },
+        });
+
+        const [raw] = yield* sql<{
+          readonly updated_at: string;
+          readonly payload_updated_at: string;
+        }>`
+          SELECT updated_at, json_extract(payload_json, '$.updatedAt') AS payload_updated_at
+          FROM orchestration_v2_projection_threads
+          WHERE thread_id = ${threadId}
+        `;
+        assert.strictEqual(raw?.updated_at, DateTime.formatIso(touchedAt));
+        assert.strictEqual(raw?.payload_updated_at, DateTime.formatIso(createdAt));
+
+        assert.strictEqual(
+          DateTime.formatIso((yield* store.getThread(threadId)).updatedAt),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso((yield* store.getThreadProjection(threadId)).thread.updatedAt),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso((yield* store.getThreadShell(threadId))!.updatedAt),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso(
+            (yield* store.getShellSnapshot({ threadIds: [threadId] })).threads[0]!.updatedAt,
+          ),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso(
+            (yield* store.getRuntimeRecoveryProjection(threadId)).thread.updatedAt,
+          ),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso(
+            (yield* store.getPullRequestSnapshot({ threadId })).threads[0]!.updatedAt,
+          ),
+          DateTime.formatIso(touchedAt),
+        );
+        assert.strictEqual(
+          DateTime.formatIso((yield* store.getSettlementCandidates(threadId))[0]!.updatedAt),
+          DateTime.formatIso(touchedAt),
+        );
+
+        const triggers = yield* sql<{ readonly name: string; readonly sql: string }>`
+          SELECT name, sql FROM sqlite_master
+          WHERE type = 'trigger' AND tbl_name = 'orchestration_v2_projection_threads'
+            AND name IN (
+              'orchestration_v2_message_search_thread_exclude',
+              'orchestration_v2_message_search_thread_include'
+            )
+          ORDER BY name
+        `;
+        assert.lengthOf(triggers, 2);
+        for (const trigger of triggers) {
+          assert.include(trigger.sql, "AFTER UPDATE OF deleted_at, archived_at, payload_json");
+        }
+        assert.lengthOf(
+          yield* sql`SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH 'quizzicalcolumnarsearchterm'`,
+          1,
+        );
+        yield* store.apply({
+          id: EventId.make("event:column-touch:archive"),
+          type: "thread.archived",
+          threadId,
+          occurredAt: touchedAt,
+          payload: { ...thread, archivedAt: touchedAt, updatedAt: touchedAt },
+        });
+        assert.lengthOf(
+          yield* sql`SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH 'quizzicalcolumnarsearchterm'`,
+          0,
+        );
+        yield* store.apply({
+          id: EventId.make("event:column-touch:unarchive"),
+          type: "thread.unarchived",
+          threadId,
+          occurredAt: unarchivedAt,
+          payload: { ...thread, archivedAt: null, updatedAt: unarchivedAt },
+        });
+        assert.lengthOf(
+          yield* sql`SELECT rowid FROM orchestration_v2_message_search WHERE text MATCH 'quizzicalcolumnarsearchterm'`,
+          1,
         );
       }),
   );

@@ -218,7 +218,7 @@ it.layer(layerTest)("ThreadSearch", (it) => {
             plan.some(
               (row) =>
                 row.detail.includes("orchestration_v2_projection_turn_items_message_ordinal_idx") &&
-                row.detail.includes("<expr>=?"),
+                row.detail.includes("message_id=?"),
             ),
             plan.map((row) => row.detail).join("\n"),
           );
