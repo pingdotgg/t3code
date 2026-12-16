@@ -49,6 +49,8 @@ import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { useSearchableSetting } from "./settingsSearch";
 import { ConnectDeviceApprovalSettings } from "./ConnectDeviceApprovalSettings";
+import { PublicAccessSection } from "./PublicAccessSection";
+import { publicAccessAdvertisedEndpoint } from "@t3tools/client-runtime/state/public-access";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -826,7 +828,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const connectApprovalOff =
     accessEnvironment?.serverConfig?.settings.requireConnectDeviceApproval === false;
   const requestConnectRevoke = (title: string, revoke: () => Promise<void>) => {
-    if (connectApprovalOff && canWriteAccess) setPendingConnectRevoke({ title, revoke });
+    if (hasCloudPublicConfig() && connectApprovalOff && canWriteAccess)
+      setPendingConnectRevoke({ title, revoke });
     else void revoke();
   };
   const requireConnectApproval = () =>
@@ -869,7 +872,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
+  // Pairing links prefer the public URL unless the user picked another address.
+  const publicAccessEndpoint = publicAccessAdvertisedEndpoint(
+    accessEnvironment?.serverConfig?.publicAccess,
+    gt`Public access`,
+  );
+  const pairingEndpoints = publicAccessEndpoint
+    ? [publicAccessEndpoint, ...visibleDesktopAdvertisedEndpoints]
+    : visibleDesktopAdvertisedEndpoints;
   const defaultDesktopAdvertisedEndpoint =
+    (publicAccessEndpoint &&
+      selectPairingEndpoint(pairingEndpoints, defaultAdvertisedEndpointKey)) ??
     defaultDesktopNetworkAdvertisedEndpoint ??
     selectPairingEndpoint(
       tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
@@ -1195,7 +1208,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     <PairingClientsList
       servedByEnvironment={isPrimaryAccess}
       endpointUrl={desktopServerExposureState?.endpointUrl}
-      endpoints={visibleDesktopAdvertisedEndpoints}
+      endpoints={pairingEndpoints}
       defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
@@ -1455,7 +1468,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               />
             ) : null}
             {isPrimaryAccess && accessEnvironment ? (
-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+              <LocalEnvironmentMcpUrlRow
+                entry={accessEnvironment.entry}
+                publicUrl={accessEnvironment.serverConfig?.publicAccess?.effectiveUrl}
+              />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
@@ -1491,6 +1507,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          <PublicAccessSection environmentId={accessEnvironmentId} />
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"
@@ -1542,7 +1559,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </ScrollArea>
             </FoldedSettingsSection>
           ) : null}
-          {canReadAccess &&
+          {hasCloudPublicConfig() &&
+          canReadAccess &&
           connectDevices !== null &&
           (connectDeviceRequests.length > 0 || connectDevices.length > 0) ? (
             <ConnectDeviceApprovalSettings
@@ -1553,11 +1571,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               requestRevoke={requestConnectRevoke}
             />
           ) : null}
-          <RevokeConnectDeviceDialog
-            request={pendingConnectRevoke}
-            onClose={() => setPendingConnectRevoke(null)}
-            requireApproval={requireConnectApproval}
-          />
+          {hasCloudPublicConfig() ? (
+            <RevokeConnectDeviceDialog
+              request={pendingConnectRevoke}
+              onClose={() => setPendingConnectRevoke(null)}
+              requireApproval={requireConnectApproval}
+            />
+          ) : null}
           <AlertDialog
             open={pendingDesktopServerExposureMode !== null && canManageLocalBackend}
             onOpenChange={(open) => {
@@ -1575,7 +1595,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
+                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. T3 Code will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

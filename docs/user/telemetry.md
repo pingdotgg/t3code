@@ -1,6 +1,6 @@
 # Product usage data and diagnostics
 
-This build of T3 Code sends no product usage data, relay connection traces, or mobile crash
+This build of T3 Code sends no product usage data or mobile crash
 reports, and it does not include T3 Connect. `T3CODE_TELEMETRY_ENABLED` and managed-policy
 telemetry settings have nothing left to turn off.
 

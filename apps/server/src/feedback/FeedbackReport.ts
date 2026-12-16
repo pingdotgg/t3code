@@ -149,6 +149,8 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 auth session revoke",
   "t3 environment",
   "t3 environment name",
+  "t3 environment public-url",
+  "t3 environment tunnel",
   "t3 environment link",
   "t3 environment list",
   "t3 environment unlink",

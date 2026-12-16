@@ -663,6 +663,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment-defaults",
+    cloudOnly: true,
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
@@ -1661,6 +1662,16 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
     desktopOnly: true,
     cloudOnly: true,
+  },
+  {
+    id: "public-access",
+    title: msg("Public access"),
+    to: "/settings/access",
+    searchTerms: [
+      msg(
+        "public url tunnel tailscale funnel zrok ngrok cloudflared webhook pairing link internet outside address",
+      ),
+    ],
   },
   {
     id: "mcp-url",

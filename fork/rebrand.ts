@@ -502,6 +502,38 @@ function stripNitroConnect() {
       "Nitro notifications settings link",
     ),
   );
+  // Only a delivery the relay held while the host was offline could be too old.
+  edit(`${NITRO}/src/features/settings/ScheduledTasksScreen.tsx`, (text) =>
+    replaceOnce(
+      text,
+      /\n\s*<Hairline key="max-age-separator" \/>\n\s*<FormField\n\s*key=\{`max-age:[^`]*`\}\n\s*label=\{m\(msg\("Skip requests older than \(minutes\)"\)\)\}[^/]*\/>/,
+      "",
+      "Nitro webhook Skip requests older than",
+    ),
+  );
+  // Guests reach a shared thread through the T3 Connect relay.
+  for (const file of [
+    "src/features/home/ThreadListRow.tsx",
+    "src/features/thread/ThreadGuestShareScreen.tsx",
+    "src/features/keyboard/CommandPalette.tsx",
+  ]) {
+    edit(`${NITRO}/${file}`, (text) =>
+      replaceOnce(
+        text,
+        /import \{ canShareWithGuest \} from "@t3tools\/client-runtime\/state\/guest-share";/,
+        "const canShareWithGuest = (..._args: ReadonlyArray<unknown>) => false;",
+        `Nitro guest share gate in ${file}`,
+      ),
+    );
+  }
+  edit(`${NITRO}/src/widgets/agentActivityWidgetTimeline.ts`, (text) =>
+    replaceOnce(
+      text,
+      /msg`Sign in to \$\{\{ product: "T3 Connect" \}\} to see agents`/,
+      'msg("Agent activity is not available in this build.")',
+      "Nitro widget sign-in subtitle",
+    ),
+  );
   // Push, Sign in with Apple and upstream's associated domain all serve T3 Connect.
   edit(`${NITRO}/ios/ReactNitro/ReactNitro.entitlements`, (text) => {
     let next = replaceOnce(

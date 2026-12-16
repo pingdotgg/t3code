@@ -9,7 +9,7 @@ describe("connectCliAuth", () => {
     vi.unstubAllEnvs();
   });
 
-  it("builds a PKCE authorize URL that redirects to the CLI's loopback listener", () => {
+  it("builds no authorize URL because Connect is not configured", () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", TEST_PUBLISHABLE_KEY);
     vi.stubEnv("VITE_CLERK_CLI_OAUTH_CLIENT_ID", "oauthapp_123");
 
@@ -18,14 +18,7 @@ describe("connectCliAuth", () => {
       challenge: "challenge-1",
       loopbackPort: 34338,
     });
-    expect(authorizeUrl).not.toBeNull();
-
-    const url = new URL(authorizeUrl!);
-    expect(url.hostname).toBe("witty-mole-42.clerk.accounts.dev");
-    expect(url.pathname).toBe("/oauth/authorize");
-    expect(url.searchParams.get("redirect_uri")).toBe("http://127.0.0.1:34338/callback");
-    expect(url.searchParams.get("state")).toBe("state-1");
-    expect(url.searchParams.get("code_challenge")).toBe("challenge-1");
-    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    // J4 Code ships without T3 Connect, so no Clerk authorize URL is ever built.
+    expect(authorizeUrl).toBeNull();
   });
 });

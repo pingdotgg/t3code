@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="720" height="352" viewBox="0 0 720 352" role="img" aria-labelledby="title desc">
   <title id="title">How T3 Code fits together</title>
-  <desc id="desc">Desktop, web, and phone clients connect to a T3 Code server on your computer or server, over the same machine, your network, Tailscale, SSH, or T3 Connect. The server drives the coding agents installed there, which work in your projects and talk directly to your provider with your own subscription or API key. Code and prompts never pass through T3 Code.</desc>
+  <desc id="desc">Desktop, web, and phone clients connect to a T3 Code server on your computer or server, over the same machine, your network, Tailscale, SSH, or a public URL. The server drives the coding agents installed there, which work in your projects and talk directly to your provider with your own subscription or API key. Code and prompts never pass through T3 Code.</desc>
   <style>
     text { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif; fill: #f5f5f5; }
     .label { font-size: 16px; font-weight: 600; }
@@ -22,7 +22,7 @@
   <text x="30" y="250.5" class="label">Phone</text>
   <text x="30" y="270.5" class="note">iOS and Android</text>
   <text x="16.5" y="313" class="note">Same machine, network,</text>
-  <text x="16.5" y="332" class="note">Tailscale, SSH, or T3 Connect</text>
+  <text x="16.5" y="332" class="note">Tailscale, SSH, or public URL</text>
 
   <!-- Host -->
   <rect x="240.5" y="16.5" width="260" height="288" rx="14" class="host"/>

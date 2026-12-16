@@ -7925,9 +7925,6 @@
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
   "29996e99c60908c9": "Skompaktowano kontekst przed wysłaniem",
-  "b4dc01021faf4127": "Połącz to środowisko z T3 Connect, aby uzyskać publiczny URL.",
-  "c197c95f5ed66584": "Tylko ten komputer może wywołać ten adres. Połącz T3 Connect, aby uzyskać publiczny URL.",
-  "656bc2938fa43ab7": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale lub własny proxy. Połącz T3 Connect, aby uzyskać publiczny URL.",
   "50bf2c8a1914d74d": "Nie jest już zarejestrowany na tym serwerze",
   "ff740b9a85183f7a": "Uruchamia się jako część innych workflowów",
   "3a22d6e521b377c5": "Uruchomione ręcznie",
@@ -13135,7 +13132,6 @@
   "99d18c196f32dd0e": ["Ukryj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Przenieś ", ["tab"], " wyżej"],
   "4f64e3b547e31a00": ["Przenieś ", ["tab"], " niżej"],
-  "2e6a07a7d9171845": ["Powiadomienia wymagają ", ["product"], " w tej wersji aplikacji."],
   "ef321515d35aa916": "Zainstaluj nowszą wersję aplikacji, aby włączyć powiadomienia",
   "a4003c18149ab034": "Powiadomienia agenta są niedostępne na tej platformie.",
   "5446e5374cd0f737": "Szukaj licencji open source",
@@ -16066,5 +16062,10 @@
   "2177f6ff8c459cc7": "Domyślny prompt",
   "48903c003c93a135": "Uruchamiaj bez promptu",
   "916a4e82af2a0227": "Domyślny prompt (opcjonalnie)",
-  "06c6b470a57638f1": "Opcjonalnie: wyślij bez zmian, aby uruchomić pipeline"
+  "06c6b470a57638f1": "Opcjonalnie: wyślij bez zmian, aby uruchomić pipeline",
+  "07ea34ffce6bb928": "Ustaw publiczny adres URL lub uruchom tunel w Ustawieniach → Udostępnianie i dostęp, aby usługi zewnętrzne mogły dotrzeć do tego adresu.",
+  "921e77439f856dd0": "Tylko ten komputer może wywołać ten adres. Ustaw publiczny adres URL w Ustawieniach → Udostępnianie i dostęp.",
+  "1a523045037ebfc0": "Działa wszędzie tam, gdzie adres tego środowiska jest osiągalny, na przykład przez Tailscale. Ustaw publiczny adres URL dla usług zewnętrznych.",
+  "883286eb9834b768": "Aktywność agentów nie jest dostępna w tej kompilacji.",
+  "4778e1abfad31490": "Powiadomienia, Live Activities i widżety nie są dostępne w tej kompilacji aplikacji."
 }

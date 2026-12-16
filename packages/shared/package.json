@@ -296,6 +296,10 @@
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
     },
+    "./publicUrl": {
+      "types": "./src/publicUrl.ts",
+      "import": "./src/publicUrl.ts"
+    },
     "./relayUrl": {
       "types": "./src/relayUrl.ts",
       "import": "./src/relayUrl.ts"

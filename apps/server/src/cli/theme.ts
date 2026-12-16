@@ -187,7 +187,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
 const envT3Home = Config.String("T3CODE_HOME").pipe(Config.option);
 const DEV_STATE_PLACEHOLDER_URL = new URL("http://localhost");
 
-const hasLiveServer = (statePath: string) =>
+export const hasLiveServer = (statePath: string) =>
   readPersistedServerRuntimeState(statePath).pipe(
     Effect.map((state) => Option.isSome(state) && isProcessAlive(state.value.pid)),
     Effect.orElseSucceed(() => false),
@@ -213,6 +213,7 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
   return {
     settingsPath: derivedPaths.settingsPath,
     themesDir: derivedPaths.environmentThemesDir,
+    serverRuntimeStatePath: derivedPaths.serverRuntimeStatePath,
   };
 });
 

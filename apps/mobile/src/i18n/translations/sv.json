@@ -7159,9 +7159,6 @@
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
   "29996e99c60908c9": "Kontexten komprimerades före sändning",
-  "b4dc01021faf4127": "Länka den här miljön till T3 Connect för en publik URL.",
-  "c197c95f5ed66584": "Bara den här datorn kan anropa den här adressen. Länka T3 Connect för en publik URL.",
-  "656bc2938fa43ab7": "Fungerar där den här miljöns adress kan nås, till exempel via Tailscale eller din egen proxy. Länka T3 Connect för en publik URL.",
   "50bf2c8a1914d74d": "Inte längre registrerat på den här servern",
   "ff740b9a85183f7a": "Körs som en del av andra arbetsflöden",
   "3a22d6e521b377c5": "Startas manuellt",
@@ -12019,7 +12016,6 @@
   "99d18c196f32dd0e": ["Dölj ", ["tab"]],
   "93e4cb5e21ff0d3c": ["Flytta upp ", ["tab"]],
   "4f64e3b547e31a00": ["Flytta ned ", ["tab"]],
-  "2e6a07a7d9171845": ["Aviseringar kräver ", ["product"], " i den här appversionen."],
   "ef321515d35aa916": "Installera en nyare appversion för att aktivera aviseringar",
   "a4003c18149ab034": "Agentaviseringar är inte tillgängliga på den här plattformen.",
   "5446e5374cd0f737": "Sök licenser för öppen källkod",
@@ -14831,5 +14827,10 @@
   "2177f6ff8c459cc7": "Standardprompt",
   "48903c003c93a135": "Starta utan prompt",
   "916a4e82af2a0227": "Standardprompt (valfritt)",
-  "06c6b470a57638f1": "Valfritt: skicka som det är för att starta pipelinen"
+  "06c6b470a57638f1": "Valfritt: skicka som det är för att starta pipelinen",
+  "07ea34ffce6bb928": "Ange en offentlig URL eller starta en tunnel i Inställningar → Delning och åtkomst så att externa tjänster kan nå den här adressen.",
+  "921e77439f856dd0": "Bara den här datorn kan anropa den här adressen. Ange en offentlig URL i Inställningar → Delning och åtkomst.",
+  "1a523045037ebfc0": "Fungerar överallt där den här miljöns adress kan nås, till exempel via Tailscale. Ange en offentlig URL för externa tjänster.",
+  "883286eb9834b768": "Agentaktivitet är inte tillgänglig i den här versionen.",
+  "4778e1abfad31490": "Aviseringar, liveaktiviteter och widgetar är inte tillgängliga i den här appversionen."
 }

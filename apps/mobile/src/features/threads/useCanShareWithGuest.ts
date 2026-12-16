@@ -3,6 +3,7 @@ import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 
 /**
  * Whether this environment offers "Share with guest": the user may create links there, and its
@@ -11,7 +12,10 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
  */
 export function useCanShareWithGuest(environmentId: EnvironmentId | null): boolean {
   const permitted = useAtomValue(serverEnvironment.createGuestShare.permissionAtom(environmentId));
-  return useAtomValue(environmentServerConfigsAtom, (configs) =>
-    canShareWithGuest(permitted, environmentId === null ? undefined : configs.get(environmentId)),
+  return useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      hasCloudPublicConfig() &&
+      canShareWithGuest(permitted, environmentId === null ? undefined : configs.get(environmentId)),
   );
 }
