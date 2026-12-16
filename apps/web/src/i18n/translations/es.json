@@ -16263,8 +16263,6 @@
   "e2965944edd98775": "No se pudo instalar t3",
   "53d25c6a8148e181": "No se pudo quitar t3",
   "c5e4d388ae5d901d": "No se pudo añadir t3 al PATH",
-  "387dc67a060fa251": "No se pudo instalar t3 en WSL",
-  "5789c3ca7c5f2e02": "No se pudo quitar t3 de WSL",
   "c194e14b8355cfd1": [
     "Otro t3 en ",
     ["path"],
@@ -16287,28 +16285,6 @@
   ],
   "9fcba6ab75be131d": "Quitar",
   "5a7141d30e272792": "Instalar",
-  "5b3a1a2379f33076": "Comando t3 en WSL",
-  "58bbc5e3c9609313": [
-    "No se pudo comprobar el comando t3 en ",
-    ["distro"],
-    ". Comprueba que la distro esté disponible."
-  ],
-  "26887035d5ccdcac": [
-    "Instalado en ",
-    ["path"],
-    " en ",
-    ["distro"],
-    ". Asegúrate de que ~/.local/bin esté en el PATH de tu shell."
-  ],
-  "ecefbefe03a34da4": [
-    "Instalado en ",
-    ["path"],
-    " en ",
-    ["distro"],
-    ". Asegúrate de que ~/.local/bin esté en el PATH de tu shell. Activa el backend de WSL para abrir proyectos."
-  ],
-  "a429142be6044a9e": "Activa el backend de WSL en Compartir y acceso antes de instalar el comando de WSL.",
-  "3d39817e663a38aa": "Ejecuta t3 app desde WSL para abrir el proyecto de Linux actual en la aplicación de escritorio de Windows.",
   "73076e4b1abe7154": "Modelo de OpenRouter",
   "3dd684fce2f7fd48": "Buscar modelos de transcripción",
   "d6a83a50104ff552": "No se pudo guardar este cambio. Comprueba tu conexión y vuelve a intentarlo.",
@@ -20731,7 +20707,9 @@
   "c8d5543577ecec87": "Restablecer las instrucciones de títulos de hilos al valor predeterminado",
   "4a1a459e284d0d3e": "Limita los títulos a unas pocas palabras. Empieza por el tema principal.",
   "66029954dc3532cb": "Servidores MCP",
-  "c5f83d20a9dc96d6": "Los servidores MCP se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
+  "1ed037385c0ab77b": "Servidores de este proyecto",
+  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
@@ -20768,8 +20746,10 @@
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
   "599789f783e8fee1": "Sin inicio de sesión",
   "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
   "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
   "9707bea3eb79cb1a": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
   "87f474254f5564fe": "Desactivado en la configuración.",
@@ -20900,6 +20880,7 @@
     "; el archivo se queda en el disco"
   ],
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
+  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "07eef13e9bd59a25": "Añade palabras separadas por comas",
   "79bd76f73cb78738": ["Añadir una palabra o frase a ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -23738,5 +23719,32 @@
         }
       ]
     }
-  ]
+  ],
+  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
+  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
+  "387dc67a060fa251": "No se pudo instalar t3 en WSL",
+  "5789c3ca7c5f2e02": "No se pudo quitar t3 de WSL",
+  "5b3a1a2379f33076": "Comando t3 en WSL",
+  "58bbc5e3c9609313": [
+    "No se pudo comprobar el comando t3 en ",
+    ["distro"],
+    ". Comprueba que la distro esté disponible."
+  ],
+  "a429142be6044a9e": "Activa el backend de WSL en Compartir y acceso antes de instalar el comando de WSL.",
+  "26887035d5ccdcac": [
+    "Instalado en ",
+    ["path"],
+    " en ",
+    ["distro"],
+    ". Asegúrate de que ~/.local/bin esté en el PATH de tu shell."
+  ],
+  "ecefbefe03a34da4": [
+    "Instalado en ",
+    ["path"],
+    " en ",
+    ["distro"],
+    ". Asegúrate de que ~/.local/bin esté en el PATH de tu shell. Activa el backend de WSL para abrir proyectos."
+  ],
+  "3d39817e663a38aa": "Ejecuta t3 app desde WSL para abrir el proyecto de Linux actual en la aplicación de escritorio de Windows."
 }

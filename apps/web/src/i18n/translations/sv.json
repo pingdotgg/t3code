@@ -16188,8 +16188,6 @@
   "e2965944edd98775": "Kunde inte installera t3",
   "53d25c6a8148e181": "Kunde inte ta bort t3",
   "c5e4d388ae5d901d": "Kunde inte lägga till t3 i PATH",
-  "387dc67a060fa251": "Kunde inte installera t3 i WSL",
-  "5789c3ca7c5f2e02": "Kunde inte ta bort t3 från WSL",
   "c194e14b8355cfd1": [
     "En annan t3 i ",
     ["path"],
@@ -16212,28 +16210,6 @@
   ],
   "9fcba6ab75be131d": "Ta bort",
   "5a7141d30e272792": "Installera",
-  "5b3a1a2379f33076": "Kommandot t3 i WSL",
-  "58bbc5e3c9609313": [
-    "Kunde inte kontrollera kommandot t3 i ",
-    ["distro"],
-    ". Kontrollera att distributionen är tillgänglig."
-  ],
-  "26887035d5ccdcac": [
-    "Installerad i ",
-    ["path"],
-    " i ",
-    ["distro"],
-    ". Kontrollera att ~/.local/bin finns i skalets PATH."
-  ],
-  "ecefbefe03a34da4": [
-    "Installerad i ",
-    ["path"],
-    " i ",
-    ["distro"],
-    ". Kontrollera att ~/.local/bin finns i skalets PATH. Aktivera WSL-backenden för att öppna projekt."
-  ],
-  "a429142be6044a9e": "Aktivera WSL-backenden under Delning och åtkomst innan du installerar WSL-kommandot.",
-  "3d39817e663a38aa": "Kör t3 app från WSL för att öppna det aktuella Linux-projektet i skrivbordsappen för Windows.",
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
@@ -20640,7 +20616,9 @@
   "c8d5543577ecec87": "Återställ instruktioner för trådtitlar till standard",
   "4a1a459e284d0d3e": "Håll titlarna till några ord. Börja med huvudämnet.",
   "66029954dc3532cb": "MCP-servrar",
-  "c5f83d20a9dc96d6": "MCP-servrar gäller hela miljön. Välj Alla projekt för att ändra dem.",
+  "1ed037385c0ab77b": "Det här projektets servrar",
+  "c05d6d0dace18dc4": "Bara agenter som arbetar i det här projektet får dem.",
+  "a9a28873cfcc18bd": "De här servrarna gäller hela miljön. Välj Alla projekt för att ändra dem.",
   "87fb3f6be3f8e816": ["Återkalla godkännandet för ", ["tool"]],
   "f0636125267e255b": ["Kunde inte logga ut från ", ["server"]],
   "7f29049c25857579": ["Utloggad från ", ["server"]],
@@ -20677,8 +20655,10 @@
   "56f2dbd498ad43c7": "Kunde inte nå den för att kontrollera inloggning.",
   "6e26e63dc5feafca": "Använder rubriker",
   "f32721eb9465ffc3": "Använder rubrikerna som anges här. Alla agenter får den.",
+  "2c61b7165fa9c4bb": "Använder rubrikerna som anges här. Alla agenter i det här projektet får den.",
   "599789f783e8fee1": "Ingen inloggning",
   "9eac33b5dfe37339": "Behöver ingen inloggning. Alla agenter får den.",
+  "c81395b5770debd2": "Behöver ingen inloggning. Alla agenter i det här projektet får den.",
   "df44fd2648fe2216": "Körs på den här datorn; agenter startar den själva.",
   "9707bea3eb79cb1a": "Okrypterad HTTP till en annan dator; T3 Code skickar ingen inloggning dit.",
   "87f474254f5564fe": "Avstängd i inställningarna.",
@@ -20805,6 +20785,7 @@
   "635dac88b4f0e978": ["Avbryt nedladdningen av ", ["name"]],
   "0387aace40c65bee": ["Sluta använda din ", ["name"], "-fil; filen ligger kvar på disken"],
   "d810ec7c6078968a": ["Ta bort ", ["name"]],
+  "929573e3cfc82ae9": "Endast en modell kan laddas ned eller ändras åt gången. Vänta tills den pågående åtgärden är klar och försök igen.",
   "07eef13e9bd59a25": "Lägg till ord, avgränsade med kommatecken",
   "79bd76f73cb78738": ["Lägg till ett ord eller en fras i ", ["label"]],
   "77c7740b0f77268b": ["Alias för ", ["term"]],
@@ -23575,5 +23556,32 @@
         }
       ]
     }
-  ]
+  ],
+  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
+  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
+  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
+  "387dc67a060fa251": "Kunde inte installera t3 i WSL",
+  "5789c3ca7c5f2e02": "Kunde inte ta bort t3 från WSL",
+  "5b3a1a2379f33076": "Kommandot t3 i WSL",
+  "58bbc5e3c9609313": [
+    "Kunde inte kontrollera kommandot t3 i ",
+    ["distro"],
+    ". Kontrollera att distributionen är tillgänglig."
+  ],
+  "a429142be6044a9e": "Aktivera WSL-backenden under Delning och åtkomst innan du installerar WSL-kommandot.",
+  "26887035d5ccdcac": [
+    "Installerad i ",
+    ["path"],
+    " i ",
+    ["distro"],
+    ". Kontrollera att ~/.local/bin finns i skalets PATH."
+  ],
+  "ecefbefe03a34da4": [
+    "Installerad i ",
+    ["path"],
+    " i ",
+    ["distro"],
+    ". Kontrollera att ~/.local/bin finns i skalets PATH. Aktivera WSL-backenden för att öppna projekt."
+  ],
+  "3d39817e663a38aa": "Kör t3 app från WSL för att öppna det aktuella Linux-projektet i skrivbordsappen för Windows."
 }

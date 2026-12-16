@@ -16073,8 +16073,6 @@
   "e2965944edd98775": "Could not install t3",
   "53d25c6a8148e181": "Could not remove t3",
   "c5e4d388ae5d901d": "Could not add t3 to PATH",
-  "387dc67a060fa251": "Could not install t3 in WSL",
-  "5789c3ca7c5f2e02": "Could not remove t3 from WSL",
   "c194e14b8355cfd1": [
     "Another t3 at ",
     ["path"],
@@ -16097,28 +16095,6 @@
   ],
   "9fcba6ab75be131d": "Remove",
   "5a7141d30e272792": "Install",
-  "5b3a1a2379f33076": "t3 command in WSL",
-  "58bbc5e3c9609313": [
-    "Could not check the t3 command in ",
-    ["distro"],
-    ". Check that the distro is available."
-  ],
-  "26887035d5ccdcac": [
-    "Installed at ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Ensure ~/.local/bin is on your shell PATH."
-  ],
-  "ecefbefe03a34da4": [
-    "Installed at ",
-    ["path"],
-    " in ",
-    ["distro"],
-    ". Ensure ~/.local/bin is on your shell PATH. Enable the WSL backend to open projects."
-  ],
-  "a429142be6044a9e": "Enable the WSL backend in Sharing & access before installing the WSL command.",
-  "3d39817e663a38aa": "Run t3 app from WSL to open the current Linux project in the Windows desktop app.",
   "73076e4b1abe7154": "OpenRouter model",
   "3dd684fce2f7fd48": "Search transcription models",
   "d6a83a50104ff552": "Couldn’t save this change. Check your connection and try again.",
@@ -20502,7 +20478,9 @@
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
   "66029954dc3532cb": "MCP servers",
-  "c5f83d20a9dc96d6": "MCP servers apply to the whole environment. Select All projects to change them.",
+  "1ed037385c0ab77b": "This project's servers",
+  "c05d6d0dace18dc4": "Only agents working in this project get these.",
+  "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
   "87fb3f6be3f8e816": ["Revoke approval for ", ["tool"]],
   "f0636125267e255b": ["Couldn't sign out of ", ["server"]],
   "7f29049c25857579": ["Signed out of ", ["server"]],
@@ -20539,8 +20517,10 @@
   "56f2dbd498ad43c7": "Couldn't reach it to check for a sign-in.",
   "6e26e63dc5feafca": "Uses headers",
   "f32721eb9465ffc3": "Uses the headers set here. Every agent gets it.",
+  "2c61b7165fa9c4bb": "Uses the headers set here. Every agent in this project gets it.",
   "599789f783e8fee1": "No sign-in",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
+  "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
   "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
   "87f474254f5564fe": "Turned off in settings.",
@@ -20661,6 +20641,7 @@
   "635dac88b4f0e978": ["Cancel ", ["name"], " download"],
   "0387aace40c65bee": ["Stop using your ", ["name"], " file; the file stays on disk"],
   "d810ec7c6078968a": ["Delete ", ["name"]],
+  "929573e3cfc82ae9": "Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.",
   "07eef13e9bd59a25": "Add words, separated by commas",
   "79bd76f73cb78738": ["Add a word or phrase to the ", ["label"]],
   "77c7740b0f77268b": ["Alias for ", ["term"]],
@@ -23436,5 +23417,32 @@
         }
       ]
     }
-  ]
+  ],
+  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
+  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
+  "3f03e263cdc77407": "Send again once they appear in the draft.",
+  "387dc67a060fa251": "Could not install t3 in WSL",
+  "5789c3ca7c5f2e02": "Could not remove t3 from WSL",
+  "5b3a1a2379f33076": "t3 command in WSL",
+  "58bbc5e3c9609313": [
+    "Could not check the t3 command in ",
+    ["distro"],
+    ". Check that the distro is available."
+  ],
+  "a429142be6044a9e": "Enable the WSL backend in Sharing & access before installing the WSL command.",
+  "26887035d5ccdcac": [
+    "Installed at ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Ensure ~/.local/bin is on your shell PATH."
+  ],
+  "ecefbefe03a34da4": [
+    "Installed at ",
+    ["path"],
+    " in ",
+    ["distro"],
+    ". Ensure ~/.local/bin is on your shell PATH. Enable the WSL backend to open projects."
+  ],
+  "3d39817e663a38aa": "Run t3 app from WSL to open the current Linux project in the Windows desktop app."
 }

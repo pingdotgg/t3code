@@ -17672,8 +17672,6 @@
   "e2965944edd98775": "Nie udało się zainstalować t3",
   "53d25c6a8148e181": "Nie udało się usunąć t3",
   "c5e4d388ae5d901d": "Nie udało się dodać t3 do PATH",
-  "387dc67a060fa251": "Nie udało się zainstalować t3 w WSL",
-  "5789c3ca7c5f2e02": "Nie udało się usunąć t3 z WSL",
   "c194e14b8355cfd1": [
     "Inne t3 w ",
     ["path"],
@@ -17704,28 +17702,6 @@
   ],
   "9fcba6ab75be131d": "Usuń",
   "5a7141d30e272792": "Zainstaluj",
-  "5b3a1a2379f33076": "Polecenie t3 w WSL",
-  "58bbc5e3c9609313": [
-    "Nie można sprawdzić polecenia t3 w ",
-    ["distro"],
-    ". Sprawdź dostępność dystrybucji."
-  ],
-  "26887035d5ccdcac": [
-    "Zainstalowano w ",
-    ["path"],
-    " w ",
-    ["distro"],
-    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki."
-  ],
-  "ecefbefe03a34da4": [
-    "Zainstalowano w ",
-    ["path"],
-    " w ",
-    ["distro"],
-    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki. Włącz backend WSL, aby otwierać projekty."
-  ],
-  "a429142be6044a9e": "Włącz backend WSL w ustawieniach Udostępnianie i dostęp przed instalacją polecenia WSL.",
-  "3d39817e663a38aa": "Uruchom t3 app w WSL, aby otworzyć bieżący projekt Linuksa w aplikacji Windows.",
   "73076e4b1abe7154": "Model OpenRouter",
   "3dd684fce2f7fd48": "Wyszukaj modele transkrypcji",
   "d6a83a50104ff552": "Nie udało się zapisać tej zmiany. Sprawdź połączenie i spróbuj ponownie.",
@@ -22269,7 +22245,9 @@
   "c8d5543577ecec87": "Zresetuj instrukcje tytułów wątków do domyślnych",
   "4a1a459e284d0d3e": "Ograniczaj tytuły do kilku słów. Zaczynaj od głównego tematu.",
   "66029954dc3532cb": "Serwery MCP",
-  "c5f83d20a9dc96d6": "Serwery MCP dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
@@ -22308,8 +22286,10 @@
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
@@ -22438,6 +22418,7 @@
   "635dac88b4f0e978": ["Anuluj pobieranie ", ["name"]],
   "0387aace40c65bee": ["Przestań używać swojego pliku ", ["name"], "; plik zostaje na dysku"],
   "d810ec7c6078968a": ["Usuń ", ["name"]],
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "07eef13e9bd59a25": "Dodaj słowa oddzielone przecinkami",
   "79bd76f73cb78738": ["Dodaj słowo lub frazę do ", ["label"]],
   "77c7740b0f77268b": ["Alias dla ", ["term"]],
@@ -25429,5 +25410,32 @@
         }
       ]
     }
-  ]
+  ],
+  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
+  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
+  "387dc67a060fa251": "Nie udało się zainstalować t3 w WSL",
+  "5789c3ca7c5f2e02": "Nie udało się usunąć t3 z WSL",
+  "5b3a1a2379f33076": "Polecenie t3 w WSL",
+  "58bbc5e3c9609313": [
+    "Nie można sprawdzić polecenia t3 w ",
+    ["distro"],
+    ". Sprawdź dostępność dystrybucji."
+  ],
+  "a429142be6044a9e": "Włącz backend WSL w ustawieniach Udostępnianie i dostęp przed instalacją polecenia WSL.",
+  "26887035d5ccdcac": [
+    "Zainstalowano w ",
+    ["path"],
+    " w ",
+    ["distro"],
+    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki."
+  ],
+  "ecefbefe03a34da4": [
+    "Zainstalowano w ",
+    ["path"],
+    " w ",
+    ["distro"],
+    ". Upewnij się, że ~/.local/bin znajduje się w PATH powłoki. Włącz backend WSL, aby otwierać projekty."
+  ],
+  "3d39817e663a38aa": "Uruchom t3 app w WSL, aby otworzyć bieżący projekt Linuksa w aplikacji Windows."
 }
