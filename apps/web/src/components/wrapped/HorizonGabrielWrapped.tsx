@@ -28,6 +28,7 @@ import {
   deriveValueMetrics,
   ensureHorizonFonts,
   eraLinesFor,
+  eraReasonFor,
   fit,
   formatDateRangeShort,
   formatDateWithYear,
@@ -36,6 +37,7 @@ import {
   inkBounds,
   mixStops,
   timingCopyFor,
+  timingReasonFor,
 } from "./horizonCard";
 import type { BeatProps, FinaleFinish, Vp } from "./wrappedShared";
 import {
@@ -408,8 +410,12 @@ function OriginBeat({ model, vp }: BeatProps) {
   const zoomFrom = portrait ? busyTailStart(model.dailyBars) : 0;
   const cadence = deriveCadence(model, zoomFrom);
   const era = eraLinesFor(model.era, model.year);
+  const reason = eraReasonFor(model.era, model.firstDay);
   const rule = portrait ? 4 : 5;
-  const copyBottom = top + headline * (portrait ? 2 : 1) + statement * 1.5 + 18;
+  /* On a phone the reason wraps onto a second line. */
+  const reasonLines = reason ? (portrait ? 2 : 1) : 0;
+  const copyBottom =
+    top + headline * (portrait ? 2 : 1) + statement * (1.5 + reasonLines * 1.3) + 18;
   const maxH = Math.round(
     clamp(60, Math.min(portrait ? h * 0.2 : h * 0.25, hy - copyBottom - 28), 260),
   );
@@ -428,6 +434,9 @@ function OriginBeat({ model, vp }: BeatProps) {
   const footerMonoStyle: CSSProperties | undefined = portrait
     ? { fontSize: "10px", letterSpacing: "0.06em" }
     : undefined;
+  const originStatement = portrait
+    ? "clamp(19px, 5.4cqw, 28px)"
+    : "clamp(24px, min(3cqw, 4.8cqh), 48px)";
 
   return (
     <>
@@ -446,12 +455,20 @@ function OriginBeat({ model, vp }: BeatProps) {
             </Mask>
           )}
         </div>
+        {reason ? (
+          <p
+            className="hz-statement hz-gap hz-fade"
+            style={{ fontSize: originStatement, textWrap: "balance", ...d(280) }}
+          >
+            {reason.lead} <b>{reason.since}</b>
+            {reason.tail}
+          </p>
+        ) : null}
         <p
-          className="hz-statement hz-gap hz-fade"
+          className={reason ? "hz-statement hz-fade" : "hz-statement hz-gap hz-fade"}
           style={{
-            fontSize: portrait
-              ? "clamp(19px, 5.4cqw, 28px)"
-              : "clamp(24px, min(3cqw, 4.8cqh), 48px)",
+            fontSize: originStatement,
+            ...(reason ? { marginTop: "0.3em" } : {}),
             ...d(320),
           }}
         >
@@ -1274,14 +1291,18 @@ const ESPRESSO = "#191412";
 const SUNSET_INK = "linear-gradient(100deg,#F59E0B 0%,#F4511E 48%,#D81B60 100%)";
 
 function RhythmBeat({ model, vp, onHold }: BeatProps) {
-  const { w, h, m, portrait, hy, top, headline } = vp;
+  const { w, h, m, portrait, hy, top, headline, statement } = vp;
   const [scrub, setScrub] = useState<number | null>(null);
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
   const timing = timingCopyFor(model.timing);
+  const reason = timingReasonFor(model.timing);
   const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
   const rule = portrait ? 4 : 5;
   const side = clamp(30, Math.min(portrait ? w * 0.115 : w * 0.06, h * 0.14), 120);
-  const copyBottom = portrait ? top + headline * 2 + 18 + side + 12 : top + headline + 44;
+  /* On a phone the reason wraps onto a second line. */
+  const reasonH = statement * 1.3 * (portrait ? 2 : 1) + 14;
+  const copyBottom =
+    (portrait ? top + headline * 2 + 18 + side + 12 : top + headline + 44) + reasonH;
   const pillHeadroom = portrait ? 84 : 44;
   const rh = Math.round(
     clamp(76, Math.min(portrait ? h * 0.235 : h * 0.36, hy - copyBottom - pillHeadroom), 420),
@@ -1325,20 +1346,31 @@ function RhythmBeat({ model, vp, onHold }: BeatProps) {
               }
         }
       >
-        <div
-          className="hz-headline"
-          style={portrait ? undefined : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }}
-        >
-          {portrait ? (
-            <>
-              <Mask ms={140}>{timing.line1}</Mask>
-              <Mask ms={210}>{timing.line2}</Mask>
-            </>
-          ) : (
-            <Mask ms={140}>
-              {timing.line1} {timing.line2}
-            </Mask>
-          )}
+        <div style={portrait ? undefined : { flex: "1 1 auto", minWidth: 0 }}>
+          <div
+            className="hz-headline"
+            style={portrait ? undefined : { fontSize: "clamp(44px,min(7.2cqw,16cqh),190px)" }}
+          >
+            {portrait ? (
+              <>
+                <Mask ms={140}>{timing.line1}</Mask>
+                <Mask ms={210}>{timing.line2}</Mask>
+              </>
+            ) : (
+              <Mask ms={140}>
+                {timing.line1} {timing.line2}
+              </Mask>
+            )}
+          </div>
+          <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(300) }}>
+            {reason.lead}
+            {reason.window === null ? null : (
+              <>
+                {" "}
+                <b>{reason.window}</b>.
+              </>
+            )}
+          </p>
         </div>
         <div
           style={{

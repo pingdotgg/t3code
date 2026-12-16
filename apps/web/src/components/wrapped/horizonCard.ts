@@ -192,6 +192,45 @@ export function timingCopyFor(timing: WrappedStoryModel["timing"]): {
   }
 }
 
+/* The titles are names we made up, so each gets one line saying what earned it. */
+export function eraReasonFor(
+  era: WrappedStoryModel["era"],
+  firstDay: string | null,
+): { readonly lead: string; readonly since: string; readonly tail: string } | null {
+  const since = formatWrappedShortDate(firstDay);
+  if (!since) return null;
+  switch (era) {
+    case "before-alpha":
+      return { lead: "Here since", since, tail: ", before the alpha opened." };
+    case "alpha":
+      return { lead: "Here since", since, tail: ", before the beta opened." };
+    case "beta":
+      return { lead: "Joined", since, tail: ", during the beta." };
+    default:
+      return null;
+  }
+}
+
+export function timingReasonFor(timing: WrappedStoryModel["timing"]): {
+  readonly lead: string;
+  readonly window: string | null;
+} {
+  switch (timing) {
+    case "early-bird":
+      return { lead: "Your prompts peak", window: "before 9 AM" };
+    case "morning-person":
+      return { lead: "Your prompts peak", window: "between 9 AM and noon" };
+    case "afternoon-ace":
+      return { lead: "Your prompts peak", window: "between noon and 5 PM" };
+    case "sunset-coder":
+      return { lead: "Your prompts peak", window: "between 5 and 8 PM" };
+    case "night-owl":
+      return { lead: "Your prompts peak", window: "after 8 PM" };
+    case "free-spirit":
+      return { lead: "No favorite hour. You prompt around the clock.", window: null };
+  }
+}
+
 export function buildFleetGroups(
   threads: number,
   subagents: number,
