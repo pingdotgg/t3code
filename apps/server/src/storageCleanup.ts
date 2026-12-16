@@ -1378,6 +1378,16 @@ const make = Effect.gen(function* () {
   });
 
   const removalRecordsDir = worktreeRemovalRecordsDir(path, config.stateDir);
+  // `git worktree repair` can make a folder whose deletion stopped before `.git` a checkout again.
+  const registeredCheckout = Effect.fnUntraced(
+    function* (folder: string) {
+      const adminDir = yield* worktreeAdminDir(folder);
+      const gitdir = (yield* fs.readFileString(path.join(adminDir, "gitdir"))).trim();
+      const checkout = path.dirname(path.resolve(adminDir, gitdir));
+      return pathKey(yield* fs.realPath(checkout)) === pathKey(yield* fs.realPath(folder));
+    },
+    Effect.orElseSucceed(() => false),
+  );
   // A removal that moved a worktree aside and then failed or was interrupted leaves its record.
   const retrySetAsideWorktrees = Effect.fn("StorageCleanup.retrySetAsideWorktrees")(function* (
     entries: StorageCleanupReportEntry[],
@@ -1396,7 +1406,7 @@ const make = Effect.gen(function* () {
         Effect.map(({ path }) => path),
         Effect.orElseSucceed(() => null),
       );
-      if (folder !== null && (yield* fs.exists(folder))) {
+      if (folder !== null && (yield* fs.exists(folder)) && !(yield* registeredCheckout(folder))) {
         const exit = yield* Effect.exit(removeFolder(folder, removalRecordsDir));
         const removed = Exit.isSuccess(exit) && exit.value === undefined;
         entries.push({

@@ -2716,6 +2716,29 @@ describe("orphan worktree reports", () => {
     ),
   );
 
+  it.live("keeps a recorded set-aside folder that Git registers as a worktree again", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup);
+        const leftover = `${fixture.config.worktreesDir}/repository/app.removing-AbC123`;
+        // What `git worktree repair` leaves when deletion stopped before `.git`.
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "reclaimed", leftover]);
+        yield* fixture.command(fixture.repo, ["worktree", "lock", leftover]);
+        yield* fixture.fs.writeFileString(`${leftover}/notes.txt`, "uncommitted");
+        const records = `${fixture.config.stateDir}/worktree-removals`;
+        yield* fixture.fs.makeDirectory(records, { recursive: true });
+        yield* fixture.fs.writeFileString(`${records}/a.json`, JSON.stringify({ path: leftover }));
+        yield* fixture.fs.utimes(`${records}/a.json`, 1, 1);
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.entries.some((entry) => entry.path === leftover)).toBe(false);
+        expect(yield* fixture.fs.readFileString(`${leftover}/notes.txt`)).toBe("uncommitted");
+        expect(yield* fixture.fs.readDirectory(records)).toEqual([]);
+      }),
+    ),
+  );
+
   it.live("keeps a worktree while its thread's settle script is queued", () =>
     runCleanupTest(
       Effect.gen(function* () {
