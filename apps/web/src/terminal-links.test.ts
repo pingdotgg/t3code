@@ -495,6 +495,15 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it.each(["src/routes/{-$locale}/about.tsx:3:5", "src/routes/files/{$}.tsx:3:5"])(
+    "keeps the TanStack Router param route %s whole in a tsc error",
+    (text) => {
+      expect(
+        extractTerminalLinks(`${text} - error TS2322: Type 'number' is not assignable`),
+      ).toEqual([{ kind: "path", text, start: 0, end: text.length }]);
+    },
+  );
+
   it.each([["./src/a.js:1:function inner() {", "./src/a.js:1:function", "./src/a.js:1"]])(
     "keeps %s whole and offers its location as the fallback",
     (line, text, fallback) => {
@@ -597,6 +606,9 @@ describe("extractTerminalLinks", () => {
       "src/Program.fs:10:5",
     ],
     ["src/Module.vb(10,5)", ": error BC30451: 'x' is not declared.", "src/Module.vb:10:5"],
+    ["main.d(12,5)", ": Error: undefined identifier `x`", "main.d:12:5"],
+    ["source/app.d(3)", ": Deprecation: use `y` instead", "source/app.d:3"],
+    ["main.pas(12,5)", ' Error: Identifier not found "x"', "main.pas:12:5"],
   ])(
     "offers the closing location in the compiler diagnostic %s as the fallback",
     (text, rest, fallback) => {
