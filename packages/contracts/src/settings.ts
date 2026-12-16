@@ -2096,7 +2096,8 @@ const reportedLegacyGrokStillRuns = (provider: ReportedProvider): boolean =>
   provider.enabled &&
   provider.installed &&
   provider.availability !== "unavailable" &&
-  provider.auth.status === "authenticated";
+  // Older Grok drivers report "unknown" when the CLI authenticates through its own config.
+  provider.auth.status !== "unauthenticated";
 
 /** Settings enablement, except a live legacy Grok snapshot stays selectable. */
 export const resolveReportedProviderEnabled = (

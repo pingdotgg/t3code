@@ -293,6 +293,15 @@ describe("resolveReportedProviderEnabled", () => {
   it("keeps a legacy Grok an older server still runs selectable", () => {
     expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
     expect(
+      resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
+    ).toBe(true);
+    expect(
+      resolveReportedProviderEnabled(settings, null, {
+        ...live,
+        auth: { status: "unauthenticated" },
+      }),
+    ).toBe(false);
+    expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         installed: false,
