@@ -26,8 +26,27 @@ function createFakeStream(audioTracks: FakeTrack[], videoTracks: FakeTrack[] = [
   } as unknown as MediaStream;
 }
 
-function createFakeRail() {
+function createFakeDocument(visibilityState: DocumentVisibilityState = "visible") {
+  const listeners = new Set<() => void>();
+  const doc = {
+    visibilityState,
+    addEventListener: vi.fn((_event: string, listener: () => void) => {
+      listeners.add(listener);
+    }),
+    removeEventListener: vi.fn((_event: string, listener: () => void) => {
+      listeners.delete(listener);
+    }),
+    setVisibility(next: DocumentVisibilityState) {
+      doc.visibilityState = next;
+      for (const listener of listeners) listener();
+    },
+  };
+  return doc;
+}
+
+function createFakeRail(ownerDocument = createFakeDocument()) {
   return {
+    ownerDocument,
     matches: () => false,
     removeAttribute: vi.fn(),
     toggleAttribute: vi.fn(),
@@ -102,33 +121,36 @@ afterEach(() => {
 });
 
 describe("setMinimapAudioActive", () => {
-  it("reuses a granted stream across slow permission-dialog refocus and brief remounts", async () => {
+  it("reuses a granted stream across slow pop-out dialog refocus and brief remounts, but releases quickly on unmount", async () => {
     vi.useFakeTimers();
     const { promise, resolve } = Promise.withResolvers<MediaStream>();
     const getUserMedia = vi.fn(() => promise);
     const { setMinimapAudioActive } = await setupMinimapAudioSync(getUserMedia);
-    const railA = createFakeRail();
-    const railB = createFakeRail();
+    // Main window is hidden while a visible pop-out requests system audio.
+    vi.stubGlobal("document", createFakeDocument("hidden"));
+    const popoutDoc = createFakeDocument("visible");
+    const railA = createFakeRail(popoutDoc);
+    const railB = createFakeRail(popoutDoc);
     const audioTrack = createFakeTrack("System Audio");
     const videoTrack = createFakeTrack("Screen");
 
     setMinimapAudioActive(railA, true);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
-    // Permission dialog / portal picker opens and blurs the window while request is pending.
-    setMinimapAudioActive(railA, false);
+    // Permission dialog / portal picker blurs the pop-out while it remains mounted and visible.
+    setMinimapAudioActive(railA, false, true);
 
-    // Request resolves while window is still blurred; stopping video closes the picker.
+    // Request resolves while pop-out is blurred and main window is hidden.
     resolve(createFakeStream([audioTrack], [videoTrack]));
     await vi.advanceTimersByTimeAsync(0);
     expect(videoTrack.stop).toHaveBeenCalledTimes(1);
     expect(audioTrack.stop).not.toHaveBeenCalled();
 
-    // User lingers on the dialog for several seconds before focus returns.
+    // User lingers on the dialog for several seconds before pop-out regains focus.
     await vi.advanceTimersByTimeAsync(5_000);
     expect(audioTrack.stop).not.toHaveBeenCalled();
 
-    // Window regains focus after the picker closes.
+    // Pop-out regains focus after the picker closes.
     setMinimapAudioActive(railA, true);
     expect(getUserMedia).toHaveBeenCalledTimes(1);
 
@@ -143,6 +165,16 @@ describe("setMinimapAudioActive", () => {
     setMinimapAudioActive(railB, false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+
+    // If the rail unmounts (awaitingFocus=false) while a request is pending, don't hold for 60s.
+    const second = Promise.withResolvers<MediaStream>();
+    getUserMedia.mockReturnValueOnce(second.promise);
+    const unmountedAudio = createFakeTrack("System Audio");
+    setMinimapAudioActive(railB, true);
+    setMinimapAudioActive(railB, false);
+    second.resolve(createFakeStream([unmountedAudio]));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(unmountedAudio.stop).toHaveBeenCalledTimes(1);
   });
 
   it("disables sync when an unavailable stream resolves while the window is blurred", async () => {
@@ -156,7 +188,7 @@ describe("setMinimapAudioActive", () => {
 
     setMinimapAudioActive(rail, true);
     // Dialog blurs the window before getUserMedia settles with a non-system-audio track.
-    setMinimapAudioActive(rail, false);
+    setMinimapAudioActive(rail, false, true);
 
     resolve(createFakeStream([audioTrack], [videoTrack]));
     await vi.advanceTimersByTimeAsync(0);

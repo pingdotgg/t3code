@@ -39,11 +39,10 @@ function observeMinimapWave(wave: HTMLSpanElement | null, sync = false) {
   const update = () => {
     const { visible, focused } = getDocumentActivity(view);
     wave.hidden = !visible || !focused;
-    if (motion)
-      setMinimapAudioActive(
-        rail,
-        !wave.hidden && wave.hasAttribute("data-in-view") && !motion.matches,
-      );
+    if (motion) {
+      const ready = visible && wave.hasAttribute("data-in-view") && !motion.matches;
+      setMinimapAudioActive(rail, ready && focused, ready && !focused);
+    }
   };
   update();
   motion?.addEventListener("change", update);

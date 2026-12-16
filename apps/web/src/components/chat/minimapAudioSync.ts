@@ -41,9 +41,12 @@ const PENDING_REFOCUS_MS = 60_000;
 
 // The main window, linked threads and pop-outs share one renderer and one audio stream.
 const rails = new Set<HTMLElement>();
+// Mounted, visible rails paused only by window blur (e.g. a permission dialog or portal picker).
+const blurredRails = new Set<HTMLElement>();
 interface Session {
   controller: AbortController;
   requesting: boolean;
+  ownerDoc: Document | undefined;
   cancelRelease: (() => void) | undefined;
 }
 let session: Session | undefined;
@@ -59,19 +62,20 @@ function scheduleRelease(current: Session, delayMs: number) {
     cancelRelease(current);
     if (rails.size === 0) current.controller.abort();
   };
-  if (delayMs > RELEASE_GRACE_MS && typeof document !== "undefined") {
-    if (document.visibilityState === "hidden") {
+  if (delayMs > RELEASE_GRACE_MS && current.ownerDoc) {
+    const ownerDoc = current.ownerDoc;
+    if (ownerDoc.visibilityState === "hidden") {
       current.controller.abort();
       return;
     }
     const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") abortIfIdle();
+      if (ownerDoc.visibilityState === "hidden") abortIfIdle();
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    ownerDoc.addEventListener("visibilitychange", onVisibilityChange);
     const timer = setTimeout(abortIfIdle, delayMs);
     current.cancelRelease = () => {
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      ownerDoc.removeEventListener("visibilitychange", onVisibilityChange);
     };
     return;
   }
@@ -151,29 +155,43 @@ async function syncSystemAudio(current: Session, stop: () => void) {
   track.addEventListener("ended", stop, { signal });
   const context = new AudioContext();
   signal.addEventListener("abort", () => void context.close(), { once: true });
-  if (rails.size === 0) scheduleRelease(current, PENDING_REFOCUS_MS);
+  if (rails.size === 0) {
+    scheduleRelease(current, blurredRails.size > 0 ? PENDING_REFOCUS_MS : RELEASE_GRACE_MS);
+  }
   await context.resume();
   if (signal.aborted) return;
   signal.addEventListener("abort", observeBeats(context, stream), { once: true });
 }
 
-export function setMinimapAudioActive(rail: HTMLElement, active: boolean) {
+export function setMinimapAudioActive(rail: HTMLElement, active: boolean, awaitingFocus = false) {
   if (!active) {
-    if (!rails.delete(rail)) return;
-    rail.removeAttribute("data-system-audio");
-    for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
-    if (rails.size === 0 && session && !session.requesting) {
+    const wasActive = rails.delete(rail);
+    const wasBlurred = awaitingFocus ? false : blurredRails.delete(rail);
+    if (awaitingFocus) blurredRails.add(rail);
+    if (wasActive) {
+      rail.removeAttribute("data-system-audio");
+      for (let i = 0; i < 6; i++) rail.style.removeProperty(`--beat-${i}`);
+    }
+    if ((wasActive || wasBlurred) && rails.size === 0 && session && !session.requesting) {
+      if (wasBlurred && blurredRails.size === 0) cancelRelease(session);
       scheduleRelease(session, RELEASE_GRACE_MS);
     }
     return;
   }
+  blurredRails.delete(rail);
   rails.add(rail);
   if (session) {
+    session.ownerDoc = rail.ownerDocument ?? session.ownerDoc;
     cancelRelease(session);
     return;
   }
   const controller = new AbortController();
-  const current: Session = { controller, requesting: true, cancelRelease: undefined };
+  const current: Session = {
+    controller,
+    requesting: true,
+    ownerDoc: rail.ownerDocument ?? (typeof document !== "undefined" ? document : undefined),
+    cancelRelease: undefined,
+  };
   session = current;
   const { signal } = controller;
   const fail = async () => {
