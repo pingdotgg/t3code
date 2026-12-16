@@ -4422,7 +4422,7 @@ export default function ChatView(props: ChatViewProps) {
                         className="shrink-0 [-webkit-app-region:no-drag]"
                         aria-label={t("Pop out into window")}
                         onClick={() => {
-                          popOutThread(routeThreadRef);
+                          popOutThread(routeThreadRef, m);
                         }}
                       >
                         <SquareArrowOutUpRightIcon className="size-4" />

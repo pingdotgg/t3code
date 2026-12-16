@@ -3,7 +3,7 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
 import { acceptsSameTrackRelease } from "@t3tools/shared/cliRelease";
 import { TriangleAlertIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, getMessages, mSource } from "gt-react";
+import { msg, T, useGT, useMessages, getMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -179,7 +179,7 @@ export async function downloadLocalUpdate(
       return { status: "version-changed" };
     }
     if (result.completed && notifyDownloaded) {
-      showDesktopUpdateDownloadedToast(bridge, result.state, mSource);
+      showDesktopUpdateDownloadedToast(bridge, result.state, m);
     }
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
@@ -244,7 +244,7 @@ export async function installLocalUpdate(
           m(msg("The desktop update changed. Review the update again.")),
         );
       } else if (downloaded !== null) {
-        showDesktopUpdateDownloadedToast(bridge, result.state, mSource);
+        showDesktopUpdateDownloadedToast(bridge, result.state, m);
       }
       return false;
     }
@@ -412,7 +412,7 @@ function SidebarUpdateControl({ placement }: { readonly placement: "footer" | "b
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
+          getDesktopUpdateInstallConfirmationMessage(state, m),
           { initialFocus: "confirm" },
         );
       } catch (error) {

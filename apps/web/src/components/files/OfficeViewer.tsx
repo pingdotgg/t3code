@@ -127,7 +127,7 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
       if (result.type === "password") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setIncorrectPassword(result.incorrect);
-      } else if (result.type === "error") fail(previewFailureText(result));
+      } else if (result.type === "error") fail(previewFailureText(result, m));
       else if (result.type === "epub") {
         if (timerRef.current) clearTimeout(timerRef.current);
         setEpub(result);

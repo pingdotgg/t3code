@@ -293,10 +293,14 @@ export async function rewindToMessage(input: {
   const { message, environmentId, draftTarget } = input;
   try {
     if (input.composerHasPendingAttachments) {
-      throw new Error(mSource(msg("Wait for attachments to finish preparing before rewinding.")));
+      throw new Error(
+        (await mPromise)(msg("Wait for attachments to finish preparing before rewinding.")),
+      );
     }
     const connection = readPreparedConnection(environmentId);
-    if (!connection) throw new Error(mSource(msg("The environment is not connected.")));
+    if (!connection) {
+      throw new Error((await mPromise)(msg("The environment is not connected.")));
+    }
     const store = useComposerDraftStore.getState();
     const rewindKey = typeof draftTarget === "string" ? draftTarget : scopedThreadKey(draftTarget);
     let recall = recalledRewinds.get(rewindKey);
@@ -324,7 +328,9 @@ export async function rewindToMessage(input: {
         PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
       throw new Error(
-        mSource(msg("Make room for this message's attachments in the composer before rewinding.")),
+        (await mPromise)(
+          msg("Make room for this message's attachments in the composer before rewinding."),
+        ),
       );
     }
     if (!isRetry) {
@@ -566,7 +572,9 @@ export async function rewindToMessage(input: {
   } catch (error) {
     return {
       error:
-        error instanceof Error ? error.message : mSource(msg("Failed to revert thread state.")),
+        error instanceof Error
+          ? error.message
+          : (await mPromise)(msg("Failed to revert thread state.")),
     };
   }
 }
@@ -651,7 +659,11 @@ export function resolveMultipleModelTargets(
     if (!provider?.enabled || !provider.isAvailable || provider.status !== "ready") {
       return { error: m(msg`Provider for ${{ model: selection.model }} is unavailable.`) };
     }
-    const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+    const providerBlockReason = getAntigravitySendBlockReason(
+      provider.snapshot,
+      selection.model,
+      m,
+    );
     if (providerBlockReason) return { error: providerBlockReason };
     const providerState = getComposerProviderState({
       provider: provider.driverKind,

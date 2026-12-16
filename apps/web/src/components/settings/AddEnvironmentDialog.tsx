@@ -181,7 +181,7 @@ export function AddEnvironmentDialog({
   }, [desktopBridge, isSshDiscoveryActive]);
   const sshHost = (() => {
     try {
-      return parseManualDesktopSshTarget({ host: savedBackendSshHost, username: "", port: "" });
+      return parseManualDesktopSshTarget({ host: savedBackendSshHost, username: "", port: "" }, m);
     } catch {
       return null;
     }
@@ -266,7 +266,7 @@ export function AddEnvironmentDialog({
     });
     if (result._tag === "Failure") {
       if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
-        const message = formatDesktopSshConnectionError(squashAtomCommandFailure(result));
+        const message = formatDesktopSshConnectionError(squashAtomCommandFailure(result), m);
         onErrorChange(
           message.includes("[ssh_cloud_sandbox_password_rejected]")
             ? t(
@@ -304,13 +304,16 @@ export function AddEnvironmentDialog({
       if (isAddingSavedBackend || manualPassword === "") return;
       let target: DesktopSshEnvironmentTarget;
       try {
-        target = parseManualDesktopSshTarget({
-          host: savedBackendSshHost,
-          username: savedBackendSshUsername,
-          port: savedBackendSshPort,
-        });
+        target = parseManualDesktopSshTarget(
+          {
+            host: savedBackendSshHost,
+            username: savedBackendSshUsername,
+            port: savedBackendSshPort,
+          },
+          m,
+        );
       } catch (error) {
-        onErrorChange(formatDesktopSshConnectionError(error));
+        onErrorChange(formatDesktopSshConnectionError(error, m));
         return;
       }
 
@@ -352,10 +355,13 @@ export function AddEnvironmentDialog({
     const session = savedBackendSessionRef.current;
     let remotePairingInput: ReturnType<typeof parseRemotePairingFields>;
     try {
-      remotePairingInput = parseRemotePairingFields({
-        host: savedBackendHost,
-        pairingCode: savedBackendPairingCode,
-      });
+      remotePairingInput = parseRemotePairingFields(
+        {
+          host: savedBackendHost,
+          pairingCode: savedBackendPairingCode,
+        },
+        m,
+      );
     } catch (error) {
       const message =
         error instanceof Error
@@ -441,7 +447,7 @@ export function AddEnvironmentDialog({
       resolved = await desktopBridge.resolveSshHost(target.alias);
     } catch (error) {
       if (session === savedBackendSessionRef.current) {
-        onErrorChange(formatDesktopSshConnectionError(error));
+        onErrorChange(formatDesktopSshConnectionError(error, m));
       }
       setIsAddingSavedBackend(false);
       return;

@@ -1,5 +1,5 @@
 import type { TimestampFormat } from "@t3tools/contracts/settings";
-import { getMessages, msg, T, Var, plural, part, type M } from "gt-react";
+import { msg, T, Var, plural, part, type M } from "gt-react";
 
 import { useClientSettings } from "../hooks/useSettings";
 
@@ -52,11 +52,10 @@ function SlowRequestDetails({ requests }: { requests: ReadonlyArray<SlowRpcAckRe
 }
 
 /** One warning toast that tracks the set of slow requests while any are outstanding. */
-export function startSlowRpcRequestToasts(): () => void {
+export function startSlowRpcRequestToasts(m: M): () => void {
   let toastId: ReturnType<typeof toastManager.add> | null = null;
 
-  const unsubscribe = subscribeSlowRpcAckRequests(async (slowRequests) => {
-    const m = await getMessages();
+  const unsubscribe = subscribeSlowRpcAckRequests((slowRequests) => {
     if (slowRequests.length === 0) {
       if (toastId !== null) {
         toastManager.close(toastId);
@@ -86,6 +85,9 @@ export function startSlowRpcRequestToasts(): () => void {
 
   return () => {
     unsubscribe();
-    if (toastId !== null) toastManager.close(toastId);
+    if (toastId !== null) {
+      toastManager.close(toastId);
+      toastId = null;
+    }
   };
 }

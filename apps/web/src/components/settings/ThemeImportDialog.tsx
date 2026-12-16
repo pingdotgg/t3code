@@ -293,7 +293,7 @@ function ThemeImportBody({
       try {
         parsed.push({
           sourceName: file.name,
-          theme: parseThemeImport(await file.text()),
+          theme: parseThemeImport(await file.text(), m),
         });
       } catch (cause) {
         failures.push(
@@ -435,7 +435,7 @@ function ThemeImportBody({
       return;
     }
     try {
-      const theme = parseThemeImport(json);
+      const theme = parseThemeImport(json, m);
       if (isThemeIdTaken(theme.id)) {
         setError(null);
         setConflictFileName(fileName);

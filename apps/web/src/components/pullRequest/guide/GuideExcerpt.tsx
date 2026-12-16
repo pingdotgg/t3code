@@ -9,7 +9,7 @@ import type {
 import { FileDiff } from "@pierre/diffs/react";
 import type { PullRequestReviewGuideExcerpt, PullRequestReviewPosition } from "@t3tools/contracts";
 import { ArrowUpRightIcon } from "lucide-react";
-import { useGT, plural, part, mSource } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -184,6 +184,7 @@ function ExcerptDiff({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const m = useMessages();
   const resolvedTheme = useRenderedAppearance();
   const codeTheme = useCodeTheme();
   const loadExcerptFiles = excerptLoader(excerpt, file, slice.rows, loadDiffFiles);
@@ -237,7 +238,7 @@ function ExcerptDiff({
   const beginComment = (range: SelectedLineRange | null, explainInvalidSelection = false) => {
     const next = commentDraftFor(file, range, commenting);
     if (next !== null) setDraft(next);
-    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(mSource);
+    else if (explainInvalidSelection && range !== null) explainUnanchoredReviewSelection(m);
   };
   const interactive = commenting !== null && draft === null;
 

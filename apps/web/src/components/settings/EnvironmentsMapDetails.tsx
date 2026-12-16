@@ -394,6 +394,7 @@ function StackDetails({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const t = useUiTranslation();
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const [query, setQuery] = useState(found === null ? "" : (nodeById.get(found)?.label ?? ""));
   const memberIds = new Set(stack.memberIds);
@@ -439,7 +440,8 @@ function StackDetails({
       {
         id,
         label: node.label,
-        detail: environment === undefined ? gt`Not added` : savedBackendStatus(environment, m).text,
+        detail:
+          environment === undefined ? gt`Not added` : savedBackendStatus(environment, t, m).text,
         address: null,
         worst: null,
       },
@@ -613,12 +615,13 @@ function LinkAnother({
 function Reconnect({ environment }: { readonly environment: EnvironmentPresentation }) {
   const gt = useGT();
   const m = useMessages();
+  const t = useUiTranslation();
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const { phase } = environment.connection;
   if (!environment.entry.enabled || phase === "connected" || phase === "unsupported") return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-muted-foreground">{savedBackendStatus(environment, m).text}</span>
+      <span className="text-muted-foreground">{savedBackendStatus(environment, t, m).text}</span>
       <Button
         size="xs"
         variant="outline"

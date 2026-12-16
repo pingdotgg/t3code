@@ -1,5 +1,6 @@
 import { render } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
+import { mSource } from "gt-react";
 import "~/index.css";
 
 const { refresh, assetUrlState } = vi.hoisted(() => ({
@@ -343,7 +344,7 @@ it.each(["XFD200"])("bounds spreadsheet cells at %s before padding", async (ref)
       worker.postMessage({ type: "open", kind: "xlsx", bytes }, [bytes]);
     });
     if (ref === "AZ9999999" || ref === "XFD1048576") {
-      expect(result.type === "error" ? previewFailureText(result) : result.type).toContain(
+      expect(result.type === "error" ? previewFailureText(result, mSource) : result.type).toContain(
         ref === "AZ9999999" ? "invalid" : "preview limit",
       );
     } else {

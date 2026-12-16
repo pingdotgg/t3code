@@ -13,7 +13,7 @@ import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { XIcon } from "lucide-react";
-import { useGT, useMessages, type M, mSource } from "gt-react";
+import { useGT, useMessages, type M } from "gt-react";
 
 import { deviceSimlockIdentityCheck } from "../../state/device";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -96,7 +96,7 @@ export function SimlockDeviceHostEditor(props: {
     label: draft.label.trim(),
     gatewayUrl: gatewayUrl.trim(),
   };
-  const checkUrl = simlockDeviceHostProblem(next) === null ? next.gatewayUrl : null;
+  const checkUrl = simlockDeviceHostProblem(next, messages) === null ? next.gatewayUrl : null;
   // Environments whose token field holds a secret reference that cannot be saved yet.
   const [invalidTokens, setInvalidTokens] = useState<ReadonlySet<EnvironmentId>>(new Set());
   const plan = planSimlockDeviceHostSave(props.environments, next, tokens, messages);
@@ -274,6 +274,7 @@ function SimlockTokenField(props: {
   onValidityChange: (valid: boolean) => void;
 }) {
   const t = useUiTranslation();
+  const m = useMessages();
   const id = useId();
   const sources = useSecretSources(props.environmentId);
   const [inputKey, setInputKey] = useState(0);
@@ -317,7 +318,7 @@ function SimlockTokenField(props: {
       <span
         className={props.token.kind === "cleared" ? "text-muted-foreground" : "text-destructive"}
       >
-        {failureMessage(check.cause, mSource)}
+        {failureMessage(check.cause, m)}
       </span>
     ) : null;
   return (

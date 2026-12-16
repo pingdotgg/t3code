@@ -92,7 +92,11 @@ import { useClientSettings } from "../hooks/useSettings";
 import { getFileMetadataQueryAtom } from "../hooks/useFileMetadata";
 import { FileMetadataThreadContext } from "../hooks/FileMetadataThreadProvider";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { attachedTerminalSessionAtom } from "../state/terminalSessions";
+import {
+  attachedTerminalSessionAtom,
+  type WebTerminalSessionState,
+} from "../state/terminalSessions";
+import { formatEnvironmentQueryError } from "../state/query";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
 import { previewEnvironment } from "../state/preview";
@@ -216,11 +220,21 @@ export function synchronizeTerminalOutput(
   return update.cursor;
 }
 
+function resolveTerminalSessionError(
+  session: Pick<WebTerminalSessionState, "error" | "errorCause">,
+  resolve: M,
+): string | null {
+  if (session.errorCause !== undefined) {
+    return formatEnvironmentQueryError(session.errorCause, resolve);
+  }
+  return session.error === null ? null : resolve(session.error);
+}
+
 /** Writes what changed between two session notifications: new output, then the error, again after a reset. */
 export function synchronizeTerminalSession(
   terminal: Parameters<typeof synchronizeTerminalOutput>[0],
-  previous: Pick<TerminalSessionState, "output" | "version" | "error">,
-  session: Pick<TerminalSessionState, "output" | "version" | "error">,
+  previous: Pick<WebTerminalSessionState, "output" | "version" | "error" | "errorCause">,
+  session: Pick<WebTerminalSessionState, "output" | "version" | "error" | "errorCause">,
   cursor: TerminalOutputCursor,
   resolve: M = mSource,
 ): TerminalOutputCursor {
@@ -230,12 +244,14 @@ export function synchronizeTerminalSession(
       : synchronizeTerminalOutput(terminal, session, cursor);
   // An attach failure can change only the error, keeping the last buffer.
   if (
-    session.error !== null &&
+    (session.error !== null || session.errorCause !== undefined) &&
     (session.error !== previous.error ||
+      session.errorCause !== previous.errorCause ||
       nextCursor.generation !== cursor.generation ||
       nextCursor.resetVersion !== cursor.resetVersion)
   ) {
-    writeSystemMessage(terminal, resolve(session.error));
+    const message = resolveTerminalSessionError(session, resolve);
+    if (message !== null) writeSystemMessage(terminal, message);
   }
   return nextCursor;
 }
@@ -693,7 +709,7 @@ function TerminalSessionViewport({
   useAtomMount(terminalSessionAtom);
   const readTerminalSession = useEffectEvent(() => appAtomRegistry.get(terminalSessionAtom));
   const subscribeTerminalSession = useEffectEvent(
-    (listener: (session: TerminalSessionState) => void) =>
+    (listener: (session: WebTerminalSessionState) => void) =>
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
   // The surface reports a resent grid like any other, so the next report is the retry.
@@ -842,8 +858,8 @@ function TerminalSessionViewport({
         writeTerminalOutputUpdate(terminal, initialOutput);
       }
       outputCursorRef.current = initialOutput.cursor;
-      if (latestSession.error !== null)
-        writeSystemMessage(terminal, readMessages()(latestSession.error));
+      const initialError = resolveTerminalSessionError(latestSession, readMessages());
+      if (initialError !== null) writeSystemMessage(terminal, initialError);
       synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
       // Read and subscribe in one synchronous step so no output lands between them.

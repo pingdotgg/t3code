@@ -147,7 +147,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       const context = buildOutgoingMessageContext(
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
-      const title = deriveComposerSendTitle(sendSnapshot);
+      const title = deriveComposerSendTitle(sendSnapshot, m);
       const draftBotSupervision = draftId
         ? useComposerDraftStore.getState().getDraftSession(draftId)?.botSupervision
         : undefined;

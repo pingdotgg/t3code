@@ -141,6 +141,7 @@ export function useServerUpdate() {
     const denial = readUpdatesDenial(
       environmentId,
       selfUpdate === "desktop-managed" ? undefined : targetVersion,
+      m,
     );
     if (denial !== undefined) {
       if (!quiet) {

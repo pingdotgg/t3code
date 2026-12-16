@@ -72,7 +72,7 @@ export default function OfficeViewer(
       if (controller.signal.aborted) return;
       clearTimeout(timer);
       if (event.data.type === "password") setIncorrectPassword(event.data.incorrect);
-      else if (event.data.type === "error") failure(new Error(previewFailureText(event.data)));
+      else if (event.data.type === "error") failure(new Error(previewFailureText(event.data, m)));
       else if ("bytes" in event.data) {
         setPrepared(event.data);
         worker.terminate();

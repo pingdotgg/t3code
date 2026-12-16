@@ -1,4 +1,4 @@
-import { msg, getMessages, type M, mSource } from "gt-react";
+import { msg, getMessages, type M } from "gt-react";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
@@ -72,7 +72,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
 
 export async function readMediaBlob(src: string): Promise<Blob> {
   const m = await getMessages();
-  if (/^data:/i.test(src)) return readDataUrlBlob(src, mSource);
+  if (/^data:/i.test(src)) return readDataUrlBlob(src, m);
   const blob = await fetchMediaBlob(src);
   if (blob.type.split(";", 1)[0] === "text/html") {
     throw new Error(

@@ -89,6 +89,7 @@ export function useCheckProviderUpdates(environmentIds?: readonly EnvironmentId[
 }
 
 export function useProviderUpdates(environmentIds?: readonly EnvironmentId[]) {
+  const m = useMessages();
   const { environments } = useEnvironments();
   const selectedEnvironments = environments.filter(
     (environment) =>
@@ -130,7 +131,7 @@ export function useProviderUpdates(environmentIds?: readonly EnvironmentId[]) {
         })),
       ),
     );
-    const view = quiet ? null : getProviderUpdateRunToastView(runs);
+    const view = quiet ? null : getProviderUpdateRunToastView(runs, m);
     if (view) {
       toastManager.add(
         stackedThreadToast({
