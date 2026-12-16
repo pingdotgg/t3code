@@ -457,6 +457,10 @@ const CLAUDE_ROOT_REFUSAL =
   "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 // Claude Code's answer to a --resume whose session store is gone, as a result error and on stderr.
 const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+// Claude Code's refusal to resume a session a background session (`claude --bg`) holds, on stderr.
+// Only the 8-hex short id is read from it.
+const CLAUDE_BACKGROUND_SESSION_HELD =
+  /That session is running in the background \(([0-9a-f]{8})\)/u;
 
 // fd 4 gates the launch until the server has recorded the process it is about to become.
 // The shell enters the cwd itself: as a native cwd, a mount that hangs chdir freezes the server.
@@ -1055,6 +1059,23 @@ export class ClaudeConversationNotFoundError extends Schema.TaggedError<ClaudeCo
   override get message(): string {
     return "Claude Code could not find this conversation to resume. Send the message again to continue in a new Claude session with this thread's history.";
   }
+}
+
+export class ClaudeSessionRunningInBackgroundError extends Schema.TaggedError<ClaudeSessionRunningInBackgroundError>()(
+  "ClaudeSessionRunningInBackgroundError",
+  {
+    shortId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Claude Code session ${this.shortId} is running in the background, so it cannot be resumed here. Run \`claude stop ${this.shortId}\` in a terminal, then send your message again.`;
+  }
+}
+
+/** The short id Claude Code names when a background session holds the resumed one. */
+function claudeBackgroundSessionShortId(stderr: string): string | undefined {
+  return CLAUDE_BACKGROUND_SESSION_HELD.exec(stderr)?.[1];
 }
 
 export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeStartupExitError>()(
@@ -2282,6 +2303,9 @@ export const makeLayerQueryRunner = (
                   }
                   const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
                   const startupExit = answered ? undefined : claudeProcessExit(cause);
+                  const heldShortId = answered
+                    ? undefined
+                    : claudeBackgroundSessionShortId(stderrTail);
                   if (startupExit !== undefined) {
                     // The turn failure omits this output, so the log is the only place it is kept.
                     yield* Effect.logWarning("orchestration-v2.claude-startup-exit", {
@@ -2296,13 +2320,18 @@ export const makeLayerQueryRunner = (
                       : conversationMissing ||
                           (!answered && stderrTail.includes(CLAUDE_CONVERSATION_NOT_FOUND))
                         ? new ClaudeConversationNotFoundError({ cause })
-                        : startupExit !== undefined
-                          ? new ClaudeCodeStartupExitError({
-                              status: startupExit.status,
-                              guidance: providerProcessExitGuidance(stderrTail),
+                        : heldShortId !== undefined
+                          ? new ClaudeSessionRunningInBackgroundError({
+                              shortId: heldShortId,
                               cause,
                             })
-                          : cause,
+                          : startupExit !== undefined
+                            ? new ClaudeCodeStartupExitError({
+                                status: startupExit.status,
+                                guidance: providerProcessExitGuidance(stderrTail),
+                                cause,
+                              })
+                            : cause,
                     "fromAsyncIterable",
                   );
                 }),
