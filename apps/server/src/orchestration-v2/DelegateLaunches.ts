@@ -13,7 +13,7 @@ import {
   usageReports,
   workspaceUsage,
 } from "@t3tools/provider-core/server/usageLimits";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +24,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
@@ -60,12 +59,12 @@ const pressureCodes = new Set([
 
 type LimitSignal =
   | FailureItem
-  | { readonly resetAt: string; readonly updatedAt: DateTime.Utc; readonly model: string };
+  | { readonly resetAt: string | null; readonly updatedAt: DateTime.Utc; readonly model: string };
 
 function retryAt(item: LimitSignal, rateLimited: boolean, timedRetries?: Map<string, number>) {
   if ("resetAt" in item) {
     const at = DateTime.toEpochMillis(item.updatedAt);
-    return { at, reset: Date.parse(item.resetAt), until: at };
+    return { at, reset: item.resetAt ? Date.parse(item.resetAt) : 0, until: at };
   }
   // A Codex continuation's failed retry row and terminal can have different
   // native turn IDs. The provider thread and retry start survive both.
@@ -160,6 +159,10 @@ interface QuotaHold {
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
+}
+
+function quotaDeadline(hold: QuotaHold | undefined) {
+  return Math.max(hold?.probeUntil ?? 0, hold?.reset ?? 0);
 }
 
 function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["auth"]) {
@@ -648,15 +651,12 @@ const make = Effect.gen(function* () {
           limit(account, now);
         }
       }
-      if (account.quota?.probeUntil && account.quota.probeUntil > now) {
-        deadline = Math.min(deadline, account.quota.probeUntil);
+      const blockedUntil = quotaDeadline(account.quota);
+      if (blockedUntil > now) {
+        deadline = Math.min(deadline, blockedUntil);
         continue;
       }
       if (account.quota?.reset) {
-        if (account.quota.reset > now) {
-          deadline = Math.min(deadline, account.quota.reset);
-          continue;
-        }
         delete account.quota;
         account.pressure = transition(account.pressure, now, { type: "quota-opened" });
       }
@@ -725,7 +725,7 @@ const make = Effect.gen(function* () {
         // OpenCode credentials are scoped to individual upstreams.
         if (driverKind === "opencode") continue;
         const { key } = yield* accountKey(instanceId);
-        if ((accounts.get(key)?.quota?.reset ?? 0) > now) blocked.push(instanceId);
+        if (quotaDeadline(accounts.get(key)?.quota) > now) blocked.push(instanceId);
       }
       return blocked;
     }),
@@ -844,14 +844,18 @@ const make = Effect.gen(function* () {
         ? Date.parse(modelCooldown.accountResetAt ?? "") || 0
         : timing.reset;
       const now = yield* Clock.currentTimeMillis;
+      const restoring = "resetAt" in item;
+      const instance = restoring ? yield* instances.getInstance(instanceId) : undefined;
+      // Claude can report a known account limit alongside an undated model limit.
+      if (restoring && !item.resetAt && instance?.driverKind !== "claudeAgent") return;
       const checkQuota =
+        restoring ||
         reset > now ||
         modelCooldown?.accountResetAt === null ||
         (!modelCooldown && "failure" in item && item.failure.class === "usage_limit");
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const restoring = "resetAt" in item;
       const key = launchKey(source.key, restoring ? item.model : context?.model);
       const current = latest.get(key);
       const account = accountFor(key);
@@ -876,14 +880,10 @@ const make = Effect.gen(function* () {
       // Persisted failures identify an instance, not its current login. After a
       // restart only the current account's own exhausted windows can set a deadline.
       const awaitingProbe =
-        restoring &&
-        (yield* (
-          (yield* instances.getInstance(instanceId))?.snapshot.isAwaitingFirstCheck ??
-          Effect.succeed(false)
-        ));
+        restoring && (yield* instance?.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
-        ...(awaitingProbe && { probeUntil: Math.min(reset, now + OBSERVATION_MS) }),
+        ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,

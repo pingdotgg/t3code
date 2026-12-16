@@ -60,6 +60,13 @@ describe("claudeUsageResponseToLimits", () => {
             windowDurationMins: 10080,
             resetsAt: "2026-07-24T08:59:00.000Z",
           },
+          {
+            id: "seven_day_opus",
+            kind: "weekly",
+            label: "Opus",
+            usedPercent: 3,
+            windowDurationMins: 10080,
+          },
         ],
       },
     });

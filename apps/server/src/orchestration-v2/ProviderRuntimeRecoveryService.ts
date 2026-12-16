@@ -1134,14 +1134,11 @@ export const make = Effect.gen(function* () {
           ),
         );
       for (const thread of limited) {
-        const resetAt = thread.usageLimitResetAt;
-        if (resetAt && Date.parse(resetAt) > DateTime.toEpochMillis(now)) {
-          yield* launches.value.observe(thread.providerInstanceId, {
-            resetAt,
-            model: thread.latestRunModel,
-            updatedAt: thread.latestRunCompletedAt ?? thread.updatedAt,
-          });
-        }
+        yield* launches.value.observe(thread.providerInstanceId, {
+          resetAt: thread.usageLimitResetAt ?? null,
+          model: thread.latestRunModel,
+          updatedAt: thread.latestRunCompletedAt ?? thread.updatedAt,
+        });
       }
     }
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
