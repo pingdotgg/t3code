@@ -54,4 +54,9 @@ describe("duration formatters", () => {
     expect(formatDurationMicros(2_000)).toBe("2 ms");
     expect(formatDurationMicros(1_999_999)).toBe("2 s");
   });
+
+  it("picks the unit after rounding", () => {
+    expect(formatDurationMicros(999.6)).toBe("1 ms");
+    expect(formatDurationMicros(999_995)).toBe("1 s");
+  });
 });
