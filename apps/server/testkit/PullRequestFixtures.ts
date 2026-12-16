@@ -89,6 +89,7 @@ export function gitManagerTestLayer(
   return Layer.succeed(GitManager.GitManager, {
     createWorktree: unused("GitManager.createWorktree"),
     updateWorktreeSubmodules: () => Effect.void,
+    generateStagedCommitMessage: unused("GitManager.generateStagedCommitMessage"),
     status: unused("GitManager.status"),
     localStatus: unused("GitManager.localStatus"),
     remoteStatus: unused("GitManager.remoteStatus"),
@@ -152,6 +153,9 @@ export function pullRequestServiceTestLayer(
     rerunChecks: unused("PullRequestService.rerunChecks"),
     update: unused("PullRequestService.update"),
     comment: unused("PullRequestService.comment"),
+    uploadAttachment: unused("PullRequestService.uploadAttachment"),
+    saveDraftComment: unused("PullRequestService.saveDraftComment"),
+    discardDraftComment: unused("PullRequestService.discardDraftComment"),
     updateComment: unused("PullRequestService.updateComment"),
     submitReview: unused("PullRequestService.submitReview"),
     replyToThread: unused("PullRequestService.replyToThread"),
