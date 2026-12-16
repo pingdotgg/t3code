@@ -4659,6 +4659,50 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("lets the agent mark a background command it waits on as awaited", () =>
+    Effect.gen(function* () {
+      const { adapter, harness, thread } = yield* openCodexHarness({
+        scenario: "codex-bg-await",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              yield* controller.emitCommand({
+                threadId,
+                turnId,
+                id: "bg-cmd",
+                command: BG_COMMAND,
+                processId: "4242",
+                status: "inProgress",
+              });
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/backgroundTerminals/list"
+              ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Run the tests in the background and wait for the result.");
+      const command = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((e) => (e.turnItem.type === "command_execution" ? [e.turnItem] : []))
+        .at(-1);
+      const taskId = command?.nativeItemRef?.nativeId ?? String(command?.id);
+      // t3_background_wait answers "unsupported" for a provider without these.
+      const capabilities = yield* adapter.getCapabilities();
+      assert.isTrue(capabilities.tools.supportsBackgroundWait === true);
+      assert.isDefined(harness.session.awaitBackgroundTasks);
+      assert.deepEqual(
+        yield* harness.session.awaitBackgroundTasks!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: [taskId],
+          awaited: true,
+        }),
+        { matched: [taskId] },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { stop: "onStop" as const, woken: ["CODEX_BG_OTHER_DONE"] },
     { stop: "onStopAbandoned" as const, woken: ["CODEX_BG_OTHER_DONE", "CODEX_BG_WAKE_DONE"] },
