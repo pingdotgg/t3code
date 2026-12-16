@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createHtmlRenderContentHeightFilter,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -26,6 +27,25 @@ describe("htmlRenderFrameHeight", () => {
     expect(
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
+  });
+});
+
+describe("createHtmlRenderContentHeightFilter", () => {
+  it("stops following a page that grows as much as the frame did, until the width changes", () => {
+    const filter = createHtmlRenderContentHeightFilter();
+    const follow = (heights: number[], width = 728) =>
+      heights.map((height) => filter(height, width));
+
+    expect(follow([636, 672, 708, 744])).toEqual([636, 672, 708, 744]);
+    expect(follow([780, 640, 900])).toEqual([undefined, undefined, undefined]);
+    expect(follow([500], 600)).toEqual([500]);
+  });
+
+  it("keeps following content that grows by different amounts", () => {
+    const filter = createHtmlRenderContentHeightFilter();
+    const heights = [300, 500, 700, 750, 950, 900, 1100, 1300];
+
+    expect(heights.map((height) => filter(height, 728))).toEqual(heights);
   });
 });
 

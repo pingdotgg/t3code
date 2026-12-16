@@ -108,32 +108,33 @@ describe("HtmlRenderDocument", () => {
     expect(onContentHeight).toHaveBeenCalledTimes(1);
   });
 
-  it("settles the height of a page that resizes itself to fit the frame", async () => {
-    // Each fit makes the page taller than the frame, as viewport-fitting viewers do.
+  it("stops growing the frame for a page that sizes itself from the frame's height", async () => {
+    // The page is always 20px taller than its viewport, so every fit makes it taller again.
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0">
-      <div id="box" style="height:620px"></div>
+      <div id="box"></div>
       <script>
-        const box = document.getElementById("box");
-        const fit = () => {
-          const overflow = document.documentElement.scrollHeight - window.innerHeight;
-          box.style.height = (overflow > 0 ? Math.max(400, innerHeight - 20) : innerHeight + 20) + "px";
-        };
-        new ResizeObserver(() => requestAnimationFrame(fit)).observe(document.documentElement);
+        const fit = () => (document.getElementById("box").style.height = innerHeight + 20 + "px");
+        addEventListener("resize", fit);
         fit();
-        setTimeout(() => parent.postMessage("checked", "*"), 1000);
       </script></body></html>`);
     const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const host = document.createElement("div");
     host.style.cssText = "width: 728px; height: 600px;";
-    const checked = vi.fn();
+    const reports: number[] = [];
     const messages = new AbortController();
     using _messages = { [Symbol.dispose]: () => messages.abort() };
-    window.addEventListener("message", (event) => event.data === "checked" && checked(), {
-      signal: messages.signal,
-    });
+    window.addEventListener(
+      "message",
+      (event) => {
+        if (event.data?.method === "ui/notifications/size-changed") {
+          reports.push(event.data.params.height);
+        }
+      },
+      { signal: messages.signal },
+    );
     const contentHeight = vi.fn((height: number) => {
-      host.style.height = `${Math.min(20_000, Math.max(80, Math.ceil(height)))}px`;
+      host.style.height = `${height}px`;
     });
     await using _screen = await render(
       <HtmlRenderDocument
@@ -146,10 +147,18 @@ describe("HtmlRenderDocument", () => {
       { container: host },
     );
 
-    await vi.waitFor(() => expect(checked).toHaveBeenCalled(), { timeout: 3000 });
+    // The page answers each fit by growing 36px (its 20px plus the injected padding), so the
+    // frame follows three equal answers and stops at the fourth.
+    await vi.waitFor(() => expect(reports).toEqual([636, 672, 708, 744, 780]));
+    // Listeners run in registration order, so once this one sees the message the frame's has too.
+    const delivered = new Promise<void>((resolve) =>
+      window.addEventListener("message", () => resolve(), { once: true }),
+    );
+    window.postMessage("drained", "*");
+    await delivered;
 
-    // A second of a fit loop is about 60 reports; a settled frame stops after a few.
-    expect(contentHeight.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(contentHeight.mock.calls.map(([height]) => height)).toEqual([636, 672, 708, 744]);
+    expect(host.style.height).toBe("744px");
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {

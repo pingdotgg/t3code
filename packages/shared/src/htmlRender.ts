@@ -139,6 +139,34 @@ export function htmlRenderFrameHeight(
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
 
+const HTML_RENDER_FEEDBACK_REPEATS = 3;
+
+/**
+ * Filters a frame's height reports. A page sized from its own viewport answers every fit by
+ * growing exactly as much as the frame just did, so after a few such answers in a row the frame
+ * stops following it. A new frame width lets the page reflow, so it lifts the hold.
+ */
+export function createHtmlRenderContentHeightFilter() {
+  let width: number | undefined;
+  let last: number | undefined;
+  let growth = 0;
+  let repeats = 0;
+  return (height: number, frameWidth: number): number | undefined => {
+    if (frameWidth !== width) {
+      width = frameWidth;
+      growth = 0;
+      repeats = 0;
+    } else if (repeats >= HTML_RENDER_FEEDBACK_REPEATS) {
+      return undefined;
+    }
+    const next = last === undefined ? 0 : height - last;
+    repeats = next > 0 && next === growth ? repeats + 1 : 0;
+    growth = next;
+    last = height;
+    return repeats >= HTML_RENDER_FEEDBACK_REPEATS ? undefined : height;
+  };
+}
+
 export function htmlRenderFileName(title: string) {
   const name = title
     .replace(/[\\/:*?"<>|\p{Cc}]+/gu, " ")

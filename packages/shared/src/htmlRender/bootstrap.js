@@ -78,26 +78,8 @@ function listenForLinks() {
   );
 }
 
-// A page that sizes itself from the frame's height answers every report with a new height, so
-// past a few changes in quick succession the frame holds until the page goes quiet.
-const RAPID_CHANGE_MS = 100;
-const RAPID_CHANGE_LIMIT = 3;
-const SETTLE_MS = 250;
-
 function reportHeight() {
-  let measured;
-  let reported;
-  let lastChangeAt = -Infinity;
-  let rapidChanges = 0;
-  let settleTimer;
-  function post(height) {
-    if (height === reported) return;
-    reported = height;
-    window.parent.postMessage(
-      { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height } },
-      "*",
-    );
-  }
+  let lastHeight;
   function measure() {
     const root = document.documentElement;
     const height = Math.ceil(
@@ -105,14 +87,12 @@ function reportHeight() {
         ? root.scrollHeight
         : root.getBoundingClientRect().height,
     );
-    if (height === measured) return;
-    measured = height;
-    const now = performance.now();
-    rapidChanges = now - lastChangeAt < RAPID_CHANGE_MS ? rapidChanges + 1 : 1;
-    lastChangeAt = now;
-    clearTimeout(settleTimer);
-    if (rapidChanges <= RAPID_CHANGE_LIMIT) post(height);
-    else settleTimer = setTimeout(() => post(measured), SETTLE_MS);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    window.parent.postMessage(
+      { jsonrpc: "2.0", method: SIZE_CHANGED_METHOD, params: { height } },
+      "*",
+    );
   }
 
   const observer = window.ResizeObserver && new ResizeObserver(measure);

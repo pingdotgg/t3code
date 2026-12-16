@@ -1,5 +1,6 @@
 import { GUEST_RENDER_ROUTE, GUEST_SHARE_PARAM } from "@t3tools/contracts";
 import {
+  createHtmlRenderContentHeightFilter,
   type HtmlRenderReference,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
@@ -34,6 +35,7 @@ export function GuestHtmlRender({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const [contentHeight, setContentHeight] = useState<number>();
+  const [filterContentHeight] = useState(createHtmlRenderContentHeightFilter);
   // The theme rides in the fragment for the first paint; later changes are posted. The page sits
   // inline among the shared messages, so its scrollIntoView calls are contained.
   const [src] = useState(
@@ -58,9 +60,10 @@ export function GuestHtmlRender({
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (frame === null || event.source !== frame.contentWindow) return;
-      const height = readHtmlRenderContentHeight(event.data);
-      if (height !== undefined) {
-        setContentHeight(height);
+      const reported = readHtmlRenderContentHeight(event.data);
+      if (reported !== undefined) {
+        const height = filterContentHeight(reported, frame.clientWidth);
+        if (height !== undefined) setContentHeight(height);
         return;
       }
       // Only while the reader is using this frame, so a page cannot open links on its own.
@@ -77,7 +80,7 @@ export function GuestHtmlRender({
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, []);
+  }, [filterContentHeight]);
 
   return (
     <div
