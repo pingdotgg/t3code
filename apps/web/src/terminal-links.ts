@@ -62,7 +62,10 @@ const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
 // macOS `assert` and Swift runtime errors name the source as compiled, e.g. `..., file main.c, line 12.`.
-const MACOS_ASSERT_LOCATION = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=, line \d+(?:\.|$))`;
+const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
+const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
+// Swift's ends at the line number, which a row cut off by the viewport may not show whole.
+const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // A parenthesized segment needs a slash after it (compiler locations), unless a Next.js `(..)` route prefix.
@@ -525,10 +528,15 @@ export function extractTerminalLinks(
       : [];
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
+  const swiftFile = continues ? null : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
   const bareMatches = collectMatches(
     line,
     "path",
-    [...(dashScript ? [dashScript] : []), ...separatedLine.matchAll(FILE_PATH_PATTERN)],
+    [
+      ...(dashScript ? [dashScript] : []),
+      ...(swiftFile ? [swiftFile] : []),
+      ...separatedLine.matchAll(FILE_PATH_PATTERN),
+    ],
     [...promptMatches, ...urlMatches, ...folderMatches],
     continues,
   );

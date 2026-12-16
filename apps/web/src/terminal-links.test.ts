@@ -742,6 +742,11 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("leaves a Swift error's bare file unlinked on a row cut off at its line number", () => {
+    const line = "Fatal error: Index out of range: file main.swift, line 1";
+    expect(extractTerminalLinks(line, undefined, true)).toEqual([]);
+  });
+
   it.each([
     ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
     ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
