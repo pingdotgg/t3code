@@ -195,18 +195,21 @@ function toolMeta(
 const withoutExitMarker = (text: string, exitCode: number) =>
   text.replace(
     new RegExp(
-      `(?:^|\\r?\\n)<shellId: [^>\\n]* completed with exit code ${exitCode}>(?:\\s*$|(?=\\r?\\n<[^\\n]*sandbox))`,
+      `(?:^|\\r?\\n)<(?:detached command with )?shellId: [^>\\n]* completed with exit code ${exitCode}>(?:\\s*$|(?=\\r?\\n<[^\\n]*sandbox))`,
     ),
     "",
   );
 
-const LIVE_OUTPUT_TAIL = 8_000;
+/** What T3 Code keeps of a tool's output. */
+const SHOWN_OUTPUT = 8_000;
 
 /** Copilot swaps long output for a note and its first lines, while errors tend to come last. */
-const withOutputTail = (text: string, tail: string | undefined) =>
-  tail && text.startsWith("Output too large to read at once")
-    ? `${text.split("\n", 1)[0]}\n\n…${tail}`
-    : text;
+function withOutputTail(text: string, tail: string | undefined) {
+  if (!tail || !text.startsWith("Output too large to read at once")) return text;
+  const sandboxNotes = /(?:\r?\n<[^\n]*sandbox[^\n]*>)+\s*$/.exec(text)?.[0] ?? "";
+  const head = `${text.split("\n", 1)[0]}${sandboxNotes.trimEnd()}\n\n…`;
+  return head + tail.slice(-Math.max(SHOWN_OUTPUT - head.length, 1));
+}
 
 interface FileDiff {
   readonly change: Extract<
@@ -361,7 +364,7 @@ export function makeCopilotSdkEventTranslator() {
         // piece would be stored; its result brings the output.
         const shown = openMainTools.get(toolCallId);
         if (shown === undefined) return [];
-        openMainTools.set(toolCallId, (shown + event.data.text).slice(-LIVE_OUTPUT_TAIL));
+        openMainTools.set(toolCallId, (shown + event.data.text).slice(-SHOWN_OUTPUT));
         return [
           {
             sessionUpdate: "tool_call_content_chunk",

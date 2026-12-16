@@ -2234,6 +2234,8 @@ interface ActiveAcpTurn {
   interrupted: boolean;
   /** Set when the agent found nothing to compact, so its context is as it was. */
   nothingCompacted: boolean;
+  /** The user answered one of its approvals with Cancel, so it takes no more messages. */
+  approvalCancelled: boolean;
   finalized: boolean;
   finalizedStatus: "completed" | "interrupted" | "failed" | "cancelled" | null;
   promptSettled: boolean;
@@ -9844,6 +9846,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               const response = (() => {
                 if (decision === "cancel") {
+                  context.approvalCancelled = true;
                   return { outcome: { outcome: "cancelled" } } as const;
                 }
                 const optionId = selectPermissionOptionId(answerableParams, decision);
@@ -12188,7 +12191,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     );
                     return;
                   }
-                  if (status === "cancelled") {
+                  // Nothing is left to answer the cards that are still open.
+                  if (status === "cancelled") yield* cancelPendingRuntimeRequests();
+                  if (status === "cancelled" && !context.approvalCancelled) {
                     // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
                     context.promptSettled = true;
                     context.promptSettledStatus = status;
@@ -12511,6 +12516,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               outcomeResumed: false,
               promptSentAt: null,
               nothingCompacted: false,
+              approvalCancelled: false,
               promptStarted,
               promptUsage: undefined,
               backgroundFinalizeGeneration: 0,
@@ -13419,7 +13425,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
                 });
               }
-              if (steering.declines?.(context.nativeThreadId, turnInput.message.text) === true) {
+              if (
+                context.approvalCancelled ||
+                steering.declines?.(context.nativeThreadId, turnInput.message.text) === true
+              ) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                   driver,
                   providerThreadId: turnInput.providerThread.id,

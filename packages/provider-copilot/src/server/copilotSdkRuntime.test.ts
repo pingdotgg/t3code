@@ -1454,14 +1454,17 @@ it.effect("runs a known slash command through invoke and shows its output", () =
     );
     yield* runtime.start();
 
+    fakes.setHistory([event("session.start")]);
     const result = yield* runtime.prompt({ prompt: [{ type: "text", text: "/usage" }] });
 
     assert.strictEqual(result.stopReason, "end_turn");
     assert.deepEqual(fakes.calls, ["invoke:usage:"]);
+    // With no prompt before it, a thread's first command still has a place to rewind to.
     assert.deepEqual(
       seen.map((update) => update.sessionUpdate),
-      ["available_commands_update", "agent_message_chunk"],
+      ["available_commands_update", "agent_message_chunk", "session_info_update"],
     );
+    fakes.setHistory([]);
 
     const reload = yield* runtime.prompt({ prompt: [{ type: "text", text: "/skills reload" }] });
     assert.strictEqual(reload.stopReason, "end_turn");

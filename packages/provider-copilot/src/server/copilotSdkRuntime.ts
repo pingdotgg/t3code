@@ -766,7 +766,9 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           : {
               ...field,
               description: named(
-                index === 0 ? `${request.message}\n${field.description}` : field.description,
+                index === 0 && request.message !== ""
+                  ? `${request.message}\n${field.description}`
+                  : field.description,
               ),
             },
       ]),
@@ -1423,13 +1425,14 @@ export const makeCopilotSdkRuntime = Effect.fn("makeCopilotSdkRuntime")(function
           content: { type: "text", text },
         }).pipe(Effect.ignore);
       }
-      // Copilot keeps no record of this turn, so rewinding to it means the prompt before it.
+      // Copilot keeps no record of this turn, so rewinding to it means the prompt before it, or the
+      // session's start. A new session in its place would lose what the command set.
       const history = yield* boundedRpc("session/prompt", () => active.history()).pipe(
         Effect.orElseSucceed(() => []),
       );
-      const previous = history.findLast(
-        ({ type, agentId }) => type === "user.message" && agentId === undefined,
-      );
+      const previous =
+        history.findLast(({ type, agentId }) => type === "user.message" && agentId === undefined) ??
+        history[0];
       if (previous !== undefined) {
         yield* emit(active.sessionId, {
           sessionUpdate: "session_info_update",

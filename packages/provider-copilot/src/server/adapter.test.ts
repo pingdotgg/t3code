@@ -621,10 +621,66 @@ it.layer(makeTestLayer(), { excludeTestServices: true })(
           });
           assert.include(fake.calls, "compact");
 
+          // Cancel on one approval ends the turn at once, with its other cards and later messages.
+          const cancelled = makeTurnInput(threadId, providerThread, RunId.make("run-5"), 5, "go");
+          yield* session.startTurn(cancelled);
+          const answers: Array<Promise<unknown>> = [];
+          const cards = new Map<RuntimeRequestId, string>();
+          let cancelledTurnId: ProviderTurnId | undefined;
+          let outcome: string | undefined;
+          while (outcome === undefined) {
+            const next = yield* Queue.take(received);
+            if (
+              next.type === "provider_turn.updated" &&
+              next.providerTurn.status === "running" &&
+              cancelledTurnId === undefined
+            ) {
+              cancelledTurnId = next.providerTurn.id;
+              for (const toolCallId of ["first", "second"]) {
+                answers.push(
+                  Promise.resolve(
+                    permission(
+                      {
+                        kind: "shell",
+                        toolCallId,
+                        fullCommandText: toolCallId,
+                      } as PermissionRequest,
+                      { sessionId: "copilot-session-1" },
+                    ),
+                  ),
+                );
+              }
+            }
+            if (next.type === "runtime_request.updated") {
+              cards.set(next.runtimeRequest.id, next.runtimeRequest.status);
+              if (cards.size === 2 && next.runtimeRequest.status === "pending") {
+                yield* session.respondToRuntimeRequest({
+                  requestId: next.runtimeRequest.id,
+                  decision: "cancel",
+                });
+                yield* Effect.promise(() => answers[1]!);
+                const late = yield* session
+                  .steerTurn({
+                    threadId,
+                    runId: cancelled.runId,
+                    providerThread,
+                    providerTurnId: cancelledTurnId!,
+                    message: cancelled.message,
+                  })
+                  .pipe(Effect.flip);
+                assert.strictEqual(late._tag, "ProviderAdapterSteerDeclinedError");
+                fake.emit(event("session.idle", { aborted: true }));
+              }
+            }
+            if (next.type === "turn.terminal") outcome = next.status;
+          }
+          assert.strictEqual(outcome, "cancelled");
+          assert.strictEqual([...cards.values()][0], "cancelled");
+
           // Copilot exiting between turns costs the next message nothing: a new process takes it.
           fake.disconnect();
           yield* session.startTurn(
-            makeTurnInput(threadId, providerThread, RunId.make("run-5"), 5, AFTER_RESTART),
+            makeTurnInput(threadId, providerThread, RunId.make("run-6"), 6, AFTER_RESTART),
           );
           assert.strictEqual(runtimes, 2);
           yield* Deferred.await(fake.sendAfterRestart);

@@ -242,21 +242,23 @@ it("streams a command's output as it comes, then its exit code", () => {
 
   translate(event("tool.execution_start", { toolCallId: "long", toolName: "bash" }));
   output("long", `${"line\n".repeat(5_000)}FINAL ERROR\n`);
+  const sandboxNote = "<this failure may be caused by the active sandbox policy.>";
   const note = "Output too large to read at once (24 KB). Saved to: /tmp/out.txt";
   const [long] = translate(
     event("tool.execution_complete", {
       toolCallId: "long",
       success: true,
       shellExecution: { exitCode: 3 },
-      result: { content: `${note}\nConsider grep.\n\nPreview (first 500 chars):\nline` },
+      result: {
+        content: `${note}\nConsider grep.\n\nPreview (first 500 chars):\nline\n${marker}\n${sandboxNote}`,
+      },
     }),
   );
   const longOutput = (long as { rawOutput: { content: string } }).rawOutput.content;
-  assert.isTrue(longOutput.startsWith(`${note}\n`));
+  assert.isTrue(longOutput.startsWith(`${note}\n${sandboxNote}\n`));
   assert.isTrue(longOutput.endsWith("line\nFINAL ERROR\n"));
-  assert.isBelow(longOutput.length, 9_000);
+  assert.strictEqual(longOutput.length, 8_000);
 
-  const sandboxNote = "<this failure may be caused by the active sandbox policy.>";
   const [noted] = translate(
     event("tool.execution_complete", {
       toolCallId: "noted",
