@@ -223,8 +223,8 @@ const initialProviderWorkspaceSnapshotRefreshState: ProviderWorkspaceSnapshotRef
 
 /**
  * Decides whether a composer looking at `cwd` should ask the server to rescan
- * the provider's workspace, and when to look again if a retry is due while the
- * server still reports the scan as pending.
+ * the provider's workspace, and when to look again once a failed scan's
+ * cooldown ends while the cwd still has no complete snapshot.
  */
 function planProviderWorkspaceSnapshotRefresh(
   previous: ProviderWorkspaceSnapshotRefreshState,
@@ -264,7 +264,7 @@ function planProviderWorkspaceSnapshotRefresh(
   if (refresh) {
     return { state: { ...state, requestedAt: now }, refresh: true, recheckAt: null };
   }
-  return { state, refresh: false, recheckAt: pending ? retryNotBefore : null };
+  return { state, refresh: false, recheckAt: hasSnapshot ? null : retryNotBefore };
 }
 
 /**

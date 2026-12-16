@@ -135,7 +135,12 @@ describe("workspace provider snapshots", () => {
 });
 
 describe("provider workspace snapshot refresh atom", () => {
-  afterEach(() => {
+  const registries: AtomRegistry.AtomRegistry[] = [];
+  afterEach(async () => {
+    // Dispose before restoring real timers, so a test that fails before unmounting cannot leave
+    // a retry deadline behind for the next test to join.
+    for (const registry of registries.splice(0)) registry.dispose();
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0);
     vi.useRealTimers();
   });
 
@@ -187,6 +192,7 @@ describe("provider workspace snapshot refresh atom", () => {
       refreshProviders: { label: "refresh", run },
     });
     const registry = AtomRegistry.make();
+    registries.push(registry);
     const atom = family({ environmentId, instanceId: provider.instanceId, cwd });
     const unmount = registry.mount(atom);
     return { registry, atom, family, providersAtom, responses, run, unmount };
@@ -249,6 +255,51 @@ describe("provider workspace snapshot refresh atom", () => {
     registry.refresh(atom);
     expect(run).toHaveBeenCalledTimes(4);
     unmount();
+  });
+
+  it.each([
+    { reply: "a failed scan", first: (): null => null, droppedReplies: 0 },
+    {
+      reply: "a dropped pending reply",
+      first: () => withSnapshot("2026-01-01T00:00:00.000Z", true),
+      droppedReplies: 1,
+    },
+  ])("retries $reply on its own after the cooldown when no snapshot is held", async (row) => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { registry, atom, providersAtom, run, unmount } = setup(
+      noSnapshot,
+      [row.first, () => withSnapshot("2026-01-01T00:00:10.000Z")],
+      { droppedReplies: row.droppedReplies },
+    );
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(run).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolveProviderSkillsForCwd(registry.get(providersAtom)![0]!, cwd)).toEqual(
+      provider.workspaceSnapshots[0]!.skills,
+    );
+    expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
+    unmount();
+  });
+
+  it("stops after three failed scans for a cwd that never gets a snapshot", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { run, unmount } = setup(noSnapshot);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(0);
+    unmount();
+  });
+
+  it("drops the retry when the last composer unmounts during the cooldown", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const { run, unmount } = setup(noSnapshot);
+    await vi.advanceTimersByTimeAsync(0);
+    unmount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("reports skills loading while a missing snapshot is scanned, until it arrives", async () => {
