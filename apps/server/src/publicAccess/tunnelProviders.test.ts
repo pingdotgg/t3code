@@ -65,6 +65,14 @@ describe("tunnel output parsers", () => {
         '{"msg":"access your zrok share at the following endpoints:\\n https://x.share.zrok.io"}',
       ),
     ).toBe("https://x.share.zrok.io");
+    // zrok 2.0 prints the host with no scheme (checked against 2.0.12).
+    const bare = { armed: false };
+    expect(
+      readZrokUrl(
+        bare,
+        '{"level":"INFO","msg":"access your zrok share at the following endpoints:\\n tqa5u0qtjwbv.shares.zrok.io"}',
+      ),
+    ).toBe("https://tqa5u0qtjwbv.shares.zrok.io");
   });
 
   it("reads the Funnel URL", () => {

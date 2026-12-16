@@ -171,6 +171,9 @@ export function tunnelUrlIsStable(tunnel: PublicAccessTunnelSettings): boolean {
 
 const HTTPS_URL = /https:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(?::\d+)?/u;
 
+const BARE_HOST =
+  /endpoints:\s*([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)|^\s*([A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)+)\s*$/u;
+
 const originOf = (value: string): string | null => {
   const url = URL.parse(value);
   return url !== null && url.protocol === "https:" ? url.origin : null;
@@ -202,8 +205,12 @@ export function parseTunnelUrl(
     }
     case "zrok": {
       // zrok may log the endpoint on the line after its sentence, or inside a JSON message.
-      const match = HTTPS_URL.exec(line.replace(/\\n/gu, "\n"));
-      return match === null ? null : originOf(match[0]);
+      // zrok 2 prints a bare host (`abc123.shares.zrok.io`) with no scheme.
+      const text = line.replace(/\\n/gu, "\n");
+      const match = HTTPS_URL.exec(text);
+      if (match !== null) return originOf(match[0]);
+      const bare = BARE_HOST.exec(text);
+      return bare === null ? null : originOf(`https://${bare[1] ?? bare[2]}`);
     }
   }
 }
