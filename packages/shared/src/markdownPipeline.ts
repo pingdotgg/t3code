@@ -507,10 +507,12 @@ export function remarkAssistantInsights(this: Processor) {
     let rewritten = 0;
     const lines = source.split(/(?<=\n)|(?<=\r)(?!\n)/u).map((line, index) => {
       const value = line.replace(/[\r\n]+$/u, "");
-      const blocked = protectedRanges.some(
-        (range) =>
-          original >= range.start && original < range.end && (indent === undefined || range.code),
-      );
+      const blocked =
+        value.includes("───") &&
+        protectedRanges.some(
+          (range) =>
+            original >= range.start && original < range.end && (indent === undefined || range.code),
+        );
       const opening =
         indent === undefined && !blocked
           ? /^( {0,3})(`?)★ Insight[ \t]+─{3,}\2[ \t]*$/u.exec(value)
