@@ -109,6 +109,17 @@ layer("McpAppModelContext", (it) => {
         entries.map((entry) => entry.text),
         ["fresh post-clear note"],
       );
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs
+        SET status = 'rolled_back'
+        WHERE thread_id = ${clearedThread} AND ordinal >= 2
+      `;
+      const afterRollback = yield* store.forThread(clearedThread);
+      assert.deepEqual(
+        afterRollback.map((entry) => entry.text),
+        ["stale pre-clear note"],
+      );
     }),
   );
 });
