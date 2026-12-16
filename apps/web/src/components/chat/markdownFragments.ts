@@ -101,20 +101,26 @@ export function markdownHeadingSlug(node: HeadingHastNode): string {
   return githubHeadingSlug(headingText(node));
 }
 
+export function collectMarkdownIds(node: HeadingHastNode, ids: Set<string>) {
+  if (node.properties) {
+    const { id, dataFootnoteBackref, href } = node.properties;
+    if (typeof id === "string") ids.add(id);
+    // The footnotes section links back to every citation using its document-wide number.
+    if (dataFootnoteBackref !== undefined && typeof href === "string" && href.startsWith("#")) {
+      ids.add(SANITIZED_FRAGMENT_PREFIX + href.slice(1));
+    }
+  }
+  if (node.children) for (const child of node.children) collectMarkdownIds(child, ids);
+}
+
 /**
  * Like the sanitizer's ids, they carry the `user-content-` prefix so they cannot clobber app
  * element ids; fragment lookup accounts for it.
  */
-export function rehypeHeadingIds() {
+export function createHeadingIdAssigner(taken = new Set<string>()) {
+  const nextSuffix = new Map<string, number>();
   return (tree: HeadingHastNode) => {
-    const taken = new Set<string>();
-    const collect = (node: HeadingHastNode) => {
-      const id = node.properties?.id;
-      if (typeof id === "string") taken.add(id);
-      node.children?.forEach(collect);
-    };
-    collect(tree);
-    const nextSuffix = new Map<string, number>();
+    collectMarkdownIds(tree, taken);
     const visit = (node: HeadingHastNode) => {
       if (node.type === "element" && node.tagName && /^h[1-6]$/.test(node.tagName)) {
         const slug = markdownHeadingSlug(node);

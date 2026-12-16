@@ -3,16 +3,24 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
+import { msg, useMessages } from "gt-react";
+import { toHtml } from "hast-util-to-html";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
+  collectMarkdownIds,
   decodeMarkdownFragmentId,
   legacyMarkdownFragmentId,
   markdownHeadingSlug,
   renderedMarkdownFragmentId,
   SANITIZED_FRAGMENT_PREFIX,
 } from "~/components/chat/markdownFragments";
+import { GITHUB_ALERT_PRESENTATIONS } from "~/components/ChatMarkdown";
 import { Spinner } from "~/components/ui/spinner";
+import { toastManager } from "~/components/ui/toast";
+import { useRenderedAppearance } from "~/hooks/useTheme";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { markdownHtmlSerializer } from "~/markdown/markdownHtmlSerializer";
 import { useClientSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
@@ -39,15 +47,20 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
+  footnoteLabelKey,
   joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   type MarkdownChunk,
   type MarkdownFootnotes,
   type MarkdownFootnotesSection,
   prepareMarkdownChunk,
+  withMarkdownDefinitions,
 } from "@t3tools/shared/markdownChunks";
 
 const ESTIMATED_LINE_PX = 24;
+// Copy is synchronous. Bound both the source and the much larger HTML of dense tables.
+const MAX_RICH_COPY_CHARS = 4 * 1024 * 1024;
+const RICH_COPY_BUDGET_MS = 500;
 const FOOTNOTE_TARGET_ID = /^fn-\d+$/;
 const FOOTNOTE_REF_ID = /^fnref-(\d+)(?:-(\d+))?$/;
 
@@ -341,12 +354,18 @@ export function findFragmentDestination(
  * The virtualized list mounts only some pieces, so a selection that holds all of it copies the
  * file's source in its place, keeping any selected text around it.
  */
-function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, markdown: string) {
+function copyEnclosedMarkdown(
+  event: ClipboardEvent,
+  container: HTMLElement,
+  getSource: () => string | null,
+  copyFormatted: (clipboard: DataTransfer, source: string) => void,
+) {
   const list = container.firstElementChild;
   const { ownerDocument } = container;
   const selection = ownerDocument.getSelection();
   if (!list || !event.clipboardData || selection?.rangeCount !== 1) return;
   const range = selection.getRangeAt(0);
+  if (!range.intersectsNode(list)) return;
   const listRange = ownerDocument.createRange();
   listRange.selectNode(list);
   type Point = readonly [Node, number];
@@ -368,10 +387,19 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   // wholly inside the list is left to the rendered pieces.
   if (
     !(startsOutside || endsOutside) ||
-    !range.intersectsNode(list) ||
     (!startsOutside && span(listStart, selectionStart).toString().trim()) ||
     (!endsOutside && span(selectionEnd, listEnd).toString().trim())
   ) {
+    return;
+  }
+  event.preventDefault();
+  // A rendered piece's own handler may already have written just its part.
+  event.clipboardData.clearData();
+  const markdown = getSource();
+  if (markdown === null) return;
+  if (range.startContainer === container && range.endContainer === container) {
+    event.clipboardData.setData("text/plain", markdown);
+    copyFormatted(event.clipboardData, markdown);
     return;
   }
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
@@ -391,9 +419,6 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
   if (anchorNode && focusNode) {
     selection.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   }
-  event.preventDefault();
-  // A rendered piece's own handler may already have written just its part.
-  event.clipboardData.clearData();
   event.clipboardData.setData("text/plain", text);
 }
 
@@ -480,6 +505,116 @@ export function ChunkedMarkdown(props: {
     configAtom,
     (config) => config?.environment.capabilities.windowsDrivePaths,
   );
+  const copyExtensions = props.footnotes ? CHUNK_FOOTNOTES_OMIT : NO_EXTENSIONS;
+  const copyTree = (text: string, extensions = copyExtensions) =>
+    wordsHast(maskMarkdownFrontmatter(text), {
+      forClipboard: true,
+      math,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions,
+    });
+  const messages = useMessages();
+  const theme = useRenderedAppearance();
+  const getSource = () => {
+    if (!props.loading) return joinMarkdownChunks(chunks);
+    toastManager.add({
+      type: "info",
+      title: messages(msg("The file is still loading. Try again in a moment.")),
+    });
+    return null;
+  };
+  const copyFormatted = (clipboard: DataTransfer, text: string) => {
+    if (text.length > MAX_RICH_COPY_CHARS) return;
+    const deadline = performance.now() + RICH_COPY_BUDGET_MS;
+    // Reserve authored anchors and footnote IDs before numbering headings. A short
+    // file has its footnotes in the body instead of a separate notes section.
+    const targets = new Set<string>();
+    const notes = footnotesSection && copyTree(footnotesSection.text, CHUNK_FOOTNOTES_ONLY);
+    if (notes) collectMarkdownIds(notes, targets);
+    for (const { text: source } of chunks) {
+      if (source.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS) continue;
+      const hasAnchor = source.includes("<") && /\bid\s*=/i.test(source);
+      if (!hasAnchor && (props.footnotes || !source.includes("[^"))) continue;
+      if (performance.now() > deadline) return;
+      collectMarkdownIds(copyTree(source), targets);
+    }
+    const serializeMarkdownHtml = markdownHtmlSerializer(
+      theme,
+      targets,
+      Boolean(props.footnotes),
+      (kind) => {
+        const label = GITHUB_ALERT_PRESENTATIONS[kind]?.label;
+        return label && messages(label);
+      },
+    );
+    const numbers = new Map<string, number>();
+    const renderRange = (from: number, to: number) => {
+      const labels = new Map<number, string>();
+      if (props.footnotes) {
+        for (let i = from; i < to; i++) {
+          for (const label of props.footnotes.chunkRefs[i]!) {
+            const key = footnoteLabelKey(label);
+            if (!numbers.has(key)) numbers.set(key, numbers.size + 1);
+            labels.set(numbers.get(key)!, label);
+          }
+        }
+      }
+      const source = joinMarkdownChunks(chunks.slice(from, to));
+      const stubs = Array.from(labels.values(), (label) => `[^${label}]: .`);
+      // Stop the last stub from absorbing a leading indented code block.
+      if (stubs.length) stubs.push("<!-- -->");
+      const prefix = [source.includes("[") ? props.definitions : "", ...stubs]
+        .filter(Boolean)
+        .join("\n\n");
+      return serializeMarkdownHtml(copyTree(withMarkdownDefinitions(source, prefix)), [
+        ...labels.keys(),
+      ]);
+    };
+    const meta = '<meta charset="utf-8">';
+    const pieces: ReturnType<typeof serializeMarkdownHtml>[] = [];
+    let length = meta.length;
+    for (let i = 0; i < chunks.length;) {
+      if (performance.now() > deadline) return;
+      const start = i;
+      const chunk = chunks[i++]!;
+      let size = chunk.text.length;
+      // Amortize the shared definitions over a bounded batch instead of parsing them per row.
+      while (
+        props.definitions &&
+        i < chunks.length &&
+        size + 1 + chunks[i]!.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS
+      ) {
+        size += 1 + chunks[i++]!.text.length;
+      }
+      const piece =
+        size > LARGE_MARKDOWN_CHUNK_MAX_CHARS
+          ? `<pre>${toHtml({ type: "text", value: chunk.text })}</pre>`
+          : renderRange(start, i);
+      length += piece.length;
+      if (length > MAX_RICH_COPY_CHARS) return;
+      pieces.push(piece);
+    }
+    if (notes) {
+      if (performance.now() > deadline) return;
+      const piece = serializeMarkdownHtml(notes);
+      length += piece.length;
+      if (length > MAX_RICH_COPY_CHARS) return;
+      pieces.push(piece);
+    }
+    if (length === meta.length) return;
+    let html = meta;
+    for (const piece of pieces) {
+      if (typeof piece === "string") html += piece;
+      else {
+        if (performance.now() > deadline) return;
+        html += piece.render();
+      }
+    }
+    if (performance.now() > deadline) return;
+    clipboard.setData("text/html", html);
+  };
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
@@ -637,16 +772,49 @@ export function ChunkedMarkdown(props: {
         containerRef.current = node;
         setContainer(node);
         if (!node) return;
-        // Native Select All selects the whole page, so the copy event fires outside the preview.
         const { ownerDocument } = node;
+        // Chromium starts Edit menu and context menu Select All at the body.
+        const selectAll = (event: Event) => {
+          const active = ownerDocument.activeElement;
+          if (
+            event.defaultPrevented ||
+            event.target !== ownerDocument.body ||
+            !node.contains(active)
+          )
+            return;
+          if (
+            active?.matches('input:not([type="checkbox"]), textarea') ||
+            (active && "isContentEditable" in active && active.isContentEditable)
+          )
+            return;
+          event.preventDefault();
+          ownerDocument.getSelection()?.selectAllChildren(node);
+        };
         const copyWholeFile = (event: ClipboardEvent) =>
-          copyEnclosedMarkdown(event, node, joinMarkdownChunks(chunks));
+          copyEnclosedMarkdown(event, node, getSource, copyFormatted);
+        ownerDocument.addEventListener("selectstart", selectAll);
         ownerDocument.addEventListener("copy", copyWholeFile);
-        return () => ownerDocument.removeEventListener("copy", copyWholeFile);
+        return () => {
+          ownerDocument.removeEventListener("selectstart", selectAll);
+          ownerDocument.removeEventListener("copy", copyWholeFile);
+        };
       }}
       className="flex min-h-0 flex-1 flex-col"
       onClickCapture={handleFragmentClickCapture}
       onKeyDown={selectRenderedContentOnSelectAll}
+      onFocus={({ currentTarget }) => {
+        // After F6, Chromium can still route Select All to the previous editor or shadow tree.
+        const selection = currentTarget.ownerDocument.getSelection();
+        const anchor = selection?.anchorNode;
+        if (!selection || !anchor || currentTarget.contains(anchor)) return;
+        const element = isElementOfAnyWindow(anchor) ? anchor : anchor.parentElement;
+        if (
+          anchor.getRootNode() !== currentTarget.ownerDocument ||
+          element?.closest("[contenteditable]")
+        ) {
+          selection.removeAllRanges();
+        }
+      }}
     >
       <LegendList<ChunkItem>
         // The panel keeps this mounted across threads; the initial index only applies on mount.

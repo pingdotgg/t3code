@@ -852,31 +852,59 @@ describe("workspace browser preview refresh", () => {
 });
 
 describe("rendered Markdown select all", () => {
-  it("copies the whole chunked file with its own line endings", async () => {
-    using _settings = setup();
-    const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
-    await using _screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "cr.md")}
-      </div>,
-    );
-    const firstChunk = await vi.waitFor(() => {
-      const first = document.querySelector("h1");
-      expect(first).not.toBeNull();
-      return first!;
-    });
-    await userEvent.click(firstChunk);
-    await userEvent.keyboard(
-      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
-    );
-    let copied: string | undefined;
+  const copy = () => {
+    let text = "";
+    let html = "";
     const read = (event: ClipboardEvent) => {
-      copied = event.clipboardData?.getData("text/plain");
+      text = event.defaultPrevented
+        ? (event.clipboardData?.getData("text/plain") ?? "")
+        : (document.getSelection()?.toString() ?? "");
+      html = event.clipboardData?.getData("text/html") ?? "";
     };
     window.addEventListener("copy", read);
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
-    expect(copied).toBe(contents);
+    return { text, html };
+  };
+
+  it("copies the whole file with its line endings and keeps surrounding text only for page selections", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    const contents = `# Start\r\r${("Long paragraph. ".repeat(12) + "\r\r").repeat(100)}## Start\r\r<a id="start">Anchor</a>\r\r![Diagram](./diagram.png)\r\r| Item |\r| --- |\r| **File end** |`;
+    await using screen = await render(
+      <div className="flex h-[600px] flex-col">
+        <p>Before preview</p>
+        {markdownPreview(false, contents, "cr.md")}
+        <p>After preview</p>
+      </div>,
+    );
+    await userEvent.click(screen.getByRole("heading", { name: "Start" }));
+    expect(screen.container.textContent).not.toContain("File end");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
+    );
+    expect(copy().text).toBe(contents);
+    document.getSelection()?.removeAllRanges();
+    document.execCommand("selectAll");
+    const { text, html } = copy();
+    expect(text).toBe(contents);
+    const pasted = document.createElement("template");
+    pasted.innerHTML = html;
+    expect(pasted.content.querySelector("h2")?.id).toBe("user-content-start-2");
+    expect(pasted.content.textContent).toContain("Diagram");
+    expect(
+      pasted.content.querySelector("table[data-paste-markdown-skip] td strong")?.textContent,
+    ).toBe("File end");
+
+    await userEvent.click(screen.getByText("Before preview"));
+    document.execCommand("selectAll");
+    const page = copy().text;
+    expect(page).toContain("Before preview");
+    expect(page).toContain(contents);
+    expect(page).toContain("After preview");
   });
 
   it("copies only a word selected inside the preview", async () => {
@@ -897,44 +925,6 @@ describe("rendered Markdown select all", () => {
     using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
     document.execCommand("copy");
     expect(copied?.trim()).toBe("Hello");
-  });
-
-  it("copies every section when the native Select All command runs", async () => {
-    using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
-    const contents = Array.from(
-      { length: 500 },
-      (_, index) => `## Section ${index}\n\nParagraph ${index}.\n`,
-    ).join("\n");
-    await using _screen = await render(
-      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, contents, "long.md")}
-      </div>,
-    );
-    const heading = await vi.waitFor(() => {
-      const first = document.querySelector("h2");
-      expect(first).not.toBeNull();
-      return first!;
-    });
-    await userEvent.click(heading);
-    // The context menu's and Edit menu's Select All run this command, not a key event.
-    document.execCommand("selectAll");
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      // Unhandled, the browser copies the selection as the page renders it.
-      copied = event.defaultPrevented
-        ? event.clipboardData?.getData("text/plain")
-        : document.getSelection()?.toString();
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied).toContain("Section 0");
-    expect(copied).toContain("Section 250");
-    expect(copied).toContain("Section 499");
   });
 
   it("keeps a selection's start while it is dragged across offscreen sections", async () => {
