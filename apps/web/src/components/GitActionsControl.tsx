@@ -1333,6 +1333,7 @@ function CheckoutGitActionsControl({
 
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) {
+        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
         return false;
       }
 
@@ -1738,6 +1739,18 @@ function CheckoutGitActionsControl({
               </span>
             </SharedTooltipTrigger>
           )}
+          {gitActionProgress && vcsActionState.stop ? (
+            <ThreadDetailsControl
+              part="meta"
+              tone="destructive"
+              size="xs"
+              variant="ghost"
+              aria-describedby={progressLabelId}
+              onClick={vcsActionState.stop}
+            >
+              <T>Stop</T>
+            </ThreadDetailsControl>
+          ) : null}
           {!gitActionProgress ? (
             <>
               <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />

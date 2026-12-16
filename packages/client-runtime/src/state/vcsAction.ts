@@ -48,6 +48,7 @@ export type VcsActionOperation = typeof VcsActionOperation.Type;
 
 export interface VcsActionState {
   readonly isRunning: boolean;
+  readonly stop?: (() => void) | undefined;
   readonly operation: VcsActionOperation | null;
   readonly actionId: string | null;
   readonly action: GitStackedAction | null;
@@ -79,6 +80,7 @@ export interface BeginVcsActionInput {
 export interface RunVcsStackedActionInput {
   readonly actionId: string;
   readonly action: GitStackedAction;
+  readonly stop?: () => void;
   readonly commitMessage?: string;
   readonly featureBranch?: boolean;
   readonly expectedBranch?: string;
@@ -453,6 +455,7 @@ export function applyVcsActionProgressEvent(
     case "action_finished":
       return {
         ...current,
+        stop: undefined,
         isRunning: true,
         actionId: event.actionId,
         action: event.action,
@@ -462,6 +465,7 @@ export function applyVcsActionProgressEvent(
     case "action_failed":
       return {
         ...current,
+        stop: undefined,
         isRunning: true,
         actionId: event.actionId,
         action: event.action,
@@ -515,14 +519,14 @@ export function createVcsActionManager<R, E>(
           });
         }
         const transportActionId = createVcsActionTransportId(target, input.actionId);
-        registry.set(
-          stateAtom,
-          beginVcsActionState({
+        registry.set(stateAtom, {
+          ...beginVcsActionState({
             operation: "run_change_request",
             label: RUN_ACTION_LABEL,
             actionId: input.actionId,
           }),
-        );
+          stop: input.stop,
+        });
 
         const rpcInput: GitRunStackedActionInput = {
           actionId: transportActionId,

@@ -32,6 +32,12 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 - **Clone**: Use **Add Project** to pick a host (enable non-GitHub hosts in **Settings → Source control & issues**) or paste a Git URL or web page URL. Cloning runs in the background so you can draft your first prompt immediately; falls back to HTTPS if SSH auth fails, and to SSH if GitHub HTTPS auth fails. Enable **Clone into host folders** (**Settings → Threads**, or **Source control** on mobile) for `ghq`-style `<host>/<owner>/<repo>` paths.
 - **Publish**: For a local repo without a remote, **Publish Repository** creates the remote, adds `origin`, and pushes commits.
 
+## Commit and push
+
+On web and desktop, right-click the thread details card and turn on **Git actions**. You can also enable it in **Settings → Appearance → Thread details**.
+
+During **Push** or **Commit & push**, select **Stop** to interrupt the running action. Completed commits stay in your checkout. If the remote already accepted the push, stopping won't undo it.
+
 ## Review turn changes
 
 A turn's diff shows only that turn's own edits, commits, and conflict fixes—excluding unrelated files brought in by a pull, merge, or rebase. Use the branch comparison to view everything changed against your base branch.
