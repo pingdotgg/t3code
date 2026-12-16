@@ -147,6 +147,8 @@ export function ThreadLineageWorkflowRow({
   onStop,
   stopping,
   stopDisabled,
+  manualExpanded,
+  onManualToggle,
 }: {
   readonly group: SubagentWorkflowGroup;
   readonly header: ReactNode;
@@ -159,11 +161,15 @@ export function ThreadLineageWorkflowRow({
   readonly onStop?: (() => void) | undefined;
   readonly stopping: boolean;
   readonly stopDisabled: boolean;
+  readonly manualExpanded: boolean | undefined;
+  readonly onManualToggle: (expanded: boolean) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   // Read once at mount, like the Subagents panel, so a status change never overrides the user's toggle.
-  const [expanded, setExpanded] = useState(() => isActiveSubagentStatus(group.workflow.status));
+  const [expanded, setExpanded] = useState(
+    () => manualExpanded ?? isActiveSubagentStatus(group.workflow.status),
+  );
   const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
   const label = group.workflow.workflowName ?? group.workflow.title;
   const phases = group.phases.filter((phase) => phase.members.length > 0);
@@ -207,7 +213,10 @@ export function ThreadLineageWorkflowRow({
           part="secondary"
           aria-expanded={expanded}
           aria-label={expanded ? gt`Collapse ${{ label }}` : gt`Expand ${{ label }}`}
-          onClick={() => setExpanded((value) => !value)}
+          onClick={() => {
+            setExpanded(!expanded);
+            onManualToggle(!expanded);
+          }}
         >
           <ChevronDownIcon
             aria-hidden

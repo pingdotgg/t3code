@@ -599,6 +599,10 @@ export function ThreadRelationshipsPanel(props: {
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
+  // Workflow rows remount when the row window shifts, so their manual toggles live here.
+  const [workflowToggles, setWorkflowToggles] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
   const threadScopeKey = scopedThreadKey(ref);
   const previousExpanded = expandedPreviousKey === threadScopeKey;
   // Derive graphs after hooks to preserve their compiler cache.
@@ -1081,6 +1085,10 @@ export function ThreadRelationshipsPanel(props: {
           stopping={stoppingId === agent.id}
           stopDisabled={stoppingId !== null}
           header={relationshipLink}
+          manualExpanded={workflowToggles.get(agent.id)}
+          onManualToggle={(expanded) =>
+            setWorkflowToggles((toggles) => new Map(toggles).set(agent.id, expanded))
+          }
         />
       );
     }
