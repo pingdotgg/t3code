@@ -110,10 +110,9 @@ export function ThreadDetailsUsage({
   const instanceEntry = instanceEntries.find((entry) => entry.instanceId === providerInstanceId);
   const showInstanceBadge =
     instanceEntry !== undefined && shouldShowInstanceBadge(instanceEntry, instanceEntries);
-  const instanceBadgeText =
-    instanceEntry !== undefined && showInstanceBadge
-      ? resolveProviderInstanceInitials(instanceEntry, instanceEntries)
-      : undefined;
+  const instanceBadgeText = showInstanceBadge
+    ? resolveProviderInstanceInitials(instanceEntry, instanceEntries)
+    : undefined;
   const limits = resolved?.kind === "instance" ? resolved.limits : undefined;
   const notice = limits && limitsNotice(limits, m);
   const windows =
