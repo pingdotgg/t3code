@@ -52,6 +52,17 @@ function worktreeSetupSettledAfter(
   return snapshot.endedAt !== null && Date.parse(snapshot.endedAt) > sent;
 }
 
+/** Every first send defers its start; only a run with a non-root workspace has one to prepare. */
+export function runPreparesWorkspace(
+  run: Pick<OrchestrationV2Run, "status" | "workspacePreparation">,
+): boolean {
+  return (
+    run.status === "preparing" &&
+    run.workspacePreparation !== undefined &&
+    run.workspacePreparation.type !== "root"
+  );
+}
+
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }

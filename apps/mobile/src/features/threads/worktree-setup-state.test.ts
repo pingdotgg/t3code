@@ -1,5 +1,8 @@
 import { MessageId, ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
+import {
+  resolveVisibleWorktreeSetup,
+  runPreparesWorkspace,
+} from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
@@ -93,5 +96,26 @@ describe("mobile worktree setup handoff", () => {
     expect(resolveWorktreeSetupSnapshot(otherId, running, hold(running))).toBeNull();
     const other = { ...running, threadId: otherId };
     expect(resolveWorktreeSetupSnapshot(otherId, other, hold(running))?.snapshot).toBe(other);
+  });
+});
+
+describe("runPreparesWorkspace", () => {
+  it("counts only a preparing run with a workspace to prepare", () => {
+    expect(
+      runPreparesWorkspace({ status: "preparing", workspacePreparation: { type: "root" } }),
+    ).toBe(false);
+    expect(runPreparesWorkspace({ status: "preparing" })).toBe(false);
+    expect(
+      runPreparesWorkspace({
+        status: "preparing",
+        workspacePreparation: { type: "existing_worktree", worktreePath: "/managed/thread" },
+      }),
+    ).toBe(true);
+    expect(
+      runPreparesWorkspace({
+        status: "starting",
+        workspacePreparation: { type: "existing_worktree", worktreePath: "/managed/thread" },
+      }),
+    ).toBe(false);
   });
 });

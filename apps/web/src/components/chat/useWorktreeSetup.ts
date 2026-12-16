@@ -111,6 +111,8 @@ export function useWorktreeSetup(input: {
     threadId: target.threadId,
     localPreparing,
     runStatus: activityRun?.status,
+    runWorkspacePreparation: serverProjection?.runs.find((run) => run.id === activityRun?.runId)
+      ?.workspacePreparation,
     latest: latestSnapshot,
     held: heldSnapshot,
   });
