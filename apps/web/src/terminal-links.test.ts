@@ -254,6 +254,16 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks("In file included from notes.md:3,", undefined, true)).toEqual([]);
   });
 
+  it("opens the source of a gdb frame at its line", () => {
+    expect(extractTerminalLinks("#1  0x0000555555555154 in main () at m.c:6")).toEqual([
+      { kind: "path", text: "m.c:6", start: 37, end: 42 },
+    ]);
+  });
+
+  it("leaves a bare name after an at that is not a gdb frame unlinked", () => {
+    expect(extractTerminalLinks("failed at notes.md:3")).toEqual([]);
+  });
+
   it("opens the script of a GNU sed error at its line", () => {
     expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
       { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
@@ -338,6 +348,19 @@ describe("extractTerminalLinks", () => {
   ])("opens the flex scanner in %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it.each([
+    ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
+    ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
+    ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
+    ["hello.cob:5: error: syntax error, unexpected Identifier", "hello.cob:5"],
+    ["PAYROLL.CBL:12: warning: line not terminated by a newline", "PAYROLL.CBL:12"],
+  ])("opens the Autotools or COBOL file in %j at its line", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
     ]);
   });
 
