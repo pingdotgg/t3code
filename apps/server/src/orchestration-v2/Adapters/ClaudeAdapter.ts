@@ -6791,7 +6791,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     }),
     openSession: Effect.fn("ClaudeAdapter.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterOpenSessionInput) {
-        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? (() => Effect.succeed(false));
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
         const now = yield* DateTime.now;
@@ -12460,6 +12460,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               settled === undefined ||
               isClaudeProviderContinuationTurn(settled.input) ||
+              !(yield* promptSuggestionsEnabled(settled.input.appThread)) ||
               (yield* Ref.get(activeTurn)) !== null
             ) {
               return;
@@ -15467,7 +15468,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             settings: adapterOptions.settings,
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
-              !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
+              !isDelegatedAppThread(turnInput.appThread) &&
+              (yield* promptSuggestionsEnabled(turnInput.appThread)),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
               adapterOptions.environment,

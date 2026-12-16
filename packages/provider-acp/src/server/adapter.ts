@@ -2985,9 +2985,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let latestRuntimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = input.runtimePolicy;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
-        const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
+        const promptSuggestionsEnabled = input.promptSuggestions ?? (() => Effect.succeed(false));
         // Agents read client capabilities once at initialize, so the setting reaches new sessions.
-        const advertisePromptSuggestions = yield* promptSuggestionsEnabled;
+        const advertisePromptSuggestions = yield* promptSuggestionsEnabled(input.threadId);
         const lastPromptedTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
         const pendingWirePrompts = new Set<object>();
@@ -9546,7 +9546,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             turn === null ||
             turn.nativeThreadId !== sessionId ||
             acpIsProviderContinuationMessage(turn.input.message) ||
-            !(yield* promptSuggestionsEnabled)
+            !(yield* promptSuggestionsEnabled(turn.input.appThread))
           ) {
             return;
           }
