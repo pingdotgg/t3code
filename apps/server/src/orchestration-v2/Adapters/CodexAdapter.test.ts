@@ -3977,7 +3977,11 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         },
       });
       const turn = yield* thread.startTurn("Continue.");
-      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      const retry = yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error",
+      );
+      assert.equal(retry.rateLimited, true);
       yield* TestClock.adjust("9 minutes");
       assert.isEmpty(harness.terminals());
       yield* TestClock.adjust("1 minute");
@@ -3990,6 +3994,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         "resetAt" in testCase ? testCase.resetAt : null,
       );
       assert.equal(terminal.retry?.attempt, 2);
+      assert.isTrue(terminal.rateLimited);
       assert.equal(
         controller.requests().some((r) => r.method === "account/rateLimits/read"),
         readsAccount,
@@ -4044,6 +4049,14 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       error: {
         message: "Server error",
         codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 500 } },
+      },
+      expectedClass: "provider_error" as const,
+    },
+    {
+      name: "disconnected-429",
+      error: {
+        message: "Too many requests",
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
       },
       expectedClass: "provider_error" as const,
     },
@@ -4116,6 +4129,7 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       assert.equal(terminal.status, "failed");
       if (terminal.status !== "failed") return;
       assert.equal(terminal.failure.class, testCase.expectedClass);
+      if (testCase.name === "disconnected-429") assert.isTrue(terminal.rateLimited);
       assert.notInclude(terminal.failure.message, "dummy-sensitive");
       assert.equal(terminal.threadDisposition, "reusable");
       if ("expectedCode" in testCase) assert.equal(terminal.failure.code, testCase.expectedCode);
