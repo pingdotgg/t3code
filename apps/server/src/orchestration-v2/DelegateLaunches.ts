@@ -169,10 +169,12 @@ function loginChanged(previous: ServerProvider["auth"], auth: ServerProvider["au
 }
 
 function checkedAt(provider: UsageReport) {
-  return Math.max(
-    Date.parse(provider.checkedAt),
-    provider.partial ? 0 : Date.parse(usageProbeTime(provider) ?? "") || 0,
-  );
+  const probe = provider.partial ? 0 : Date.parse(usageProbeTime(provider) ?? "") || 0;
+  // Codex learns the workspace from usage. A later health check can retain
+  // both the old workspace and its limits when that read fails.
+  if (provider.driver === "codex" && provider.auth.workspaceId && provider.usageLimits)
+    return probe;
+  return Math.max(Date.parse(provider.checkedAt), probe);
 }
 
 function updateLogin(account: Account, report: UsageReport) {
@@ -629,13 +631,15 @@ const make = Effect.gen(function* () {
       }
       const pressure = account.pressure;
       if (!pending.size) {
-        if (!launches.size && !account.modelResets.size) {
+        if (!recentLaunches(account) && !account.modelResets.size) {
           const idleAt = pressure.phase === "healthy" ? now : pressure.blockedUntil + 5 * 60_000;
           if (idleAt > now) deadline = Math.min(deadline, idleAt);
-          else if (account.quota?.candidateUntil && account.quota.candidateUntil > now) {
+          else {
             account.pressure = { phase: "healthy" };
-            deadline = Math.min(deadline, account.quota.candidateUntil);
-          } else accounts.delete(key);
+            if (account.quota?.candidateUntil && account.quota.candidateUntil > now)
+              deadline = Math.min(deadline, account.quota.candidateUntil);
+            else if (!launches.size) accounts.delete(key);
+          }
         }
         continue;
       }
