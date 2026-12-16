@@ -608,7 +608,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           compactThread: () => options.startTurn ?? Effect.void,
           ...(options.prepareCompaction === undefined
             ? {}
-            : { prepareCompaction: options.prepareCompaction }),
+            : {
+                prepareCompaction: options.prepareCompaction,
+                applyPreparedCompaction: () => Effect.succeed(null),
+                discardPreparedCompaction: () => Effect.void,
+              }),
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Ref.update(state, (current) => ({
@@ -1720,7 +1724,11 @@ it.effect.each(["completed", "stalled"] as const)(
         assert.isTrue(yield* manager.isLive(providerSessionId));
         if (outcome === "completed") {
           yield* Deferred.succeed(finish, undefined);
-          yield* Fiber.join(preparing);
+          const prepared = yield* Fiber.join(preparing);
+          // A ready copy is lost with its session, so the pin holds until the copy is discarded.
+          yield* TestClock.adjust("2 minutes");
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* runtime.discardPreparedCompaction!(prepared!);
         }
         yield* TestClock.adjust(outcome === "stalled" ? "4 minutes" : "2 minutes");
         assert.isFalse(yield* manager.isLive(providerSessionId));
