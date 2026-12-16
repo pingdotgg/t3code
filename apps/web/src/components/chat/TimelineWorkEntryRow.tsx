@@ -414,7 +414,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const gt = useGT();
   const m = useMessages();
   const { threadRef, onImageExpand, timestampFormat } = ctx;
-  const { retryableWorkspacePreparationRunIds, onRetryWorkspacePreparation } = ctx;
+  const {
+    retryableWorkspacePreparationRunIds,
+    onRetryWorkspacePreparation,
+    retryableProviderErrorRunId,
+    onRetryProviderError,
+    isRetryingProviderError,
+  } = ctx;
   const threadTarget = useThreadReadTarget(
     workEntry,
     ctx.activeThreadEnvironmentId,
@@ -515,6 +521,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
         ? item.runId
         : null;
+    const canRetryProviderError =
+      retryRunId === null &&
+      !warning &&
+      item.runId !== null &&
+      item.runId === retryableProviderErrorRunId &&
+      onRetryProviderError !== null;
     return (
       <WorkLogRow
         data-v2-item-type="error"
@@ -567,6 +579,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               size="xs"
               variant="outline"
               onClick={() => onRetryWorkspacePreparation(retryRunId)}
+            >
+              <RotateCcwIcon aria-hidden />
+              <T>Retry</T>
+            </Button>
+          </div>
+        ) : null}
+        {canRetryProviderError ? (
+          <div className="ms-7.5 pb-1">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              disabled={isRetryingProviderError}
+              onClick={onRetryProviderError}
             >
               <RotateCcwIcon aria-hidden />
               <T>Retry</T>
