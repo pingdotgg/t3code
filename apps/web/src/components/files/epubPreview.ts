@@ -177,7 +177,9 @@ const legacyFonts: Record<string, string> = {
 const legacyImages: Record<string, string> = { "image/jpg": "image/jpeg" };
 function normalizeImageMime(mime: string | undefined) {
   const normalized = mime?.trim().toLowerCase();
-  return normalized && Object.hasOwn(legacyImages, normalized) ? legacyImages[normalized]! : mime;
+  return normalized && Object.hasOwn(legacyImages, normalized)
+    ? legacyImages[normalized]!
+    : normalized;
 }
 const audiovisual: Record<string, string> = {
   mp3: "audio/mpeg",
