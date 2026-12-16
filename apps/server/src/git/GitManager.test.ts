@@ -3811,6 +3811,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect((yield* open(refused, "feature").pipe(Effect.flip)).message).toContain(
           "no local branch feature.",
         );
+        // A caller outside any repository learns that, not only Git's bare failure.
+        const outside = yield* makeTempDir("t3code-git-manager-outside-");
+        const notRepository = yield* open(refused, "feature/sibling", outside).pipe(Effect.flip);
+        expect(notRepository.message).toContain(`${outside} is not in a Git repository`);
+        expect(notRepository).toMatchObject({
+          _tag: "GitManagerError",
+          cause: { _tag: "GitCommandError", reason: "not_a_repository" },
+        });
         // A worktree moved by hand leaves its old path listed; another repository there is not it.
         NodeFS.renameSync(siblingDir, `${siblingDir}-moved`);
         yield* initRepo(siblingDir);
