@@ -429,6 +429,44 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  it.effect(
+    "offers no removal when the managed directory holds only an empty versions folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        yield* fs.makeDirectory(
+          path.join(baseDir, "tools", "antigravity-acp", `${hostPlatform}-x64`, "versions"),
+          { recursive: true },
+        );
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(hostPlatform === "win32" || process.getuid?.() === 0)(
+    "still offers removal when a nonempty versions folder cannot be listed",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" });
+        const versionsDir = path.join(
+          baseDir,
+          "tools",
+          "antigravity-acp",
+          `${hostPlatform}-x64`,
+          "versions",
+        );
+        yield* fs.makeDirectory(path.join(versionsDir, ".install-partial"), { recursive: true });
+        yield* fs.chmod(versionsDir, 0o300);
+        yield* Effect.addFinalizer(() => fs.chmod(versionsDir, 0o700).pipe(Effect.ignore));
+        const { installation } = yield* makeHarness({ baseDir });
+        expect((yield* installation.state).canRemove).toBe(true);
+      }),
+  );
+
   it.effect("keeps withdrawn native releases from activating or launching", () =>
     Effect.gen(function* () {
       let withdrawn = false;
