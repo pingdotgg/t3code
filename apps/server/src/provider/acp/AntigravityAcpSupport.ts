@@ -35,9 +35,11 @@ import {
 } from "@t3tools/provider-acp/server/clientPolicy";
 import type { AcpSessionModeState } from "@t3tools/provider-acp/server/runtimeModel";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import packageJson from "../../../package.json" with { type: "json" };
 import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
+import { encodeMp3 } from "../../speech/synthesisAudio.ts";
 import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
 import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
 
@@ -487,6 +489,26 @@ const TEXT_FILE_EXTENSIONS = new Set([
 const ANTIGRAVITY_MAX_TEXT_ATTACHMENT_BYTES = 1024 * 1024;
 const MAX_TOTAL_ATTACHMENT_BYTES = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
 
+function isCanonicalSpeechWav(bytes: Buffer) {
+  return (
+    bytes.length > 44 &&
+    bytes.length % 2 === 0 &&
+    bytes.toString("latin1", 0, 4) === "RIFF" &&
+    bytes.readUInt32LE(4) === bytes.length - 8 &&
+    bytes.toString("latin1", 8, 12) === "WAVE" &&
+    bytes.toString("latin1", 12, 16) === "fmt " &&
+    bytes.readUInt32LE(16) === 16 &&
+    bytes.readUInt16LE(20) === 1 &&
+    bytes.readUInt16LE(22) === 1 &&
+    bytes.readUInt32LE(24) === 16_000 &&
+    bytes.readUInt32LE(28) === 32_000 &&
+    bytes.readUInt16LE(32) === 2 &&
+    bytes.readUInt16LE(34) === 16 &&
+    bytes.toString("latin1", 36, 40) === "data" &&
+    bytes.readUInt32LE(40) === bytes.length - 44
+  );
+}
+
 export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(function* (input: {
   readonly input: ProviderSendTurnInput["input"];
   readonly attachments: ProviderSendTurnInput["attachments"];
@@ -601,7 +623,28 @@ export const buildAntigravityPrompt = Effect.fn("buildAntigravityPrompt")(functi
         mimeType: imageMimeTypeFromBytes(bytes) ?? mimeType,
       });
     } else if (audio) {
-      blocks.push({ type: "audio", data: Buffer.from(bytes).toString("base64"), mimeType });
+      if (
+        voiceMessageDuration({ name: attachment.name, mimeType, sizeBytes: bytes.length }) !==
+          null &&
+        isCanonicalSpeechWav(bytes)
+      ) {
+        const fallbackToOriginalWavOnEncoderDefect = () => Effect.succeedNone;
+        const mp3 = yield* encodeMp3(bytes.subarray(44), 16_000, 1).pipe(
+          Stream.runCollect,
+          Effect.map((chunks) => Buffer.concat(chunks)),
+          Effect.option,
+          Effect.catchDefect(fallbackToOriginalWavOnEncoderDefect),
+        );
+        if (Option.isSome(mp3) && mp3.value.length > 0 && mp3.value.length < bytes.length) {
+          blocks.push({
+            type: "audio",
+            data: mp3.value.toString("base64"),
+            mimeType: "audio/mpeg",
+          });
+          continue;
+        }
+      }
+      blocks.push({ type: "audio", data: bytes.toString("base64"), mimeType });
     } else {
       const encoding =
         bytes[0] === 0xff && bytes[1] === 0xfe
