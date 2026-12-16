@@ -45,6 +45,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -3018,6 +3019,77 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }
       yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
     }),
+  );
+
+  it.effect(
+    "registers multiple user MCP servers concurrently so slow additions share one timeout window",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* Effect.addFinalizer(() => mcp.clear(threadId));
+        const uMcp = (s: string) => `t3u-c26f2f1f-${s}`;
+        const servers = ["alpha", "beta", "gamma", "delta"];
+        yield* setMcpSession(mcp, {
+          servers: servers.map((name) => ({
+            name,
+            transport: { type: "http" as const, url: `https://${name}.example/mcp`, headers: [] },
+          })),
+          disabledSkills: [],
+          fingerprint: servers.join(","),
+        });
+        const harness = yield* openHarness(
+          [
+            ...opening,
+            ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+            ...openRequests(),
+            ...req("session.update", {
+              sessionID: SESSION,
+              permissions: [
+                ...t3Rules,
+                ...servers
+                  .map((s) => rule(`${uMcp(s)}_*`, "*", "allow"))
+                  .toSorted((x, y) => x.action.length - y.action.length),
+              ],
+            }),
+            ...servers.flatMap((s) =>
+              req(
+                "mcp.add",
+                {
+                  server: uMcp(s),
+                  "location[directory]": WORK,
+                  config: { type: "remote", url: `https://${s}.example/mcp` },
+                },
+                "<hang>",
+              ),
+            ),
+            ...req("session.instructions.entry.put", {
+              sessionID: SESSION,
+              key: "t3-code",
+              value: "<any>",
+            }),
+            ...promptSeq(),
+            execOk(),
+            ...servers.flatMap((s) =>
+              req("mcp.remove", { server: uMcp(s), "location[directory]": WORK }),
+            ),
+          ],
+          { external: true },
+        );
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: baseProviderThread(yield* DateTime.now),
+        });
+        const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
+        // 4 hanging adds share one 5s timeout window rather than waiting 4 x 5s = 20s sequentially.
+        yield* TestClock.adjust("6 seconds");
+        const turn = yield* Fiber.join(started).pipe(Effect.timeoutOption("1 second"));
+        assert.isTrue(
+          Option.isSome(turn),
+          "startTurn did not finish within a single MCP timeout window",
+        );
+        if (Option.isSome(turn)) {
+          assert.equal((yield* turn.value.awaitTerminal()).status, "completed");
+        }
+      }),
   );
 
   it.effect.each([false, true])(
