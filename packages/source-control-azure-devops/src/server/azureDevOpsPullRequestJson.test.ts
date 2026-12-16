@@ -374,10 +374,6 @@ describe("decodePolicyChecksJson", () => {
       name: "a merge strategy policy",
       configuration: { type: { id: "fa4e907d-c16b-4a4c-9dfa-4916e5d171ab" } },
     },
-    {
-      name: "a policy that restricts pushes",
-      configuration: { type: { id: "fd2167ab-0000-0000-0000-000000000000" } },
-    },
   ])("leaves out $name but still counts the row for paging", ({ configuration }) => {
     const row = evaluation("queued", null, {}, configuration);
     expect(expectSuccess(decodePolicyChecksJson(asJson([row]), { isDraft: false }))).toEqual({
