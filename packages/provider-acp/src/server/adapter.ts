@@ -11739,9 +11739,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   context.unsettledReplyVerifyFiber = undefined;
                   if (detachableCommands.length > 0) {
                     const newlyAwaited: Array<string> = [];
+                    const newlyAwaitedCommands: Array<string> = [];
                     for (const tool of detachableCommands) {
                       if (!context.unawaitedToolCallIds.has(tool.toolCallId)) {
                         newlyAwaited.push(tool.toolCallId);
+                        if (!isAgentTimer(tool)) newlyAwaitedCommands.push(tool.toolCallId);
                         context.unawaitedToolCallIds.add(tool.toolCallId);
                       }
                     }
@@ -11752,11 +11754,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         for (const toolCallId of newlyAwaited) next.set(toolCallId, awaitedAt);
                         return next;
                       });
-                      yield* releaseSilentDetachedAwaitedCommands(
-                        detachableCommands.flatMap((tool) =>
-                          isAgentTimer(tool) ? [] : [tool.toolCallId],
-                        ),
-                      ).pipe(Effect.forkIn(sessionScope));
+                      yield* releaseSilentDetachedAwaitedCommands(newlyAwaitedCommands).pipe(
+                        Effect.forkIn(sessionScope),
+                      );
                     }
                   }
                   // Keep agy and its running commands alive; releasing foregroundIdle lets
