@@ -147,8 +147,8 @@ interface Job {
   account: Account;
   readonly attemptId: RunAttemptId;
   readonly slot: LaunchSlot;
-  readonly order: number | undefined;
-  readonly ready: Deferred.Deferred<void>;
+  order?: number;
+  ready: Deferred.Deferred<void>;
 }
 interface QuotaHold {
   readonly model?: string | ServerProviderUsageWindow;
@@ -347,7 +347,11 @@ export class DelegateLaunches extends Context.Service<
       slot: LaunchSlot,
       model?: string,
       checkout?: string,
-    ) => Effect.Effect<Effect.Effect<boolean>, EffectOutboxError, Scope.Scope>;
+    ) => Effect.Effect<
+      { valid: Effect.Effect<boolean>; retry: Effect.Effect<void, EffectOutboxError> },
+      EffectOutboxError,
+      Scope.Scope
+    >;
     readonly accepted: (attemptId: RunAttemptId) => Effect.Effect<void>;
     readonly observe: (
       instanceId: ProviderInstanceId,
@@ -610,9 +614,6 @@ const make = Effect.gen(function* () {
       Effect.forkScoped,
     );
 
-  // The worker keeps its slot across checkout retries. Replay rejected grants
-  // in their original order without spending another turn in the parent rotation.
-  const granted = new WeakMap<LaunchSlot, { attemptId: RunAttemptId; order: number }>();
   let sequence = 0;
   const dispatch = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -693,7 +694,7 @@ const make = Effect.gen(function* () {
       if (occupied >= job.slot.capacity || local >= job.slot.capacity) continue;
       jobs.delete(job);
       if (job.order === undefined) {
-        granted.set(job.slot, { attemptId: job.attemptId, order: ++sequence });
+        job.order = ++sequence;
         pending.delete(parent);
         if (jobs.size) pending.set(parent, jobs);
       } else if (!jobs.size) pending.delete(parent);
@@ -722,8 +723,6 @@ const make = Effect.gen(function* () {
           Effect.sync(() => {
             const account = accountFor(launchKey(key, model));
             if (provider) updateLogin(account, provider);
-            const previous = granted.get(slot);
-            const order = previous?.attemptId === attemptId ? previous.order : undefined;
             return enqueue(parent, {
               instanceId,
               model,
@@ -731,7 +730,6 @@ const make = Effect.gen(function* () {
               attemptId,
               slot,
               ready,
-              order,
               checkout,
             });
           }),
@@ -747,12 +745,24 @@ const make = Effect.gen(function* () {
               yield* signal;
             }),
         );
-        if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
-        yield* slot.release;
-        yield* signal;
-        yield* Deferred.await(ready);
-        if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
-        return Effect.gen(function* () {
+        const wait = Effect.gen(function* () {
+          if (slot.setResendWaiting) yield* slot.setResendWaiting(true);
+          yield* slot.release;
+          yield* signal;
+          yield* Deferred.await(job.ready);
+          if (slot.setResendWaiting) yield* slot.setResendWaiting(false);
+        });
+        yield* wait;
+        const retry = Effect.gen(function* () {
+          const current = yield* accountKey(instanceId);
+          // Transfer the grant back into the queue without a gap for a younger sibling.
+          job.account.launches.delete(attemptId);
+          job.account = accountFor(launchKey(current.key, model));
+          job.ready = Deferred.makeUnsafe<void>();
+          enqueue(parent, job);
+          yield* wait;
+        });
+        const valid = Effect.gen(function* () {
           const current = yield* accountKey(instanceId);
           const { account } = job;
           if (accounts.get(launchKey(current.key, model)) !== account) return false;
@@ -791,6 +801,7 @@ const make = Effect.gen(function* () {
           yield* signal;
           return true;
         });
+        return { valid, retry };
       },
     ),
     accepted: Effect.fn("DelegateLaunches.accepted")(function* (attemptId) {
