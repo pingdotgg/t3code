@@ -287,6 +287,30 @@ describe("ConnectReachability DNS failures", () => {
       expect(requested).not.toContain(connected.hostname);
     }),
   );
+
+  // 1.1.1.1 can cache that "not found" itself, so it must not hold a working tunnel back.
+  it.effect("looks the name up once public DNS has said it is missing for a while", () =>
+    Effect.gen(function* () {
+      const layer = reachabilityLayer(
+        (request) =>
+          Effect.succeed(
+            request.url.startsWith("https://1.1.1.1/dns-query")
+              ? { status: 200, body: JSON.stringify({ Status: 3 }) }
+              : { status: 200, body: "{}" },
+          ),
+        () => Effect.succeed(false),
+      );
+      const [first, later] = yield* ConnectReachability.ConnectReachability.use((reachability) =>
+        Effect.gen(function* () {
+          const first = yield* reachability.check;
+          yield* TestClock.adjust(Duration.seconds(30));
+          return [first, yield* reachability.check] as const;
+        }),
+      ).pipe(Effect.provide(layer));
+      expect(first).toMatchObject({ cause: "dns_failed" });
+      expect(later.status).toBe("reachable");
+    }),
+  );
 });
 
 // After wake a cached address can resolve before the route returns, so connect fails instead.
