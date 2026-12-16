@@ -2653,8 +2653,8 @@ function renderEntry(
       entry.itemType === "reasoning" && !open
         ? thoughtPreview(h, thoughtPreviewSource(entry.output), thoughtHeading, name)
         : // A row that opens on press cannot hold another control, so its title stays text.
-          read !== null && !hasDetail
-          ? threadReadLabel(h, m, read, props)
+          read !== null
+          ? threadReadLabel(h, m, read, props, !hasDetail)
           : name,
     );
   const additions =
@@ -2790,26 +2790,42 @@ function threadReadText(m: M, read: ThreadRead & { readonly title: string }) {
 
 /**
  * apps/web ThreadReadLabel: the read thread's title links to it. Only a thread in this
- * environment opens from here.
+ * environment opens from here, and only from a row that is no button itself.
  */
 function threadReadLabel(
   h: H,
   m: M,
   read: ThreadRead & { readonly title: string },
   props: TimelineRowProps,
+  linkable: boolean,
 ) {
   const text = threadReadText(m, read);
   const at = text.indexOf(read.title);
-  if (props.readOnly || read.environmentId !== props.environmentId || at < 0) return text;
-  return h.span.class("flex min-w-0").children(
-    h.span.class("shrink-0").children(text.slice(0, at)),
-    PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId: read.threadId }) })
-      .class(
-        "min-w-0 cursor-pointer truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
-      )
-      .children(read.title),
-    h.span.class("shrink-0").children(text.slice(at + read.title.length)),
-  );
+  if (at < 0) return text;
+  const dir = textDirection(read.title);
+  const title =
+    linkable && !props.readOnly && read.environmentId === props.environmentId
+      ? PlainButton(h, {
+          onPress: TimelineRowMessage.PressedOpenThread({ threadId: read.threadId }),
+        })
+          .class(
+            "min-w-0 cursor-pointer truncate rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+          )
+          .attr("dir", dir)
+          .children(read.title)
+      : // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
+        // scroll container's text at the wrong offset, so this clips without scrolling.
+        h.span
+          .class("min-w-0 overflow-clip text-ellipsis whitespace-nowrap")
+          .attr("dir", dir)
+          .children(read.title);
+  return h.span
+    .class("flex min-w-0")
+    .children(
+      h.span.class("shrink-0").children(text.slice(0, at)),
+      title,
+      h.span.class("shrink-0").children(text.slice(at + read.title.length)),
+    );
 }
 
 /** apps/web useThreadReadTarget: the thread an entry read, titled, or null. */
