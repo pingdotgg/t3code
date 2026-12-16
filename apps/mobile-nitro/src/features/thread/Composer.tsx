@@ -752,9 +752,17 @@ export const Composer = memo(function Composer(props: {
     replaceDraft(readComposerDraft(draftKey).text);
   };
 
-  const latestMenuEdit = useRef<ComposerMenuEdit>(() => {});
+  const latestMenuEdit = useRef<ComposerMenuEdit>(() => false);
   useLayoutEffect(() => {
-    latestMenuEdit.current = (menuTrigger, replacement) => {
+    latestMenuEdit.current = (menuTrigger, replacement, expectedDraftKey) => {
+      if (
+        expectedDraftKey !== undefined &&
+        (draftKey !== expectedDraftKey ||
+          !navigation.isFocused() ||
+          menuTrigger !== trigger ||
+          !sameTrigger(triggerAt(draftRef.current, selection.current), menuTrigger))
+      )
+        return false;
       const result = replaceTextRange(
         draftRef.current,
         menuTrigger.rangeStart,
@@ -762,11 +770,11 @@ export const Composer = memo(function Composer(props: {
         replacement,
       );
       replaceDraft(result.text, result.cursor);
+      return true;
     };
   });
   const [menuEdit] = useState(() => {
-    const edit: ComposerMenuEdit = (menuTrigger, replacement) =>
-      latestMenuEdit.current(menuTrigger, replacement);
+    const edit: ComposerMenuEdit = (...args) => latestMenuEdit.current(...args);
     return edit;
   });
 
@@ -1089,8 +1097,17 @@ export const Composer = memo(function Composer(props: {
         setError(m(FORK_UNAVAILABLE));
         return;
       }
-      clearDraft();
-      local.forkLatest();
+      await local.forkLatest(() => {
+        if (
+          !navigation.isFocused() ||
+          shownDraftKey.current !== draftKey ||
+          trimMessageText(draftRef.current) !== text ||
+          !attachmentsCurrent()
+        )
+          return false;
+        clearDraft();
+        return true;
+      });
       return;
     }
     const sideChat = threadCommand ? parseSideChatCommand(text) : null;

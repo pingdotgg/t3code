@@ -3549,15 +3549,15 @@ export default function ChatView(props: ChatViewProps) {
       : null,
   );
   const forkTarget = useAtomValue(forkTargetAtom);
-  const forkLatest = useStableCallback(async () => {
+  const forkLatest = useStableCallback(async (consumeCommand: () => boolean) => {
     const target = await resolveLatestForkTarget(
       appAtomRegistry,
       forkTargetAtom,
       threadEnvironment.loadEarlierHistory,
     );
     if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-    if (target) await onForkFromRunStable(target);
-    else toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
+    if (!target) toastManager.add({ type: "info", title: messages(FORK_UNAVAILABLE) });
+    else if (consumeCommand()) await onForkFromRunStable(target);
   });
   const onForkLatest = forkTarget ? forkLatest : undefined;
   const onCompactContext = () => {

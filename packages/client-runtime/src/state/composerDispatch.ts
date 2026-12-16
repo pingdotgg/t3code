@@ -10,6 +10,9 @@ import { parseCodexFeedbackCommand } from "./threadFeedback.ts";
 
 export const FORK_UNAVAILABLE = msg("Cannot fork from the last response.");
 
+/** History can load after navigation or another edit. Only consume the original command. */
+export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
+
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 

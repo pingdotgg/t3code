@@ -172,7 +172,11 @@ type CommandItem =
     };
 
 /** Replaces the trigger's range of the draft with `replacement`. */
-export type ComposerMenuEdit = (trigger: ComposerTrigger, replacement: string) => void;
+export type ComposerMenuEdit = (
+  trigger: ComposerTrigger,
+  replacement: string,
+  expectedDraftKey?: string,
+) => boolean;
 /** `:skill-name`: reads the local skill file and puts its instructions in place of the trigger. */
 export type ComposerSkillExpand = (trigger: ComposerTrigger, skillPath: string) => void;
 
@@ -906,9 +910,12 @@ function MenuPopover(props: {
       default:
         break;
     }
+    if (item.type === "command" && item.command === "fork") {
+      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      return;
+    }
     props.onEdit(trigger, replacementFor(item));
     if (item.type === "model-picker") openModelPicker(props.threadRef);
-    if (item.type === "command" && item.command === "fork") props.local.forkLatest?.();
     if (item.type === "command" && item.command === "clear") {
       setFreshSessionPending(props.draftKey, true);
     }

@@ -14,6 +14,7 @@ import {
   matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -341,7 +342,7 @@ export function useComposerCommandMenu({
   readonly modelProviders?: ReadonlyArray<ServerProvider>;
   /** Arms a fresh session for the next message; absent where `/clear` is unavailable. */
   readonly onFreshSession?: () => void;
-  readonly onForkLatest?: (() => void) | undefined;
+  readonly onForkLatest?: ForkLatest | undefined;
   readonly offersSideChat?: boolean;
 }) {
   const gt = useGT();
@@ -821,22 +822,26 @@ export function useComposerCommandMenu({
       return;
     }
 
-    const clearTriggerThen = (action: () => void) => {
+    const clearTrigger = () => {
       const cleared = replaceTextRange(text, active.rangeStart, active.rangeEnd, "");
       setSelection({ start: cleared.cursor, end: cleared.cursor });
       onChangeDraftMessage(cleared.text);
-      action();
+      return true;
     };
     if (item.type === "slash-command" && item.command === "model") {
-      clearTriggerThen(onOpenModelPicker);
+      clearTrigger();
+      onOpenModelPicker();
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
-      clearTriggerThen(onForkLatest);
+      void onForkLatest(
+        () => !!ownerKey && getComposerDraftSnapshot(ownerKey).text === text && clearTrigger(),
+      );
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
-      clearTriggerThen(onFreshSession);
+      clearTrigger();
+      onFreshSession();
       return;
     }
     if (
@@ -844,7 +849,8 @@ export function useComposerCommandMenu({
       item.command.name === USAGE_LIMITS_COMMAND.name &&
       onUsageLimits
     ) {
-      clearTriggerThen(onUsageLimits);
+      clearTrigger();
+      onUsageLimits();
       return;
     }
 

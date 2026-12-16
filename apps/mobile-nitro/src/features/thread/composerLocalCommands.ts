@@ -85,14 +85,14 @@ export function useComposerLocalCommands(
   );
   const forkTarget = useAtomValue(forkTargetAtom);
   const { fork } = useForkFromRun(threadRef);
-  const forkLatest = async () => {
+  const forkLatest = async (consumeCommand: () => boolean) => {
     const target = await resolveLatestForkTarget(
       appAtomRegistry,
       forkTargetAtom,
       threadEnvironment.loadEarlierHistory,
     );
-    if (target) await fork(target);
-    else void showAlert(m(FORK_UNAVAILABLE), "");
+    if (!target) void showAlert(m(FORK_UNAVAILABLE), "");
+    else if (consumeCommand()) await fork(target);
   };
   const config = picks.config;
   const provider =

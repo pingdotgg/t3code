@@ -130,6 +130,7 @@ import type { SideChatMessage } from "./useSideChat";
 import {
   FORK_UNAVAILABLE,
   type ComposerDispatchMode,
+  type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   getUploadedAttachments,
@@ -285,7 +286,7 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
-  readonly onForkLatest: (() => void) | undefined;
+  readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
   readonly usageLimitsOffered: boolean;
@@ -494,18 +495,24 @@ export function useComposerSend(input: ComposerSendInput) {
       !draftHasNonPromptContent(composerDraftTarget) &&
       countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0
     ) {
-      // A detached dictation still owns its draft, but the fork action follows the visible chat.
-      if (fork && (!isCurrentRouteThread() || !onForkLatest)) {
+      const clearCommand = () => {
+        if (fork && promptRef.current !== promptAtSend) return false;
+        setComposerDraftPrompt(composerDraftTarget, "");
+        if (isCurrentRouteThread()) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
+        return true;
+      };
+      if (!fork) {
+        if (openUsageLimits()) clearCommand();
+        return;
+      }
+      if (!isCurrentRouteThread() || !onForkLatest) {
         toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
         return;
       }
-      if (!fork && !openUsageLimits()) return;
-      setComposerDraftPrompt(composerDraftTarget, "");
-      if (isCurrentRouteThread()) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      }
-      if (fork) onForkLatest?.();
+      await onForkLatest(clearCommand);
       return;
     }
 
