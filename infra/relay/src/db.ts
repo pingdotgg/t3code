@@ -40,6 +40,7 @@ const relayDatabase = {
   name: process.env.RELAY_DATABASE_NAME ?? "t3coderelay",
   clusterSize: process.env.RELAY_DATABASE_CLUSTER_SIZE ?? "PS_640",
   replicas: Number(process.env.RELAY_DATABASE_REPLICAS ?? "2"),
+  pooled: process.env.RELAY_DATABASE_POOLED === "true",
 };
 
 export const PlanetscaleDatabase = Effect.gen(function* () {
@@ -87,7 +88,8 @@ export const RelayHyperdrive = Effect.gen(function* () {
     // Hyperdrive pools connections itself, so a PgBouncer in front of Postgres only adds work.
     // Hyperdrive opens every connection the limit allows, and Postgres burns more CPU per query
     // as backends grow: 150 cost ~10 points of CPU, while about 54 were busy at peak.
-    origin: runtimeRole.origin,
+    // A fork's small database has fewer connection slots than this limit; its PgBouncer shares them.
+    origin: relayDatabase.pooled ? runtimeRole.pooledOrigin : runtimeRole.origin,
     caching: {
       disabled: true,
     },
