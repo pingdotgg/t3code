@@ -1342,7 +1342,9 @@ export function terminalOutputReplayLineEdits(line: string): string | undefined 
       if (csi) {
         index = SAVED_CSI.lastIndex;
         skipControl(start, index);
-        const [, params, intermediates, command] = csi;
+        const [, params, intermediates, final] = csi;
+        // Replay HPA and HPR like CHA and CUF, as live command output does.
+        const command = final === "`" ? "G" : final === "a" ? "C" : final;
         if (intermediates || !/^[\d;]*$/u.test(params!)) continue;
         const [first, second] = params!.split(";", 2).map(Number);
         const distance = first || 1;

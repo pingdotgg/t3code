@@ -23,6 +23,8 @@ it.each([
     "a".repeat(1_000_000),
   ],
   ["a" + "\u001b[999999C\u001b[2Kb\u001b[1G".repeat(100_000), "a" + "b".repeat(100_000)],
+  ["Result: FAIL\u001b[9`PASS", "Result: PASS"],
+  ["Status: FAIL\r\u001b[8aPASS", "Status: PASS"],
   ["10%\b\b\b20%\b\b\b30%", "30%"],
   ["10%\u001b[3D20%", "20%"],
   ["a\tBAD\u001b[ZOK!", "a       OK!"],
