@@ -39,7 +39,12 @@ export function configureTray(
     if (iconPath === undefined) return;
     const icon = Electron.nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) return;
-    tray = new Electron.Tray(icon.resize({ width: 16, height: 16 }));
+    // A tray is optional: a platform that refuses it must never stop the window from opening.
+    try {
+      tray = new Electron.Tray(icon.resize({ width: 16, height: 16 }));
+    } catch {
+      return;
+    }
     tray.setToolTip("Biscuit Code");
     // macOS shows the menu on click; elsewhere the click is the shortcut to the window.
     if (platform !== "darwin") tray.on("click", handlers.openMiniWindow);
