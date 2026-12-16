@@ -11,6 +11,7 @@ import {
   SourceControlCloneProtocol,
   SourceControlDiscoveryResult,
   SourceControlProviderKind,
+  SourceControlPublishHostResult,
   SourceControlPublishRepositoryResult,
   SourceControlRepositoryVisibility,
   WS_METHODS,
@@ -77,6 +78,43 @@ export class GetSourceControlDiscovery extends Query.Service<GetSourceControlDis
   );
 }
 
+class PublishHostError extends Schema.TaggedError<PublishHostError>()("PublishHostError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return failureReason(this.cause);
+  }
+}
+
+/** apps/web's checkout publish host, for a host whose definition leaves it to the checkout. */
+export class GetPublishHost extends Query.Service<GetPublishHost>()("thread/GetPublishHost", {
+  args: {
+    environmentId: EnvironmentId,
+    cwd: Schema.String,
+    provider: SourceControlProviderKind,
+  },
+  success: SourceControlPublishHostResult,
+  error: PublishHostError,
+  // Publishing resolves its host when it runs, so a reopened dialog must not show an older one.
+  staleTime: "0 millis",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<T3Rpc.T3Rpc>();
+      return ({ environmentId, cwd, provider }) =>
+        route.effect(
+          environmentId,
+          Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client).pipe(
+            Effect.flatMap((client) =>
+              client[WS_METHODS.sourceControlPublishHost]({ cwd, provider }),
+            ),
+            Effect.mapError((cause) => new PublishHostError({ cause })),
+          ),
+        );
+    }),
+  );
+}
+
 export const PublishRepositoryDialogProps = Schema.Struct({
   environmentId: EnvironmentId,
   cwd: Schema.String,
@@ -115,6 +153,7 @@ export class PublishRepository extends Command.Service<PublishRepository>()(
       provider: SourceControlProviderKind,
       repository: Schema.String,
       visibility: SourceControlRepositoryVisibility,
+      expectedHost: Schema.optionalKey(Schema.String),
       remoteName: Schema.String,
       protocol: SourceControlCloneProtocol,
     },
@@ -176,12 +215,25 @@ function readiness(
   return { ready: true, hint: null };
 }
 
+/** The checkout's answer for the host: still asking, or its host (null when it names none). */
+type CheckoutHost =
+  | { readonly pending: true }
+  | { readonly pending: false; readonly host: string | null };
+
+const checkoutHostOf = (
+  result: AsyncResult.AsyncResult<SourceControlPublishHostResult, PublishHostError> | undefined,
+): CheckoutHost =>
+  result === undefined || AsyncResult.isInitial(result) || result.waiting
+    ? { pending: true }
+    : { pending: false, host: Option.getOrNull(AsyncResult.value(result))?.host ?? null };
+
 /** What the wizard shows for its inputs, from the Model, props and discovery. */
 function derive(
   model: typeof PublishModel.Type,
   props: typeof PublishRepositoryDialogProps.Type,
   discovered: ReadonlyArray<SourceControlProviderDiscoveryItem>,
   m: M,
+  checkout: CheckoutHost = { pending: false, host: null },
 ) {
   const offered = props.offered ?? undefined;
   const options = sourceControlClients.definitions
@@ -217,11 +269,16 @@ function derive(
   const owner = parts[0]?.trim() ?? "";
   const name = parts.slice(1).join("/").trim();
   const hasReady = firstReady !== undefined;
+  const definitionHost = definition.publishHost(
+    auth === undefined ? null : Option.getOrNull(auth.host),
+  );
+  const checkoutPending = definitionHost === null && checkout.pending;
   return {
     options,
     provider,
     definition,
-    host: definition.publishHost(auth === undefined ? null : Option.getOrNull(auth.host)),
+    definitionHost,
+    host: definitionHost ?? (checkout.pending ? null : checkout.host),
     repository,
     hasReady,
     providerReady: isReady(provider),
@@ -229,6 +286,7 @@ function derive(
       props.canPublish &&
       hasReady &&
       isReady(provider) &&
+      !checkoutPending &&
       !model.pending &&
       owner.length > 0 &&
       name.length > 0,
@@ -270,6 +328,15 @@ export const PublishRepositoryDialog = Html.component({
       query: GetSourceControlDiscovery,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    publishHost: {
+      query: GetPublishHost,
+      args: ({ props, model, queries }) => {
+        const shown = derive(model, props, discoveredOf(queries.discovery), mSource);
+        return shown.definitionHost === null
+          ? { environmentId: props.environmentId, cwd: props.cwd, provider: shown.provider }
+          : undefined;
+      },
+    },
   },
 })
   .make({
@@ -295,7 +362,13 @@ export const PublishRepositoryDialog = Html.component({
       PickedStep: ($, { step }) =>
         $.model.step === 2 || step >= 2 || step > $.model.step ? $ : $.evolve({ step }),
       PressedNext: ($) => {
-        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mSource);
+        const shown = derive(
+          $.model,
+          $.props,
+          discoveredOf($.queries.discovery),
+          mSource,
+          checkoutHostOf($.queries.publishHost),
+        );
         if (!shown.hasReady || !shown.providerReady) return $;
         return $.evolve({ step: 1 }).run(HtmlCommand.focus(RepositoryInput, () => Component.noop));
       },
@@ -306,7 +379,13 @@ export const PublishRepositoryDialog = Html.component({
             ? $.emit(PublishRepositoryDialogEvents.RequestedClose())
             : $.evolve({ step: Math.max(0, $.model.step - 1) }),
       PressedPublish: ($) => {
-        const shown = derive($.model, $.props, discoveredOf($.queries.discovery), mSource);
+        const shown = derive(
+          $.model,
+          $.props,
+          discoveredOf($.queries.discovery),
+          mSource,
+          checkoutHostOf($.queries.publishHost),
+        );
         if (!shown.canSubmit) return $;
         return $.evolve({ pending: true, error: null }).run(
           PublishRepository.make({
@@ -314,6 +393,7 @@ export const PublishRepositoryDialog = Html.component({
             provider: shown.provider,
             repository: shown.repository.trim(),
             visibility: $.model.visibility,
+            ...(shown.definitionHost === null && shown.host ? { expectedHost: shown.host } : {}),
             remoteName: $.model.remoteName.trim() || "origin",
             protocol: $.model.protocol,
           }),
@@ -327,7 +407,13 @@ export const PublishRepositoryDialog = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const shown = derive(model, h.props, discoveredOf(h.queries.discovery), m);
+      const shown = derive(
+        model,
+        h.props,
+        discoveredOf(h.queries.discovery),
+        m,
+        checkoutHostOf(h.queries.publishHost),
+      );
       const published =
         model.result === null ? null : sourceControlClients.get(model.result.repository.provider);
       const steps = [m(msg("Provider")), m(msg("Repository")), m(msg("Summary"))];
@@ -398,6 +484,7 @@ export const PublishRepositoryDialog = Html.component({
   .pipe(
     Component.provide(PublishRepository.layer),
     Component.provide(GetSourceControlDiscovery.layer),
+    Component.provide(GetPublishHost.layer),
   );
 
 /** apps/web WizardSteps with summaries; a step before the current one is a button back to it. */
@@ -601,9 +688,13 @@ function repositoryStep(
         .children(
           h.span
             .class(
-              "flex shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground",
+              "flex max-w-1/2 shrink-0 items-center gap-1.5 border-r border-input bg-muted/50 px-2.5 font-mono text-xs text-muted-foreground",
             )
-            .children(providerIcon(h, shown.definition), `${shown.host}/`),
+            .children(
+              h.span.class("shrink-0").children(providerIcon(h, shown.definition)),
+              shown.host &&
+                h.span.attr("title", shown.host).class("truncate").children(`${shown.host}/`),
+            ),
           h.input
             .ref(RepositoryInput)
             .attr("id", "publish-repository-path")
