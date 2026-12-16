@@ -1882,7 +1882,8 @@ function LeverageBeat({ model, vp }: BeatProps) {
             className="hz-abs hz-mono hz-in"
             style={{
               left: m,
-              top: hy + rule + 14,
+              top: hy + rule + 16,
+              fontSize: portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(14px, 1.2cqw, 18px)",
               ...d(520),
             }}
           >
@@ -1944,12 +1945,26 @@ function LeverageBeat({ model, vp }: BeatProps) {
             className="hz-abs hz-fade"
             style={{
               right: m,
-              top: blockTop - staffH - 30,
+              top: blockTop - staffH - (portrait ? 32 : 40),
               ...d(1900),
             }}
           >
-            <span className="hg-pill">
-              <span className="hz-mono">{payoffPill}</span>
+            <span
+              className="hg-pill"
+              style={
+                portrait
+                  ? { height: 32, padding: "0 12px" }
+                  : { height: 40, padding: "0 18px", borderRadius: 12 }
+              }
+            >
+              <span
+                className="hz-mono"
+                style={{
+                  fontSize: portrait ? "clamp(11px, 2.8cqw, 13.5px)" : "clamp(14px, 1.2cqw, 18px)",
+                }}
+              >
+                {payoffPill}
+              </span>
             </span>
           </div>
         </>
@@ -1962,7 +1977,8 @@ function LeverageBeat({ model, vp }: BeatProps) {
           className="hz-abs hz-mono hz-fade"
           style={{
             right: m,
-            top: hy + rule + 14,
+            top: hy + rule + 16,
+            fontSize: portrait ? "clamp(10.5px, 2.7cqw, 13px)" : "clamp(14px, 1.2cqw, 18px)",
             textAlign: "right",
             ...d(2000),
           }}

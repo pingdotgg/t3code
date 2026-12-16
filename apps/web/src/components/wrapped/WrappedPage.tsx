@@ -159,19 +159,16 @@ function WrappedLaunchScreen({
               return (
                 <div
                   key={env.environmentId}
-                  className="inline-flex items-center gap-2 text-[clamp(14px,1.2vw,18px)] leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/85"
+                  className={cn(
+                    "text-[clamp(14px,1.2vw,18px)] leading-none font-medium tracking-[-0.015em]",
+                    isDone
+                      ? "text-[#F4EFE6]/85"
+                      : isLoading
+                        ? "animate-pulse text-[#F4EFE6]/65"
+                        : "text-[#F4EFE6]/35",
+                  )}
                 >
-                  <span
-                    className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}
-                    style={{
-                      backgroundColor: isDone
-                        ? "#6EE7B7"
-                        : isLoading
-                          ? "#818CF8"
-                          : "rgba(244,239,230,0.28)",
-                    }}
-                  />
-                  <span>{env.label}</span>
+                  {env.label}
                 </div>
               );
             })}
@@ -211,18 +208,15 @@ function WrappedLaunchScreen({
             return (
               <span
                 key={env.environmentId}
-                className="inline-flex items-center gap-1.5 text-sm leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/85"
+                className={cn(
+                  "text-sm leading-none font-medium tracking-[-0.015em]",
+                  isDone
+                    ? "text-[#F4EFE6]/85"
+                    : isLoading
+                      ? "animate-pulse text-[#F4EFE6]/65"
+                      : "text-[#F4EFE6]/35",
+                )}
               >
-                <span
-                  className={cn("size-1.5 rounded-full", isLoading && "animate-pulse")}
-                  style={{
-                    backgroundColor: isDone
-                      ? "#6EE7B7"
-                      : isLoading
-                        ? "#818CF8"
-                        : "rgba(244,239,230,0.28)",
-                  }}
-                />
                 {env.label}
               </span>
             );
