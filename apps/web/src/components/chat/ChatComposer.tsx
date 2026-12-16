@@ -4486,7 +4486,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
-  const editorSizeLabel = isEditorExpanded ? gt`Collapse composer` : gt`Expand composer`;
+  const editorSizeLabel = isEditorExpanded ? gt`Shrink input box` : gt`Enlarge input box`;
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
