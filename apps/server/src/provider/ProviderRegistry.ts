@@ -8,6 +8,7 @@ import {
   type SecretReference,
   type ServerProvider,
   type ServerProviderUpdateState,
+  type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -642,11 +643,13 @@ export const layer = Layer.effect(
     const workspaceRefreshesRef = yield* Ref.make<
       ReadonlyMap<ProviderInstance, ReadonlyMap<string, Deferred.Deferred<void>>>
     >(new Map());
+    // Concurrent scans can share a clock tick. Track the claim that published each snapshot.
+    const workspaceClaims = new WeakMap<ServerProviderWorkspaceSnapshot, Deferred.Deferred<void>>();
     const workspaceRescans = yield* Queue.unbounded<{
       readonly instance: ProviderInstance;
       readonly cwd: string;
       readonly scanCwd?: string;
-      readonly scannedAt?: string;
+      readonly sourceScan?: Deferred.Deferred<void>;
     }>();
     const maintenanceActionStatesRef = yield* Ref.make<
       ReadonlyMap<
@@ -1350,7 +1353,7 @@ export const layer = Layer.effect(
       readonly fresh?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
-      readonly scannedAt?: string;
+      readonly sourceScan?: Deferred.Deferred<void>;
     }) {
       const workspaceSnapshotOf = (candidate: ServerProvider | undefined) =>
         candidate?.workspaceSnapshots?.find((s) => s.cwd === input.cwd);
@@ -1381,8 +1384,12 @@ export const layer = Layer.effect(
       const provider = providers.find((candidate) => candidate.instanceId === input.instanceId);
       const scannedFrom = workspaceSnapshotOf(provider);
       // A newer scan may already have switched from the project root to the worktree.
-      if (input.scannedAt !== undefined && scannedFrom?.checkedAt !== input.scannedAt)
+      if (
+        input.sourceScan &&
+        (!scannedFrom || workspaceClaims.get(scannedFrom) !== input.sourceScan)
+      ) {
         return providers;
+      }
       const now = yield* DateTime.now;
       if (
         !provider ||
@@ -1420,7 +1427,7 @@ export const layer = Layer.effect(
       const { cwd, scanCwd = cwd } = input;
       const workspace = {
         cwd,
-        rescan: Queue.offer(workspaceRescans, { instance, cwd, scanCwd, scannedAt }).pipe(
+        rescan: Queue.offer(workspaceRescans, { instance, cwd, scanCwd, sourceScan: token }).pipe(
           Effect.asVoid,
         ),
       };
@@ -1453,17 +1460,26 @@ export const layer = Layer.effect(
                     slashCommandsPending:
                       scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
                   });
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
+                  if (rescanned) workspaceClaims.set(rescanned, token);
                   const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
-                    !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
+                  if (
+                    !input.rescan ||
+                    (Equal.equals(rescanned?.skills, held?.skills) &&
                       Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
-                    )
-                    ? { ...scanned, workspaceRescannedAt: scannedAt }
-                    : scanned;
+                      Equal.equals(rescanned?.slashCommands, held?.slashCommands))
+                  ) {
+                    return scanned;
+                  }
+                  // Clients use this as a version, even when several workspaces change at once.
+                  const previous = scanned.workspaceRescannedAt;
+                  const workspaceRescannedAt =
+                    previous && previous >= scannedAt
+                      ? DateTime.formatIso(
+                          DateTime.add(DateTime.makeUnsafe(previous), { milliseconds: 1 }),
+                        )
+                      : scannedAt;
+                  return { ...scanned, workspaceRescannedAt };
                 });
               });
             }),
