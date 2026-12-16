@@ -1,4 +1,5 @@
 import * as DocumentText from "../../provider/DocumentText.ts";
+import { lazyImport } from "../../compileCache.ts";
 import {
   compactDynamicToolOutput,
   mcpToolResultOutput,
@@ -55,35 +56,34 @@ import {
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
-import {
-  type CanUseTool,
-  type ElicitationRequest,
-  type ElicitationResult,
+import type {
+  CanUseTool,
+  ElicitationRequest,
+  ElicitationResult,
   forkSession as forkClaudeSession,
-  type EffortLevel,
-  type ForkSessionOptions,
-  type ForkSessionResult,
+  EffortLevel,
+  ForkSessionOptions,
+  ForkSessionResult,
   getSessionMessages,
-  getSubagentMessages,
-  type GetSubagentMessagesOptions,
-  type HookCallback,
-  type McpServerStatus as ClaudeMcpServerStatus,
+  GetSubagentMessagesOptions,
+  HookCallback,
+  McpServerStatus as ClaudeMcpServerStatus,
   query,
   resolveSettings as resolveClaudeSettings,
-  type Options as ClaudeQueryOptions,
-  type PermissionMode,
-  type PermissionResult,
-  type PermissionUpdate,
-  type Query as ClaudeQuery,
-  type Settings as ClaudeSdkSettings,
-  type SpawnOptions as ClaudeSpawnOptions,
-  type SpawnedProcess as ClaudeSpawnedProcess,
-  type SDKAssistantMessage,
-  type SDKAPIRetryMessage,
-  type SDKMessage,
-  type SDKRateLimitInfo,
-  type SDKResultMessage,
-  type SDKUserMessage,
+  Options as ClaudeQueryOptions,
+  PermissionMode,
+  PermissionResult,
+  PermissionUpdate,
+  Query as ClaudeQuery,
+  Settings as ClaudeSdkSettings,
+  SpawnOptions as ClaudeSpawnOptions,
+  SpawnedProcess as ClaudeSpawnedProcess,
+  SDKAssistantMessage,
+  SDKAPIRetryMessage,
+  SDKMessage,
+  SDKRateLimitInfo,
+  SDKResultMessage,
+  SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AskUserQuestionInput,
@@ -300,6 +300,8 @@ export const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 export const CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL =
   "Claude provider query ended before the turn could start.";
 const CLAUDE_AGENT_SDK_QUERY_PROTOCOL = "claude-agent-sdk.query" as const;
+// The SDK is a megabyte of bundled code, so it loads once Claude runs.
+const loadClaudeSdk = lazyImport(() => import("@anthropic-ai/claude-agent-sdk"));
 
 interface ClaudeCacheCreation {
   readonly ephemeral_1h_input_tokens: number;
@@ -1856,9 +1858,6 @@ export const makeLayerQueryRunner = (
   | PortScanner.PortDiscovery
   | ProviderEventLoggers.ProviderEventLoggers
 > => {
-  const sdkQuery = sdk.query ?? query;
-  const sdkForkSession = sdk.forkSession ?? forkClaudeSession;
-  const sdkGetSessionMessages = sdk.getSessionMessages ?? getSessionMessages;
   return Layer.effect(
     ClaudeAgentSdkQueryRunner,
     Effect.gen(function* () {
@@ -2166,6 +2165,7 @@ export const makeLayerQueryRunner = (
           });
           return child;
         };
+        const sdkQuery = sdk.query ?? (yield* loadClaudeSdk).query;
         const queryRuntime = yield* Effect.uninterruptibleMask((restore) =>
           Effect.try({
             try: () =>
@@ -2593,6 +2593,7 @@ export const makeLayerQueryRunner = (
           ...(limit === undefined ? {} : { limit }),
         };
         if (yield* sharesServerClaudeHome(path, input.environment)) {
+          const { getSubagentMessages } = yield* loadClaudeSdk;
           return yield* Effect.tryPromise({
             try: () => getSubagentMessages(input.sessionId, input.agentId, options),
             catch: (cause) => queryRunnerError(cause, "getSubagentMessages"),
@@ -2661,6 +2662,9 @@ export const makeLayerQueryRunner = (
         forkSession: Effect.fn("ClaudeAgentSdkQueryRunner.forkSession")(function* (
           input: ClaudeAgentSdkSessionForkInput,
         ) {
+          const sdkForkSession = sdk.forkSession ?? (yield* loadClaudeSdk).forkSession;
+          const sdkGetSessionMessages =
+            sdk.getSessionMessages ?? (yield* loadClaudeSdk).getSessionMessages;
           const protocolLogger = makeClaudeAgentSdkProtocolLogger({
             nativeEventLogger,
             threadId: input.threadId,
@@ -4571,10 +4575,9 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     readonly cwd: string | null;
     readonly fileSystem: FileSystem.FileSystem;
     readonly path: Path.Path;
-    readonly resolveSettings?: typeof resolveClaudeSettings;
+    readonly resolveSettings?: typeof resolveClaudeSettings | undefined;
   }) {
     const { fileSystem, path, homePath, customHome, cwd } = input;
-    const resolveSettings = input.resolveSettings ?? resolveClaudeSettings;
     const readBypassSettings = (filePath: string) =>
       fileSystem.readFileString(filePath).pipe(
         Effect.flatMap(decodeClaudeBypassSettings),
@@ -4586,6 +4589,7 @@ export const resolveClaudeModeAvailability = Effect.fn("ClaudeAdapter.resolveMod
     // Keep the payload intact so the SDK also honors managedSourcesBehavior.
     const remote = yield* readBypassSettings(path.join(homePath, "remote-settings.json"));
     const home = customHome ? yield* readBypassSettings(path.join(homePath, "settings.json")) : {};
+    const resolveSettings = input.resolveSettings ?? (yield* loadClaudeSdk).resolveSettings;
     const resolved = yield* Effect.tryPromise({
       try: () =>
         resolveSettings({
@@ -6954,7 +6958,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   // Sessions Claude Code reported gone on resume; resumeThread fails them into a fresh session.
   // Adapter-wide because an idle provider session closes before the user resends.
   const missingNativeThreads = new Set<string>();
-  const resolveSettings = adapterOptions.resolveSettings ?? resolveClaudeSettings;
   const resolveBypassAvailability = (cwd: string | null) =>
     resolveClaudeModeAvailability({
       settings: adapterOptions.settings,
@@ -6963,7 +6966,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       cwd,
       fileSystem,
       path,
-      resolveSettings,
+      resolveSettings: adapterOptions.resolveSettings,
     });
   const routeModelCatalog = adapterOptions.routeModelCatalog ?? Effect.succeed;
 
@@ -6975,6 +6978,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         adapterOptions.environment.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL,
       );
       if (Option.isSome(fromEnvironment)) return fromEnvironment.value;
+      const resolveSettings =
+        adapterOptions.resolveSettings ?? (yield* loadClaudeSdk).resolveSettings;
       const resolved = yield* Effect.tryPromise({
         try: () =>
           resolveSettings({

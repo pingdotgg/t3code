@@ -20,3 +20,7 @@ export const flushCompileCache = Effect.try({
   },
   catch: (cause) => new CompileCacheFlushError({ cause }),
 }).pipe(Effect.ignore);
+
+// Node holds the compile cache of modules imported after a flush in memory until the next flush.
+export const lazyImport = <A>(load: () => Promise<A>) =>
+  Effect.promise(load).pipe(Effect.tap(() => flushCompileCache));
