@@ -192,6 +192,9 @@ const launch = async (socketPath: string, token: string, request: SpawnRequest):
       released = true;
       activeChildren -= 1;
       removeRunning(child);
+      // A caller that sends no input never ends the stdin relay, so it would outlive the command.
+      // Output relays are left to drain on their own.
+      for (const pipe of pipes) if (pipe.fd === 0) pipe.socket.destroy();
       maybeExit();
     };
     for (const pipe of pipes) wirePipe(child, pipe.fd, pipe.socket);
