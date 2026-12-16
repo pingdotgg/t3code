@@ -713,7 +713,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           stdin: "ignore",
           stdout: "pipe",
           stderr: "ignore",
-          // Escalate past SIGTERM so a hung PATH binary cannot stall scoped cleanup or hold `gate`.
+          // Escalate past SIGTERM so a hung PATH binary cannot stall scoped cleanup.
           forceKillAfter: "1 second",
         }),
       );
@@ -992,33 +992,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return fallback === null ? null : { _tag: "incompatible" as const, executable: fallback };
   });
 
+  const resolveUnavailable = () =>
+    installationError(
+      "resolve",
+      supported
+        ? "Antigravity ACP runtime is not installed. Install it in this environment's provider settings or set a custom ACP executable path. The Antigravity app, IDE, and CLI are separate installations."
+        : `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported environment or a custom executable.`,
+    );
+
+  const wrapResolveFailure = wrapFailure(
+    "resolve",
+    "Could not read the Antigravity installation. Reinstall it or set a custom executable path.",
+  );
+
   const resolve: AntigravityInstallationService["resolve"] = Effect.fn(
     "AntigravityInstallation.resolve",
-  )(
-    function* (binaryPath?: string, processEnvironment = environment) {
-      const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
-      if (override) {
-        return yield* resolveOverride(override, processEnvironment);
-      }
-      const fromPath = yield* resolvePath(processEnvironment);
-      if (fromPath?._tag === "compatible") return fromPath.executable;
-      const managed = yield* resolveManaged();
-      if (managed !== null) return managed;
-      if (fromPath !== null) return fromPath.executable;
-      return yield* installationError(
-        "resolve",
-        supported
-          ? "Antigravity ACP runtime is not installed. Install it in this environment's provider settings or set a custom ACP executable path. The Antigravity app, IDE, and CLI are separate installations."
-          : `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported environment or a custom executable.`,
-      );
-    },
-    Effect.mapError(
-      wrapFailure(
-        "resolve",
-        "Could not read the Antigravity installation. Reinstall it or set a custom executable path.",
-      ),
-    ),
-  );
+  )(function* (binaryPath?: string, processEnvironment = environment) {
+    const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
+    if (override) {
+      return yield* resolveOverride(override, processEnvironment);
+    }
+    const fromPath = yield* resolvePath(processEnvironment);
+    if (fromPath?._tag === "compatible") return fromPath.executable;
+    const managed = yield* resolveManaged();
+    if (managed !== null) return managed;
+    if (fromPath !== null) return fromPath.executable;
+    return yield* resolveUnavailable();
+  }, Effect.mapError(wrapResolveFailure));
 
   const resolveCompatiblePath: AntigravityInstallationService["resolveCompatiblePath"] = Effect.fn(
     "AntigravityInstallation.resolveCompatiblePath",
@@ -1030,26 +1030,80 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.mapError(wrapFailure("resolve", "Could not check the Antigravity CLI on PATH.")),
   );
 
-  const acquire = (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) =>
+  const leaseManaged = (executable: AntigravityExecutable) =>
+    Effect.sync(() => {
+      const directory = executable.managedVersionDirectory;
+      if (directory) leases.set(directory, (leases.get(directory) ?? 0) + 1);
+    });
+
+  const releaseManaged = (executable: AntigravityExecutable) =>
+    Effect.sync(() => {
+      const directory = executable.managedVersionDirectory;
+      if (!directory) return;
+      const remaining = (leases.get(directory) ?? 1) - 1;
+      if (remaining > 0) leases.set(directory, remaining);
+      else leases.delete(directory);
+    });
+
+  // A managed override may be displaced while waiting for the gate; drop the stale result so the
+  // caller resolves again against current state.
+  const leaseManagedOverride = (executable: AntigravityExecutable) =>
+    gate.withPermit(
+      Effect.gen(function* () {
+        const directory = executable.managedVersionDirectory;
+        if (directory === null) return executable;
+        const inspected = yield* inspectRelease(path.basename(directory)).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (
+          inspected === null ||
+          inspected._tag !== "valid" ||
+          inspected.executable.executablePath !== executable.executablePath
+        ) {
+          return null;
+        }
+        leases.set(directory, (leases.get(directory) ?? 0) + 1);
+        return { ...inspected.executable, source: executable.source };
+      }),
+    );
+
+  // Resolve external executables outside the gate so concurrent sessions do not serialize on
+  // process probes or filesystem checks; managed resolution and leasing stay inside it so install,
+  // pruning, and removal cannot displace a release between inspection and lease registration.
+  const acquire: AntigravityInstallationService["acquire"] = (binaryPath, processEnvironment) =>
     Effect.acquireRelease(
-      gate.withPermit(
-        Effect.gen(function* () {
-          const executable = yield* resolve(binaryPath, processEnvironment);
-          const directory = executable.managedVersionDirectory;
-          if (directory) leases.set(directory, (leases.get(directory) ?? 0) + 1);
-          return executable;
-        }),
-      ),
-      (executable) =>
-        gate.withPermit(
-          Effect.sync(() => {
-            const directory = executable.managedVersionDirectory;
-            if (!directory) return;
-            const remaining = (leases.get(directory) ?? 1) - 1;
-            if (remaining > 0) leases.set(directory, remaining);
-            else leases.delete(directory);
-          }),
-        ),
+      Effect.gen(function* () {
+        const effectiveEnvironment = processEnvironment ?? environment;
+        while (true) {
+          const executable = yield* Effect.gen(function* () {
+            const override = expandHomePath(
+              binaryPath?.trim() ?? "",
+              yield* HostProcess.HomeDirectory,
+            );
+            if (override) {
+              const resolved = yield* resolveOverride(override, effectiveEnvironment);
+              return resolved.managedVersionDirectory === null
+                ? resolved
+                : yield* leaseManagedOverride(resolved);
+            }
+            const fromPath = yield* resolvePath(effectiveEnvironment);
+            if (fromPath?._tag === "compatible") return fromPath.executable;
+            return yield* gate.withPermit(
+              Effect.gen(function* () {
+                const managed = yield* resolveManaged();
+                if (managed !== null) {
+                  yield* leaseManaged(managed);
+                  return managed;
+                }
+                if (fromPath !== null) return fromPath.executable;
+                return yield* resolveUnavailable();
+              }),
+            );
+          }).pipe(Effect.mapError(wrapResolveFailure));
+          if (executable !== null) return executable;
+        }
+      }),
+      releaseManaged,
     );
 
   const withValidationTimeout = Effect.timeoutOrElse({

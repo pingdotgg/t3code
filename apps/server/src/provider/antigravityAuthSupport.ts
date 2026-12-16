@@ -4,10 +4,13 @@ import * as NodeFSP from "node:fs/promises";
 import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -59,6 +62,24 @@ const browserHelperSource =
   `"${ANTIGRAVITY_AUTH_BROWSER_MARKER}"+JSON.stringify(process.argv[1])+"\\n",` +
   `()=>process.exit(0))`;
 const browserPreflightUrl = "https://example.invalid/t3-antigravity-browser-preflight";
+
+type BrowserPreflight = Effect.Effect<void, AcpErrors.AcpTransportError>;
+const browserPreflightCache = new WeakMap<
+  ChildProcessSpawner.ChildProcessSpawner["Service"],
+  Map<string, BrowserPreflight>
+>();
+
+let profileMutationLocks: Effect.Effect<KeyedLock.KeyedLock<string>> | undefined;
+
+const withProfileMutationLock = Effect.fn("antigravityAuthSupport.withProfileMutationLock")(
+  function* <A, E, R>(profileDirectory: string, effect: Effect.Effect<A, E, R>) {
+    if (profileMutationLocks === undefined) {
+      profileMutationLocks = yield* Effect.cached(KeyedLock.make<string>());
+    }
+    const locks = yield* profileMutationLocks;
+    return yield* locks.withLock(profileDirectory, effect);
+  },
+);
 
 const removedEnvironmentKeys = new Set([
   "GEMINI_API_KEY",
@@ -594,8 +615,10 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
           delete copies[key];
           return;
         }
-        yield* fs.makeDirectory(parentDir, { recursive: true });
-        yield* fs.writeFileString(link, source);
+        if (current !== source) {
+          yield* fs.makeDirectory(parentDir, { recursive: true });
+          yield* fs.writeFileString(link, source);
+        }
         copies[key] = source;
       }).pipe(
         Effect.catch((error) =>
@@ -607,8 +630,10 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
         ),
       );
     }
+    const nextManifest = encodeRuleCopies(copies);
+    if (manifestText === nextManifest) return;
     yield* fs
-      .writeFileString(manifestPath, encodeRuleCopies(copies))
+      .writeFileString(manifestPath, nextManifest)
       .pipe(
         Effect.catch((error) =>
           Effect.logWarning("Antigravity rule copy record could not be written.", { error }),
@@ -676,10 +701,15 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
     ...(caBundlePath === undefined ? {} : { caBundlePath }),
   };
   const environment = antigravityEnvironment(profile, input.baseEnv ?? process.env, auth);
-  yield* Effect.gen(function* () {
+  let preflightEnvironment: NodeJS.ProcessEnv | undefined = environment;
+  const verifyBrowserHelper = Effect.gen(function* () {
+    const browserEnvironment = preflightEnvironment;
+    if (browserEnvironment === undefined) {
+      return yield* authSupportError("Antigravity browser suppression could not be verified.");
+    }
     const child = yield* spawner.spawn(
       ChildProcess.make(helperExecutable, ["-e", browserHelperSource, "--", browserPreflightUrl], {
-        env: environment,
+        env: browserEnvironment,
         extendEnv: false,
         shell: false,
       }),
@@ -713,50 +743,96 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         ? error
         : authSupportError("Antigravity browser suppression could not be verified."),
     ),
+    // A successful preflight is cached indefinitely, so release the process environment it captured.
+    Effect.tap(() =>
+      Effect.sync(() => {
+        preflightEnvironment = undefined;
+      }),
+    ),
   );
-
-  for (const directory of [geminiHome, acpDirectory]) {
-    yield* fs
-      .makeDirectory(directory, { recursive: true, mode: 0o700 })
-      .pipe(
-        Effect.mapError(() =>
-          authSupportError("The Antigravity profile directory could not be created."),
-        ),
-      );
-    if (platform !== "win32") {
-      yield* fs
-        .chmod(directory, 0o700)
-        .pipe(
-          Effect.mapError(() =>
-            authSupportError("The Antigravity profile directory permissions could not be set."),
-          ),
-        );
-    }
+  const preflightKey = `${platform}\0${helperExecutable}`;
+  let spawnerPreflights = browserPreflightCache.get(spawner);
+  if (spawnerPreflights === undefined) {
+    spawnerPreflights = new Map();
+    browserPreflightCache.set(spawner, spawnerPreflights);
   }
-  yield* fs
-    .writeFileString(path.join(acpDirectory, "settings.json"), antigravityProfileSettings(auth))
-    .pipe(
-      Effect.mapError(() =>
-        authSupportError("The Antigravity profile settings could not be written."),
+  const cache = spawnerPreflights;
+  const runCachedPreflight = (cached: BrowserPreflight) =>
+    cached.pipe(
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (cache.get(preflightKey) === cached) cache.delete(preflightKey);
+        }),
       ),
     );
-  const skillsSync = yield* syncAntigravityUserSkillsConfig({
-    profileDirectory: geminiHome,
-    userHome,
+  yield* Effect.suspend(() => {
+    const cached = cache.get(preflightKey);
+    if (cached !== undefined) return runCachedPreflight(cached);
+    return verifyBrowserHelper.pipe(
+      Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
+      Effect.tap((cached) =>
+        Effect.sync(() => {
+          cache.set(preflightKey, cached);
+        }),
+      ),
+      Effect.flatMap(runCachedPreflight),
+    );
   });
-  yield* linkAntigravityUserConfig({
-    profileDirectory: geminiHome,
-    userHome,
-    platform,
-    linkSkillDirectories: skillsSync !== "synced",
-  });
-  if (platform === "win32") {
-    yield* copyAntigravityUserConfigFiles({
-      profileDirectory: geminiHome,
-      userHome,
-      clearLegacySkillsCopy: skillsSync !== "failed",
-    });
-  }
+
+  yield* withProfileMutationLock(
+    geminiHome,
+    Effect.gen(function* () {
+      for (const directory of [geminiHome, acpDirectory]) {
+        yield* fs
+          .makeDirectory(directory, { recursive: true, mode: 0o700 })
+          .pipe(
+            Effect.mapError(() =>
+              authSupportError("The Antigravity profile directory could not be created."),
+            ),
+          );
+        if (platform !== "win32") {
+          yield* fs
+            .chmod(directory, 0o700)
+            .pipe(
+              Effect.mapError(() =>
+                authSupportError("The Antigravity profile directory permissions could not be set."),
+              ),
+            );
+        }
+      }
+      const settingsPath = path.join(acpDirectory, "settings.json");
+      const settings = antigravityProfileSettings(auth);
+      const existingSettings = yield* fs
+        .readFileString(settingsPath)
+        .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+      if (existingSettings !== settings) {
+        yield* fs
+          .writeFileString(settingsPath, settings)
+          .pipe(
+            Effect.mapError(() =>
+              authSupportError("The Antigravity profile settings could not be written."),
+            ),
+          );
+      }
+      const skillsSync = yield* syncAntigravityUserSkillsConfig({
+        profileDirectory: geminiHome,
+        userHome,
+      });
+      yield* linkAntigravityUserConfig({
+        profileDirectory: geminiHome,
+        userHome,
+        platform,
+        linkSkillDirectories: skillsSync !== "synced",
+      });
+      if (platform === "win32") {
+        yield* copyAntigravityUserConfigFiles({
+          profileDirectory: geminiHome,
+          userHome,
+          clearLegacySkillsCopy: skillsSync !== "failed",
+        });
+      }
+    }),
+  );
   return profile;
 });
 
