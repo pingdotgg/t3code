@@ -328,13 +328,10 @@ const CODEX_HUB: HubProvider = {
           }
         : null;
     const next = available?.[0];
-    const planType = [
-      usage.plan_type,
-      account.id_token?.plan_type,
-      account.id_token?.chatgpt_plan_type,
-    ]
-      .map((value) => value?.trim().toLowerCase())
-      .find((value) => value !== "unknown" && codexPlanLabel(value) !== undefined);
+    const planType =
+      [usage.plan_type, account.id_token?.plan_type, account.id_token?.chatgpt_plan_type].find(
+        (value) => value !== "unknown" && codexPlanLabel(value) !== undefined,
+      ) ?? usage.plan_type;
     return {
       ...listedIdentity(account),
       plan: codexPlanLabel(planType),
