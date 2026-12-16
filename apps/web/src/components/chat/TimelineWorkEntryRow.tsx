@@ -49,7 +49,9 @@ import {
 import { Button, InlineButton } from "../ui/button";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
-import { useQuietThreadShell } from "../../state/entities";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { environmentThreadShells } from "../../state/threads";
 import { useTurnItemDetail } from "../../state/queries";
 import {
   threadReadTargetId,
@@ -85,11 +87,17 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { inspectorHasDetail } from "./V2ItemInspector.logic";
 
+const NO_TARGET = Atom.make(null);
+
 export function useThreadReadTarget(entry: TimelineWorkEntry, environmentId: EnvironmentId) {
   const rawThreadId = threadReadTargetId(entry);
   const threadId = rawThreadId === null ? null : ThreadId.make(rawThreadId);
-  const shell = useQuietThreadShell(threadId ? scopeThreadRef(environmentId, threadId) : null);
-  const title = threadReadTargetTitle(shell);
+  const title = useAtomValue(
+    threadId
+      ? environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId))
+      : NO_TARGET,
+    threadReadTargetTitle,
+  );
   return threadId && title ? { threadId, title } : null;
 }
 
