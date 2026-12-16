@@ -190,15 +190,22 @@ it.effect("asks which pipeline when the named one is unknown, and repeats on a s
 it.effect("asks for a project when none is bound, and starts once one is picked", () => {
   const state = makeState();
   state.projects = [
-    { id: "p-a", name: "Alpha", repository: null, hostname: null },
-    { id: "p-b", name: "Beta", repository: null, hostname: null },
+    { id: "p-a", name: "App", folder: "/code/app", repository: null, hostname: null },
+    { id: "p-b", name: "App", folder: "/work/app", repository: null, hostname: null },
   ];
   return run(state, (sink) =>
     Effect.gen(function* () {
       yield* seedOrganization("org-1", { projectId: null });
       yield* sink.handle(createdEvent());
       assert.strictEqual(calls(state, "host.launchChat").length, 0);
-      yield* sink.handle(promptedEvent("session-1", "Beta"));
+      // Linear sends the picked value back as the reply, so the values are the distinct labels.
+      const ask = state.sent.at(-1);
+      const metadata = ask?.payload.kind === "activity" ? ask.payload.signalMetadata : undefined;
+      assert.deepStrictEqual(metadata?.["options"], [
+        { label: "App (/code/app)", value: "App (/code/app)" },
+        { label: "App (/work/app)", value: "App (/work/app)" },
+      ]);
+      yield* sink.handle(promptedEvent("session-1", "App (/work/app)"));
       assert.strictEqual(calls(state, "host.launchChat")[0]?.["projectId"], "p-b");
     }),
   );

@@ -73,6 +73,8 @@ export interface HostLaunchRequest {
 export interface HostProject {
   readonly id: string;
   readonly name: string;
+  /** The workspace root, which tells apart projects of the same name. */
+  readonly folder: string;
   readonly repository: string | null;
   readonly hostname: string | null;
 }
@@ -214,6 +216,7 @@ const make = Effect.gen(function* () {
         return {
           id: shell.id,
           name: shell.title,
+          folder: shell.workspaceRoot,
           repository:
             identity?.owner !== undefined && identity.name !== undefined
               ? `${identity.owner}/${identity.name}`

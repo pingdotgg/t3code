@@ -52,8 +52,39 @@ export function selectActivity(
   return {
     content: { type: "elicitation", body: truncate(body, LIMITS.thought) },
     signal: "select",
-    signalMetadata: { options },
+    // Linear posts the picked value back as the user's reply, so it shows the label, not an id;
+    // `matchOption` maps the label back to the value kept on the pending question.
+    signalMetadata: {
+      options: options.map((option) => ({ label: option.label, value: option.label })),
+    },
   };
+}
+
+/**
+ * Linear sends the picked label back as the reply, so no two labels may match, ignoring case.
+ * A repeated label takes its detail, then a number; `reserved` labels are taken already.
+ */
+export function distinctLabels(
+  options: ReadonlyArray<{
+    readonly label: string;
+    readonly value: string;
+    readonly detail?: string;
+  }>,
+  reserved: ReadonlyArray<string> = [],
+): Array<{ label: string; value: string }> {
+  const key = (label: string) => label.trim().toLowerCase();
+  const counts = new Map<string, number>();
+  for (const option of options) {
+    counts.set(key(option.label), (counts.get(key(option.label)) ?? 0) + 1);
+  }
+  const taken = new Set(reserved.map(key));
+  return options.map(({ label, value, detail }) => {
+    const repeated = (counts.get(key(label)) ?? 0) > 1 || taken.has(key(label));
+    let unique = repeated && detail !== undefined ? `${label} (${detail})` : label;
+    for (let n = 2; taken.has(key(unique)); n += 1) unique = `${label} (${n})`;
+    taken.add(key(unique));
+    return { label: unique, value };
+  });
 }
 
 /** A short label is cut with a plain ellipsis; the long note would swamp it. */
@@ -285,15 +316,19 @@ export function pipelineSummary(run: PipelineRun, prUrls: ReadonlyArray<string>)
 }
 
 const PIPELINE_LABEL = /^j4:pipeline\/(.+)$/iu;
-const RUN_PIPELINE_TEXT = /\brun\s+pipeline\s+([^\n.,;:!?]+)/iu;
+const RUN_PIPELINE_TEXT = /\brun[ \t]+pipeline[ \t]+([^\n]+)/iu;
 const RUN_TEXT = /\brun\s+([^\n.,;:!?]+)/iu;
+const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
 export type ModeChoice =
   | { readonly kind: "chat" }
   | { readonly kind: "pipeline"; readonly pipelineId: string }
   | { readonly kind: "unknown"; readonly name: string };
 
-/** Label, then "run <name>" text, then the team default, then chat. Names match exactly, ignoring case. */
+/**
+ * Label, then "run <name>" text, then the team default, then chat. Names match ignoring case:
+ * exactly, except that "run pipeline <name>" takes the longest name the rest of its line starts with.
+ */
 export function chooseMode(input: {
   readonly labels: ReadonlyArray<string>;
   readonly text: string;
@@ -314,12 +349,19 @@ export function chooseMode(input: {
       : { kind: "pipeline", pipelineId: found.id };
   }
   // Only "run pipeline <name>" is unambiguous enough to ask about an unknown name; "run the tests" is chat.
-  const named = RUN_PIPELINE_TEXT.exec(input.text)?.[1]?.trim();
-  if (named !== undefined && named !== "") {
-    const found = byName(named);
-    return found === undefined
-      ? { kind: "unknown", name: named }
-      : { kind: "pipeline", pipelineId: found.id };
+  const rest = RUN_PIPELINE_TEXT.exec(input.text)?.[1]?.trim();
+  if (rest !== undefined && rest !== "") {
+    const lower = rest.toLowerCase();
+    const found = input.pipelines
+      .filter((pipeline) => {
+        const name = pipeline.name.trim().toLowerCase();
+        const next = lower.charAt(name.length);
+        return name !== "" && lower.startsWith(name) && !WORD_CHARACTER.test(next);
+      })
+      .toSorted((a, b) => b.name.trim().length - a.name.trim().length)[0];
+    if (found !== undefined) return { kind: "pipeline", pipelineId: found.id };
+    const name = rest.split(/[.,;:!?]/u)[0]?.trim() ?? "";
+    if (name !== "") return { kind: "unknown", name };
   }
   const requested = RUN_TEXT.exec(input.text)?.[1]?.trim();
   if (requested !== undefined && requested !== "") {

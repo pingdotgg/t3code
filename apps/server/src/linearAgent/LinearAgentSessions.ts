@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import { wrapUntrustedWebhookText } from "../scheduledTasks/webhookTemplate.ts";
 import {
   chooseMode,
+  distinctLabels,
   errorActivity,
   matchOption,
   repeatQuestion,
@@ -189,9 +190,12 @@ const make = Effect.gen(function* () {
     ].join("\n\n");
   });
 
-  const projectOptions = (
-    projects: ReadonlyArray<{ readonly id: string; readonly name: string }>,
-  ) => projects.slice(0, MAX_PROJECT_OPTIONS).map((p) => ({ label: p.name, value: p.id }));
+  const projectOptions = (projects: ReadonlyArray<LinearAgentHost.HostProject>) =>
+    distinctLabels(
+      projects
+        .slice(0, MAX_PROJECT_OPTIONS)
+        .map((p) => ({ label: p.name, value: p.id, detail: p.folder })),
+    );
 
   /** The project to run in, or null after the session was told what to do about it. */
   const resolveProject = Effect.fn("LinearAgentSessions.resolveProject")(function* (
@@ -330,9 +334,10 @@ const make = Effect.gen(function* () {
       });
       if (mode.kind === "unknown") {
         const options = [
-          ...pipelines
-            .slice(0, MAX_SELECT_OPTIONS - 1)
-            .map((p) => ({ label: p.name, value: p.id })),
+          ...distinctLabels(
+            pipelines.slice(0, MAX_SELECT_OPTIONS - 1).map((p) => ({ label: p.name, value: p.id })),
+            [CHAT_INSTEAD.label],
+          ),
           CHAT_INSTEAD,
         ];
         return yield* ask(
