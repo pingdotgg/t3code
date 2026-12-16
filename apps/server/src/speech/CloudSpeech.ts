@@ -10,6 +10,7 @@ import {
   type CloudSpeechKeys,
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
+  type SpeechAudioEncoding,
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -41,8 +42,9 @@ const OpenRouterCatalog = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optionalKey(Schema.String) })),
 });
 
-function wave(samples: Float32Array) {
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
+function wave(input: Float32Array | { readonly s16le: Uint8Array }): ArrayBuffer {
+  const sampleCount = input instanceof Float32Array ? input.length : input.s16le.byteLength / 2;
+  const buffer = new ArrayBuffer(44 + sampleCount * 2);
   const view = new DataView(buffer);
   const tag = (at: number, value: string) =>
     new Uint8Array(buffer, at, 4).set(new TextEncoder().encode(value));
@@ -59,9 +61,13 @@ function wave(samples: Float32Array) {
   view.setUint16(34, 16, true);
   tag(36, "data");
   view.setUint32(40, buffer.byteLength - 44, true);
-  for (let index = 0; index < samples.length; index++) {
-    const sample = samples[index]!;
-    view.setInt16(44 + index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+  if (input instanceof Float32Array) {
+    for (let index = 0; index < input.length; index++) {
+      const sample = input[index]!;
+      view.setInt16(44 + index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
+    }
+  } else {
+    new Uint8Array(buffer, 44).set(input.s16le);
   }
   return buffer;
 }
@@ -119,6 +125,7 @@ export class CloudSpeech extends Context.Service<
       pcm: Uint8Array,
       options: SpeechTranscriptionOptions,
       model?: string | undefined,
+      encoding?: SpeechAudioEncoding,
     ) => Effect.Effect<string, CloudSpeechError | SpeechInvalidAudioError | ServerSettingsError>;
   }
 >()("t3/speech/CloudSpeech") {}
@@ -187,13 +194,22 @@ export const layer = Layer.effect(
         pcm: Uint8Array,
         options: SpeechTranscriptionOptions,
         model?: string,
+        encoding: SpeechAudioEncoding = "float32",
       ) {
         const source = (yield* credentials)[provider];
         if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
         if (provider === "openrouter" && (!model || !isModelId(model)))
           return yield* new CloudSpeechError({ provider, reason: "model-unavailable" });
-        const samples = yield* Effect.try({
-          try: () => decodeSpeechPcm(pcm),
+        // PCM16 goes straight into the WAV container without a Float32 widening round-trip.
+        const wavInput = yield* Effect.try({
+          try: (): Float32Array | { readonly s16le: Uint8Array } => {
+            if (encoding === "pcm16") {
+              if (pcm.byteLength === 0 || pcm.byteLength % Int16Array.BYTES_PER_ELEMENT !== 0)
+                throw new Error("Invalid PCM16 audio.");
+              return { s16le: pcm };
+            }
+            return decodeSpeechPcm(pcm);
+          },
           catch: () =>
             new SpeechInvalidAudioError({
               byteLength: pcm.byteLength,
@@ -210,14 +226,15 @@ export const layer = Layer.effect(
           Effect.mapError(unreadable),
         );
         if (!isApiKey(key)) return yield* unreadable();
-        const audio = wave(samples);
+        const audio = wave(wavInput);
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           HttpClientRequest.bearerToken(Redacted.make(key)),
           provider === "openrouter"
             ? openRouterBody(model!, audio, language)
             : audioBody(provider, audio, language, options),
         );
-        const unavailable = () => new CloudSpeechError({ provider, reason: "unavailable" });
+        const unavailable = (cause: unknown) =>
+          new CloudSpeechError({ provider, reason: "unavailable", cause });
         // A catalog fetch or vault lookup may have outlived the credential it started with.
         const current = (yield* credentials)[provider];
         if (!current || !sameCredential(source, current))
@@ -226,9 +243,10 @@ export const layer = Layer.effect(
             reason: current ? "key-changed" : "missing-key",
           });
         const response = yield* execute(request).pipe(Effect.mapError(unavailable));
+        // The error body is read after the deadline below, so it cannot cost the reason.
         if (response.status < 200 || response.status >= 300)
-          return yield* new CloudSpeechError({
-            provider,
+          return {
+            rejected: response,
             reason:
               response.status === 429
                 ? "rate-limit"
@@ -237,7 +255,7 @@ export const layer = Layer.effect(
                   : response.status === 404 && provider === "openrouter"
                     ? "model-unavailable"
                     : "unavailable",
-          });
+          } as const;
         const { text } = yield* HttpClientResponse.schemaBodyJson(
           EnvironmentSpeechTranscriptionResult,
         )(response).pipe(Effect.mapError(unavailable));
@@ -254,6 +272,23 @@ export const layer = Layer.effect(
             duration: "2 minutes",
             orElse: () => Effect.fail(new CloudSpeechError({ provider, reason: "unavailable" })),
           }),
+          Effect.filterOrElse(
+            (result) => typeof result === "string",
+            ({ rejected, reason }) =>
+              rejected.text.pipe(
+                Effect.timeout("2 seconds"),
+                Effect.orElseSucceed(() => ""),
+                Effect.flatMap((body) =>
+                  Effect.fail(
+                    new CloudSpeechError({
+                      provider,
+                      reason,
+                      cause: new Error(`HTTP ${rejected.status}: ${body.slice(0, 2000)}`),
+                    }),
+                  ),
+                ),
+              ),
+          ),
         ),
     );
     return CloudSpeech.of({ configured, models, setKey, transcribe });

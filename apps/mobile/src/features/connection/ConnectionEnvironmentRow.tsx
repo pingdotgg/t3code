@@ -247,12 +247,11 @@ export function ConnectionEnvironmentRow(props: {
                 props.environment.isPinned ? "accent-foreground" : "accent-icon-muted"
               }
               type="monochrome"
-              style={{ opacity: props.environment.isPinned ? 1 : 0.8 }}
             />
           </Pressable>
         ) : null}
 
-        {props.opensDetails ? <View className="h-6 w-px bg-border-subtle" /> : null}
+        {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
         <ThemedSwitch
           accessibilityLabel={t("Enable {environment}", {
             environment: props.environment.environmentLabel,

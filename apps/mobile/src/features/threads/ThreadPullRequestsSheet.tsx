@@ -36,7 +36,6 @@ export function ThreadPullRequestsSheet(
     [lines],
   );
   const openPullRequest = useOpenPullRequest({
-    replace: true,
     context: selectedThread ?? undefined,
   });
   const actions = useLinkedPullRequestActions({

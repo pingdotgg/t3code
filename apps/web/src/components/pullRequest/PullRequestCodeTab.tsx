@@ -994,7 +994,7 @@ function PullRequestCodeTab({
                   (thread) =>
                     `${thread.id}:${thread.isResolved ? "r" : ""}:${
                       thread.isOutdated ? "o" : ""
-                    }:${thread.comments
+                    }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
                       .map(
                         (comment) =>
                           `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
@@ -1315,7 +1315,7 @@ function PullRequestCodeTab({
     loadDiffFiles: (fileDiff: FileDiffMetadata) =>
       cutFiles.has(fileDiff)
         ? Promise.reject(
-            new Error(m(msg("Unchanged lines are unavailable in a file with cut lines."))),
+            new Error(messages(msg("Unchanged lines are unavailable in a file with cut lines."))),
           )
         : loadDiffFiles(fileDiff),
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,

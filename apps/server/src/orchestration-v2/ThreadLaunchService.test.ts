@@ -1236,7 +1236,7 @@ it.live(
           assert.equal(afterFollowUp.runs[1]?.status, "starting");
 
           yield* Deferred.succeed(finishAsyncSetup, undefined);
-          yield* tracker.stream(launched.threadId).pipe(
+          yield* tracker.stream({ threadId: launched.threadId }).pipe(
             Stream.filter((snapshot) => snapshot?.phase === "done"),
             Stream.runHead,
           );
@@ -1346,7 +1346,7 @@ it.live("releases the workspace hold before workspace-group async setup completi
             workspace: { type: "worktree", baseRef: "main" },
           }),
         );
-        yield* tracker.stream(launched.threadId).pipe(
+        yield* tracker.stream({ threadId: launched.threadId }).pipe(
           Stream.filter(
             (snapshot) =>
               snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
@@ -1360,7 +1360,7 @@ it.live("releases the workspace hold before workspace-group async setup completi
           "starting",
         );
         yield* Deferred.succeed(completionGate, undefined);
-        const settled = yield* tracker.stream(launched.threadId).pipe(
+        const settled = yield* tracker.stream({ threadId: launched.threadId }).pipe(
           Stream.filter((snapshot) => snapshot?.phase === "done"),
           Stream.runHead,
         );
@@ -1404,7 +1404,7 @@ it.live(
               }),
             );
             yield* tracker.awaitWorkspaceRelease(launched.threadId);
-            yield* tracker.stream(launched.threadId).pipe(
+            yield* tracker.stream({ threadId: launched.threadId }).pipe(
               Stream.filter((snapshot) => snapshot?.phase === "failed"),
               Stream.runHead,
             );
@@ -1550,7 +1550,7 @@ it.live("keeps async worktree setup running when the released run is stopped", (
         assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
 
         yield* Deferred.succeed(finishGroupAsyncSetup, undefined);
-        const settled = yield* tracker.stream(launched.threadId).pipe(
+        const settled = yield* tracker.stream({ threadId: launched.threadId }).pipe(
           Stream.filter((snapshot) => snapshot?.phase === "done"),
           Stream.runHead,
         );
@@ -1588,7 +1588,7 @@ it.live("keeps async worktree setup running when the released run is stopped", (
             workspace: { type: "worktree", baseRef: "main" },
           }),
         );
-        yield* tracker.stream(launched.threadId).pipe(
+        yield* tracker.stream({ threadId: launched.threadId }).pipe(
           Stream.filter(
             (snapshot) =>
               snapshot?.stages.some((stage) => stage.id === "agent" && stage.status === "done") ===
@@ -1621,7 +1621,7 @@ it.live("keeps async worktree setup running when the released run is stopped", (
         assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
 
         yield* Deferred.succeed(finishSingleAsyncSetup, { exitCode: 0, durationMs: 1 });
-        const settled = yield* tracker.stream(launched.threadId).pipe(
+        const settled = yield* tracker.stream({ threadId: launched.threadId }).pipe(
           Stream.filter((snapshot) => snapshot?.phase === "done"),
           Stream.runHead,
         );

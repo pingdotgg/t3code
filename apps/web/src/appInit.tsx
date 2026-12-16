@@ -25,6 +25,7 @@ import {
 import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
 import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
+
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
 import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
 import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
@@ -63,7 +64,6 @@ import { environmentProjects } from "./state/projects";
 import { primaryServerConfigAtom } from "./state/server";
 import { environmentShell } from "./state/shell";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
-
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";

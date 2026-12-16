@@ -6,6 +6,7 @@
  * @module provider-fx/server/skills
  */
 import type { ServerProviderSkill } from "@t3tools/contracts";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -295,14 +296,20 @@ const discoverSkillsInRoot = Effect.fn("discoverFxSkillsInRoot")(function* (inpu
   ) {
     return [];
   }
-  const entries = yield* skipUnreadable(input.directory, fileSystem.readDirectory(input.directory));
+  const entries = yield* skipUnreadable(
+    input.directory,
+    fileSystem.readDirectoryEntries(input.directory),
+  );
   const skills: Array<{ readonly skill: ServerProviderSkill; readonly folder: string }> = [];
   // fx reads a root's folders in UTF-8 byte order; readDirectory promises none.
-  for (const entry of [...(entries ?? [])].sort(compareUtf8)) {
-    if (!input.followsLinks && (yield* isLink(path.join(input.directory, entry)))) continue;
-    // A stray file (`.DS_Store`, a README) is no skill folder.
-    const entryInfo = yield* Effect.option(fileSystem.stat(path.join(input.directory, entry)));
-    if (Option.isNone(entryInfo) || entryInfo.value.type !== "Directory") continue;
+  for (const { name: entry, type } of (entries ?? []).toSorted((a, b) =>
+    compareUtf8(a.name, b.name),
+  )) {
+    if (type === "File") continue;
+    const child = path.join(input.directory, entry);
+    if (!input.followsLinks && (yield* isLink(child))) continue;
+    const childType = yield* resolveEntryType(fileSystem, child, type).pipe(Effect.option);
+    if (!Option.contains(childType, "Directory")) continue;
     const skillPath = path.join(input.directory, entry, "SKILL.md");
     if (!input.followsLinks && (yield* isLink(skillPath))) continue;
     const skillInfo = yield* skipUnreadable(skillPath, fileSystem.stat(skillPath));
@@ -317,12 +324,9 @@ const discoverSkillsInRoot = Effect.fn("discoverFxSkillsInRoot")(function* (inpu
     const metadata =
       prefix === undefined ? undefined : parseSkillMetadata(decodeSkillFile(prefix), entry);
     if (metadata === undefined) continue;
-    const folder = yield* skipUnreadable(
-      skillPath,
-      fileSystem.realPath(path.join(input.directory, entry)),
-    );
+    const folder = yield* skipUnreadable(skillPath, fileSystem.realPath(child));
     skills.push({
-      folder: folder ?? path.join(input.directory, entry),
+      folder: folder ?? child,
       skill: {
         name: metadata.name,
         path: skillPath,

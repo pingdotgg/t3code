@@ -22,7 +22,6 @@ vi.mock(import("~/hooks/usePullRequestLinking"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
-  useThreadShell: () => null,
 }));
 
 import { RegistryContext } from "@effect/atom-react";
@@ -95,9 +94,7 @@ it.each([{ isComposing: true }, { keyCode: 229 }, { repeat: true }])(
     await using dialog = await openDialog();
 
     await act(() => dialog.input.element().dispatchEvent(enterEvent(ignoredEnter)));
-    await expect
-      .element(page.getByText("Paste a pull request URL or enter 123 / #123."))
-      .not.toBeInTheDocument();
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     expect(linking.changeLink).not.toHaveBeenCalled();
 
     await dialog.input.fill(PR_URL);

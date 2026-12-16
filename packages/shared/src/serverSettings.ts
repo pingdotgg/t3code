@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  codexMcpToolApprovalKey,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -7,6 +8,7 @@ import {
   globalIdleCompaction,
   type IdleCompactionMode,
   isProviderAvailable,
+  isProviderCheckoutInvestigationCapable,
   resolveProjectProviderInstanceEnabled,
   resolvePromptSuggestionPreference,
   resolveTextGenerationSelectionEnabled,
@@ -306,6 +308,18 @@ export function resolveSourceControlWriterModelSelection(
     : resolveVirtualModel(settings, settings.textGenerationModelSelection);
 }
 
+function isReviewGuideTargetUsable(
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider> | undefined,
+  instanceId: ProviderInstanceId,
+): boolean {
+  const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
+  return (
+    isTextGenerationTargetUsable(settings, providers, instanceId) &&
+    (provider === undefined || isProviderCheckoutInvestigationCapable(provider))
+  );
+}
+
 export function resolveReviewGuideModelSelection(
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider> | undefined,
@@ -313,11 +327,11 @@ export function resolveReviewGuideModelSelection(
 ): ModelSelection {
   const selection = resolveVirtualModel(settings, settings.reviewGuideModelSelection);
   if (selection?.virtualModelId) return selection;
-  // Text generators cannot investigate a checkout, so they never write review guides.
+  // Text generators and non-investigating agents cannot investigate a checkout read-only.
   return selection &&
     textGeneratorForSelection(settings, selection.instanceId) === undefined &&
     resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId) &&
-    isTextGenerationTargetUsable(settings, providers, selection.instanceId)
+    isReviewGuideTargetUsable(settings, providers, selection.instanceId)
     ? selection
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
@@ -643,6 +657,8 @@ export function applyServerSettingsPatch(
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
     removeProjectMcpServer,
+    rememberCodexMcpToolApproval,
+    revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
@@ -652,6 +668,19 @@ export function applyServerSettingsPatch(
     promptSuggestionPreference,
     ...patchForMerge
   } = patch;
+  let codexMcpToolApprovals = current.codexMcpToolApprovals;
+  if (rememberCodexMcpToolApproval !== undefined) {
+    const key = codexMcpToolApprovalKey(rememberCodexMcpToolApproval);
+    if (!codexMcpToolApprovals.some((approval) => codexMcpToolApprovalKey(approval) === key)) {
+      codexMcpToolApprovals = [...codexMcpToolApprovals, rememberCodexMcpToolApproval];
+    }
+  }
+  if (revokeCodexMcpToolApprovals !== undefined) {
+    const revoked = new Set(revokeCodexMcpToolApprovals.map(codexMcpToolApprovalKey));
+    codexMcpToolApprovals = codexMcpToolApprovals.filter(
+      (approval) => !revoked.has(codexMcpToolApprovalKey(approval)),
+    );
+  }
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
   const backgroundActivityPatch =
     backgroundActivityProfile !== undefined
@@ -832,6 +861,10 @@ export function applyServerSettingsPatch(
     ...(patch.providerInstanceOrder !== undefined
       ? { providerInstanceOrder: normalizeProviderInstanceOrder(patch.providerInstanceOrder) }
       : {}),
+    // A set layout replaces the old one whole, so `{}` restores the stock layout.
+    ...(patch.defaultSidebarRowLayout !== undefined
+      ? { defaultSidebarRowLayout: patch.defaultSidebarRowLayout }
+      : {}),
     ...(patch.worktreesDirectory !== undefined &&
     patch.worktreesDirectory !== current.worktreesDirectory
       ? {
@@ -966,6 +999,7 @@ export function applyServerSettingsPatch(
   );
   const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
+    codexMcpToolApprovals,
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
     automaticGitFetchInterval: resolvedBackgroundActivity.automaticGitFetchInterval,

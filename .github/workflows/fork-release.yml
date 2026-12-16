@@ -338,7 +338,6 @@ jobs:
           expected_sha1="$(openssl x509 -inform "$cert_inform" -in "$cert_file" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
           expected_sha256="$(openssl x509 -inform "$cert_inform" -in "$cert_file" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:lower:]' '[:upper:]')"
 
-          touch "$RUNNER_TEMP/t3-fork-macos-trusted-cert"
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$cert_file"
 
           umask 077
@@ -461,18 +460,17 @@ jobs:
               exit 1
             fi
           fi
+      # Only remove private signing material (.p12 and temporary keychain).
+      # The public certificate in System.keychain is already checked into the repo,
+      # this runner is ephemeral, and `sudo security remove-trusted-cert -d` hangs
+      # waiting for SecurityAgent authorization on macOS 15 runners.
       - name: Remove macOS signing material
         if: always()
+        timeout-minutes: 2
         run: |
           rm -f "$RUNNER_TEMP/t3-fork-macos-signing.p12"
           if [[ -f "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db" ]]; then
-            security delete-keychain "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db" || true
-          fi
-          if [[ -f "$RUNNER_TEMP/t3-fork-macos-trusted-cert" ]]; then
-            if [[ -f apps/desktop/certs/fork-macos-codesign.cer ]]; then
-              sudo security remove-trusted-cert -d apps/desktop/certs/fork-macos-codesign.cer || true
-            fi
-            rm -f "$RUNNER_TEMP/t3-fork-macos-trusted-cert"
+            security delete-keychain "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db" || rm -f "$RUNNER_TEMP/t3-fork-macos-signing.keychain-db"
           fi
       - uses: actions/upload-artifact@v7
         with:

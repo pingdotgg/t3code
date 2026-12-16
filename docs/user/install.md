@@ -146,6 +146,9 @@ chmod +x ./T3-Code.AppImage
 ./T3-Code.AppImage
 ```
 
+Extracted copies cannot update themselves. If you already extracted the app, point
+your shortcut to the original AppImage.
+
 The `.deb` updates itself like the other desktop builds. It asks for your
 password to install each update. If your desktop has no password prompt, the
 update fails. Download the new `.deb` and install it the same way.

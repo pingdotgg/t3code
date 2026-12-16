@@ -174,7 +174,7 @@ it.live.each([
           .pipe(Effect.forkScoped);
         yield* Deferred.await(started);
         if (cancel) {
-          yield* tracker.stream(threadId).pipe(
+          yield* tracker.stream({ threadId }).pipe(
             Stream.filter((snapshot) => snapshot?.setupScript?.terminalId === "setup"),
             Stream.runHead,
           );

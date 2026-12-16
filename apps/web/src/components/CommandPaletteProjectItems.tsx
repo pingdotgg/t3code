@@ -1,7 +1,8 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
-import { T, useGT, mSource } from "gt-react";
+import { Fragment } from "react";
+import { mSource, T, useGT } from "gt-react";
 
 import type { MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
@@ -16,6 +17,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProjectLabel } from "./ProjectLabel";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
+import { textDirection } from "~/textDirection";
 
 export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
@@ -77,7 +79,12 @@ export function buildProjectSearchItems(
       );
       return members.length > 1 ? (
         <span data-privacy="project" className="truncate">
-          {metadata.environmentLabels.join(" · ")}
+          {metadata.environmentLabels.map((label, index) => (
+            <Fragment key={label}>
+              {index > 0 ? " · " : null}
+              <bdi dir={textDirection(label)}>{label}</bdi>
+            </Fragment>
+          ))}
         </span>
       ) : (
         <ProjectLocationDescription
@@ -166,7 +173,11 @@ function ProjectLocationDescription(props: {
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}
-        <span data-privacy={props.location ? "project" : undefined} className="truncate">
+        <span
+          data-privacy={props.location ? "project" : undefined}
+          className="truncate"
+          dir={textDirection(location.label)}
+        >
           {location.label}
         </span>
       </span>

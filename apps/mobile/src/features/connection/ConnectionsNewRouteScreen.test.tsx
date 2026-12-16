@@ -107,6 +107,7 @@ vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: vi.fn() }));
 vi.mock("./NoiseDeviceApproval", () => ({ NoiseDeviceApproval: () => null }));
 vi.mock("./RelayCompatibilitySwitch", () => ({ RelayCompatibilitySwitch: () => null }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));

@@ -112,30 +112,47 @@ interface EncodedRow {
   readonly length: number;
 }
 
-/** A write consumes its ticket; removal invalidates pending encoders before they can write. */
+/**
+ * Thread saves yield while encoding, so they can finish after a later save, a
+ * removal, or an environment clear. Those supersede any save still in flight
+ * for the thread or environment; only in-flight saves are tracked.
+ */
 export function makeThreadCacheWriteOrder() {
-  const environments = new Map<string, Map<string, object>>();
+  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
+  const threadKey = (environmentId: string, threadId: string) =>
+    `${environmentId}\u0000${threadId}`;
+  const supersede = (key: string) => {
+    const save = inFlight.get(key);
+    if (save === undefined) return;
+    save.current = false;
+    inFlight.delete(key);
+  };
   return {
-    beginSave: (environmentId: string, threadId: string) => {
-      const threads = environments.get(environmentId) ?? new Map<string, object>();
-      environments.set(environmentId, threads);
-      const ticket = {};
-      threads.set(threadId, ticket);
-      return () => {
-        if (environments.get(environmentId) !== threads || threads.get(threadId) !== ticket)
-          return false;
-        threads.delete(threadId);
-        if (threads.size === 0) environments.delete(environmentId);
-        return true;
-      };
-    },
+    save: <A, E, R>(
+      environmentId: string,
+      threadId: string,
+      run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const key = threadKey(environmentId, threadId);
+        supersede(key);
+        const save = { environmentId, current: true };
+        inFlight.set(key, save);
+        return run(() => save.current).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (inFlight.get(key) === save) inFlight.delete(key);
+            }),
+          ),
+        );
+      }),
     removeThread: (environmentId: string, threadId: string) => {
-      const threads = environments.get(environmentId);
-      threads?.delete(threadId);
-      if (threads?.size === 0) environments.delete(environmentId);
+      supersede(threadKey(environmentId, threadId));
     },
     clearEnvironment: (environmentId: string) => {
-      environments.delete(environmentId);
+      for (const [key, save] of inFlight) {
+        if (save.environmentId === environmentId) supersede(key);
+      }
     },
   };
 }

@@ -68,6 +68,8 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { pullRequestReferenceHostTarget } from "@t3tools/client-runtime/change-request-links";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ProjectId,
@@ -103,6 +105,7 @@ import { usePullRequestLiveChecks } from "./usePullRequestLiveChecks";
 import { pullRequestLabelColor } from "./pullRequestList";
 import { PullRequestReactions } from "./PullRequestReactions";
 import { composerPullRequests } from "../../state/pull-requests";
+import { useProject } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { SourceControlAppAccessNotice } from "./SourceControlAppAccessNotice";
 import { usePullToRefresh } from "../../state/use-pull-to-refresh";
@@ -153,7 +156,10 @@ import { PullRequestStackCard } from "./PullRequestStackCard";
 import { usePullRequestStack, type PullRequestStackState } from "./usePullRequestStack";
 import { usePullRequestEnvironmentFallback } from "./usePullRequestEnvironmentFallback";
 import { subscribePullRequestFileJump } from "./pullRequestFileJump";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 
@@ -402,7 +408,6 @@ function PullRequestOverview(props: {
         />
       </Animated.View>
       <WorkflowRunsAbout
-        environmentId={EnvironmentId.make(props.params.environmentId)}
         item={{
           subject: pr.url,
           pullRequest: {
@@ -572,12 +577,27 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const pendingFilesJump = useRef(false);
   const detailAtom = composerPullRequests.detail(requestTarget(params));
   const result = useEnvironmentQuery(detailAtom);
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
   const { refresh: refreshDetail } = result;
   useFocusEffect(refreshDetail);
   const pr = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
   const identity = pr ?? summary;
+  const project = useProject(
+    scopeProjectRef(EnvironmentId.make(params.environmentId), ProjectId.make(params.projectId)),
+  );
+  // A PR opened from a link has no summary, so a failed load would leave nothing to link to.
+  const routeLink = pullRequestReferenceHostTarget(params, project?.repositoryIdentity);
+  const link =
+    identity ??
+    (routeLink.provider && routeLink.url
+      ? {
+          provider: routeLink.provider,
+          url: routeLink.url,
+          title: `${params.repository}#${params.number}`,
+        }
+      : null);
   const terminology = sourceControlClients.get(identity?.provider).changeRequest;
   const permissions = usePullRequestPermissions(params, pr);
   const description = usePullRequestDescription(params, pr, permissions.canEditChangeRequest);
@@ -707,25 +727,25 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
             },
           ]
         : []),
-      ...(identity
+      ...(link
         ? [
             {
               id: "open-on-provider",
-              title: openOnProviderLabel(identity.provider, messages),
+              title: openOnProviderLabel(link.provider, messages),
               icon: "arrow.up.right",
-              onPress: () => void tryOpenExternalUrl(identity.url, "pull-request"),
+              onPress: () => void tryOpenExternalUrl(link.url, "pull-request"),
             },
             {
               id: "copy-link",
               title: gt`Copy link`,
               icon: "link",
-              onPress: () => copyPullRequestLink(identity),
+              onPress: () => copyPullRequestLink(link),
             },
             {
               id: "share",
               title: gt`Share…`,
               icon: "square.and.arrow.up",
-              onPress: () => sharePullRequestLink(identity),
+              onPress: () => sharePullRequestLink(link),
             },
           ]
         : []),
@@ -969,6 +989,15 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
                         provider={identity?.provider}
                         sourceUrl={identity?.url ?? params.navigationUrl}
                         onRetry={refreshDetail}
+                        {...(settingsProvider === undefined
+                          ? {}
+                          : {
+                              onOpenSettings: () =>
+                                navigation.navigate("SettingsSourceControlProvider", {
+                                  environmentId: requestTarget(params).environmentId,
+                                  kind: settingsProvider,
+                                }),
+                            })}
                       />
                       {identity ? (
                         <View

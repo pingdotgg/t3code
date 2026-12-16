@@ -3,7 +3,7 @@ import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {
   collectWrappedTerminalLinkLine,
@@ -338,7 +338,9 @@ export function terminalLinkAtPositionWithRange(
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
   };
-  const match = extractTerminalLinks(wrappedLine.text, folder).find(contains);
+  const match = extractTerminalLinks(wrappedLine.text, folder, continuesBelowViewport).find(
+    contains,
+  );
   if (!match || (match.end === wrappedLine.text.length && continuesBelowViewport)) return null;
   return linkOf(match);
 }
@@ -394,7 +396,10 @@ function isTerminalPasteShortcut(
     return event.shiftKey && !event.ctrlKey && !event.metaKey;
   }
   if (!keys.has("v")) return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+  if (isMacPlatform(platform)) return event.metaKey;
+  // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
+  if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
+  return event.ctrlKey && event.shiftKey;
 }
 
 // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.

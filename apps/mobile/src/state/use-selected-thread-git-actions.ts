@@ -1,6 +1,6 @@
 import type { ThreadRepositorySelection } from "./use-thread-repository";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
 
 import {
   type EnvironmentProject,
@@ -262,7 +262,10 @@ export function useSelectedThreadGitActions(
         : await vcsActionManager.track(appAtomRegistry, target, { operation, label }, run);
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      const message = errorDisplayMessage(error, m) ?? m(msg("Git action failed."));
+      const message =
+        gitCommandErrorDetail(error) ??
+        errorDisplayMessage(error, m) ??
+        m(msg("Git action failed."));
       setStatusRefreshError(message);
       reportGitActionResult({
         type: "error",

@@ -7,6 +7,7 @@ import type { BROWSER_IMPORT_FAILURE_COPY, BrowserImportSource } from "@t3tools/
 import { ArrowDownIcon, ArrowRightIcon, CheckIcon, HardDriveIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { cn, randomUUID } from "~/lib/utils";
 
@@ -227,14 +228,22 @@ function QuitStep({
   );
 }
 
-function cookieCountLabel(count: number | undefined, t: UiTranslator): string | undefined {
+function cookieCountLabel(
+  count: number | undefined,
+  t: UiTranslator,
+  formatCount: (value: number) => string = (value) => value.toLocaleString(),
+): string | undefined {
   if (count === undefined) return undefined;
   if (count === 0) return t("no cookies");
-  return t(count === 1 ? "{count} cookie" : "{count} cookies", { count: count.toLocaleString() });
+  return t(count === 1 ? "{count} cookie" : "{count} cookies", { count: formatCount(count) });
 }
 
-function cookieResultCount(count: number, t: UiTranslator): string {
-  return t(count === 1 ? "{count} cookie" : "{count} cookies", { count: count.toLocaleString() });
+function cookieResultCount(
+  count: number,
+  t: UiTranslator,
+  formatCount: (value: number) => string = (value) => value.toLocaleString(),
+): string {
+  return t(count === 1 ? "{count} cookie" : "{count} cookies", { count: formatCount(count) });
 }
 
 type ConfigureStepProps = {
@@ -370,6 +379,7 @@ function ConfigureStep({
   );
   const containers = selectedProfile?.containers ?? [];
   const showContainers = containers.length > 1;
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
@@ -402,7 +412,7 @@ function ConfigureStep({
                 key={profile.directory}
                 selected={sourceProfileDirectory === profile.directory}
                 title={profile.name}
-                subtitle={cookieCountLabel(profile.cookieCount, t)}
+                subtitle={cookieCountLabel(profile.cookieCount, t, formatCount)}
                 onSelect={() => onSourceProfileChange(profile.directory)}
               />
             ))}
@@ -578,19 +588,20 @@ function DoneStep({
 }) {
   const t = useUiTranslation();
   const m = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   return (
     <>
       <DialogHeader>
         <DialogTitle>
           {imported > 0
-            ? t("Imported {cookies}", { cookies: cookieResultCount(imported, t) })
+            ? t("Imported {cookies}", { cookies: cookieResultCount(imported, t, formatCount) })
             : skipped > 0
-              ? t("Skipped {cookies}", { cookies: cookieResultCount(skipped, t) })
+              ? t("Skipped {cookies}", { cookies: cookieResultCount(skipped, t, formatCount) })
               : t("No cookies found")}
         </DialogTitle>
         <DialogDescription>
           {imported > 0
-            ? `${t("Added to {profile} for {environment}.", { profile: targetName, environment: destinationEnvironmentName })}${skipped > 0 ? ` ${t("{cookies} skipped.", { cookies: cookieResultCount(skipped, t) })}` : ""}`
+            ? `${t("Added to {profile} for {environment}.", { profile: targetName, environment: destinationEnvironmentName })}${skipped > 0 ? ` ${t("{cookies} skipped.", { cookies: cookieResultCount(skipped, t, formatCount) })}` : ""}`
             : skipped > 0
               ? t("No cookies were imported for {environment}.", {
                   environment: destinationEnvironmentName,

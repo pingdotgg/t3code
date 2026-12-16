@@ -604,6 +604,7 @@ describe("IdleCompactionService", () => {
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
+        sendMode: "queue",
         createdBy: "user",
         creationSource: "web",
         createdAt: DateTime.formatIso(at(-MINUTE_MS)),

@@ -85,7 +85,7 @@ vi.mock(import("~/state/entities"), async (original) => ({
     useAtomValue(state.projectsRevision!);
     return state.projects;
   }) as never,
-  useThreadShells: () => [],
+  readThreadShells: () => [],
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),

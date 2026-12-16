@@ -9,7 +9,7 @@ import {
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { Option } from "effect";
 import { msg, T, useMessages } from "gt-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
@@ -39,6 +39,7 @@ import {
   useThreadPopoutStore,
   type ThreadPopout,
 } from "../threadPopoutStore";
+import type { ChatComposerHandle } from "./chat/ChatComposer";
 import { ConfirmDialogHost } from "./ConfirmDialogHost";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -171,6 +172,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
   useEffect(() => startPopoutWindow(popout.window), [popout.window]);
   const panelAnimations = usePanelAnimationSettings();
+  const composerRef = useRef<ChatComposerHandle | null>(null);
 
   if (gone) return null;
   return createPortal(
@@ -186,7 +188,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
           <PortalContainerContext value={popout.popups}>
             <ConfirmDialogHost />
             <SharedTooltipProvider>
-              <ComposerHandleContext value={null}>
+              <ComposerHandleContext value={composerRef}>
                 <ChatView
                   environmentId={threadRef.environmentId}
                   threadId={threadRef.threadId}

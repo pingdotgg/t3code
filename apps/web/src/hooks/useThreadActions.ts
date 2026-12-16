@@ -270,30 +270,36 @@ function useMarkThreadUnread() {
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
   return (target: ScopedThreadRef) => {
-    if (readEnvironmentServerConfigLoaded(target.environmentId)) {
+    const thread = readThreadShell(target);
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      (thread === null || thread.lastVisitedAt !== undefined)
+    ) {
       void markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
       return;
     }
-    const thread = readThreadShell(target);
     markThreadUnreadLocal(scopedThreadKey(target), thread?.latestRun?.completedAt);
   };
 }
 
-export function useAcknowledgeThreadWoke() {
+export function useMarkThreadVisited() {
   const visitThreadMutation = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadVisited = useUiStateStore((state) => state.markThreadVisited);
-  return (target: ScopedThreadRef, wokeAt: string) => {
-    if (readEnvironmentServerConfigLoaded(target.environmentId)) {
+  return (target: ScopedThreadRef, visitedAt: string) => {
+    if (
+      readEnvironmentServerConfigLoaded(target.environmentId) &&
+      readThreadShell(target)?.lastVisitedAt !== undefined
+    ) {
       void visitThreadMutation({
         environmentId: target.environmentId,
-        input: { threadId: target.threadId, visitedAt: wokeAt },
+        input: { threadId: target.threadId, visitedAt },
       });
       return;
     }
-    markThreadVisited(scopedThreadKey(target), wokeAt);
+    markThreadVisited(scopedThreadKey(target), visitedAt);
   };
 }
 
@@ -512,7 +518,7 @@ export function useThreadActions() {
       action: "Archived",
       claim: action,
       undo: () => unarchiveThread(threadRef, { navigate: shouldNavigateToDraft }),
-      failureTitle: m(msg("Failed to undo archive")),
+      failureTitle: msg("Failed to undo archive"),
     });
 
     if (shouldNavigateToDraft && !navigatedDuringArchive) {
@@ -991,7 +997,7 @@ export function useThreadActions() {
         action: "Unpinned",
         claim: action,
         undo: () => runUndoPlan(target, undoPlan),
-        failureTitle: m(msg("Failed to undo unpin")),
+        failureTitle: msg("Failed to undo unpin"),
       });
     } else {
       action.finish();
@@ -1034,7 +1040,7 @@ export function useThreadActions() {
       action: "Settled",
       claim: action,
       undo: () => runUndoPlan(target, undoPlan),
-      failureTitle: m(msg("Failed to undo settle")),
+      failureTitle: msg("Failed to undo settle"),
     });
     return result;
   };
@@ -1170,7 +1176,7 @@ export function useThreadActions() {
       action: "Snoozed",
       claim: action,
       undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
-      failureTitle: m(msg("Failed to wake thread")),
+      failureTitle: msg("Failed to wake thread"),
     });
     return result;
   };

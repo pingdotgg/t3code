@@ -37,6 +37,11 @@ export async function runCliCommand() {
   } else if (command === "__provider-cli") {
     const { runNativeCli } = await import("./cli/nativeCli.ts");
     await runNativeCli(process.argv.slice(3));
+  } else if (command === "__service-preflight") {
+    // The launcher checks the staged runtime again on the user's restart path.
+    enableCliCompileCache();
+    const { runServicePreflightCli } = await import("./cli/servicePreflight.ts");
+    runServicePreflightCli(process.argv.slice(3));
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));

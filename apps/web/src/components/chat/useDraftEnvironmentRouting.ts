@@ -36,10 +36,11 @@ import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { DraftSessionState } from "../../composerDraftStore";
-import { loadBalancingSendWarning } from "./composerSend.logic";
+import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -138,17 +139,20 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const allProjects = useProjects();
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
-  const needsLoadBalancing = automaticEnvironment && !draftThread?.loadBalancedEnvironmentId;
-  const loadBalancingCandidates = automaticEnvironment
+  const balancedId = draftThread?.loadBalancedEnvironmentId;
+  const needsLoadBalancing =
+    automaticEnvironment &&
+    (!balancedId ||
+      (!composerHasAttachments &&
+        !draftThread?.promotedTo &&
+        environmentById.get(balancedId)?.connection.phase !== "connected"));
+  const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            referencedThreadContexts.every(
-              (record) => record.environmentId === candidate.environmentId,
-            ) &&
             providersByEnvironment
               .get(candidate.environmentId)
               ?.some(
@@ -176,6 +180,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         })
         .map((candidate) => candidate.environmentId)
     : [];
+  const draftEnvironmentId = automaticEnvironment ? (draftThread?.environmentId ?? null) : null;
+  const linkedEnvironments = useLinkedEnvironments(draftEnvironmentId);
+  const loadBalancingCandidates = environmentsReadingEveryThread({
+    threadContexts: referencedThreadContexts,
+    candidateEnvironmentIds: eligibleEnvironmentIds,
+    draftEnvironmentId,
+    linkedEnvironments,
+  });
   const loadBalancing = useLoadBalancedEnvironment(
     needsLoadBalancing ? loadBalancingCandidates : [],
     loadBalancingSettings.loadBalancingWeights,
@@ -277,8 +289,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
               pending: false,
               threadContexts: referencedThreadContexts,
               candidateEnvironmentIds: loadBalancingCandidates,
+              draftEnvironmentId,
+              linkedEnvironments,
             },
-            t,
+            m,
           ),
         });
         return false;
@@ -436,7 +450,12 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     environmentChangeRef.current = null;
     setBusyEnvironmentChange(null);
     loadBalancing.refresh(
-      logicalProjectEnvironments.map((environment) => environment.environmentId),
+      logicalProjectEnvironments
+        .filter(
+          ({ environmentId }) =>
+            environmentById.get(environmentId)?.connection.phase === "connected",
+        )
+        .map(({ environmentId }) => environmentId),
     );
     const draft = getDraftSession(draftId);
     setDraftThreadContext(draftId, {
@@ -448,7 +467,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
   const autoEnvironmentLabel = automaticEnvironment
-    ? draftThread?.loadBalancedEnvironmentId
+    ? !needsLoadBalancing
       ? gt`Auto balance`
       : loadBalancing.pending
         ? gt`Checking machines…`

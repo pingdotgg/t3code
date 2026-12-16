@@ -26,7 +26,7 @@ import {
 } from "@t3tools/contracts";
 import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { routineSpan } from "@t3tools/shared/routineSpan";
@@ -1814,6 +1814,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         });
         // Finalizers run in reverse order: reap detached work after closing the host.
         const scopeUnit = launch.unit;
+        const runSync = Effect.runSyncWith(yield* Effect.context<never>());
         const stopScope =
           scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
         yield* Scope.addFinalizer(scope, stopScope);
@@ -1831,6 +1832,12 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
+              onProcessSpawn: (pid) =>
+                runSync(
+                  scopeUnit === undefined
+                    ? trackAgentProcess(agentScope, scope, pid, "muse", input.threadId)
+                    : agentScope.hold(scopeUnit, pid),
+                ),
             },
             options.createHost,
           ).pipe(

@@ -255,6 +255,7 @@ export class DeviceService extends Context.Service<
     readonly close: (
       input: DeviceCloseInput,
     ) => Effect.Effect<void, DeviceError | DeviceHostAmbiguousError>;
+    readonly stopLocalHelpers: Effect.Effect<void>;
     readonly closeRetired: (
       session: DeviceSession,
       shouldClose: Effect.Effect<boolean>,
@@ -1803,6 +1804,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       list,
       open,
       close,
+      stopLocalHelpers: lifecycleLock.withPermit(
+        hosts.get(LOCAL_DEVICE_HOST_ID)?.stop ?? Effect.void,
+      ),
       closeRetired,
       cleanupIdleLocalDevices,
       shutdown,

@@ -6,6 +6,7 @@ import { ProjectLabel } from "./ProjectLabel";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
+import { textDirection } from "~/textDirection";
 
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { useUiTranslation } from "../hooks/useUiTranslation";
@@ -80,7 +81,11 @@ export function ThreadCommandSubtitle(props: {
       ) : null}
       {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
       {environmentLabel ? (
-        <span data-privacy="project" className="max-w-max flex-1 truncate">
+        <span
+          data-privacy="project"
+          className="max-w-max flex-1 truncate"
+          dir={textDirection(environmentLabel)}
+        >
           {environmentLabel}
         </span>
       ) : null}

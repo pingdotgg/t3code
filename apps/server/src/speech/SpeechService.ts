@@ -182,6 +182,7 @@ export class SpeechService extends Context.Service<
     readonly transcribe: (
       pcmBytes: Uint8Array,
       options: SpeechTranscriptionOptions,
+      encoding?: SpeechAudioEncoding,
     ) => Effect.Effect<string, SpeechError>;
     readonly startStream: (
       options: SpeechTranscriptionOptions,
@@ -689,14 +690,14 @@ const make = Effect.gen(function* () {
   });
 
   const transcribe: SpeechService["Service"]["transcribe"] = Effect.fn("SpeechService.transcribe")(
-    function* (pcmBytes, options) {
+    function* (pcmBytes, options, encoding = "float32") {
       const settings = yield* readSettings("transcription");
       return yield* exclusive(
         "transcription",
         Effect.gen(function* () {
           yield* requireSupported;
           const pcm = yield* Effect.try({
-            try: () => decodeSpeechPcm(pcmBytes),
+            try: () => decodeSpeechPcm(pcmBytes, encoding),
             catch: (cause) => speechError("transcription", cause),
           });
           if (pcm.length === 0) return "";

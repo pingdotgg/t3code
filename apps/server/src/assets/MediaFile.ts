@@ -7,6 +7,11 @@ import * as NodeStream from "@effect/platform-node/NodeStream";
 import { routineSpan } from "@t3tools/shared/observability";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import {
+  IMAGE_DIMENSIONS_HEADER_BYTES,
+  readImageDimensions,
+  type ImageDimensions,
+} from "@t3tools/shared/imageDimensions";
 
 class MediaFileOpenError extends Schema.TaggedError<
   MediaFileOpenError,
@@ -115,6 +120,27 @@ export const mediaFileRevision = (info: NodeFS.BigIntStats) =>
 export const readFileRevision = (filePath: string) =>
   Effect.promise(() =>
     NodeFSP.stat(filePath, { bigint: true }).then(mediaFileRevision, () => null),
+  );
+
+const readMediaFileHeader = (filePath: string, file: OpenMediaFile, byteCount: number) =>
+  readMediaFileBytes(filePath, file, 0, byteCount);
+
+export const HEADER_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+
+export const readImageDimensionsFromOpenFile = (filePath: string, file: OpenMediaFile) =>
+  readMediaFileHeader(filePath, file, IMAGE_DIMENSIONS_HEADER_BYTES).pipe(
+    Effect.map(readImageDimensions),
+    Effect.orElseSucceed((): ImageDimensions | null => null),
+  );
+
+// Non-blocking open prevents swapped-in FIFOs from hanging the request.
+export const readImageDimensionsFromHeader = (filePath: string) =>
+  openMediaFile(filePath).pipe(
+    Effect.flatMap((file) =>
+      file === null ? Effect.succeed(null) : readImageDimensionsFromOpenFile(filePath, file),
+    ),
+    Effect.scoped,
+    Effect.orElseSucceed((): ImageDimensions | null => null),
   );
 
 export const readMediaFileBytes = (

@@ -132,9 +132,15 @@ export function renameThreadGroup(group: ThreadGroup, m: M) {
       if (name === null) return;
       const allTargets = threadGroupEditTargets(liveThreads(), group.id);
       if (allTargets.length === 0 || !canChange(allTargets, m)) return;
+      const icon = allTargets.find((thread) => thread.group?.icon)?.group?.icon;
       const targets = allTargets.filter((thread) => thread.group?.name !== name);
       if (targets.length === 0) return;
-      void setThreadGroups(targets.map((thread) => ({ thread, group: { id: group.id, name } })));
+      void setThreadGroups(
+        targets.map((thread) => ({
+          thread,
+          group: { id: group.id, name, ...(icon ? { icon } : {}) },
+        })),
+      );
     },
   });
 }

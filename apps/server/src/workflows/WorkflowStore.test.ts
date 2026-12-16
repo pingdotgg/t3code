@@ -496,7 +496,13 @@ it.effect("tells the milestone hub of each run and question transition once", ()
         idempotencyKey: "child",
         parent: { runId: "r1", wait: "child" },
       });
-      yield* store.runEnded("r1", "cancelled", "stopped by a person", null);
+      // A fresh hub after restart has no memory of the earlier resolution events.
+      const afterRestart = yield* Effect.gen(function* () {
+        const restarted = yield* WorkflowStore.make;
+        const freshHub = yield* MilestoneHub.MilestoneHub;
+        yield* restarted.runEnded("r1", "cancelled", "stopped by a person", null);
+        return (yield* freshHub.recent()).events;
+      }).pipe(Effect.provide(Layer.fresh(MilestoneHub.layer)));
       yield* store.runEnded("r1", "completed", null, null);
       // An ended run opens no wait: it would claim channel mail meant for a live run.
       yield* ask("too late", { title: "Still there?" });
@@ -508,7 +514,7 @@ it.effect("tells the milestone hub of each run and question transition once", ()
       );
       const { events } = yield* hub.recent({ filter: { includeSubagentChildren: true } });
       assert.deepStrictEqual(
-        events.map((event): unknown => {
+        [...events, ...afterRestart].map((event): unknown => {
           const { id: _id, occurredAt: _at, ...rest } = event;
           return rest;
         }),
@@ -916,5 +922,6 @@ it("cuts a long detail between grapheme clusters", () => {
   const flag = "\u{1F1FA}\u{1F1F8}";
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1998)}${flag}`), "a".repeat(1998));
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
+  assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}\u1000\u102b`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });

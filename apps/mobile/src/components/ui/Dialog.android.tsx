@@ -24,6 +24,7 @@ import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.type
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 type AlertRequest = {
+  readonly choiceList?: boolean;
   readonly title: Parameters<typeof Alert.alert>[0];
   readonly message: Parameters<typeof Alert.alert>[1];
   readonly buttons: Parameters<typeof Alert.alert>[2];
@@ -87,6 +88,19 @@ export function alert(...[title, message, buttons, options]: Parameters<typeof A
   });
 }
 
+export function choose(title: string, choices: readonly AlertButton[]): void {
+  submitRequest({
+    kind: "alert",
+    request: {
+      title,
+      message: undefined,
+      choiceList: true,
+      buttons: [...choices],
+      options: { cancelable: true },
+    },
+  });
+}
+
 export function confirm(request: ConfirmDialogRequest): void {
   submitRequest({ kind: "confirm", request });
 }
@@ -122,6 +136,7 @@ export function Host() {
           confirmText: "",
         }}
         alertActions={presented.request.buttons ?? [{}]}
+        choiceList={presented.request.choiceList === true}
         dismissable={presented.request.options?.cancelable ?? false}
         onAlertAction={(action) => {
           dismiss(presented.id);
@@ -159,14 +174,17 @@ function DialogPresentation(props: DialogPresentationProps) {
     const value = props.inputInitialValue === undefined ? undefined : inputState.get();
     props.onConfirm(value);
   };
-  const actions = props.alertActions ?? [
-    { text: props.request.cancelText ?? t("Cancel"), onPress: props.onCancel },
-    {
-      text: props.request.confirmText,
-      style: props.request.destructive ? ("destructive" as const) : ("default" as const),
-      onPress: confirm,
-    },
-  ];
+  const actions =
+    props.alertActions && props.choiceList
+      ? [...props.alertActions, { text: t("Cancel"), style: "cancel" as const }]
+      : (props.alertActions ?? [
+          { text: props.request.cancelText ?? t("Cancel"), onPress: props.onCancel },
+          {
+            text: props.request.confirmText,
+            style: props.request.destructive ? ("destructive" as const) : ("default" as const),
+            onPress: confirm,
+          },
+        ]);
   const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
@@ -261,6 +279,10 @@ function DialogPresentation(props: DialogPresentationProps) {
               </OutlinedTextField>
             </Column>
           </AlertDialog.Text>
+        ) : props.choiceList ? (
+          <AlertDialog.Text>
+            <Column modifiers={[verticalScroll()]}>{actions.slice(0, -1).map(renderAction)}</Column>
+          </AlertDialog.Text>
         ) : props.request.message ? (
           <AlertDialog.Text>
             <Text modifiers={[verticalScroll()]} style={bodyTypography}>
@@ -268,7 +290,7 @@ function DialogPresentation(props: DialogPresentationProps) {
             </Text>
           </AlertDialog.Text>
         ) : null}
-        {actions.length > 1 ? (
+        {!props.choiceList && actions.length > 1 ? (
           <AlertDialog.DismissButton>
             <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
           </AlertDialog.DismissButton>
@@ -284,6 +306,7 @@ function DialogPresentation(props: DialogPresentationProps) {
 }
 
 interface DialogPresentationProps {
+  readonly choiceList?: boolean;
   readonly alertActions?: readonly AlertButton[];
   readonly onAlertAction?: (action: AlertButton) => void;
   readonly dismissable?: boolean;

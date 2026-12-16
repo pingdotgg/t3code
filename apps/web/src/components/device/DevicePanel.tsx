@@ -7,6 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { ArrowUpRight, CircleAlert, Play, Smartphone, Square, X } from "lucide-react";
 import { useAtomMount } from "@effect/atom-react";
+
 import { type ReactNode, useState } from "react";
 
 import { usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
@@ -59,6 +60,7 @@ export function DevicePanel(props: {
   const t = useUiTranslation();
   const m = useMessages();
   const { environmentId, threadId } = props.threadRef;
+
   const { state, loaded, error: stateError, refresh: refreshState } = useDeviceState(environmentId);
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const open = useAtomCommand(deviceEnvironment.open);
@@ -176,8 +178,8 @@ export function DevicePanel(props: {
     setStopError(undefined);
     setStopping((current) => new Set([...current, ...devices.map(stoppingKey)]));
     const results = await Promise.all(
-      devices.map((device) =>
-        shutdown({
+      devices.map(async (device) => {
+        const result = await shutdown({
           environmentId,
           input: { hostId: device.hostId, deviceId: device.id, platform: device.platform },
         }).finally(() =>
@@ -186,8 +188,13 @@ export function DevicePanel(props: {
             next.delete(stoppingKey(device));
             return next;
           }),
-        ),
-      ),
+        );
+        if (result._tag === "Success")
+          useRightPanelStore
+            .getState()
+            .closeStoppedDevice(environmentId, { hostId: device.hostId, deviceId: device.id });
+        return result;
+      }),
     );
     const failure = results.find((result) => result._tag === "Failure");
     if (failure?._tag === "Failure") setStopError(formatEnvironmentQueryError(failure.cause, m));

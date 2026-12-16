@@ -38,6 +38,7 @@ export function createSpeechAudio(config: SpeechAudioConfig) {
   let pruned = false;
   let replayExceeded = !filterSilence || maxReplaySamples <= 0;
 
+  const emptyPcm = new Float32Array(0);
   const raw = (from: number, to: number) => {
     const output = new Float32Array(to - from);
     let lo = blockHead;
@@ -59,13 +60,25 @@ export function createSpeechAudio(config: SpeechAudioConfig) {
     return output;
   };
   const read = (from: number, to: number) => {
+    if (from >= to) return emptyPcm;
+    if (!filterSilence) return raw(from, to);
+    const firstFrame = Math.floor(from / frame);
+    const lastFrame = Math.floor((to - 1) / frame);
+    let hasKept = false;
+    for (let f = firstFrame; f <= lastFrame; f++) {
+      if (keep[f - frameOffset]) {
+        hasKept = true;
+        break;
+      }
+    }
+    if (!hasKept) return emptyPcm;
     const pcm = raw(from, to);
-    if (!filterSilence) return pcm;
     let count = 0;
     for (let at = from; at < to;) {
-      const end = Math.min(to, (Math.floor(at / frame) + 1) * frame);
-      if (keep[Math.floor(at / frame) - frameOffset]) {
-        pcm.copyWithin(count, at - from, end - from);
+      const frameIndex = Math.floor(at / frame);
+      const end = Math.min(to, (frameIndex + 1) * frame);
+      if (keep[frameIndex - frameOffset]) {
+        if (count !== at - from) pcm.copyWithin(count, at - from, end - from);
         count += end - at;
       }
       at = end;

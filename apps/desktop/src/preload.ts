@@ -36,6 +36,10 @@ const readLocalEnvironmentBootstraps = createLocalEnvironmentBootstrapsReader({
   now: () => performance.now(),
 });
 
+ipcRenderer.on(IpcChannels.MUSIC_PLAYBACK_CHANNEL, (_, playing: boolean) => {
+  document.documentElement?.toggleAttribute("data-music-playing", playing);
+});
+
 if (clientPlatform === "darwin") {
   // Native buttons ignore Chromium zoom; reserve native points even after reload.
   const syncWindowControlInset = () => {
@@ -112,6 +116,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     const handler = () => listener();
     ipcRenderer.on(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
     return () => ipcRenderer.removeListener(IpcChannels.SET_NOTIFICATION_BADGE_CHANNEL, handler);
+  },
+  onSystemResume: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.SYSTEM_RESUME_CHANNEL, handler);
   },
   onTrackpadScrollBegin: (listener) => {
     const handler = () => listener();

@@ -68,6 +68,7 @@ import { PullRequestCompactFilterMenu } from "../pullRequest/PullRequestCompactF
 import { PullRequestsUnavailableState } from "~/components/pullRequest/PullRequestsUnavailableState";
 import { WorkspacePageContainer } from "~/components/WorkspacePageContainer";
 import { Button } from "~/components/ui/button";
+import { Separator } from "~/components/ui/separator";
 import {
   Empty,
   EmptyContent,
@@ -575,22 +576,24 @@ export function TrackerIssuesView({
                 {debouncedQuery ? t("Nothing matches that.") : t("No issues under these filters.")}
               </p>
             ) : null}
-            {group.rows.map((row) => {
+            {group.rows.map((row, index) => {
               const key = issueEntryKey(row);
               const selected = surfaceMatchesRow(renderedSurface, row, fallbackEnvironmentId);
               return (
-                <IssueRow
-                  key={`${row.environmentId}:${key}`}
-                  entry={row}
-                  selected={selected}
-                  showScope={showScope}
-                  showTracker={showTracker}
-                  {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                    ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                    : {})}
-                  onSelect={selectEntry}
-                  onIntent={prefetchEntry}
-                />
+                <Fragment key={`${row.environmentId}:${key}`}>
+                  {index > 0 ? <Separator /> : null}
+                  <IssueRow
+                    entry={row}
+                    selected={selected}
+                    showScope={showScope}
+                    showTracker={showTracker}
+                    {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
+                      ? { environmentLabel: environmentLabels.get(row.environmentId) }
+                      : {})}
+                    onSelect={selectEntry}
+                    onIntent={prefetchEntry}
+                  />
+                </Fragment>
               );
             })}
             {group.more.map((environmentId) => {

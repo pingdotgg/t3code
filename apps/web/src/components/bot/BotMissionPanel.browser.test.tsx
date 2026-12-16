@@ -127,11 +127,12 @@ vi.mock(import("../../state/server"), async (importOriginal) => {
     } as never,
   };
 });
-vi.mock("../../state/threads", () => ({
+vi.mock(import("../../state/threads"), async (importOriginal) => ({
+  ...(await importOriginal()),
   threadEnvironment: {
     respondToApproval: { kind: "respondToApproval" },
     respondToUserInput: { kind: "respondToUserInput" },
-  },
+  } as never,
 }));
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (resource: { readonly kind?: string }) =>

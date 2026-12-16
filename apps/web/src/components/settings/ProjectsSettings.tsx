@@ -17,6 +17,7 @@ import {
   selectEnvironmentAxis,
 } from "./settingsScopeAxis";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
+import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {
   const t = useUiTranslation();
@@ -96,7 +97,7 @@ function ImportProjectsSection() {
     <SettingsSection title={title} hideTitle>
       <SettingsRow
         title={title}
-        description={environment.label}
+        description={<span dir={textDirection(environment.label)}>{environment.label}</span>}
         control={
           <Button
             size="sm"

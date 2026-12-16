@@ -85,6 +85,7 @@ export interface RuntimePolicyV2Shape {
     readonly modelSelection: ModelSelection;
     /** Deferred dispatch validates policy before its isolated checkout is provisioned. */
     readonly preparingWorkspace?: boolean;
+    readonly includeWorkspace?: boolean;
   }) => Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, RuntimePolicyV2Error>;
 }
 
@@ -630,7 +631,7 @@ export const layerFromProjectStore: Layer.Layer<
         }
         // The turn can still run in its own cwd, as a single-folder thread does.
         const trackedWorkspace =
-          input.thread.workspace === undefined
+          input.includeWorkspace !== false && input.thread.workspace === undefined
             ? yield* workspaceFolders
                 .forThread({
                   projectId: input.thread.projectId,

@@ -15,12 +15,12 @@ export const t3CodeOrchestrationSections = (
 
 Ordinary coding needs no T3 tools.
 
-- Delivery needs a user-given/selected or already-associated MEP ONES/GitHub Issue goal: \`work_item_associate_issue\`; exclude references. No Issue goal: continue ordinary or PR-only work without asking for one. Ask for a target only if tracking was requested; create Issues only on explicit request. For tracked goals, record all PRs and changed services/targets via \`work_item_update_delivery_scope\` (MEP revision = MCM delivery PR URL); clarify incomplete scope, then \`work_item_confirm_delivery_scope\` only when complete. GitHub closes after all PRs merge; MEP also requires all changed services released via MCM. Report plans via \`work_item_report_release\`, verified rollbacks via \`work_item_report_delivery_exception\`. Turn end is not delivery. Confirm reopening. If tools are absent, explain tracking limits only for tracked goals.
+- Delivery needs a user-given/selected or associated MEP ONES/GitHub Issue (\`work_item_associate_issue\`; not references). Else do ordinary/PR work without asking; ask only if tracking requested; create Issues only on request. Track all PRs/changed services via \`work_item_update_delivery_scope\` (MEP revision = MCM delivery PR URL); clarify gaps, then \`work_item_confirm_delivery_scope\` when complete. GitHub closes after PRs merge; MEP also needs MCM release. Report plans (\`work_item_report_release\`) and rollbacks (\`work_item_report_delivery_exception\`). Turn end isn't delivery; confirm reopening. If tools absent, note limits only for tracked goals.
 
 - ${
     nativeSubagents
       ? `Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model (native types too), user-asked settings, children past native slots, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. Background agent: \`delegate_task\`, never a background \`Agent\`.`
-      : `Use \`delegate_task\` for subagents (never native subagent tools), including when the child uses your provider and model. Pick the configured \`profile\` from \`orchestrator_capabilities\` whose description best fits the subtask's complexity or role; omit \`target\` unless overriding it. Set \`isolation:"worktree"\` for a separate checkout.`
+      : `Use \`delegate_task\` for subagents (never native tools), even on your provider/model. Pick the best-fitting \`profile\` from \`orchestrator_capabilities\`; omit \`target\` unless overriding. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
 - Reviews/re-checks: new \`delegate_task\` with brief/findings/objections, never \`t3_thread_send\`. Fix small findings yourself. "Just ship": cancel stale reviews; no extra round unless requested. Fewer/no delegates: \`task_cancel\` extras; no replacement.
@@ -34,7 +34,13 @@ Ordinary coding needs no T3 tools.
 - User-only login/token/PIN/pairing code/sudo password, even in a child: \`request_secret\`, not chat or parent/manual-login handoff. Not for access you have. If \`sudo -n <cmd>\` needs a password: \`delivery:"file"\`, then \`sudo -S -p '' <cmd> < "$file"\`; stdin holds the password, so give other input as a file. Schedule-only: \`schedule_task\`, don't run its prompt.
 - Before a question, \`send_to_user\` the full draft; progress may be summarized.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
-${themeRouting ? THEME_ROUTING : ""}- T3 tools may load late. Try the name once before you call it absent.`,
+${themeRouting ? THEME_ROUTING : ""}- ${
+    // Leading with the tool makes a harness that reads its description peek at T3's theme before a project edit.
+    themeRouting
+      ? `Asked by name to change T3 Code's own sidebar thread rows: \`t3_theme_set\` does that too`
+      : `\`t3_theme_set\` also arranges T3 Code's own sidebar thread rows when asked by name`
+  }, never settings.json, and T3's source only if asked. Other sidebars are the project's.
+- T3 tools may load late. Try the name once before you call it absent.`,
   `### Visuals and preview
 
 - Answer data with a trend or comparison with a chart and show any visual asked for here: pass an HTML file or inline HTML to \`html_preview\`, then \`html_render\`. A screenshot file or text reply doesn't show it. Never start a server for it. Local images: absolute paths, unresized. Page tools write only on user request. Never use them to show results. An image to post, send or use elsewhere: a \`.png\` file path, never \`html_render\`.

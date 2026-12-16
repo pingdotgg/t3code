@@ -21,10 +21,8 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1733,14 +1731,19 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           { name: "sub-b", path: `${root}/sub-a/sub-b`, isGitRepository: true },
         ]);
 
-        // GitVcsDriver nested-submodule exclude filtering is deferred to a later sync wave, so capture fails today.
-        const exit = yield* Effect.exit(
-          thread.turn(1, thread.write(`${root}/README.md`, "# project\n")),
+        const recorded = yield* thread.turn(1, thread.write(`${root}/README.md`, "# project\n"));
+
+        assert.deepEqual(
+          recorded.flatMap((entry) =>
+            entry.type === "checkpoint" && entry.label === "root"
+              ? [{ ordinal: entry.ordinal, status: entry.status, files: entry.files }]
+              : [],
+          ),
+          [
+            { ordinal: 0, status: "ready", files: [] },
+            { ordinal: 1, status: "ready", files: ["README.md"] },
+          ],
         );
-        assert.isTrue(Exit.isFailure(exit));
-        if (Exit.isFailure(exit)) {
-          assert.include(Cause.pretty(exit.cause), "CheckpointBaselineCaptureError");
-        }
       }),
     ),
   );
