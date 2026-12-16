@@ -295,6 +295,26 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["bad.xml:3: parser error : Opening and ending tag mismatch: b line 2 and a", "bad.xml:3"],
+    [
+      "ok.xml:2: element b: Schemas validity error : Element 'b': This element is not expected. Expected is ( c ).",
+      "ok.xml:2",
+    ],
+  ])("opens the document of the xmllint error %j at its line", (line, text) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start: 0, end: text.length },
+    ]);
+  });
+
+  it("leaves an xmllint location unlinked on a row the viewport cuts off", () => {
+    expect(extractTerminalLinks("bad.xml:3: parser error : x", undefined, true)).toEqual([]);
+  });
+
+  it("leaves a bare name before other text after a line number unlinked", () => {
+    expect(extractTerminalLinks("notes.md:3: parser error in the plan")).toEqual([]);
+  });
+
+  it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
     ["app.py:12: DeprecationWarning: datetime.utcnow() is deprecated", "app.py:12"],
