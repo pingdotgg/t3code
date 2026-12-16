@@ -35,7 +35,6 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
@@ -60,9 +59,8 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
+import { __setReviewCommentCardLoaderForTests } from "./UserMessageContextChips";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-
-vi.mock(import("../../lib/chunkReloadGuard"), { spy: true });
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -1745,7 +1743,8 @@ describe("MessagesTimeline review comment context", () => {
   });
 
   it("keeps the comment and plain diff available when its card cannot load", async () => {
-    vi.mocked(trackRequiredChunkLoad).mockRejectedValueOnce(new Error("chunk failed"));
+    __setReviewCommentCardLoaderForTests(() => Promise.reject(new Error("chunk failed")));
+    onTestFinished(() => __setReviewCommentCardLoaderForTests());
     await using screen = await renderTimeline([
       message(`${formatComposerContextReference(record)} please check`, {
         context: { version: 1, records: [record] },

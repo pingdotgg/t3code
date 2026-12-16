@@ -69,15 +69,22 @@ import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+const defaultLoadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+let loadUserMessageReviewCommentCard = defaultLoadUserMessageReviewCommentCard;
+
+export function __setReviewCommentCardLoaderForTests(
+  loader: typeof defaultLoadUserMessageReviewCommentCard = defaultLoadUserMessageReviewCommentCard,
+): void {
+  loadUserMessageReviewCommentCard = loader;
+}
 
 type UserMessageReviewCommentCardComponent =
   typeof import("./UserMessageReviewCommentCard").default;
 
-const LazyUserMessageReviewCommentCard = lazy(loadUserMessageReviewCommentCard);
+const LazyUserMessageReviewCommentCard = lazy(() => loadUserMessageReviewCommentCard());
 
 function preloadUserMessageReviewCommentCard(): void {
-  preloadChunk(loadUserMessageReviewCommentCard);
+  preloadChunk(() => loadUserMessageReviewCommentCard());
 }
 
 function UserMessageReviewCommentChip({
@@ -101,7 +108,9 @@ function UserMessageReviewCommentChip({
           : async () => {
               setLoadFailed(false);
               try {
-                const module = await trackRequiredChunkLoad(loadUserMessageReviewCommentCard);
+                const module = await trackRequiredChunkLoad(() =>
+                  loadUserMessageReviewCommentCard(),
+                );
                 if (chunkLoadState.reloadScheduled) return false;
                 setCard(() => module.default);
               } catch {
