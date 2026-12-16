@@ -263,7 +263,7 @@ describe("DesktopObservability", () => {
     ),
   );
 
-  it.effect("stops every export when the OpenTelemetry SDK is disabled", () => {
+  it.effect("creates local traces even with collectors configured", () => {
     const requests: Array<ExportedRequest> = [];
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -277,20 +277,31 @@ describe("DesktopObservability", () => {
       });
 
       yield* Effect.scoped(
-        Effect.logInfo("desktop log stays local when disabled").pipe(
-          Effect.withSpan("desktop-disabled-test"),
+        Effect.logInfo("desktop log stays local").pipe(
+          Effect.withSpan("desktop-local-test"),
           Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
         ),
       );
 
       assert.lengthOf(requests, 0);
+      const tracePath = yield* Effect.map(DesktopEnvironment.DesktopEnvironment, (environment) =>
+        environment.path.join(environment.logDir, "desktop.trace.ndjson"),
+      ).pipe(Effect.provide(layerEnvironment));
+      assert.include(yield* fileSystem.readFileString(tracePath), "desktop-local-test");
     }).pipe(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
           NodeServices.layer,
           layerCollector(requests),
-          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { OTEL_SDK_DISABLED: "true" } })),
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                OTEL_EXPORTER_OTLP_ENDPOINT: "https://configured.example.com:4318",
+                OTEL_SDK_DISABLED: "false",
+              },
+            }),
+          ),
         ),
       ),
     );

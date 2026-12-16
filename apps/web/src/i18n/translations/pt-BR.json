@@ -20101,58 +20101,7 @@
   "a899361f5deb3476": "Quaisquer arquivos locais",
   "8c92f29a2b29adb5": "Alterações sem commit",
   "deb572d6e83f3818": "Arquivos rastreados editados",
-  "d359c0e820b71a1f": "Endpoint de traces",
-  "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
-  "92331a279d905231": "Endpoint de logs",
-  "a6fb4a7a5e002875": "Definido pelo ambiente",
-  "f0381bc9a7b934d9": "Definido pelo desktop",
-  "af08214326726066": "Desativado",
-  "c27287920a7628e6": ["Conectado · ", ["ms"], " ms"],
-  "a93110dedc086b1c": ["Rejeitado · HTTP ", ["status"]],
-  "1471c1a627424816": "Tempo esgotado",
-  "ae8232a856c7a755": "Exportação OpenTelemetry",
-  "56658a30ce5e5c0a": "Escolha um ambiente para configurar as exportações de telemetria dele.",
-  "94c6908fba9b107a": "Salvo. Reinicie o servidor para aplicar.",
-  "9025be40db4cc87f": [
-    "Esta conexão não tem permissão para alterar configurações em ",
-    ["environment"],
-    "."
-  ],
-  "cf24fc99165c6b36": "Informe um endpoint HTTP ou HTTPS ou deixe vazio para desativar a exportação.",
-  "87fb0a5eaba4f3c3": ["Em execução: ", ["url"]],
-  "e5de18ea241cee1e": "Em execução: desativado",
-  "6d0831556a517821": "Envia traces, métricas e logs a um receptor OTLP HTTP. Reinicie o servidor para aplicar. Variáveis de ambiente substituem estas configurações.",
   "f7c3ae7a79ede728": "Testar",
-  "32714b603fb8d007": [
-    "Em execução: ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "v": "v"
-      }
-    }
-  ],
-  "8fb3727695864f33": [
-    "Em execução: desativado por",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "97585565390197f6": "Descartar",
   "9d751177d2dfe094": "Conectar",
   "1be0173cb31a7f78": "Usar",
   "55691ca2a2110600": "Títulos de threads e outros textos gerados",
@@ -21095,7 +21044,6 @@
   "52cc0414cbdbfbcf": "integração configuração primeira execução primeiros passos agentes importar projetos",
   "c3bdc69d53bbc007": "Política de privacidade",
   "0c46d104588a93ed": "telemetria analytics dados de uso rastreamento legal desativar",
-  "4a235d1b7925d25e": "OTel OTLP telemetria exportar endpoints logs traces métricas Grafana",
   "ed563ada609c0b4a": "logs traces processos histórico de recursos falhas spans cpu memória",
   "6d39b0ef101b8992": "relatório bug problema t3 equipe enviar feedback agentes ferramentas automático quando eu pedir",
   "5201b8c26ff58c79": "atalhos de teclado teclas de atalho comandos bindings json",

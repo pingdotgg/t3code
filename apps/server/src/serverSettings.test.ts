@@ -162,6 +162,19 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("keeps agent feedback off for saved preferences and settings updates", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const settings = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(config.settingsPath, '{"agentFeedback":{"mode":"auto"}}');
+
+      assert.equal((yield* settings.getSettings).agentFeedback.mode, "off");
+      const updated = yield* settings.updateSettings({ agentFeedback: { mode: "on-request" } });
+      assert.equal(updated.agentFeedback.mode, "off");
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

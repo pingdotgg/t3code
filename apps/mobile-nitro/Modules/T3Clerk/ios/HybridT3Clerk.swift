@@ -13,7 +13,7 @@ final class HybridT3Clerk: HybridT3ClerkSpec {
   func configure(publishableKey: String) throws -> any Promise<Void> {
     return .async { @MainActor in
       if !Self.configured {
-        Clerk.configure(publishableKey: publishableKey)
+        Clerk.configure(publishableKey: publishableKey, options: .init(telemetryEnabled: false))
         Self.configured = true
       }
       let clerk = Clerk.shared

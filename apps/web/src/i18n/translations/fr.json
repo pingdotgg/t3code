@@ -20171,58 +20171,7 @@
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
-  "d359c0e820b71a1f": "Point de terminaison des traces",
-  "e3c9ceb7fbf1f7e7": "Point de terminaison des métriques",
-  "92331a279d905231": "Point de terminaison des journaux",
-  "a6fb4a7a5e002875": "Défini par l’environnement",
-  "f0381bc9a7b934d9": "Défini par le bureau",
-  "af08214326726066": "Désactivé",
-  "c27287920a7628e6": ["Connecté · ", ["ms"], " ms"],
-  "a93110dedc086b1c": ["Refusé · HTTP ", ["status"]],
-  "1471c1a627424816": "Délai dépassé",
-  "ae8232a856c7a755": "Export OpenTelemetry",
-  "56658a30ce5e5c0a": "Choisissez un environnement pour configurer ses exports de télémétrie.",
-  "94c6908fba9b107a": "Enregistré. Redémarrez le serveur pour appliquer.",
-  "9025be40db4cc87f": [
-    "Cette connexion n’est pas autorisée à modifier les paramètres sur ",
-    ["environment"],
-    "."
-  ],
-  "cf24fc99165c6b36": "Saisissez un point de terminaison HTTP ou HTTPS, ou laissez vide pour désactiver l’export.",
-  "87fb0a5eaba4f3c3": ["En cours : ", ["url"]],
-  "e5de18ea241cee1e": "Exécution : désactivée",
-  "6d0831556a517821": "Envoie les traces, métriques et journaux à un récepteur OTLP HTTP. Redémarrez le serveur pour appliquer. Les variables d’environnement remplacent ces paramètres.",
   "f7c3ae7a79ede728": "Tester",
-  "32714b603fb8d007": [
-    "En cours : ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " depuis",
-    " ",
-    {
-      "t": "code",
-      "i": 2,
-      "c": {
-        "i": 3,
-        "v": "v"
-      }
-    }
-  ],
-  "8fb3727695864f33": [
-    "Exécution : désactivée depuis",
-    " ",
-    {
-      "t": "code",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "97585565390197f6": "Abandonner",
   "9d751177d2dfe094": "Connexion",
   "1be0173cb31a7f78": "L’utiliser",
   "55691ca2a2110600": "Titres des fils et autres textes générés",
@@ -21187,7 +21136,6 @@
   "52cc0414cbdbfbcf": "prise en main configuration premier lancement démarrer agents importer projets",
   "c3bdc69d53bbc007": "Politique de confidentialité",
   "0c46d104588a93ed": "télémétrie analytique données d’utilisation suivi mentions légales refuser",
-  "4a235d1b7925d25e": "OTel OTLP télémétrie export points de terminaison journaux traces métriques Grafana",
   "ed563ada609c0b4a": "journaux traces processus historique des ressources échecs spans cpu mémoire",
   "6d39b0ef101b8992": "rapport bug problème t3 équipe envoyer retour agents outils automatique à ma demande",
   "5201b8c26ff58c79": "raccourcis clavier touches commandes associations json",

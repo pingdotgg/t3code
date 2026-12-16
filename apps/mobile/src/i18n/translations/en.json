@@ -2160,13 +2160,6 @@
   "f1717c61ed32a017": "The page could not be loaded.",
   "c6b699978e3dfc11": "Couldn't load the legal documents",
   "0b069aa27d11360d": "Try Again",
-  "ca49803f0ea85df9": "Connection diagnostics",
-  "529a904149d3529b": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
-  "ae81653f020635c8": "Send connection traces",
   "16f7045d6e848fd9": "Startup crashes",
   "f10fcce752292110": "Reading crash log…",
   "02a6498aa557646c": "No startup crashes",
@@ -10844,7 +10837,6 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.",
   "303f9e0e53a6ce33": ["Actions for ", ["environment"]],
   "380ac33a4ff9f22e": "Loading environments",
   "5db99c0d6e154509": "Connections on this device are managed in Settings.",
@@ -11002,16 +10994,8 @@
   },
   "464403aea87c6189": "Crash log unavailable",
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
-  "b769ecfb64585798": "Crash reports",
-  "dc7bb245682702c3": "Send crash reports",
-  "e98d7b1583b5057c": [
-    "When the app connects to a computer through ",
-    ["product"],
-    ", it sends the T3 Code team how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
-  ],
   "93eb8ae0bf209025": "Reading crash log…",
   "4429ccae147b2b2f": "Paste the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
-  "58df920ec2681250": "When the app crashes or hits an error, it sends the error message, the stack trace, the app version, and the device model and OS version to the T3 Code team. Each launch also sends startup timings. Reports carry a random ID for this install.",
   "1dd993097b000338": "Could not display diff",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",
   "6303d25312581389": "Retry diff",
