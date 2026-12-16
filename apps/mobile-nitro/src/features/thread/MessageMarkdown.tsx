@@ -19,6 +19,7 @@ import {
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
+import { unwrapMarkdownCarouselBlocks } from "@t3tools/shared/markdownCarousel";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
@@ -877,7 +878,10 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const text = useMemo(() => {
+    const rendered = renderCodexInlineDirectivesAsMarkdown(props.text);
+    return props.variant === "userBubble" ? rendered : unwrapMarkdownCarouselBlocks(rendered);
+  }, [props.text, props.variant]);
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({
