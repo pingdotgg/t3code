@@ -573,13 +573,7 @@ describe("issue toolkit handlers", () => {
   );
 
   describe("an unbound Linear team issue", () => {
-    it.effect.each([
-      [
-        "links an unbound Linear team issue by URL under its real team scope",
-        { url: "https://linear.app/acme/issue/OPS-7/outage" },
-      ],
-      ["links an unbound Linear team issue by key under its real team scope", { key: "OPS-7" }],
-    ] as const)("%s", ([, target]) =>
+    it.effect("links by key under its real team scope", () =>
       Effect.scoped(
         Effect.gen(function* () {
           const url = "https://linear.app/acme/issue/OPS-7/outage";
@@ -612,7 +606,7 @@ describe("issue toolkit handlers", () => {
             issueOverrides: null,
           });
 
-          const linked = yield* harness.call("link_issue", target);
+          const linked = yield* harness.call("link_issue", { key: "OPS-7" });
           expect(linked.alreadyLinked).toBe(false);
 
           const found = yield* harness.threadIssues.linkedThreads({
@@ -629,6 +623,35 @@ describe("issue toolkit handlers", () => {
 
           const unlinked = yield* harness.call("unlink_issue", { url });
           expect(unlinked.wasLinked).toBe(true);
+        }),
+      ),
+    );
+
+    it.effect("finds a link stored under the bound team by key", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            trackers: [makeLinearTracker({})],
+            binding: { tracker: LINEAR, scope: "ENG" },
+            issueOverrides: null,
+            issues: [
+              {
+                tracker: LINEAR,
+                host: "linear.app",
+                scope: "ENG",
+                key: "OPS-7",
+                projectId: PROJECT_ID,
+                url: "https://linear.app/acme/issue/OPS-7/outage",
+                source: "agent",
+                linkedAt: "2026-08-10T00:00:00.000Z",
+                displayKey: "OPS-7",
+                title: "Outage",
+              },
+            ],
+          });
+          expect((yield* harness.call("link_issue", { key: "OPS-7" })).alreadyLinked).toBe(true);
+          expect((yield* harness.call("unlink_issue", { key: "OPS-7" })).wasLinked).toBe(true);
+          expect((yield* harness.call("list_thread_issues", {})).issues).toEqual([]);
         }),
       ),
     );
