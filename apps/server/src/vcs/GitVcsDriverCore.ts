@@ -2266,6 +2266,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
   });
 
+  // Git looks for an object pack by pack, so the thousands of packs lazy fetches leave in a partial
+  // clone slow every command. A multi-pack index restores one lookup without touching a pack.
+  // A write would drop an existing index's bitmap and lands unused beside an incremental chain.
+  const indexFetchedPacks = Effect.fn("GitVcsDriver.indexFetchedPacks")(function* (
+    gitCommonDir: string,
+    cwd: string,
+    config: string,
+  ) {
+    if ([...config.matchAll(/^core\.multipackindex (.*)$/gm)].at(-1)?.[1] === "false") return;
+    const packDir = path.join(gitCommonDir, "objects", "pack");
+    const names = yield* fileSystem.readDirectory(packDir);
+    // count-objects -v checks every loose object against every pack before the first index exists.
+    const packs = names.filter((name) => name.startsWith("pack-") && name.endsWith(".pack")).length;
+    if (
+      packs <= FETCHED_OBJECTS_PACK_LIMIT ||
+      names.some((name) => name.startsWith("multi-pack-index-") && name.endsWith(".bitmap"))
+    ) {
+      return;
+    }
+    // The header is "MIDX", four one-byte fields, then the big-endian count of packs it lists.
+    const indexed = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(path.join(packDir, "multi-pack-index"), { flag: "r" });
+        const header = new Uint8Array(12);
+        if (Number(yield* file.read(header)) < header.length) return 0;
+        const view = new DataView(header.buffer);
+        return view.getUint32(0) === 0x4d_49_44_58 ? view.getUint32(8) : 0;
+      }),
+    ).pipe(Effect.orElseSucceed(() => 0));
+    if (packs - indexed <= FETCHED_OBJECTS_PACK_LIMIT) return;
+    // Git leaves the directory behind when it converts a chain to a single index.
+    const chain = path.join(packDir, "multi-pack-index.d", "multi-pack-index-chain");
+    if (yield* fileSystem.exists(chain)) return;
+    yield* runGit(
+      "GitVcsDriver.indexFetchedPacks",
+      cwd,
+      ["--git-dir", gitCommonDir, "multi-pack-index", "write"],
+      { timeoutMs: Duration.toMillis(FETCHED_OBJECTS_REPACK_TIMEOUT), raisesOomScore: true },
+    );
+  });
+
   // T3's Git never starts auto maintenance (`SERVER_GIT_CONFIG`), so nothing else packs what
   // background fetches add. A geometric repack merges loose objects and small packs and leaves
   // a large pack alone, unlike that maintenance's full rewrite. It corrupted repositories before
@@ -2274,6 +2315,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitCommonDir: string,
   ) {
     const cwd = path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+    if (!(yield* gitAtLeast(cwd, 41))) return;
+    if (!(yield* gitAtLeast(cwd, 53))) {
+      // Only `git config` honors GIT_CONFIG. Read the same settings as repack and multi-pack-index.
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+      if (hostPlatform === "win32") {
+        for (const key of Object.keys(yield* HostProcess.Environment)) {
+          if (key.toUpperCase() === "GIT_CONFIG") env[key] = undefined;
+        }
+      }
+      const { stdout: config } = yield* executeGit(
+        "GitVcsDriver.repackFetchedObjects.config",
+        cwd,
+        [
+          "--git-dir",
+          gitCommonDir,
+          "config",
+          "--type=bool-or-str",
+          "--get-regexp",
+          "^(extensions\\.partialclone|remote\\..+\\.(promisor|partialclonefilter)|core\\.multipackindex)$",
+        ],
+        { allowNonZeroExit: true, env },
+      );
+      if (
+        /^(extensions\.partialclone .|remote\..+\.(promisor true$|partialclonefilter ))/m.test(
+          config,
+        )
+      ) {
+        return yield* indexFetchedPacks(gitCommonDir, cwd, config);
+      }
+    }
     const counts = yield* runGitStdout("GitVcsDriver.repackFetchedObjects.count", cwd, [
       "--git-dir",
       gitCommonDir,
@@ -2283,7 +2354,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const packs = Number(/^packs: (\d+)$/m.exec(counts)?.[1] ?? 0);
     const loose = Number(/^count: (\d+)$/m.exec(counts)?.[1] ?? 0);
     if (packs <= FETCHED_OBJECTS_PACK_LIMIT && loose <= FETCHED_OBJECTS_LOOSE_LIMIT) return;
-    if (!(yield* gitAtLeast(cwd, 41))) return;
     yield* runGit(
       "GitVcsDriver.repackFetchedObjects",
       cwd,
