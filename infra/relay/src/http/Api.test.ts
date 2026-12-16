@@ -884,6 +884,8 @@ describe("relay environment unlink", () => {
           deprovision: (request) =>
             Effect.sync(() => {
               expect(request.target).toBe(deprovisionTarget);
+              // The revoked host's connector would otherwise block the tunnel delete.
+              expect(request.forceDisconnect).toBe(true);
               calls.push("deprovision");
               return true;
             }),
