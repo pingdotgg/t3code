@@ -224,11 +224,12 @@ export class IssueService extends Context.Service<
       projectId: ProjectId,
       select?: { readonly key?: string | undefined; readonly scope?: string | undefined },
     ) => Effect.Effect<IssueScopeRef & { readonly host: string }, IssueError>;
-    /** The workspace a standalone tracker's issue URL names; undefined for a git host's. */
-    readonly issueWorkspace: (
+    /** Reads a standalone tracker's issue URLs, which name the workspace; null for a git host. */
+    readonly issueUrlParser: (
       tracker: IssueTrackerKind,
-      url: string,
-    ) => Effect.Effect<string | undefined>;
+    ) => Effect.Effect<
+      ((url: string) => { readonly workspace: string; readonly scope: string } | null) | null
+    >;
     /**
      * Resolve through a matching project, preferring `preferredProjectId`; other scopes are read-only.
      * A standalone link with no project bound to its tracker resolves through `preferredProjectId`,
@@ -889,24 +890,11 @@ const make = Effect.gen(function* () {
     }
     const named = select?.scope?.trim().toLowerCase();
     const prefix = select?.key?.toLowerCase();
-    const bound =
+    const own =
       named === undefined
-        ? supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`))
+        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
+          supported[0])
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
-    if (bound !== undefined) {
-      return { projectId, tracker: bound.tracker, host: bound.host, scope: bound.scope };
-    }
-    // A standalone tracker's key names its team or project, bound to this project or not.
-    const keyScope = /^([a-z][a-z0-9_]*)-[1-9][0-9]*$/i.exec(select?.key?.trim() ?? "")?.[1];
-    const standalone =
-      named === undefined && keyScope !== undefined
-        ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
-        : undefined;
-    if (standalone !== undefined && keyScope !== undefined) {
-      const { tracker, host } = standalone;
-      return { projectId, tracker, host, scope: keyScope.toUpperCase() };
-    }
-    const own = named === undefined ? supported[0] : undefined;
     if (own === undefined) {
       return yield* new IssueOperationError({
         operation: "scope",
@@ -917,14 +905,16 @@ const make = Effect.gen(function* () {
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
   });
 
-  const issueWorkspace: IssueService["Service"]["issueWorkspace"] = (tracker, url) =>
+  const issueUrlParser: IssueService["Service"]["issueUrlParser"] = (tracker) =>
     registry.get(tracker).pipe(
-      Effect.map((api) => {
-        const parsed = parseUrl(url);
-        return api === null || parsed === null || !isStandaloneIssueTracker(api)
-          ? undefined
-          : (api.parseIssueUrl(parsed)?.workspace ?? undefined);
-      }),
+      Effect.map((api) =>
+        api === null || !isStandaloneIssueTracker(api)
+          ? null
+          : (url: string) => {
+              const parsed = parseUrl(url);
+              return parsed === null ? null : api.parseIssueUrl(parsed);
+            },
+      ),
     );
 
   /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
@@ -1102,7 +1092,7 @@ const make = Effect.gen(function* () {
     setState: interactive(traced("setState", setState)),
     react: interactive(traced("react", react)),
     projectScope,
-    issueWorkspace,
+    issueUrlParser,
     resolveUrl,
   });
 });

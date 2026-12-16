@@ -2,7 +2,6 @@ import {
   IssueOperationError,
   threadIssueKeysEqual,
   type IssueDetail,
-  type IssueError,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
@@ -147,36 +146,17 @@ const make = Effect.gen(function* () {
     key: target.key,
   });
 
-  /**
-   * The thread's link to the target. A link's identity does not name a standalone tracker's
-   * workspace, where team keys repeat, so its stored URL must name the target's. A key linked
-   * before its own team was honored may be stored under the project's.
-   */
-  const findLink = Effect.fn("IssuesToolkit.findLink")(function* (
+  /** The thread's links to the target's key under any scope: one may be stored under the project's. */
+  const sameKeyLinks = (
     thread: Pick<OrchestrationV2ThreadShell, "issues">,
     target: ResolvedTarget,
-    targetUrl: Effect.Effect<string, IssueError>,
-  ) {
-    const links = thread.issues ?? [];
-    const candidates = [
-      ...links.filter((link) => threadIssueKeysEqual(link, target)),
-      ...links.filter(
-        (link) =>
-          link.tracker === target.tracker &&
-          link.host === target.host &&
-          link.key === target.key &&
-          !threadIssueKeysEqual(link, target) &&
-          link.key.toLowerCase().startsWith(`${target.scope.toLowerCase()}-`),
-      ),
-    ];
-    if (candidates.length === 0) return undefined;
-    const stored = yield* Effect.forEach(candidates, (link) =>
-      issues.issueWorkspace(link.tracker, link.url),
+  ) =>
+    (thread.issues ?? []).filter(
+      (link) =>
+        link.tracker === target.tracker &&
+        link.host.toLowerCase() === target.host.toLowerCase() &&
+        link.key.trim() === target.key.trim(),
     );
-    if (stored.every((workspace) => workspace === undefined)) return candidates[0];
-    const workspace = yield* issues.issueWorkspace(target.tracker, yield* targetUrl);
-    return candidates.find((_, index) => workspace !== undefined && stored[index] === workspace);
-  });
 
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
@@ -316,21 +296,47 @@ const make = Effect.gen(function* () {
         // Reading the issue proves it exists and names it for the thread's row.
         const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
         const url = target.url ?? issue.url;
-        const existing = yield* findLink(thread, target, Effect.succeed(url));
+        // A Linear or Jira issue's URL names its own team or project, whichever this project
+        // binds, and its workspace, which the link's identity does not: team keys repeat.
+        const parse = yield* issues.issueUrlParser(target.tracker);
+        const own = parse?.(url) ?? null;
+        const ref = { ...refOf(target), scope: own?.scope ?? target.scope };
+        const links = sameKeyLinks(thread, target);
+        const exact = links.find((link) => threadIssueKeysEqual(link, ref));
+        if (
+          exact !== undefined &&
+          own !== null &&
+          parse?.(exact.url)?.workspace !== own.workspace
+        ) {
+          return yield* new IssueOperationError({
+            operation: "link",
+            detail: `This thread already links ${exact.displayKey} from another workspace: ${exact.url}`,
+          });
+        }
+        const existing =
+          exact ??
+          (own === null
+            ? undefined
+            : links.find((link) => parse?.(link.url)?.workspace === own.workspace));
         if (existing !== undefined) {
-          return { ...identityOf(target), url: existing.url, alreadyLinked: true };
+          return {
+            ...identityOf(target),
+            scope: existing.scope,
+            url: existing.url,
+            alreadyLinked: true,
+          };
         }
         const { alreadyLinked } = yield* threadIssues
           .link({
             threadId: thread.id,
-            ref: refOf(target),
+            ref,
             url,
             displayKey: issue.displayKey,
             title: issue.title,
             source: "agent",
           })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url, alreadyLinked };
+        return { ...identityOf(target), scope: ref.scope, url, alreadyLinked };
       }),
     ),
     unlink_issue: writesThread((input) =>
@@ -340,18 +346,24 @@ const make = Effect.gen(function* () {
           ...input,
           projectId: input.projectId ?? thread.projectId,
         });
-        const existing = yield* findLink(
-          thread,
-          target,
-          target.url === null
-            ? issues.linkMetadata(refOf(target)).pipe(Effect.map((issue) => issue.url))
-            : Effect.succeed(target.url),
-        );
+        const parse = yield* issues.issueUrlParser(target.tracker);
+        const targetUrl = target.url;
+        // A Linear or Jira key's link may sit under its own team rather than the project's. Without
+        // a URL, the link's workspace is the account of the project it was read through.
+        const existing =
+          sameKeyLinks(thread, target).find((link) => threadIssueKeysEqual(link, target)) ??
+          (parse === null
+            ? undefined
+            : sameKeyLinks(thread, target).find((link) =>
+                targetUrl === null
+                  ? link.projectId === target.projectId && parse(link.url) !== null
+                  : parse(link.url)?.workspace === parse(targetUrl)?.workspace,
+              ));
         if (existing === undefined) return { ...identityOf(target), wasLinked: false };
         const { wasLinked } = yield* threadIssues
           .unlink({ threadId: thread.id, key: existing })
           .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        return { ...identityOf(target), scope: existing.scope, url: existing.url, wasLinked };
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>
