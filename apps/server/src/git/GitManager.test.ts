@@ -4154,6 +4154,42 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ).toEqual([true]);
       expect(newActions).toEqual([]);
 
+      // A form submitted after preflight wins the race. Re-read once and never submit again.
+      for (const candidate of [open, intoDevelop]) {
+        const { service } = createFakeSourceControlProvider({ prListSequence: [[], [candidate]] });
+        let writes = 0;
+        const racing = yield* makeManager({
+          sourceControlProvider: {
+            ...service,
+            createChangeRequest: (input) => {
+              writes++;
+              return Effect.fail(
+                new SourceControlProviderFailure({
+                  provider: service.kind,
+                  operation: "createChangeRequest",
+                  cwd: input.cwd,
+                  detail: "A pull request already exists for owner:feature/unpushed.",
+                }),
+              );
+            },
+          },
+        });
+        const attempt = racing.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          baseBranch: "main",
+        });
+        if (candidate === open)
+          expect(yield* attempt).toMatchObject({ status: "opened_existing", number: 7 });
+        else
+          expect(yield* Effect.flip(attempt)).toMatchObject({
+            cause: { detail: expect.stringContaining("already exists") },
+          });
+        expect(writes).toBe(1);
+      }
+
       // A host failure after the push says the branch was pushed, and a retry that none was needed.
       NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");
       yield* runGit(repoDir, ["add", "limited.txt"]);
