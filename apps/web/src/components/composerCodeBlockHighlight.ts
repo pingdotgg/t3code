@@ -1,5 +1,6 @@
 import { Extension } from "@tiptap/core";
 import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
+import { ReplaceStep } from "@tiptap/pm/transform";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
@@ -60,10 +61,29 @@ export function composerCodeBlockHighlight(options: {
             // A swapped-in draft may hold fences already cached, which no tokenization repaints.
             init: (_config, state) =>
               buildDecorations(state, cache, options.resolveTheme(), DecorationSet.empty),
-            apply(transaction, value, _oldState, newState) {
+            apply(transaction, value, oldState, newState) {
               const mapped = value.map(transaction.mapping, transaction.doc);
-              if (!transaction.docChanged && !transaction.getMeta(composerCodeBlockHighlightKey)) {
-                return mapped;
+              if (!transaction.getMeta(composerCodeBlockHighlightKey)) {
+                if (!transaction.docChanged) return mapped;
+                // A text edit within one paragraph cannot touch a top-level fence. Its
+                // mapped spans already have the right offsets, even after a long paste.
+                const step = transaction.steps[0];
+                if (
+                  transaction.steps.length === 1 &&
+                  step instanceof ReplaceStep &&
+                  step.slice.openStart === 0 &&
+                  step.slice.openEnd === 0 &&
+                  (step.slice.size === 0 ||
+                    (step.slice.content.childCount === 1 && step.slice.content.firstChild?.isText))
+                ) {
+                  const from = oldState.doc.resolve(step.from);
+                  if (
+                    from.parent.type.name === "paragraph" &&
+                    from.sameParent(oldState.doc.resolve(step.to))
+                  ) {
+                    return mapped;
+                  }
+                }
               }
               return buildDecorations(newState, cache, options.resolveTheme(), mapped);
             },
