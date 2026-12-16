@@ -271,6 +271,43 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it("merges a Grok Build login and the same xAI account on a hub into one entry", () => {
+    const grokBuild = provider({
+      driver: ProviderDriverKind.make("cursor"),
+      instanceId: ProviderInstanceId.make("cursor"),
+      displayName: "Grok Build",
+      auth: { status: "authenticated", email: "same@example.com" },
+      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 69 }] },
+    });
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("env-a"),
+          {
+            ...laptop,
+            serverConfig: {
+              providers: [grokBuild],
+              usageLimitSources: [
+                {
+                  ...source,
+                  accounts: [
+                    {
+                      id: "xai-same@example.com.json",
+                      driver: ProviderDriverKind.make("grok"),
+                      email: "same@example.com",
+                      usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 69 }] },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      ]),
+    );
+    expect(accounts).toHaveLength(1);
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
