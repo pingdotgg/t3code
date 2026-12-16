@@ -1201,10 +1201,10 @@ index 0000000000000000000000000000000000000000..5aba779329fe729de60eb40cac4acc16
 +}
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e597daad1b
+index 0000000000000000000000000000000000000000..7eb6e7ae25a4be5f79b4c3bf49944afea0dd2ccd
 --- /dev/null
 +++ b/android/src/main/java/com/margelo/nitro/navigation/DockedTabBar.kt
-@@ -0,0 +1,606 @@
+@@ -0,0 +1,626 @@
 +package com.margelo.nitro.navigation
 +
 +import android.animation.ValueAnimator
@@ -1300,6 +1300,23 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +  }
 +
 +  private fun dp(value: Float): Float = value * resources.displayMetrics.density
++
++  private var pillWidthDp = PILL_WIDTH_DP
++  private var pillHeightDp = PILL_HEIGHT_DP
++
++  /** A shorter row and pill, for the bar at the bottom of a split's sidebar. */
++  var compact = false
++    set(value) {
++      if (field == value) return
++      field = value
++      pillWidthDp = if (value) COMPACT_PILL_WIDTH_DP else PILL_WIDTH_DP
++      pillHeightDp = if (value) COMPACT_PILL_HEIGHT_DP else PILL_HEIGHT_DP
++      row.layoutParams.height = dp(barHeightDp).roundToInt()
++      row.requestLayout()
++      invalidate()
++    }
++
++  val barHeightDp: Float get() = if (compact) COMPACT_BAR_HEIGHT_DP else BAR_HEIGHT_DP
 +
 +  fun setColors(next: Colors) {
 +    colors = next
@@ -1506,16 +1523,16 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +  private fun updateFillPath() {
 +    fillPath.reset()
 +    val centerY = row.top + row.height / 2f
-+    val halfHeight = dp(PILL_HEIGHT_DP / 2)
++    val halfHeight = dp(pillHeightDp / 2)
 +    if (!pillCenter.isNaN()) {
-+      val halfWidth = dp(PILL_WIDTH_DP / 2) * pillScale
++      val halfWidth = dp(pillWidthDp / 2) * pillScale
 +      val h = halfHeight * pillScale
 +      rect.set(pillCenter - halfWidth, centerY - h, pillCenter + halfWidth, centerY + h)
 +      fillPath.addRoundRect(rect, h, h, Path.Direction.CW)
 +    }
 +    if (pressProgress > 0f) {
 +      val scale = ENTER_SCALE + (1f - ENTER_SCALE) * pressProgress
-+      val halfWidth = dp(PILL_WIDTH_DP / 2) * scale
++      val halfWidth = dp(pillWidthDp / 2) * scale
 +      val h = halfHeight * scale
 +      rect.set(pressCenter - halfWidth, centerY - h, pressCenter + halfWidth, centerY + h)
 +      fillPath.addRoundRect(rect, h, h, Path.Direction.CW)
@@ -1527,18 +1544,18 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +    val c = colors ?: return
 +    updateFillPath()
 +    val centerY = row.top + row.height / 2f
-+    val halfHeight = dp(PILL_HEIGHT_DP / 2)
++    val halfHeight = dp(pillHeightDp / 2)
 +    paint.color = c.indicator
 +    val baseAlpha = paint.alpha
 +    if (outgoing in items.indices && outgoingAlpha > 0f) {
 +      val center = slotCenter(outgoing)
-+      val halfWidth = dp(PILL_WIDTH_DP / 2)
++      val halfWidth = dp(pillWidthDp / 2)
 +      paint.alpha = (baseAlpha * outgoingAlpha).roundToInt()
 +      rect.set(center - halfWidth, centerY - halfHeight, center + halfWidth, centerY + halfHeight)
 +      canvas.drawRoundRect(rect, halfHeight, halfHeight, paint)
 +    }
 +    if (!pillCenter.isNaN()) {
-+      val halfWidth = dp(PILL_WIDTH_DP / 2) * pillScale
++      val halfWidth = dp(pillWidthDp / 2) * pillScale
 +      val h = halfHeight * pillScale
 +      paint.alpha = (baseAlpha * pillAlpha).roundToInt()
 +      rect.set(pillCenter - halfWidth, centerY - h, pillCenter + halfWidth, centerY + h)
@@ -1546,7 +1563,7 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +    }
 +    if (pressProgress > 0f) {
 +      val scale = ENTER_SCALE + (1f - ENTER_SCALE) * pressProgress
-+      val halfWidth = dp(PILL_WIDTH_DP / 2) * scale
++      val halfWidth = dp(pillWidthDp / 2) * scale
 +      val h = halfHeight * scale
 +      paint.alpha = (baseAlpha * pressProgress).roundToInt()
 +      rect.set(pressCenter - halfWidth, centerY - h, pressCenter + halfWidth, centerY + h)
@@ -1772,7 +1789,7 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +    val margin = dp(8f)
 +    val maxX = (tooltipHost.width - width - margin).coerceAtLeast(margin)
 +    view.translationX = (centerX - width / 2f).coerceIn(margin, maxX)
-+    view.translationY = bar[1] - host[1] + row.top + row.height / 2f - dp(PILL_HEIGHT_DP / 2) - dp(8f) - height
++    view.translationY = bar[1] - host[1] + row.top + row.height / 2f - dp(pillHeightDp / 2) - dp(8f) - height
 +    view.pivotX = (centerX - view.translationX).coerceIn(0f, width.toFloat())
 +    view.pivotY = height.toFloat()
 +  }
@@ -1807,6 +1824,9 @@ index 0000000000000000000000000000000000000000..f249f10e8caf88c8b4bdd71c010ef6e5
 +    private const val PILL_WIDTH_DP = 64f
 +    private const val ICON_DP = 20f
 +    private const val PILL_HEIGHT_DP = 40f
++    private const val COMPACT_BAR_HEIGHT_DP = 52f
++    private const val COMPACT_PILL_WIDTH_DP = 56f
++    private const val COMPACT_PILL_HEIGHT_DP = 32f
 +    private const val PILL_MS = 220L
 +    private const val BADGE_COLOR = 0xFFE5484D.toInt()
 +  }
@@ -2980,7 +3000,7 @@ index 2416276c830cd3ce814298512e18e1af3bb6133f..831917def9579ba28c014421607dbb3c
        val content = FragmentContainerView(AndroidHost.context)
        content.id = View.generateViewId()
 diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
-index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d4687024192d50 100644
+index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..1f86332dd19e23c304efcdf64da4fab371cd519b 100644
 --- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 +++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationTabs.kt
 @@ -1,27 +1,60 @@
@@ -3049,7 +3069,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
    override val nativeState: ViewState,
  ) : HybridNavigationTabsSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
    private var boundFragment: NitroFragment? = null
-@@ -31,10 +64,29 @@ private constructor(
+@@ -31,10 +64,31 @@ private constructor(
    private val screens = mutableListOf<HybridNavigationScreen>()
    private val listeners = mutableSetOf<Callback<(Double) -> Unit>>()
    private var selected = 0
@@ -3060,6 +3080,8 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +  private var insetTop = 0
 +  private var insetRight = 0
 +  private var insetBottom = 0
++  // Gesture navigation reserves no tappable space, so the sidebar's bar can sit in the bottom edge.
++  private var tappableBottom = 0
 +  private var imeVisible = false
 +  private var displayedTab: Fragment? = null
 +  private var previewing = false
@@ -3082,7 +3104,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
    }
  
    override var selectedIndex: Double
-@@ -45,35 +97,185 @@ private constructor(
+@@ -45,35 +99,188 @@ private constructor(
        selected = index
        updateBarSelection()
        updateScreens()
@@ -3105,7 +3127,9 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
 +      )
 +      val nextIme = insets.isVisible(WindowInsetsCompat.Type.ime())
++      val nextTappableBottom = insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom
 +      if (
++        tappableBottom != nextTappableBottom ||
 +        insetLeft != sys.left ||
 +        insetTop != sys.top ||
 +        insetRight != sys.right ||
@@ -3116,6 +3140,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +        insetTop = sys.top
 +        insetRight = sys.right
 +        insetBottom = sys.bottom
++        tappableBottom = nextTappableBottom
 +        imeVisible = nextIme
 +        updateChrome()
 +      }
@@ -3279,7 +3304,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
    }
  
    override fun attachTo(parent: HybridViewControllerSpec) {
-@@ -93,17 +295,15 @@ private constructor(
+@@ -93,17 +300,15 @@ private constructor(
      boundLifecycle = parent.fragment.lifecycle
      parent.fragment.lifecycle.addObserver(lifecycle)
      updateScreens()
@@ -3300,7 +3325,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
    }
  
    override fun onActivityDetached() {
-@@ -181,29 +381,222 @@ private constructor(
+@@ -181,29 +386,223 @@ private constructor(
    }
  
    private fun updateMenu() {
@@ -3361,7 +3386,8 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +    placeBar(inSidebar && showDockedBar)
 +    val sidebarPx = split?.sidebarWidthPx ?: 0
 +    val gutter = dp(CARD_GUTTER_DP)
-+    val barHeight = dp(DockedTabBar.BAR_HEIGHT_DP) + insetBottom
++    bar.compact = inSidebar && showDockedBar
++    val barHeight = dp(bar.barHeightDp) + tappableBottom
 +    val cardLeft = insetLeft + gutter
 +    val cardWidth = (sidebarPx - insetLeft - 2 * gutter).coerceAtLeast(0)
 +
@@ -3492,7 +3518,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +
 +  private fun styleDockedBar(palette: AndroidNavigationChrome.Palette, inSidebar: Boolean) {
 +    // Chrome updates run on every split change, a sidebar drag included; the bar only restyles when its look changes.
-+    val style = listOf(palette, inSidebar, insetLeft, insetRight, insetBottom)
++    val style = listOf(palette, inSidebar, insetLeft, insetRight, insetBottom, tappableBottom)
 +    if (style == dockedBarStyle) return
 +    dockedBarStyle = style
 +    if (inSidebar) {
@@ -3516,7 +3542,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
 +        tooltipForeground = palette.screenBg,
 +      ),
 +    )
-+    if (inSidebar) bar.setPadding(0, 0, 0, insetBottom) else bar.setPadding(insetLeft, 0, insetRight, insetBottom)
++    if (inSidebar) bar.setPadding(0, 0, 0, tappableBottom) else bar.setPadding(insetLeft, 0, insetRight, insetBottom)
 +  }
 +
 +  // The bar docks in the content column below the tabs, or floats over the split at the bottom of its sidebar.
@@ -3541,7 +3567,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
    }
  
    private fun updateScreens() {
-@@ -216,6 +609,12 @@ private constructor(
+@@ -216,6 +615,12 @@ private constructor(
      val active = screens.getOrNull(selected)?.fragment
      val transaction = manager.beginTransaction()
      transaction.setReorderingAllowed(true)
@@ -3554,7 +3580,7 @@ index 22f0b321ab2f55a6f9f1837c7004ed74c6985786..12514fcafeb50c4e0ba00cd8c2d46870
      for (fragment in manager.fragments) {
        if (fragment.id == content.id && fragment !in expected) transaction.remove(fragment)
      }
-@@ -231,45 +630,352 @@ private constructor(
+@@ -231,45 +636,352 @@ private constructor(
      }
      transaction.setPrimaryNavigationFragment(active)
      transaction.commitNow()
