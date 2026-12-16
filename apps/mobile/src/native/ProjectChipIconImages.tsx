@@ -4,16 +4,18 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { useRef, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
-import Svg, { Rect, Text } from "react-native-svg";
+import Svg, { Rect, SvgXml, Text } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { countGlyphs, projectIconColorClassNames, type ProjectIconGlyph } from "../lib/projectIcon";
 
 const TILE_SIZE = 48;
 
+type TileContent = ProjectIconGlyph | { readonly kind: "svg"; readonly xml: string };
+
 interface PendingTile {
   readonly key: string;
-  readonly glyph: ProjectIconGlyph;
+  readonly content: TileContent;
   readonly promise: Promise<string>;
   readonly resolve: (uri: string) => void;
   readonly reject: () => void;
@@ -34,7 +36,7 @@ function decodeGlyphKey(key: string): ProjectIconGlyph {
   return kind === "emoji" ? { kind: "emoji", emoji: text } : { kind: "monogram", text, color };
 }
 
-function rasterize(key: string): Promise<string> {
+function rasterize(key: string, content: () => TileContent): Promise<string> {
   const existing = tiles.get(key);
   if (existing) return existing.promise;
   let resolve!: (uri: string) => void;
@@ -43,7 +45,7 @@ function rasterize(key: string): Promise<string> {
     resolve = done;
     reject = fail;
   });
-  const tile = { key, glyph: decodeGlyphKey(key), promise, resolve, reject };
+  const tile = { key, content: content(), promise, resolve, reject };
   tiles.set(key, tile);
   pendingTiles = [...pendingTiles, tile];
   queueMicrotask(notify);
@@ -81,10 +83,32 @@ class ProjectGlyphRasterizeError extends Schema.TaggedError<ProjectGlyphRasteriz
 export const projectGlyphImageAtom = Atom.family((key: string) =>
   Atom.make(
     Effect.tryPromise({
-      try: () => rasterize(key),
+      try: () => rasterize(key, () => decodeGlyphKey(key)),
       catch: (cause) => new ProjectGlyphRasterizeError({ key, cause }),
     }),
   ).pipe(Atom.keepAlive, Atom.withLabel(`mobile-project-glyph-image:${key}`)),
+);
+
+const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
+
+export const isSvgDataUrl = (uri: string) => uri.startsWith(SVG_DATA_URL_PREFIX);
+
+// Native chip renderers decode only bitmaps, so SVG favicons are drawn to PNG first.
+export const projectSvgImageAtom = Atom.family((uri: string) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: () =>
+        rasterize(`svg:${uri}`, () => ({
+          kind: "svg",
+          xml: new TextDecoder().decode(
+            Uint8Array.from(atob(uri.slice(SVG_DATA_URL_PREFIX.length)), (character) =>
+              character.charCodeAt(0),
+            ),
+          ),
+        })),
+      catch: (cause) => new ProjectGlyphRasterizeError({ key: uri, cause }),
+    }),
+  ).pipe(Atom.keepAlive, Atom.withLabel("mobile-project-svg-image")),
 );
 
 export function ProjectChipIconRasterizer() {
@@ -115,21 +139,28 @@ function GlyphCapture(props: { readonly tile: PendingTile }) {
       pointerEvents="none"
       style={{ position: "absolute", left: -TILE_SIZE * 4, top: 0, opacity: 0 }}
     >
-      <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
-        {props.tile.glyph.kind === "emoji" ? (
-          <Text
-            x={TILE_SIZE / 2}
-            y={TILE_SIZE * 0.8}
-            textAnchor="middle"
-            fontSize={TILE_SIZE * 0.8}
-          >
-            {props.tile.glyph.emoji}
-          </Text>
-        ) : (
-          <MonogramTile text={props.tile.glyph.text} color={props.tile.glyph.color} />
-        )}
-      </Svg>
+      {props.tile.content.kind === "svg" ? (
+        <SvgXml
+          xml={props.tile.content.xml}
+          override={{ ref: capture, width: TILE_SIZE, height: TILE_SIZE }}
+          onError={() => queueMicrotask(() => finish(props.tile, undefined))}
+        />
+      ) : (
+        <Svg ref={capture} width={TILE_SIZE} height={TILE_SIZE}>
+          <GlyphTile glyph={props.tile.content} />
+        </Svg>
+      )}
     </View>
+  );
+}
+
+function GlyphTile(props: { readonly glyph: ProjectIconGlyph }) {
+  return props.glyph.kind === "emoji" ? (
+    <Text x={TILE_SIZE / 2} y={TILE_SIZE * 0.8} textAnchor="middle" fontSize={TILE_SIZE * 0.8}>
+      {props.glyph.emoji}
+    </Text>
+  ) : (
+    <MonogramTile text={props.glyph.text} color={props.glyph.color} />
   );
 }
 
