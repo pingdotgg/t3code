@@ -12,12 +12,12 @@ The activity log shows what an agent is doing during a turn—shell commands, fi
 
 Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Settings → Appearance → Tool calls in chat** (mobile) to reduce noise in the conversation. This setting applies per device or browser.
 
-| Mode                   | Behavior                                                                                                                                                  |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Show all** (default) | Shows all tool calls and summaries.                                                                                                                       |
-| **Hide successful**    | Shows a call while it runs and keeps it only if it fails.                                                                                                 |
-| **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                       |
-| **Zen**                | Also hides intermediate agent messages, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer). |
+| Mode                   | Behavior                                                                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Show all** (default) | Shows all tool calls and summaries.                                                                                                                                                        |
+| **Hide successful**    | Shows a call while it runs and keeps it only if it fails.                                                                                                                                  |
+| **Hide all**           | Hides every tool call and shows **Thinking** while the agent works.                                                                                                                        |
+| **Zen**                | Also hides intermediate agent messages, showing only your prompt and the agent's final reply once the turn ends (plus any reply finished before a steer or written before an HTML render). |
 
 Approvals, questions, and errors are always shown. On web and desktop, opening Find temporarily reveals hidden intermediate messages.
 
