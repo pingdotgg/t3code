@@ -566,7 +566,10 @@ export const GuestView = Html.component({
         h.header
           .class("flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5")
           .children(
-            h.h1.class("min-w-0 flex-1 truncate text-sm font-medium").children(view.title),
+            h.h1
+              .class("min-w-0 flex-1 truncate text-sm font-medium")
+              .attr("dir", textDirection(view.title))
+              .children(view.title),
             h.span
               .class("shrink-0 text-xs text-muted-foreground tabular-nums")
               .children(formatGuestExpiry(view.expiresAt, nowMs, m)),
@@ -671,7 +674,10 @@ export const GuestView = Html.component({
                             "flex h-9 min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-background/70 ps-2 pe-1 text-sm",
                           )
                           .children(
-                            h.span.class("max-w-40 truncate").children(file.name),
+                            h.span
+                              .class("max-w-40 truncate")
+                              .attr("dir", textDirection(file.name))
+                              .children(file.name),
                             Button(h, {
                               variant: "ghost-muted",
                               size: "icon-xs",
