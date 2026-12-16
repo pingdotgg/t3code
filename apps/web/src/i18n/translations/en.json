@@ -8535,6 +8535,7 @@
   ],
   "536d19946cd9f550": "The current titles already fit these threads.",
   "086b6cef06dbbd41": "Those titles already fit their threads.",
+  "e336cce974758b7b": "macOS may be blocking T3 Code from your local network. Turn on T3 Code in System Settings → Privacy & Security → Local Network. If it is already on, turn it off and on again.",
   "5bbacca51fb6de81": ["Could not prepare the SSH environment: ", ["message"]],
   "7961921fa0027283": "The SSH environment did not issue a pairing credential.",
   "5f186df546f1f73c": [
@@ -15488,7 +15489,6 @@
   "ecf6d25bd856417f": "Environment connected",
   "3b10ff2dab001152": [["environment"], " can now be reached over SSH ", ["host"], "."],
   "21dd63edce4ce9e5": [["host"], " is ready over an SSH-managed tunnel."],
-  "e336cce974758b7b": "macOS may be blocking T3 Code from your local network. Turn on T3 Code in System Settings → Privacy & Security → Local Network. If it is already on, turn it off and on again.",
   "1ccb63be368ad475": [["environment"], " now has another way to connect."],
   "51b74d20061e5f02": "PAIRCODE",
   "4a3e39e3a6861334": "Could not add the route.",
