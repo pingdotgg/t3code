@@ -2929,6 +2929,95 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect.each(["a parked-worker poll", "a tool change"] as const)(
+    "wakes a worker the settlement scan found at work when %s overlaps it",
+    (overlap) =>
+      Effect.gen(function* () {
+        const settleReadEntered = yield* Deferred.make<void>();
+        const releaseSettleRead = yield* Deferred.make<void>();
+        const startupRead = yield* Deferred.make<void>();
+        let phase: "first" | "startup" | "settle" | "after" = "first";
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("parkedOverlap.onPrompt")(function* (_payload, _options, ctrl) {
+              if (phase === "first") {
+                for (const [id, name] of [
+                  ["call_a", "worker-a"],
+                  ["call_b", "worker-b"],
+                ] as const) {
+                  yield* ctrl.emitSessionUpdate(
+                    normalizeAntigravitySessionUpdate({
+                      sessionId: SESSION_ID,
+                      update: swarmAddTool(id, name, name, "completed", name),
+                    }).update,
+                  );
+                }
+                return END_TURN;
+              }
+              yield* Deferred.await(startupRead);
+              phase = "settle";
+              return END_TURN;
+            }),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: ({ parkedChildrenOnly }) =>
+              Effect.gen(function* () {
+                if (parkedChildrenOnly === true) {
+                  return { atWork: [], parked: [], ended: ["call_a"] };
+                }
+                if (phase === "startup") yield* Deferred.succeed(startupRead, undefined);
+                if (phase === "after") return { atWork: ["call_b"], parked: ["call_a"], ended: [] };
+                if (phase !== "settle") {
+                  return { atWork: [], parked: ["call_a"], ended: [] };
+                }
+                phase = "after";
+                // B picked up a new instruction since the last scan.
+                yield* Deferred.succeed(settleReadEntered, undefined);
+                yield* Deferred.await(releaseSettleRead);
+                return { atWork: ["call_b"], parked: ["call_a"], ended: [] };
+              }),
+            toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
+          },
+        });
+        const statusOf = (nativeId: string) =>
+          agy.harness.subagents().find((subagent) => subagent.nativeTaskRef?.nativeId === nativeId);
+
+        const turn1 = yield* agy.thread.startTurn("start workers");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        assert.deepInclude(statusOf("call_a"), { status: "idle", parked: true });
+        assert.equal(statusOf("call_b")?.status, "idle");
+
+        phase = "startup";
+        yield* Queue.clear(agy.promptSettledWithBackgroundWork);
+        yield* agy.thread.startTurn("continue");
+        yield* Deferred.await(settleReadEntered);
+        if (overlap === "a parked-worker poll") {
+          // The parked-only poll reports A killed while the settlement scan is still reading.
+          yield* agy.pollParkedSubagents;
+          yield* agy.harness.awaitEventOf(
+            "subagent.updated",
+            (e) => e.subagent.nativeTaskRef?.nativeId === "call_a" && e.subagent.parked !== true,
+          );
+        } else {
+          yield* agy.send(
+            u.tc("call_post", "Run post_message", "other", "completed", { text: "@worker-b go" }),
+          );
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.id.includes("call_post") && e.turnItem.status === "completed",
+          );
+        }
+        yield* Deferred.succeed(releaseSettleRead, undefined);
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.nativeTaskRef?.nativeId === "call_b" && e.subagent.status === "running",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect.each([
     { ending: "Stop", cancels: 1, status: "interrupted" },
     { ending: "a new message", cancels: 0, status: "interrupted" },

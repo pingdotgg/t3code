@@ -6564,7 +6564,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     );
                     if (turn !== null) {
                       if (turn.nativeThreadId === sessionId) {
-                        turn.lastAppliedOutlivingReadSequence = ++turn.outlivingReadSequence;
                         yield* applyOutlivingSubagentsReport(turn, unchanged, reported, false);
                       }
                       return;
@@ -12965,18 +12964,29 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                         }),
                       );
                       if (Option.isNone(pre) || pre.value._tag === "Skip") return;
-                      const outlivingRead = yield* readOutlivingSubagentsOffPermit(
-                        pre.value.snapshot,
-                      );
-                      yield* runRuntimeCallbackAtGeneration(
-                        settle.generation,
-                        Effect.gen(function* () {
-                          if (context.finalized || followsAgentWorkState || superseded()) {
-                            return;
-                          }
-                          yield* settlePromptAfterReconcile(settledStatus, outlivingRead);
-                        }),
-                      );
+                      let snapshot = pre.value.snapshot;
+                      while (true) {
+                        const outlivingRead = yield* readOutlivingSubagentsOffPermit(snapshot);
+                        const next = yield* runRuntimeCallbackAtGeneration(
+                          settle.generation,
+                          Effect.gen(function* () {
+                            if (context.finalized || followsAgentWorkState || superseded()) {
+                              return undefined;
+                            }
+                            // A tool change invalidated this read; settle only on a fresh scan.
+                            if (snapshot.readSequence < context.lastAppliedOutlivingReadSequence) {
+                              const fresh = yield* snapshotOutlivingSubagentRead(context, true);
+                              if (fresh !== undefined) return fresh;
+                              yield* settlePromptAfterReconcile(settledStatus, undefined);
+                              return undefined;
+                            }
+                            yield* settlePromptAfterReconcile(settledStatus, outlivingRead);
+                            return undefined;
+                          }),
+                        );
+                        if (Option.isNone(next) || next.value === undefined) return;
+                        snapshot = next.value;
+                      }
                     }),
                   );
                 }),
