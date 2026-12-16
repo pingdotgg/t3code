@@ -445,6 +445,12 @@ function createEnvThreadsTracker() {
     previous: undefined,
     next: undefined,
   };
+  const clearDiff = () => {
+    diff.slot = -1;
+    diff.environmentId = undefined;
+    diff.previous = undefined;
+    diff.next = undefined;
+  };
   return {
     read(
       envIds: ReadonlyArray<EnvironmentId>,
@@ -464,10 +470,7 @@ function createEnvThreadsTracker() {
       currentThreads.length = envIds.length;
       if (sameEnvs && changedCount === 0) {
         diff.kind = "unchanged";
-        diff.slot = -1;
-        diff.environmentId = undefined;
-        diff.previous = undefined;
-        diff.next = undefined;
+        clearDiff();
         return diff;
       }
       if (sameEnvs && changedCount === 1) {
@@ -488,16 +491,14 @@ function createEnvThreadsTracker() {
         }
       }
       diff.kind = "changed";
-      diff.slot = -1;
-      diff.environmentId = undefined;
-      diff.previous = undefined;
-      diff.next = undefined;
+      clearDiff();
       return diff;
     },
     acceptReplacement() {
       if (diff.slot >= 0) {
         previousThreads[diff.slot] = currentThreads[diff.slot]!;
       }
+      clearDiff();
     },
     commit(envIds: ReadonlyArray<EnvironmentId>) {
       previousEnvs = envIds;
@@ -505,6 +506,7 @@ function createEnvThreadsTracker() {
       for (let i = 0; i < envIds.length; i += 1) {
         previousThreads[i] = currentThreads[i]!;
       }
+      clearDiff();
     },
     threadsAt(index: number): ReadonlyArray<OrchestrationV2ThreadShell> {
       return currentThreads[index]!;
@@ -534,6 +536,13 @@ function createScopedListEnvTracker() {
     environmentId: undefined,
     previous: undefined,
     next: undefined,
+  };
+  const clearDiff = () => {
+    diff.slot = -1;
+    diff.replacedIndex = -1;
+    diff.environmentId = undefined;
+    diff.previous = undefined;
+    diff.next = undefined;
   };
   return {
     read(
@@ -571,11 +580,7 @@ function createScopedListEnvTracker() {
       if (canFastPath) {
         if (changedCount === 0) {
           diff.kind = "unchanged";
-          diff.slot = -1;
-          diff.replacedIndex = -1;
-          diff.environmentId = undefined;
-          diff.previous = undefined;
-          diff.next = undefined;
+          clearDiff();
           return diff;
         }
         const prevThreads = previousThreads[changedSlot]!;
@@ -592,15 +597,12 @@ function createScopedListEnvTracker() {
         }
       }
       diff.kind = "changed";
-      diff.slot = -1;
-      diff.replacedIndex = -1;
-      diff.environmentId = undefined;
-      diff.previous = undefined;
-      diff.next = undefined;
+      clearDiff();
       return diff;
     },
     acceptReplacement() {
       if (diff.slot >= 0) previousThreads[diff.slot] = currentThreads[diff.slot]!;
+      clearDiff();
     },
     commit(envIds: ReadonlyArray<EnvironmentId>) {
       previousEnvs = envIds;
@@ -612,6 +614,7 @@ function createScopedListEnvTracker() {
         previousPhases[i] = currentPhases[i];
         previousThreads[i] = currentThreads[i]!;
       }
+      clearDiff();
     },
     requestsAt: (index: number) => currentRequests[index]!,
     phaseAt: (index: number) => currentPhases[index],
@@ -944,46 +947,53 @@ export function createEnvironmentThreadShellAtoms(input: {
     if (!copy) ungrouped.set(thread, (copy = { ...thread, group: null }));
     return copy;
   };
+  type EnvironmentThreadsState = {
+    readonly raw: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly groupsEnabled: boolean;
+    readonly hadGroup: boolean;
+  };
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previousRaw: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previousOutput: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previousGroupsEnabled: boolean | undefined;
-    let previousHadGroup = false;
-    return Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
+    const stateAtom = Atom.make((get): EnvironmentThreadsState => {
       const raw = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
       const groupsEnabled = get(input.threadGroupsEnabledAtom(environmentId));
+      const previous = Option.getOrNull(get.self<EnvironmentThreadsState>());
       let threads = raw;
+      let hadGroup = false;
       if (!groupsEnabled) {
-        const replacedIndex =
-          previousRaw !== undefined &&
-          previousOutput !== undefined &&
-          previousGroupsEnabled === false
-            ? getShellArrayReplacementIndex(previousRaw, raw)
-            : undefined;
-        if (replacedIndex !== undefined) {
-          const nextThread = raw[replacedIndex]!;
-          if (!previousHadGroup && !nextThread.group) {
-            threads = raw;
-          } else if (previousHadGroup && nextThread.group) {
-            threads = replaceThreadShellAt(
-              previousOutput!,
-              replacedIndex,
-              ungroupThread(nextThread),
-            );
+        if (previous !== null && !previous.groupsEnabled) {
+          if (previous.raw === raw) {
+            return previous;
+          }
+          const replacedIndex = getShellArrayReplacementIndex(previous.raw, raw);
+          if (replacedIndex !== undefined) {
+            const nextThread = raw[replacedIndex]!;
+            if (!previous.hadGroup && !nextThread.group) {
+              threads = raw;
+              hadGroup = false;
+            } else {
+              hadGroup = true;
+              threads = replaceThreadShellAt(
+                previous.output,
+                replacedIndex,
+                ungroupThread(nextThread),
+              );
+            }
           } else {
-            previousHadGroup = raw.some((thread) => thread.group);
-            threads = previousHadGroup ? raw.map(ungroupThread) : raw;
+            hadGroup = raw.some((thread) => thread.group);
+            threads = hadGroup ? raw.map(ungroupThread) : raw;
           }
         } else {
-          previousHadGroup = raw.some((thread) => thread.group);
-          threads = previousHadGroup ? raw.map(ungroupThread) : raw;
+          hadGroup = raw.some((thread) => thread.group);
+          threads = hadGroup ? raw.map(ungroupThread) : raw;
         }
-      } else {
-        previousHadGroup = false;
+      } else if (previous !== null && previous.groupsEnabled && previous.raw === raw) {
+        return previous;
       }
-      previousRaw = raw;
-      previousOutput = threads;
-      previousGroupsEnabled = groupsEnabled;
+      return { raw, output: threads, groupsEnabled, hadGroup };
+    });
+    return Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
+      const threads = get(stateAtom).output;
       // A family changes the list and its visibility filter together. Publish inside
       // the batch so subscribers never see new children with the old hidden keys.
       Atom.batch(() => get.setSelf(threads));
@@ -1087,42 +1097,53 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Parents with a task at work on another connected environment.
   const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
-  let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
-  let previousRemoteEnvs: ReadonlyArray<EnvironmentId> | undefined;
-  const previousRemoteConnected: boolean[] = [];
-  const previousRemoteThreads: Array<ReadonlyArray<OrchestrationV2ThreadShell> | undefined> = [];
-  const currentRemoteConnected: boolean[] = [];
-  const currentRemoteThreads: Array<ReadonlyArray<OrchestrationV2ThreadShell> | undefined> = [];
-  const remoteWorkAtom = Atom.make((get) => {
+  type RemoteWorkState = {
+    readonly output: ReadonlySet<string>;
+    envs: ReadonlyArray<EnvironmentId> | undefined;
+    readonly connected: boolean[];
+    readonly threads: Array<ReadonlyArray<OrchestrationV2ThreadShell> | undefined>;
+    readonly currentConnected: boolean[];
+    readonly currentThreads: Array<ReadonlyArray<OrchestrationV2ThreadShell> | undefined>;
+  };
+  const remoteWorkStateAtom = Atom.make((get): RemoteWorkState => {
+    const previous = Option.getOrNull(get.self<RemoteWorkState>());
+    const state: RemoteWorkState = previous ?? {
+      output: EMPTY_REMOTE_WORK,
+      envs: undefined,
+      connected: [],
+      threads: [],
+      currentConnected: [],
+      currentThreads: [],
+    };
     const envIds = get(enabledEnvironmentIdsAtom);
     const sameEnvs =
-      previousRemoteEnvs === envIds && previousRemoteConnected.length === envIds.length;
+      previous !== null && state.envs === envIds && state.connected.length === envIds.length;
     let connectedSame = sameEnvs;
     let changedCount = 0;
     let changedSlot = -1;
     for (let i = 0; i < envIds.length; i += 1) {
       const environmentId = envIds[i]!;
       const isConnected = get(input.connectionPhaseAtom(environmentId)) === "connected";
-      currentRemoteConnected[i] = isConnected;
-      if (connectedSame && previousRemoteConnected[i] !== isConnected) {
+      state.currentConnected[i] = isConnected;
+      if (connectedSame && state.connected[i] !== isConnected) {
         connectedSame = false;
       }
       const threads = isConnected ? get(environmentThreadsAtom(environmentId)) : undefined;
-      currentRemoteThreads[i] = threads;
-      if (connectedSame && previousRemoteThreads[i] !== threads) {
+      state.currentThreads[i] = threads;
+      if (connectedSame && state.threads[i] !== threads) {
         changedCount += 1;
         changedSlot = i;
       }
     }
-    currentRemoteConnected.length = envIds.length;
-    currentRemoteThreads.length = envIds.length;
+    state.currentConnected.length = envIds.length;
+    state.currentThreads.length = envIds.length;
     if (connectedSame) {
       if (changedCount === 0) {
-        return previousRemoteWork;
+        return state;
       }
       if (changedCount === 1) {
-        const prevThreads = previousRemoteThreads[changedSlot];
-        const nextThreads = currentRemoteThreads[changedSlot];
+        const prevThreads = state.threads[changedSlot];
+        const nextThreads = state.currentThreads[changedSlot];
         const replacedIndex =
           prevThreads !== undefined && nextThreads !== undefined
             ? getShellArrayReplacementIndex(prevThreads, nextThreads)
@@ -1133,20 +1154,20 @@ export function createEnvironmentThreadShellAtoms(input: {
             remoteWorkContribution(envId, prevThreads![replacedIndex]!) ===
             remoteWorkContribution(envId, nextThreads![replacedIndex]!)
           ) {
-            previousRemoteThreads[changedSlot] = nextThreads;
-            return previousRemoteWork;
+            state.threads[changedSlot] = nextThreads;
+            return state;
           }
         }
       }
     }
-    previousRemoteEnvs = envIds;
-    previousRemoteConnected.length = envIds.length;
-    previousRemoteThreads.length = envIds.length;
+    state.envs = envIds;
+    state.connected.length = envIds.length;
+    state.threads.length = envIds.length;
     let next: Set<string> | undefined;
     for (let i = 0; i < envIds.length; i += 1) {
-      previousRemoteConnected[i] = currentRemoteConnected[i]!;
-      const threads = currentRemoteThreads[i];
-      previousRemoteThreads[i] = threads;
+      state.connected[i] = state.currentConnected[i]!;
+      const threads = state.currentThreads[i];
+      state.threads[i] = threads;
       if (threads === undefined) continue;
       const environmentId = envIds[i]!;
       for (const thread of threads) {
@@ -1158,22 +1179,26 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
     }
     if (next === undefined) {
-      previousRemoteWork = EMPTY_REMOTE_WORK;
-      return previousRemoteWork;
+      if (previous !== null && state.output === EMPTY_REMOTE_WORK) {
+        return state;
+      }
+      return { ...state, output: EMPTY_REMOTE_WORK };
     }
-    if (next.size === previousRemoteWork.size) {
+    if (previous !== null && next.size === state.output.size) {
       let same = true;
       for (const key of next) {
-        if (!previousRemoteWork.has(key)) {
+        if (!state.output.has(key)) {
           same = false;
           break;
         }
       }
-      if (same) return previousRemoteWork;
+      if (same) return state;
     }
-    previousRemoteWork = next;
-    return next;
-  }).pipe(Atom.withLabel("environment-remote-work"));
+    return { ...state, output: next };
+  });
+  const remoteWorkAtom = Atom.make((get) => get(remoteWorkStateAtom).output).pipe(
+    Atom.withLabel("environment-remote-work"),
+  );
 
   const environmentThreadIndexAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> => {
@@ -1192,18 +1217,18 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Side chats by parent, built once per change for every parent's row. Without side chats
   // it stays the same empty map, so those rows do no work.
+  type SideChatsByParentState = {
+    previousThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: ReadonlyMap<ThreadId, ReadonlyArray<OrchestrationV2ThreadShell>>;
+  };
   const environmentSideChatsByParentAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previous: ReadonlyMap<
-      ThreadId,
-      ReadonlyArray<OrchestrationV2ThreadShell>
-    > = EMPTY_SIDE_CHATS_BY_PARENT;
-    return Atom.make((get) => {
+    const stateAtom = Atom.make((get): SideChatsByParentState => {
+      const previous = Option.getOrNull(get.self<SideChatsByParentState>());
       const threads = get(environmentThreadsAtom(environmentId));
-      if (previousThreads !== undefined) {
-        const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
+      if (previous !== null) {
+        const replacedIndex = getShellArrayReplacementIndex(previous.previousThreads, threads);
         if (replacedIndex !== undefined) {
-          const prevThread = previousThreads[replacedIndex];
+          const prevThread = previous.previousThreads[replacedIndex];
           const nextThread = threads[replacedIndex];
           if (
             prevThread !== undefined &&
@@ -1211,12 +1236,11 @@ export function createEnvironmentThreadShellAtoms(input: {
             !isListedSideChat(prevThread) &&
             !isListedSideChat(nextThread)
           ) {
-            previousThreads = threads;
+            previous.previousThreads = threads;
             return previous;
           }
         }
       }
-      previousThreads = threads;
       let byParent: Map<ThreadId, OrchestrationV2ThreadShell[]> | undefined;
       for (const thread of threads) {
         const parentId = thread.lineage.parentThreadId;
@@ -1227,12 +1251,16 @@ export function createEnvironmentThreadShellAtoms(input: {
         else byParent.set(parentId, [thread]);
       }
       if (byParent === undefined) {
-        previous = EMPTY_SIDE_CHATS_BY_PARENT;
-        return previous;
+        if (previous !== null && previous.output === EMPTY_SIDE_CHATS_BY_PARENT) {
+          previous.previousThreads = threads;
+          return previous;
+        }
+        return { previousThreads: threads, output: EMPTY_SIDE_CHATS_BY_PARENT };
       }
-      let sameMap = byParent.size === previous.size;
+      const previousOutput = previous?.output ?? EMPTY_SIDE_CHATS_BY_PARENT;
+      let sameMap = previous !== null && byParent.size === previousOutput.size;
       for (const [parentId, siblings] of byParent) {
-        const prior = previous.get(parentId);
+        const prior = previousOutput.get(parentId);
         if (prior !== undefined && prior.length === siblings.length) {
           let sameSiblings = true;
           for (let index = 0; index < prior.length; index += 1) {
@@ -1248,41 +1276,53 @@ export function createEnvironmentThreadShellAtoms(input: {
         }
         sameMap = false;
       }
-      if (sameMap) return previous;
-      previous = byParent;
-      return previous;
-    }).pipe(Atom.withLabel(`environment-side-chats-by-parent:${environmentId}`));
+      if (sameMap) {
+        previous!.previousThreads = threads;
+        return previous!;
+      }
+      return { previousThreads: threads, output: byParent };
+    });
+    return Atom.make((get) => get(stateAtom).output).pipe(
+      Atom.withLabel(`environment-side-chats-by-parent:${environmentId}`),
+    );
   });
 
   // What an environment's own subagents ask. Kept apart from the tasks other
   // environments run for it, so two environments delegating to each other
   // never read each other's totals.
+  type LocalSubagentRequestsState = {
+    previousThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: ReadonlyMap<ThreadId, RolledUpRequest>;
+  };
   const localSubagentRequestsAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previous: ReadonlyMap<ThreadId, RolledUpRequest> = EMPTY_SUBAGENT_REQUESTS;
-    return Atom.make((get) => {
+    const stateAtom = Atom.make((get): LocalSubagentRequestsState => {
+      const previous = Option.getOrNull(get.self<LocalSubagentRequestsState>());
       const threads = get(environmentThreadsAtom(environmentId));
-      if (previousThreads !== undefined) {
-        const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
+      if (previous !== null) {
+        const replacedIndex = getShellArrayReplacementIndex(previous.previousThreads, threads);
         if (replacedIndex !== undefined) {
-          const prevThread = previousThreads[replacedIndex];
+          const prevThread = previous.previousThreads[replacedIndex];
           const nextThread = threads[replacedIndex];
           if (
             prevThread !== undefined &&
             nextThread !== undefined &&
             sameSubagentRequestFields(prevThread, nextThread)
           ) {
-            previousThreads = threads;
+            previous.previousThreads = threads;
             return previous;
           }
         }
       }
-      previousThreads = threads;
       const next = pendingSubagentRequestsByThread(threads);
-      if (sameRequests(previous, next)) return previous;
-      previous = next;
-      return next;
-    }).pipe(Atom.withLabel(`environment-local-subagent-requests:${environmentId}`));
+      if (previous !== null && sameRequests(previous.output, next)) {
+        previous.previousThreads = threads;
+        return previous;
+      }
+      return { previousThreads: threads, output: next };
+    });
+    return Atom.make((get) => get(stateAtom).output).pipe(
+      Atom.withLabel(`environment-local-subagent-requests:${environmentId}`),
+    );
   });
 
   // Flags for environments whose threads delegated tasks, counting what each task
@@ -1292,60 +1332,71 @@ export function createEnvironmentThreadShellAtoms(input: {
     EnvironmentId,
     ReadonlyMap<ThreadId, RolledUpRequest>
   > = new Map();
-  let previousDelegatedRequests = EMPTY_DELEGATED_REQUESTS;
-  const delegatedTracker = createEnvThreadsTracker();
-  let previousDelegatedLocalRequests:
-    | Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>
-    | undefined;
-  let previousExternalDelegatorThreads:
-    | Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>
-    | undefined;
-  let previousHadDelegatedTasks = false;
-  const delegatedSubagentRequestsAtom = Atom.make((get) => {
+  type DelegatedSubagentRequestsState = {
+    readonly output: ReadonlyMap<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>;
+    readonly tracker: ReturnType<typeof createEnvThreadsTracker>;
+    localRequests: Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>> | undefined;
+    externalDelegatorThreads:
+      | Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>
+      | undefined;
+    hadDelegatedTasks: boolean;
+  };
+  const delegatedSubagentRequestsStateAtom = Atom.make((get): DelegatedSubagentRequestsState => {
+    const previous = Option.getOrNull(get.self<DelegatedSubagentRequestsState>());
+    const state: DelegatedSubagentRequestsState = previous ?? {
+      output: EMPTY_DELEGATED_REQUESTS,
+      tracker: createEnvThreadsTracker(),
+      localRequests: undefined,
+      externalDelegatorThreads: undefined,
+      hadDelegatedTasks: false,
+    };
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = delegatedTracker.read(envIds, (runsIn) => get(environmentThreadsAtom(runsIn)));
-    if (!previousHadDelegatedTasks) {
-      if (diff.kind === "unchanged") {
-        return previousDelegatedRequests;
-      }
-      if (
-        diff.kind === "replaced" &&
-        (diff.previous!.delegatedFrom === undefined ||
-          diff.previous!.delegatedFrom.environmentId === diff.environmentId) &&
-        (diff.next!.delegatedFrom === undefined ||
-          diff.next!.delegatedFrom.environmentId === diff.environmentId)
-      ) {
-        delegatedTracker.acceptReplacement();
-        return previousDelegatedRequests;
-      }
-    } else if (
-      previousDelegatedLocalRequests !== undefined &&
-      (diff.kind === "unchanged" ||
-        (diff.kind === "replaced" &&
-          diff.previous!.delegatedFrom?.environmentId === diff.next!.delegatedFrom?.environmentId &&
-          diff.previous!.delegatedFrom?.threadId === diff.next!.delegatedFrom?.threadId &&
-          sameSubagentRequestFields(diff.previous!, diff.next!)))
-    ) {
-      let localsUnchanged = true;
-      for (const [envId, prevLocal] of previousDelegatedLocalRequests) {
-        if (get(localSubagentRequestsAtom(envId)) !== prevLocal) {
-          localsUnchanged = false;
+    const diff = state.tracker.read(envIds, (runsIn) => get(environmentThreadsAtom(runsIn)));
+    if (previous !== null) {
+      if (!state.hadDelegatedTasks) {
+        if (diff.kind === "unchanged") {
+          return state;
         }
-      }
-      if (previousExternalDelegatorThreads !== undefined) {
-        for (const [envId, prevExternal] of previousExternalDelegatorThreads) {
-          if (get(environmentThreadsAtom(envId)) !== prevExternal) {
+        if (
+          diff.kind === "replaced" &&
+          (diff.previous!.delegatedFrom === undefined ||
+            diff.previous!.delegatedFrom.environmentId === diff.environmentId) &&
+          (diff.next!.delegatedFrom === undefined ||
+            diff.next!.delegatedFrom.environmentId === diff.environmentId)
+        ) {
+          state.tracker.acceptReplacement();
+          return state;
+        }
+      } else if (
+        state.localRequests !== undefined &&
+        (diff.kind === "unchanged" ||
+          (diff.kind === "replaced" &&
+            diff.previous!.delegatedFrom?.environmentId ===
+              diff.next!.delegatedFrom?.environmentId &&
+            diff.previous!.delegatedFrom?.threadId === diff.next!.delegatedFrom?.threadId &&
+            sameSubagentRequestFields(diff.previous!, diff.next!)))
+      ) {
+        let localsUnchanged = true;
+        for (const [envId, prevLocal] of state.localRequests) {
+          if (get(localSubagentRequestsAtom(envId)) !== prevLocal) {
             localsUnchanged = false;
           }
         }
-      }
-      if (localsUnchanged) {
-        if (diff.kind === "replaced") delegatedTracker.acceptReplacement();
-        return previousDelegatedRequests;
+        if (state.externalDelegatorThreads !== undefined) {
+          for (const [envId, prevExternal] of state.externalDelegatorThreads) {
+            if (get(environmentThreadsAtom(envId)) !== prevExternal) {
+              localsUnchanged = false;
+            }
+          }
+        }
+        if (localsUnchanged) {
+          if (diff.kind === "replaced") state.tracker.acceptReplacement();
+          return state;
+        }
       }
     }
 
-    delegatedTracker.commit(envIds);
+    state.tracker.commit(envIds);
     const threadsByEnv = new Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>();
     const tasksByDelegator = new Map<
       EnvironmentId,
@@ -1357,7 +1408,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     >();
     for (let i = 0; i < envIds.length; i += 1) {
       const runsIn = envIds[i]!;
-      const threads = delegatedTracker.threadsAt(i);
+      const threads = state.tracker.threadsAt(i);
       threadsByEnv.set(runsIn, threads);
       for (const thread of threads) {
         const from = thread.delegatedFrom;
@@ -1368,12 +1419,14 @@ export function createEnvironmentThreadShellAtoms(input: {
         else tasks.push(task);
       }
     }
-    previousHadDelegatedTasks = tasksByDelegator.size > 0;
+    state.hadDelegatedTasks = tasksByDelegator.size > 0;
     if (tasksByDelegator.size === 0) {
-      previousDelegatedLocalRequests = undefined;
-      previousExternalDelegatorThreads = undefined;
-      previousDelegatedRequests = EMPTY_DELEGATED_REQUESTS;
-      return previousDelegatedRequests;
+      state.localRequests = undefined;
+      state.externalDelegatorThreads = undefined;
+      if (previous !== null && state.output === EMPTY_DELEGATED_REQUESTS) {
+        return state;
+      }
+      return { ...state, output: EMPTY_DELEGATED_REQUESTS };
     }
     const readLocalRequests = new Map<EnvironmentId, ReadonlyMap<ThreadId, RolledUpRequest>>();
     let externalDelegatorThreads:
@@ -1413,98 +1466,109 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
       flags = next;
     }
-    previousDelegatedLocalRequests = readLocalRequests;
-    previousExternalDelegatorThreads = externalDelegatorThreads;
+    state.localRequests = readLocalRequests;
+    state.externalDelegatorThreads = externalDelegatorThreads;
     if (flags.size === 0) {
-      previousDelegatedRequests = EMPTY_DELEGATED_REQUESTS;
-      return previousDelegatedRequests;
+      if (previous !== null && state.output === EMPTY_DELEGATED_REQUESTS) {
+        return state;
+      }
+      return { ...state, output: EMPTY_DELEGATED_REQUESTS };
     }
-    if (flags.size === previousDelegatedRequests.size) {
+    if (previous !== null && flags.size === state.output.size) {
       let unchanged = true;
       for (const [envId, reqs] of flags) {
-        const prior = previousDelegatedRequests.get(envId);
+        const prior = state.output.get(envId);
         if (prior === undefined || !sameRequests(prior, reqs)) {
           unchanged = false;
           break;
         }
       }
-      if (unchanged) return previousDelegatedRequests;
+      if (unchanged) return state;
     }
-    previousDelegatedRequests = flags;
-    return flags;
-  }).pipe(Atom.withLabel("environment-delegated-subagent-requests"));
+    return { ...state, output: flags };
+  });
+  const delegatedSubagentRequestsAtom = Atom.make(
+    (get) => get(delegatedSubagentRequestsStateAtom).output,
+  ).pipe(Atom.withLabel("environment-delegated-subagent-requests"));
 
-  const pendingSubagentRequestsAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previous: ReadonlyMap<ThreadId, PendingSubagentRequest> = EMPTY_SUBAGENT_REQUESTS;
-    return Atom.make((get) => {
+  const pendingSubagentRequestsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyMap<ThreadId, PendingSubagentRequest> => {
+      const previous = Option.getOrElse(
+        get.self<ReadonlyMap<ThreadId, PendingSubagentRequest>>(),
+        () => EMPTY_SUBAGENT_REQUESTS,
+      );
       const rolledUp =
         get(delegatedSubagentRequestsAtom).get(environmentId) ??
         get(localSubagentRequestsAtom(environmentId));
       if (rolledUp.size === 0) {
-        previous = EMPTY_SUBAGENT_REQUESTS;
-        return previous;
+        return EMPTY_SUBAGENT_REQUESTS;
       }
       const next = new Map<ThreadId, PendingSubagentRequest>();
       for (const [threadId, request] of rolledUp) {
         next.set(threadId, request === "user_only_input" ? "user_input" : request);
       }
-      if (sameRequests(previous, next)) return previous;
-      previous = next;
-      return next;
-    }).pipe(Atom.withLabel(`environment-pending-subagent-requests:${environmentId}`));
-  });
+      return sameRequests(previous, next) ? previous : next;
+    }).pipe(Atom.withLabel(`environment-pending-subagent-requests:${environmentId}`)),
+  );
 
+  type EnvironmentThreadRefsState = {
+    previousThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: ReadonlyArray<ScopedThreadRef>;
+  };
   const environmentThreadRefsAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previous: ReadonlyArray<ScopedThreadRef> = [];
-    return Atom.make((get) => {
+    const stateAtom = Atom.make((get): EnvironmentThreadRefsState => {
+      const previous = Option.getOrNull(get.self<EnvironmentThreadRefsState>());
       const threads = get(environmentThreadsAtom(environmentId));
-      if (previousThreads !== undefined) {
-        const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
+      if (previous !== null) {
+        const replacedIndex = getShellArrayReplacementIndex(previous.previousThreads, threads);
         if (
           replacedIndex !== undefined &&
-          previousThreads[replacedIndex]?.id === threads[replacedIndex]?.id
+          previous.previousThreads[replacedIndex]?.id === threads[replacedIndex]?.id
         ) {
-          previousThreads = threads;
+          previous.previousThreads = threads;
+          return previous;
+        }
+        if (
+          previous.output.length === threads.length &&
+          threads.every((thread, index) => previous.output[index]!.threadId === thread.id)
+        ) {
+          previous.previousThreads = threads;
           return previous;
         }
       }
-      previousThreads = threads;
-      if (
-        previous.length === threads.length &&
-        threads.every((thread, index) => previous[index]!.threadId === thread.id)
-      ) {
-        return previous;
-      }
-      const next = threads.map((thread) => ({
-        environmentId,
-        threadId: thread.id,
-      }));
-      previous = next;
-      return next;
-    }).pipe(Atom.withLabel(`environment-thread-refs:${environmentId}`));
+      const next =
+        threads.length === 0
+          ? EMPTY_SCOPED_THREAD_REFS
+          : threads.map((thread) => ({
+              environmentId,
+              threadId: thread.id,
+            }));
+      return { previousThreads: threads, output: next };
+    });
+    return Atom.make((get) => get(stateAtom).output).pipe(
+      Atom.withLabel(`environment-thread-refs:${environmentId}`),
+    );
   });
 
+  type EnvironmentThreadRefsByProjectState = {
+    previousThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: ReadonlyMap<ProjectId, ReadonlyArray<ScopedThreadRef>>;
+  };
   const environmentThreadRefsByProjectAtom = Atom.family((environmentId: EnvironmentId) => {
-    let previousThreads: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previous: ReadonlyMap<
-      ProjectId,
-      ReadonlyArray<ScopedThreadRef>
-    > = EMPTY_THREAD_REFS_BY_PROJECT;
-    return Atom.make((get) => {
+    const stateAtom = Atom.make((get): EnvironmentThreadRefsByProjectState => {
+      const previous = Option.getOrNull(get.self<EnvironmentThreadRefsByProjectState>());
       const threads = get(environmentThreadsAtom(environmentId));
-      if (previousThreads !== undefined) {
-        const replacedIndex = getShellArrayReplacementIndex(previousThreads, threads);
+      if (previous !== null) {
+        const replacedIndex = getShellArrayReplacementIndex(previous.previousThreads, threads);
         if (
           replacedIndex !== undefined &&
-          previousThreads[replacedIndex]?.id === threads[replacedIndex]?.id &&
-          previousThreads[replacedIndex]?.projectId === threads[replacedIndex]?.projectId
+          previous.previousThreads[replacedIndex]?.id === threads[replacedIndex]?.id &&
+          previous.previousThreads[replacedIndex]?.projectId === threads[replacedIndex]?.projectId
         ) {
-          previousThreads = threads;
+          previous.previousThreads = threads;
           return previous;
         }
       }
-      previousThreads = threads;
       const grouped = new Map<ProjectId, ScopedThreadRef[]>();
       for (const thread of threads) {
         const refs = grouped.get(thread.projectId);
@@ -1516,19 +1580,23 @@ export function createEnvironmentThreadShellAtoms(input: {
         }
       }
       if (grouped.size === 0) {
-        previous = EMPTY_THREAD_REFS_BY_PROJECT;
-        return previous;
+        if (previous !== null && previous.output === EMPTY_THREAD_REFS_BY_PROJECT) {
+          previous.previousThreads = threads;
+          return previous;
+        }
+        return { previousThreads: threads, output: EMPTY_THREAD_REFS_BY_PROJECT };
       }
+      const previousOutput = previous?.output ?? EMPTY_THREAD_REFS_BY_PROJECT;
       const next = new Map<ProjectId, ReadonlyArray<ScopedThreadRef>>();
       for (const [projectId, refs] of grouped) {
-        const previousRefs = previous.get(projectId);
+        const previousRefs = previousOutput.get(projectId);
         next.set(
           projectId,
           previousRefs !== undefined && threadRefsEqual(previousRefs, refs) ? previousRefs : refs,
         );
       }
-      if (next.size === previous.size) {
-        const previousEntries = previous.entries();
+      if (previous !== null && next.size === previousOutput.size) {
+        const previousEntries = previousOutput.entries();
         let unchanged = true;
         for (const [projectId, refs] of next) {
           const priorEntry = previousEntries.next().value;
@@ -1537,11 +1605,16 @@ export function createEnvironmentThreadShellAtoms(input: {
             break;
           }
         }
-        if (unchanged) return previous;
+        if (unchanged) {
+          previous.previousThreads = threads;
+          return previous;
+        }
       }
-      previous = next;
-      return previous;
-    }).pipe(Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`));
+      return { previousThreads: threads, output: next };
+    });
+    return Atom.make((get) => get(stateAtom).output).pipe(
+      Atom.withLabel(`environment-thread-refs-by-project:${environmentId}`),
+    );
   });
 
   // A removed environment's snapshot outlives it while a screen still reads it.
@@ -1571,91 +1644,104 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Keeps the previous shell while only recorded opens or (during a run) streaming
   // ticks changed; anything that needs live opens or counts reads threadShellAtom.
-  const quietThreadShellAtomFamily = Atom.family((key: string) => {
-    let previous: EnvironmentThreadShell | null = null;
-    return Atom.make((get) => {
+  const quietThreadShellAtomFamily = Atom.family((key: string) =>
+    Atom.make((get): EnvironmentThreadShell | null => {
+      const previous = Option.getOrNull(get.self<EnvironmentThreadShell | null>());
       const next = get(threadShellAtomFamily(key));
       if (previous !== null && next !== null && sameQuietThreadShell(previous, next)) {
         return previous;
       }
-      previous = next;
       return next;
-    }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
-  });
+    }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`)),
+  );
 
   // Workspace pickers read only where the thread's files live, so runs, visits and
   // status changes leave them alone.
-  const threadWorkspaceAtomFamily = Atom.family((key: string) => {
-    let previous: ThreadWorkspace | null = null;
-    return Atom.make((get) => {
+  const threadWorkspaceAtomFamily = Atom.family((key: string) =>
+    Atom.make((get): ThreadWorkspace | null => {
       const shell = get(threadShellAtomFamily(key));
-      if (shell === null) return (previous = null);
+      if (shell === null) return null;
+      const previous = Option.getOrNull(get.self<ThreadWorkspace | null>());
       if (previous?.projectId === shell.projectId && previous.worktreePath === shell.worktreePath) {
         return previous;
       }
-      previous = { projectId: shell.projectId, worktreePath: shell.worktreePath };
-      return previous;
-    }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`));
-  });
+      return { projectId: shell.projectId, worktreePath: shell.worktreePath };
+    }).pipe(Atom.withLabel(`environment-thread-workspace:${key}`)),
+  );
 
-  let previousHasChildInputs = false;
-  const hasChildInputsTracker = createEnvThreadsTracker();
-  const hasChildThreadInputsAtom = Atom.make((get) => {
+  type HasChildThreadInputsState = {
+    readonly output: boolean;
+    readonly tracker: ReturnType<typeof createEnvThreadsTracker>;
+  };
+  const hasChildThreadInputsStateAtom = Atom.make((get): HasChildThreadInputsState => {
+    const previous = Option.getOrNull(get.self<HasChildThreadInputsState>());
+    const state: HasChildThreadInputsState = previous ?? {
+      output: false,
+      tracker: createEnvThreadsTracker(),
+    };
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = hasChildInputsTracker.read(envIds, (environmentId) =>
+    const diff = state.tracker.read(envIds, (environmentId) =>
       get(environmentThreadsAtom(environmentId)),
     );
-    if (diff.kind === "unchanged") {
-      return previousHasChildInputs;
-    }
-    if (diff.kind === "replaced" && asksParent(diff.previous!) === asksParent(diff.next!)) {
-      hasChildInputsTracker.acceptReplacement();
-      return previousHasChildInputs;
-    }
-    hasChildInputsTracker.commit(envIds);
-    for (let i = 0; i < envIds.length; i += 1) {
-      if (hasChildInputsTracker.threadsAt(i).some(asksParent)) {
-        previousHasChildInputs = true;
-        return true;
+    if (previous !== null) {
+      if (diff.kind === "unchanged") {
+        return state;
+      }
+      if (diff.kind === "replaced" && asksParent(diff.previous!) === asksParent(diff.next!)) {
+        state.tracker.acceptReplacement();
+        return state;
       }
     }
-    previousHasChildInputs = false;
-    return false;
-  }).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
+    state.tracker.commit(envIds);
+    let next = false;
+    for (let i = 0; i < envIds.length; i += 1) {
+      if (state.tracker.threadsAt(i).some(asksParent)) {
+        next = true;
+        break;
+      }
+    }
+    if (previous !== null && next === state.output) {
+      return state;
+    }
+    return { output: next, tracker: state.tracker };
+  });
+  const hasChildThreadInputsAtom = Atom.make(
+    (get) => get(hasChildThreadInputsStateAtom).output,
+  ).pipe(Atom.withLabel("environment-has-child-thread-inputs"));
 
-  let previousChildrenByParentKey:
-    | Map<
-        string,
-        Array<{
-          readonly environmentId: EnvironmentId;
-          readonly thread: OrchestrationV2ThreadShell;
-        }>
-      >
-    | undefined;
-  const childrenByParentTracker = createEnvThreadsTracker();
-  const childrenByParentKeyAtom = Atom.make((get) => {
+  type ChildrenByParentMap = Map<
+    string,
+    Array<{
+      readonly environmentId: EnvironmentId;
+      readonly thread: OrchestrationV2ThreadShell;
+    }>
+  >;
+  type ChildrenByParentKeyState = {
+    readonly output: ChildrenByParentMap;
+    readonly tracker: ReturnType<typeof createEnvThreadsTracker>;
+  };
+  const childrenByParentKeyStateAtom = Atom.make((get): ChildrenByParentKeyState => {
+    const previous = Option.getOrNull(get.self<ChildrenByParentKeyState>());
+    const tracker = previous?.tracker ?? createEnvThreadsTracker();
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = childrenByParentTracker.read(envIds, (environmentId) =>
+    const diff = tracker.read(envIds, (environmentId) =>
       get(environmentThreadsAtom(environmentId)),
     );
-    if (previousChildrenByParentKey !== undefined) {
+    if (previous !== null) {
       if (diff.kind === "unchanged") {
-        return previousChildrenByParentKey;
+        return previous;
       }
       if (
         diff.kind === "replaced" &&
         childParentKey(diff.environmentId!, diff.previous!) === null &&
         childParentKey(diff.environmentId!, diff.next!) === null
       ) {
-        childrenByParentTracker.acceptReplacement();
-        return previousChildrenByParentKey;
+        tracker.acceptReplacement();
+        return previous;
       }
     }
-    childrenByParentTracker.commit(envIds);
-    const children = new Map<
-      string,
-      Array<{ readonly environmentId: EnvironmentId; readonly thread: OrchestrationV2ThreadShell }>
-    >();
+    tracker.commit(envIds);
+    const children: ChildrenByParentMap = new Map();
     const addChild = (
       parent: ScopedThreadRef,
       environmentId: EnvironmentId,
@@ -1668,7 +1754,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     };
     for (let i = 0; i < envIds.length; i += 1) {
       const environmentId = envIds[i]!;
-      for (const thread of childrenByParentTracker.threadsAt(i)) {
+      for (const thread of tracker.threadsAt(i)) {
         const parent = thread.lineage.parentThreadId;
         if (
           parent !== null &&
@@ -1680,19 +1766,23 @@ export function createEnvironmentThreadShellAtoms(input: {
         }
       }
     }
-    previousChildrenByParentKey = children;
-    return children;
-  }).pipe(Atom.withLabel("environment-children-by-parent-key"));
+    return { output: children, tracker };
+  });
+  const childrenByParentKeyAtom = Atom.make((get) => get(childrenByParentKeyStateAtom).output).pipe(
+    Atom.withLabel("environment-children-by-parent-key"),
+  );
 
   // Child approvals and questions are hidden with their sidebar rows. Read their
   // shell summaries, without subscribing to every child transcript. A task
   // delegated to a linked environment is a child too, with its own subagents.
-  const childThreadInputsAtomFamily = Atom.family((key: string) => {
-    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
-    return Atom.make((get) => {
+  const childThreadInputsAtomFamily = Atom.family((key: string) =>
+    Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+      const previous = Option.getOrElse(
+        get.self<ReadonlyArray<EnvironmentThreadShell>>(),
+        () => EMPTY_THREAD_SHELLS,
+      );
       if (!get(hasChildThreadInputsAtom)) {
-        if (previous.length !== 0) previous = [];
-        return previous;
+        return EMPTY_THREAD_SHELLS;
       }
       const children = get(childrenByParentKeyAtom);
       const seen = new Set<string>([key]);
@@ -1730,21 +1820,22 @@ export function createEnvironmentThreadShellAtoms(input: {
       ) {
         return previous;
       }
-      previous = next;
-      return next;
-    }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
-  });
+      return next.length === 0 ? EMPTY_THREAD_SHELLS : next;
+    }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`)),
+  );
 
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
-    let previous = EMPTY_THREAD_SHELLS;
-    return Atom.make((get) => {
+    return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+      const previous = Option.getOrElse(
+        get.self<ReadonlyArray<EnvironmentThreadShell>>(),
+        () => EMPTY_THREAD_SHELLS,
+      );
       const sideChats = get(environmentSideChatsByParentAtom(ref.environmentId)).get(ref.threadId);
       if (sideChats === undefined) {
-        previous = EMPTY_THREAD_SHELLS;
-        return previous;
+        return EMPTY_THREAD_SHELLS;
       }
       const subagentRequests = get(pendingSubagentRequestsAtom(ref.environmentId));
       const next = sideChats.map((thread) =>
@@ -1769,15 +1860,17 @@ export function createEnvironmentThreadShellAtoms(input: {
       ) {
         return previous;
       }
-      previous = next;
       return next;
     }).pipe(Atom.withLabel(`environment-side-chats:${key}`));
   });
 
   const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
     const projectRefs = parseProjectRefCollectionKey(key);
-    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
-    return Atom.make((get) => {
+    return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+      const previous = Option.getOrElse(
+        get.self<ReadonlyArray<EnvironmentThreadShell>>(),
+        () => EMPTY_THREAD_SHELLS,
+      );
       const next: EnvironmentThreadShell[] = [];
       const remote = get(remoteWorkAtom);
       const seen = new Set<string>();
@@ -1791,11 +1884,11 @@ export function createEnvironmentThreadShellAtoms(input: {
         const subagentRequests = get(pendingSubagentRequestsAtom(projectRef.environmentId));
         const connectionPhase = get(input.connectionPhaseAtom(projectRef.environmentId));
         for (const ref of refs) {
-          const key = threadKey(ref);
-          if (seen.has(key)) {
+          const refKey = threadKey(ref);
+          if (seen.has(refKey)) {
             continue;
           }
-          seen.add(key);
+          seen.add(refKey);
           const thread = getThreadShellById(threads, ref.threadId);
           if (thread !== undefined) {
             next.push(
@@ -1807,83 +1900,92 @@ export function createEnvironmentThreadShellAtoms(input: {
       if (arrayElementsEqual(previous, next)) {
         return previous;
       }
-      previous = next;
-      return previous;
+      return next.length === 0 ? EMPTY_THREAD_SHELLS : next;
     }).pipe(Atom.withLabel(`environment-thread-shells-for-projects:${key}`));
   });
 
-  let previousThreadRefs: ReadonlyArray<ScopedThreadRef> = [];
-  const threadRefsAtom = Atom.make((get) => {
+  const threadRefsAtom = Atom.make((get): ReadonlyArray<ScopedThreadRef> => {
+    const previous = Option.getOrElse(
+      get.self<ReadonlyArray<ScopedThreadRef>>(),
+      () => EMPTY_SCOPED_THREAD_REFS,
+    );
     const refs: ScopedThreadRef[] = [];
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       refs.push(...get(environmentThreadRefsAtom(environmentId)));
     }
-    if (threadRefsEqual(previousThreadRefs, refs)) {
-      return previousThreadRefs;
-    }
-    previousThreadRefs = refs;
-    return refs;
+    return threadRefsEqual(previous, refs)
+      ? previous
+      : refs.length === 0
+        ? EMPTY_SCOPED_THREAD_REFS
+        : refs;
   }).pipe(Atom.withLabel("environment-thread-refs"));
 
-  let previousThreadShellsOutput: ReadonlyArray<EnvironmentThreadShell> | undefined;
-  let previousThreadShellsRemote: ReadonlySet<string> | undefined;
-  const threadShellsTracker = createScopedListEnvTracker();
-  const previousThreadShellsOffsets: number[] = [];
-  const threadShellsAtom = Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
+  type ThreadShellsState = {
+    readonly output: ReadonlyArray<EnvironmentThreadShell>;
+    readonly remote: ReadonlySet<string>;
+    readonly tracker: ReturnType<typeof createScopedListEnvTracker>;
+    readonly offsets: number[];
+  };
+  const threadShellsStateAtom = Atom.make((get): ThreadShellsState => {
+    const previous = Option.getOrNull(get.self<ThreadShellsState>());
+    const tracker = previous?.tracker ?? createScopedListEnvTracker();
+    const offsets = previous?.offsets ?? [];
     const remote = get(remoteWorkAtom);
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = threadShellsTracker.read(
+    const diff = tracker.read(
       envIds,
-      previousThreadShellsOutput !== undefined && previousThreadShellsRemote === remote,
+      previous !== null && previous.remote === remote,
       (environmentId) => get(pendingSubagentRequestsAtom(environmentId)),
       (environmentId) => get(input.connectionPhaseAtom(environmentId)),
       (environmentId) => get(environmentThreadsAtom(environmentId)),
     );
-    if (diff.kind === "unchanged") return previousThreadShellsOutput!;
-    if (diff.kind === "replaced") {
-      threadShellsTracker.acceptReplacement();
-      const nextScoped = scopedThread(
-        diff.environmentId!,
-        diff.next!,
-        threadShellsTracker.requestsAt(diff.slot),
-        threadShellsTracker.phaseAt(diff.slot),
-        remote,
-      );
-      const outputIndex = previousThreadShellsOffsets[diff.slot]! + diff.replacedIndex;
-      if (previousThreadShellsOutput![outputIndex] === nextScoped) {
-        return previousThreadShellsOutput!;
+    if (previous !== null) {
+      if (diff.kind === "unchanged") return previous;
+      if (diff.kind === "replaced") {
+        const { slot, replacedIndex, environmentId, next: nextThread } = diff;
+        tracker.acceptReplacement();
+        const nextScoped = scopedThread(
+          environmentId!,
+          nextThread!,
+          tracker.requestsAt(slot),
+          tracker.phaseAt(slot),
+          remote,
+        );
+        const outputIndex = offsets[slot]! + replacedIndex;
+        if (previous.output[outputIndex] === nextScoped) {
+          return previous;
+        }
+        return {
+          output: replaceShellArrayItem(previous.output, outputIndex, nextScoped),
+          remote,
+          tracker,
+          offsets,
+        };
       }
-      previousThreadShellsOutput = replaceShellArrayItem(
-        previousThreadShellsOutput!,
-        outputIndex,
-        nextScoped,
-      );
-      return previousThreadShellsOutput;
     }
-    threadShellsTracker.commit(envIds);
+    tracker.commit(envIds);
     const next: EnvironmentThreadShell[] = [];
-    previousThreadShellsOffsets.length = envIds.length;
+    offsets.length = envIds.length;
     for (let i = 0; i < envIds.length; i += 1) {
       const environmentId = envIds[i]!;
-      const subagentRequests = threadShellsTracker.requestsAt(i);
-      const connectionPhase = threadShellsTracker.phaseAt(i);
-      previousThreadShellsOffsets[i] = next.length;
-      for (const thread of threadShellsTracker.threadsAt(i)) {
+      const subagentRequests = tracker.requestsAt(i);
+      const connectionPhase = tracker.phaseAt(i);
+      offsets[i] = next.length;
+      for (const thread of tracker.threadsAt(i)) {
         next.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
       }
     }
-    previousThreadShellsOutput = next;
-    previousThreadShellsRemote = remote;
-    return next;
-  }).pipe(
+    return { output: next, remote, tracker, offsets };
+  });
+  const threadShellsAtom = Atom.make((get) => get(threadShellsStateAtom).output).pipe(
     Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
     Atom.withLabel("environment-thread-shell-list"),
   );
 
   // Point reads and threadShellsAtom stay complete, so code that asks whether a thread
   // exists (outboxes, drafts, removals) never mistakes a hidden thread for a missing one.
-  let previousHiddenThreadKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
-  const hiddenThreadKeysAtom = Atom.make((get) => {
+  const hiddenThreadKeysAtom = Atom.make((get): ReadonlySet<string> => {
+    const previous = Option.getOrElse(get.self<ReadonlySet<string>>(), () => NO_HIDDEN_THREADS);
     const environments = Array.from(
       enabledEnvironmentIds(get(input.catalogValueAtom)),
       (environmentId) => ({
@@ -1893,7 +1995,6 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
     // Read shells only while some environment hides tags, so streaming ticks cost nothing otherwise.
     if (!environments.some((environment) => environment.hiddenTags !== null)) {
-      previousHiddenThreadKeys = NO_HIDDEN_THREADS;
       return NO_HIDDEN_THREADS;
     }
     const next = hiddenThreadKeys(
@@ -1902,13 +2003,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         threads: get(environmentThreadsAtom(environment.environmentId)),
       })),
     );
-    if (
-      next.size === previousHiddenThreadKeys.size &&
-      [...next].every((key) => previousHiddenThreadKeys.has(key))
-    ) {
-      return previousHiddenThreadKeys;
+    if (next.size === previous.size && [...next].every((key) => previous.has(key))) {
+      return previous;
     }
-    previousHiddenThreadKeys = next;
     return next;
   }).pipe(Atom.withLabel("environment-hidden-thread-keys"));
 
@@ -1930,15 +2027,23 @@ export function createEnvironmentThreadShellAtoms(input: {
       );
     });
   });
-  let previousMovedCopyKeys: ReadonlySet<string> = NO_HIDDEN_THREADS;
-  const movedCopyTracker = createEnvThreadsTracker();
-  let previousWatchedContinuations: Map<string, boolean> | undefined;
-  const movedCopyKeysAtom = Atom.make((get) => {
+  type MovedCopyKeysState = {
+    readonly output: ReadonlySet<string>;
+    readonly tracker: ReturnType<typeof createEnvThreadsTracker>;
+    watchedContinuations: Map<string, boolean> | undefined;
+  };
+  const movedCopyKeysStateAtom = Atom.make((get): MovedCopyKeysState => {
+    const previous = Option.getOrNull(get.self<MovedCopyKeysState>());
+    const state: MovedCopyKeysState = previous ?? {
+      output: NO_HIDDEN_THREADS,
+      tracker: createEnvThreadsTracker(),
+      watchedContinuations: undefined,
+    };
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = movedCopyTracker.read(envIds, (environmentId) =>
+    const diff = state.tracker.read(envIds, (environmentId) =>
       get(environmentThreadsAtom(environmentId)),
     );
-    if (previousWatchedContinuations !== undefined) {
+    if (previous !== null && state.watchedContinuations !== undefined) {
       if (
         diff.kind === "unchanged" ||
         (diff.kind === "replaced" &&
@@ -1946,27 +2051,27 @@ export function createEnvironmentThreadShellAtoms(input: {
           sameData(diff.previous!.handoff, diff.next!.handoff))
       ) {
         let continuationsUnchanged = true;
-        for (const [continuationKey, prevGone] of previousWatchedContinuations) {
+        for (const [continuationKey, prevGone] of state.watchedContinuations) {
           if (get(continuationGoneAtom(continuationKey)) !== prevGone) {
             continuationsUnchanged = false;
           }
         }
         if (continuationsUnchanged) {
-          if (diff.kind === "replaced") movedCopyTracker.acceptReplacement();
-          return previousMovedCopyKeys;
+          if (diff.kind === "replaced") state.tracker.acceptReplacement();
+          return state;
         }
       }
     }
-    movedCopyTracker.commit(envIds);
+    state.tracker.commit(envIds);
     const threadsByEnv = new Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>();
     for (let i = 0; i < envIds.length; i += 1) {
-      threadsByEnv.set(envIds[i]!, movedCopyTracker.threadsAt(i));
+      threadsByEnv.set(envIds[i]!, state.tracker.threadsAt(i));
     }
     const watchedContinuations = new Map<string, boolean>();
     let next: Set<string> | undefined;
     for (let i = 0; i < envIds.length; i += 1) {
       const environmentId = envIds[i]!;
-      for (const thread of movedCopyTracker.threadsAt(i)) {
+      for (const thread of state.tracker.threadsAt(i)) {
         const handoff = thread.handoff;
         if (handoff?.state !== "departed") continue;
         const destinationThreads = threadsByEnv.get(handoff.environmentId);
@@ -1987,24 +2092,28 @@ export function createEnvironmentThreadShellAtoms(input: {
         }
       }
     }
-    previousWatchedContinuations = watchedContinuations;
+    state.watchedContinuations = watchedContinuations;
     if (next === undefined) {
-      previousMovedCopyKeys = NO_HIDDEN_THREADS;
-      return previousMovedCopyKeys;
+      if (previous !== null && state.output === NO_HIDDEN_THREADS) {
+        return state;
+      }
+      return { ...state, output: NO_HIDDEN_THREADS };
     }
-    if (next.size === previousMovedCopyKeys.size) {
+    if (previous !== null && next.size === state.output.size) {
       let same = true;
       for (const key of next) {
-        if (!previousMovedCopyKeys.has(key)) {
+        if (!state.output.has(key)) {
           same = false;
           break;
         }
       }
-      if (same) return previousMovedCopyKeys;
+      if (same) return state;
     }
-    previousMovedCopyKeys = next;
-    return next;
-  }).pipe(Atom.withLabel("environment-moved-copy-keys"));
+    return { ...state, output: next };
+  });
+  const movedCopyKeysAtom = Atom.make((get) => get(movedCopyKeysStateAtom).output).pipe(
+    Atom.withLabel("environment-moved-copy-keys"),
+  );
 
   const anyEnvironmentHidingAtom = Atom.make((get) =>
     Array.from(enabledEnvironmentIds(get(input.catalogValueAtom))).some(
@@ -2032,131 +2141,161 @@ export function createEnvironmentThreadShellAtoms(input: {
 
   // Built directly over per-environment threads so quiet streaming ticks skip copying the
   // full list array in threadShellsAtom just for quietRows to discard it.
-  const quietThreadShellsAtom = (() => {
-    let previousOutput: ReadonlyArray<EnvironmentThreadShell> | undefined;
-    let previousHidden: ReadonlySet<string> | undefined;
-    let previousMovedCopies: ReadonlySet<string> | undefined;
-    let previousRemote: ReadonlySet<string> | undefined;
-    let previousFilteredIndices: Array<Map<ThreadId, number>> | undefined;
-    const tracker = createScopedListEnvTracker();
-    const previousOffsets: number[] = [];
-    return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
-      const hadSelf = Option.isSome(get.self());
-      if (!hadSelf) {
-        previousOutput = undefined;
-        previousFilteredIndices = undefined;
-      }
-      const hidden = get(hiddenThreadKeysAtom);
-      const movedCopies = get(movedCopyKeysAtom);
-      const remote = get(remoteWorkAtom);
-      const envIds = get(enabledEnvironmentIdsAtom);
-      const diff = tracker.read(
-        envIds,
-        hadSelf &&
-          previousOutput !== undefined &&
-          previousHidden === hidden &&
-          previousMovedCopies === movedCopies &&
-          previousRemote === remote,
-        (environmentId) => get(pendingSubagentRequestsAtom(environmentId)),
-        (environmentId) => get(input.connectionPhaseAtom(environmentId)),
-        (environmentId) => get(environmentThreadsAtom(environmentId)),
-      );
-      if (diff.kind === "unchanged") return previousOutput!;
+  type QuietThreadShellsState = {
+    readonly output: ReadonlyArray<EnvironmentThreadShell>;
+    hidden: ReadonlySet<string>;
+    movedCopies: ReadonlySet<string>;
+    remote: ReadonlySet<string>;
+    filteredIndices: Array<Map<ThreadId, number>> | undefined;
+    readonly tracker: ReturnType<typeof createScopedListEnvTracker>;
+    readonly offsets: number[];
+  };
+  const quietThreadShellsStateAtom = Atom.make((get): QuietThreadShellsState => {
+    const previous = Option.getOrNull(get.self<QuietThreadShellsState>());
+    const tracker = previous?.tracker ?? createScopedListEnvTracker();
+    const offsets = previous?.offsets ?? [];
+    const hidden = get(hiddenThreadKeysAtom);
+    const movedCopies = get(movedCopyKeysAtom);
+    const remote = get(remoteWorkAtom);
+    const envIds = get(enabledEnvironmentIdsAtom);
+    const diff = tracker.read(
+      envIds,
+      previous !== null &&
+        previous.hidden === hidden &&
+        previous.movedCopies === movedCopies &&
+        previous.remote === remote,
+      (environmentId) => get(pendingSubagentRequestsAtom(environmentId)),
+      (environmentId) => get(input.connectionPhaseAtom(environmentId)),
+      (environmentId) => get(environmentThreadsAtom(environmentId)),
+    );
+    if (previous !== null) {
+      if (diff.kind === "unchanged") return previous;
       if (diff.kind === "replaced" && diff.previous!.id === diff.next!.id) {
+        const { slot, replacedIndex, environmentId, next: nextThread } = diff;
         tracker.acceptReplacement();
-        const nextThread = diff.next!;
         const outputIndex =
-          previousFilteredIndices === undefined
-            ? previousOffsets[diff.slot]! + diff.replacedIndex
-            : previousFilteredIndices[diff.slot]?.get(nextThread.id);
-        if (outputIndex === undefined) return previousOutput!;
-        const held = previousOutput![outputIndex]!;
+          previous.filteredIndices === undefined
+            ? offsets[slot]! + replacedIndex
+            : previous.filteredIndices[slot]?.get(nextThread!.id);
+        if (outputIndex === undefined) return previous;
+        const held = previous.output[outputIndex]!;
         if (
-          sameQuietThread(held.source, nextThread, threadRuntimeIsActive(shellRuntime(nextThread)))
+          sameQuietThread(
+            held.source,
+            nextThread!,
+            threadRuntimeIsActive(shellRuntime(nextThread!)),
+          )
         ) {
-          return previousOutput!;
+          return previous;
         }
         const nextScoped = scopedThread(
-          diff.environmentId!,
-          nextThread,
-          tracker.requestsAt(diff.slot),
-          tracker.phaseAt(diff.slot),
+          environmentId!,
+          nextThread!,
+          tracker.requestsAt(slot),
+          tracker.phaseAt(slot),
           remote,
         );
         if (held === nextScoped || sameQuietThreadShell(held, nextScoped)) {
-          return previousOutput!;
+          return previous;
         }
-        previousOutput = replaceShellArrayItem(previousOutput!, outputIndex, nextScoped);
-        return previousOutput;
+        return {
+          output: replaceShellArrayItem(previous.output, outputIndex, nextScoped),
+          hidden,
+          movedCopies,
+          remote,
+          filteredIndices: previous.filteredIndices,
+          tracker,
+          offsets,
+        };
       }
-      tracker.commit(envIds);
-      const isFiltering = hidden.size > 0 || movedCopies.size > 0;
-      const live: EnvironmentThreadShell[] = [];
-      const filteredIndices = isFiltering
-        ? new Array<Map<ThreadId, number>>(envIds.length)
-        : undefined;
-      previousOffsets.length = envIds.length;
-      for (let i = 0; i < envIds.length; i += 1) {
-        const environmentId = envIds[i]!;
-        const subagentRequests = tracker.requestsAt(i);
-        const connectionPhase = tracker.phaseAt(i);
-        previousOffsets[i] = live.length;
-        const envIndex = filteredIndices === undefined ? undefined : new Map<ThreadId, number>();
-        if (filteredIndices !== undefined) filteredIndices[i] = envIndex!;
-        for (const thread of tracker.threadsAt(i)) {
-          if (isFiltering) {
-            const key = threadKey({ environmentId, threadId: thread.id });
-            if (hidden.has(key) || movedCopies.has(key)) continue;
-            envIndex!.set(thread.id, live.length);
-          }
-          live.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
+    }
+    tracker.commit(envIds);
+    const isFiltering = hidden.size > 0 || movedCopies.size > 0;
+    const live: EnvironmentThreadShell[] = [];
+    const filteredIndices = isFiltering
+      ? new Array<Map<ThreadId, number>>(envIds.length)
+      : undefined;
+    offsets.length = envIds.length;
+    for (let i = 0; i < envIds.length; i += 1) {
+      const environmentId = envIds[i]!;
+      const subagentRequests = tracker.requestsAt(i);
+      const connectionPhase = tracker.phaseAt(i);
+      offsets[i] = live.length;
+      const envIndex = filteredIndices === undefined ? undefined : new Map<ThreadId, number>();
+      if (filteredIndices !== undefined) filteredIndices[i] = envIndex!;
+      for (const thread of tracker.threadsAt(i)) {
+        if (isFiltering) {
+          const key = threadKey({ environmentId, threadId: thread.id });
+          if (hidden.has(key) || movedCopies.has(key)) continue;
+          envIndex!.set(thread.id, live.length);
         }
+        live.push(scopedThread(environmentId, thread, subagentRequests, connectionPhase, remote));
       }
-      const next =
-        previousOutput !== undefined && previousOutput.length > 0
-          ? reconcileQuietShells(previousOutput, live)
-          : live;
-      previousOutput = next;
-      previousHidden = hidden;
-      previousMovedCopies = movedCopies;
-      previousRemote = remote;
-      previousFilteredIndices = filteredIndices;
-      return next;
-    }).pipe(
-      Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
-      Atom.withLabel("environment-quiet-thread-shell-list"),
-    );
-  })();
+    }
+    const next =
+      previous !== null && previous.output.length > 0
+        ? reconcileQuietShells(previous.output, live)
+        : live;
+    if (previous !== null && next === previous.output) {
+      previous.hidden = hidden;
+      previous.movedCopies = movedCopies;
+      previous.remote = remote;
+      previous.filteredIndices = filteredIndices;
+      return previous;
+    }
+    return {
+      output: next,
+      hidden,
+      movedCopies,
+      remote,
+      filteredIndices,
+      tracker,
+      offsets,
+    };
+  });
+  const quietThreadShellsAtom = Atom.make((get) => get(quietThreadShellsStateAtom).output).pipe(
+    Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
+    Atom.withLabel("environment-quiet-thread-shell-list"),
+  );
 
-  let previousDelegatedUnderParent: ReadonlySet<string> = NO_HIDDEN_THREADS;
-  const delegatedUnderParentTracker = createEnvThreadsTracker();
-  const delegatedUnderParentAtom = Atom.make((get) => {
+  type DelegatedUnderParentState = {
+    readonly output: ReadonlySet<string>;
+    readonly tracker: ReturnType<typeof createEnvThreadsTracker>;
+  };
+  const delegatedUnderParentStateAtom = Atom.make((get): DelegatedUnderParentState => {
+    const previous = Option.getOrNull(get.self<DelegatedUnderParentState>());
+    const state: DelegatedUnderParentState = previous ?? {
+      output: NO_HIDDEN_THREADS,
+      tracker: createEnvThreadsTracker(),
+    };
     const envIds = get(enabledEnvironmentIdsAtom);
-    const diff = delegatedUnderParentTracker.read(envIds, (environmentId) =>
+    const diff = state.tracker.read(envIds, (environmentId) =>
       get(environmentThreadsAtom(environmentId)),
     );
-    if (diff.kind === "unchanged") {
-      return previousDelegatedUnderParent;
+    if (previous !== null) {
+      if (diff.kind === "unchanged") {
+        return state;
+      }
+      if (
+        diff.kind === "replaced" &&
+        diff.previous!.id === diff.next!.id &&
+        (diff.previous!.archivedAt === null) === (diff.next!.archivedAt === null) &&
+        diff.previous!.delegatedFrom?.environmentId === diff.next!.delegatedFrom?.environmentId &&
+        diff.previous!.delegatedFrom?.threadId === diff.next!.delegatedFrom?.threadId
+      ) {
+        state.tracker.acceptReplacement();
+        return state;
+      }
     }
-    if (
-      diff.kind === "replaced" &&
-      diff.previous!.id === diff.next!.id &&
-      (diff.previous!.archivedAt === null) === (diff.next!.archivedAt === null) &&
-      diff.previous!.delegatedFrom?.environmentId === diff.next!.delegatedFrom?.environmentId &&
-      diff.previous!.delegatedFrom?.threadId === diff.next!.delegatedFrom?.threadId
-    ) {
-      delegatedUnderParentTracker.acceptReplacement();
-      return previousDelegatedUnderParent;
-    }
-    delegatedUnderParentTracker.commit(envIds);
+    state.tracker.commit(envIds);
     const threadsByEnv = new Map<EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>>();
     for (let i = 0; i < envIds.length; i += 1) {
-      threadsByEnv.set(envIds[i]!, delegatedUnderParentTracker.threadsAt(i));
+      threadsByEnv.set(envIds[i]!, state.tracker.threadsAt(i));
     }
     let next: Set<string> | undefined;
     for (let i = 0; i < envIds.length; i += 1) {
       const environmentId = envIds[i]!;
-      for (const thread of delegatedUnderParentTracker.threadsAt(i)) {
+      for (const thread of state.tracker.threadsAt(i)) {
         const parent = thread.delegatedFrom;
         if (parent === undefined) continue;
         const parentThreads = threadsByEnv.get(parent.environmentId);
@@ -2171,39 +2310,42 @@ export function createEnvironmentThreadShellAtoms(input: {
       }
     }
     if (next === undefined) {
-      previousDelegatedUnderParent = NO_HIDDEN_THREADS;
-      return previousDelegatedUnderParent;
+      if (previous !== null && state.output === NO_HIDDEN_THREADS) {
+        return state;
+      }
+      return { output: NO_HIDDEN_THREADS, tracker: state.tracker };
     }
-    if (next.size === previousDelegatedUnderParent.size) {
+    if (previous !== null && next.size === state.output.size) {
       let same = true;
       for (const key of next) {
-        if (!previousDelegatedUnderParent.has(key)) {
+        if (!state.output.has(key)) {
           same = false;
           break;
         }
       }
-      if (same) return previousDelegatedUnderParent;
+      if (same) return state;
     }
-    previousDelegatedUnderParent = next;
-    return next;
-  }).pipe(Atom.withLabel("environment-delegated-under-parent"));
+    return { output: next, tracker: state.tracker };
+  });
+  const delegatedUnderParentAtom = Atom.make(
+    (get) => get(delegatedUnderParentStateAtom).output,
+  ).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
   // Lists that arrange threads read navigationThreadShellsAtom; search paths read
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
+  type NavigationThreadShellsState = {
+    readonly output: ReadonlyArray<EnvironmentThreadShell>;
+    indexByEnv: Array<Map<ThreadId, number>>;
+    underParent: ReadonlySet<string>;
+    hidden: ReadonlySet<string>;
+    movedCopies: ReadonlySet<string>;
+    remote: ReadonlySet<string>;
+    readonly tracker: ReturnType<typeof createScopedListEnvTracker>;
+  };
   const createNavigationThreadShellsAtom = (quiet: boolean, label: string) => {
-    let previousOutput: ReadonlyArray<EnvironmentThreadShell> | undefined;
-    let previousIndexByEnv: Array<Map<ThreadId, number>> | undefined;
-    let previousUnderParent: ReadonlySet<string> | undefined;
-    let previousHidden: ReadonlySet<string> | undefined;
-    let previousMovedCopies: ReadonlySet<string> | undefined;
-    let previousRemote: ReadonlySet<string> | undefined;
-    const tracker = createScopedListEnvTracker();
-    return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
-      const hadSelf = !quiet || Option.isSome(get.self());
-      if (!hadSelf) {
-        previousOutput = undefined;
-        previousIndexByEnv = undefined;
-      }
+    const stateAtom = Atom.make((get): NavigationThreadShellsState => {
+      const previous = Option.getOrNull(get.self<NavigationThreadShellsState>());
+      const tracker = previous?.tracker ?? createScopedListEnvTracker();
       const underParent = get(delegatedUnderParentAtom);
       const hidden = get(hiddenThreadKeysAtom);
       const liveDestinationCopies = get(movedCopyKeysAtom);
@@ -2211,54 +2353,63 @@ export function createEnvironmentThreadShellAtoms(input: {
       const envIds = get(enabledEnvironmentIdsAtom);
       const diff = tracker.read(
         envIds,
-        hadSelf &&
-          previousOutput !== undefined &&
-          previousIndexByEnv !== undefined &&
-          previousUnderParent === underParent &&
-          previousHidden === hidden &&
-          previousMovedCopies === liveDestinationCopies &&
-          previousRemote === remote,
+        previous !== null &&
+          previous.underParent === underParent &&
+          previous.hidden === hidden &&
+          previous.movedCopies === liveDestinationCopies &&
+          previous.remote === remote,
         (environmentId) => get(pendingSubagentRequestsAtom(environmentId)),
         (environmentId) => get(input.connectionPhaseAtom(environmentId)),
         (environmentId) => get(environmentThreadsAtom(environmentId)),
       );
-      if (diff.kind === "unchanged") return previousOutput!;
-      if (diff.kind === "replaced") {
-        const prevThread = diff.previous!;
-        const nextThread = diff.next!;
-        if (
-          prevThread.id === nextThread.id &&
-          (prevThread.archivedAt === null) === (nextThread.archivedAt === null) &&
-          isListedThreadLineage(prevThread.lineage) === isListedThreadLineage(nextThread.lineage) &&
-          prevThread.handoff?.state !== "departed" &&
-          nextThread.handoff?.state !== "departed"
-        ) {
-          tracker.acceptReplacement();
-          const navIdx = previousIndexByEnv![diff.slot]?.get(nextThread.id);
-          if (navIdx === undefined) return previousOutput!;
-          const held = previousOutput![navIdx]!;
+      if (previous !== null) {
+        if (diff.kind === "unchanged") return previous;
+        if (diff.kind === "replaced") {
+          const prevThread = diff.previous!;
+          const nextThread = diff.next!;
           if (
-            quiet &&
-            sameQuietThread(
-              held.source,
-              nextThread,
-              threadRuntimeIsActive(shellRuntime(nextThread)),
-            )
+            prevThread.id === nextThread.id &&
+            (prevThread.archivedAt === null) === (nextThread.archivedAt === null) &&
+            isListedThreadLineage(prevThread.lineage) ===
+              isListedThreadLineage(nextThread.lineage) &&
+            prevThread.handoff?.state !== "departed" &&
+            nextThread.handoff?.state !== "departed"
           ) {
-            return previousOutput!;
+            const { slot, environmentId } = diff;
+            tracker.acceptReplacement();
+            const navIdx = previous.indexByEnv[slot]?.get(nextThread.id);
+            if (navIdx === undefined) return previous;
+            const held = previous.output[navIdx]!;
+            if (
+              quiet &&
+              sameQuietThread(
+                held.source,
+                nextThread,
+                threadRuntimeIsActive(shellRuntime(nextThread)),
+              )
+            ) {
+              return previous;
+            }
+            const nextScoped = scopedThread(
+              environmentId!,
+              nextThread,
+              tracker.requestsAt(slot),
+              tracker.phaseAt(slot),
+              remote,
+            );
+            if (held === nextScoped || (quiet && sameQuietThreadShell(held, nextScoped))) {
+              return previous;
+            }
+            return {
+              output: replaceShellArrayItem(previous.output, navIdx, nextScoped),
+              indexByEnv: previous.indexByEnv,
+              underParent,
+              hidden,
+              movedCopies: liveDestinationCopies,
+              remote,
+              tracker,
+            };
           }
-          const nextScoped = scopedThread(
-            diff.environmentId!,
-            nextThread,
-            tracker.requestsAt(diff.slot),
-            tracker.phaseAt(diff.slot),
-            remote,
-          );
-          if (held === nextScoped || (quiet && sameQuietThreadShell(held, nextScoped))) {
-            return previousOutput!;
-          }
-          previousOutput = replaceShellArrayItem(previousOutput!, navIdx, nextScoped);
-          return previousOutput;
         }
       }
       tracker.commit(envIds);
@@ -2296,8 +2447,8 @@ export function createEnvironmentThreadShellAtoms(input: {
         live.push(...listed);
       }
       const next =
-        quiet && previousOutput !== undefined && previousOutput.length > 0
-          ? reconcileQuietShells(previousOutput, live)
+        quiet && previous !== null && previous.output.length > 0
+          ? reconcileQuietShells(previous.output, live)
           : live;
       const envSlotById = new Map<EnvironmentId, number>();
       const indexByEnv = new Array<Map<ThreadId, number>>(envIds.length);
@@ -2310,14 +2461,28 @@ export function createEnvironmentThreadShellAtoms(input: {
         const slot = envSlotById.get(row.environmentId);
         if (slot !== undefined) indexByEnv[slot]!.set(row.id, i);
       }
-      previousOutput = next;
-      previousIndexByEnv = indexByEnv;
-      previousUnderParent = underParent;
-      previousHidden = hidden;
-      previousMovedCopies = liveDestinationCopies;
-      previousRemote = remote;
-      return next;
-    }).pipe(Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>), Atom.withLabel(label));
+      if (previous !== null && next === previous.output) {
+        previous.indexByEnv = indexByEnv;
+        previous.underParent = underParent;
+        previous.hidden = hidden;
+        previous.movedCopies = liveDestinationCopies;
+        previous.remote = remote;
+        return previous;
+      }
+      return {
+        output: next,
+        indexByEnv,
+        underParent,
+        hidden,
+        movedCopies: liveDestinationCopies,
+        remote,
+        tracker,
+      };
+    });
+    return Atom.make((get) => get(stateAtom).output).pipe(
+      Atom.withEquality(arrayElementsEqual<EnvironmentThreadShell>),
+      Atom.withLabel(label),
+    );
   };
 
   const liveNavigationThreadShellsAtom = createNavigationThreadShellsAtom(
@@ -2331,20 +2496,23 @@ export function createEnvironmentThreadShellAtoms(input: {
   );
 
   // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
+  type SubagentChildrenByParentState = {
+    previousQuiet: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly output: Map<ThreadId, OrchestrationV2ThreadShell[]>;
+  };
   const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) => {
     const quietThreads = quietRows(
       environmentThreadsAtom(environmentId),
       (thread) => thread.id,
       (before, after) => sameQuietThread(before, after, threadRuntimeIsActive(shellRuntime(after))),
     );
-    let previousQuiet: ReadonlyArray<OrchestrationV2ThreadShell> | undefined;
-    let previousGrouped: Map<ThreadId, OrchestrationV2ThreadShell[]> | undefined;
-    const grouped = Atom.make((get) => {
+    const stateAtom = Atom.make((get): SubagentChildrenByParentState => {
+      const previous = Option.getOrNull(get.self<SubagentChildrenByParentState>());
       const threads = get(quietThreads);
-      if (previousQuiet !== undefined && previousGrouped !== undefined) {
-        const replacedIndex = getShellArrayReplacementIndex(previousQuiet, threads);
+      if (previous !== null) {
+        const replacedIndex = getShellArrayReplacementIndex(previous.previousQuiet, threads);
         if (replacedIndex !== undefined) {
-          const prevThread = previousQuiet[replacedIndex];
+          const prevThread = previous.previousQuiet[replacedIndex];
           const nextThread = threads[replacedIndex];
           if (
             prevThread !== undefined &&
@@ -2352,12 +2520,11 @@ export function createEnvironmentThreadShellAtoms(input: {
             !isSubagentChild(prevThread) &&
             !isSubagentChild(nextThread)
           ) {
-            previousQuiet = threads;
-            return previousGrouped;
+            previous.previousQuiet = threads;
+            return previous;
           }
         }
       }
-      previousQuiet = threads;
       const next = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
       for (const thread of threads) {
         if (!isSubagentChild(thread)) continue;
@@ -2366,9 +2533,9 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (existing) existing.push(thread);
         else next.set(parentId, [thread]);
       }
-      previousGrouped = next;
-      return next;
+      return { previousQuiet: threads, output: next };
     });
+    const grouped = Atom.make((get) => get(stateAtom).output);
     return Atom.withEquality(grouped, (previous, next) => {
       if (previous === next) return true;
       if (next.size !== previous.size) return false;
