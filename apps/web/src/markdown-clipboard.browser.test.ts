@@ -53,4 +53,14 @@ describe("copying rendered links", () => {
       "See [https://example.com/api/](https://example.com/api/)?view=full",
     );
   });
+
+  it.each([
+    ['<a href="https://example.com/docs">docs</a>', "[docs](https://example.com/docs)"],
+    ["<strong>(beta)</strong>", "**(beta)**"],
+  ])("keeps adjacent %s outside a copied URL", (html, markdown) => {
+    const url = "https://example.com/";
+    const container = document.createElement("div");
+    container.innerHTML = `<p><a href="${url}">${url}</a>${html}</p>`;
+    expect(serializeRenderedMarkdownFragment(container)).toBe(`[${url}](${url})${markdown}`);
+  });
 });
