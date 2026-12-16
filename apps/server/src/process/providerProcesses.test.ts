@@ -193,12 +193,16 @@ const fakeDarwin = (rows: ReadonlyArray<readonly [number, Row]>) => {
     execFileSync: (file, args, options) => {
       calls.push({ file, args, options });
       const pid = Number(args.at(-1));
-      if (failing.has(pid)) throw Object.assign(new Error("ETIMEDOUT"), { status: null });
       const row = table.get(pid);
-      if (row === undefined) throw Object.assign(new Error("no such pid"), { status: 1 });
+      // ps exits 1 for its own errors too, not only for an unknown pid.
+      if (row === undefined || failing.has(pid)) {
+        throw Object.assign(new Error("ps failed"), { status: 1 });
+      }
       return `${pid} ${row.ppid ?? 1} ${pid} ${row.stat ?? "S"}  ${row.lstart ?? LSTART}    \n`;
     },
-    kill: (pid) => {
+    kill: (pid, signal) => {
+      if (!table.has(pid)) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      if (signal === 0) return;
       killed.push(pid);
       table.delete(pid);
     },

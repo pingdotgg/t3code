@@ -45,7 +45,7 @@ export const DarwinSystem = Context.Reference<{
     args: ReadonlyArray<string>,
     options: NodeChildProcess.ExecFileSyncOptionsWithStringEncoding,
   ) => string;
-  readonly kill: (pid: number, signal: NodeJS.Signals) => void;
+  readonly kill: (pid: number, signal: NodeJS.Signals | 0) => void;
 }>("t3/process/ProviderProcesses/DarwinSystem", {
   defaultValue: () => ({
     execFileSync: NodeChildProcess.execFileSync,
@@ -70,8 +70,14 @@ const darwinIdentity = (system: typeof DarwinSystem.Service, pid: number) => {
       },
     );
   } catch (cause) {
-    // ps exits 1 when no process has the pid.
-    if ((cause as { readonly status?: unknown }).status === 1) return undefined;
+    // ps exits 1 both for an unknown pid and for its own errors. Only the kernel saying the
+    // pid does not exist may mark an owner dead, or a live server's provider would be killed.
+    if ((cause as { readonly status?: unknown }).status !== 1) throw cause;
+    try {
+      system.kill(pid, 0);
+    } catch (probe) {
+      if ((probe as NodeJS.ErrnoException).code === "ESRCH") return undefined;
+    }
     throw cause;
   }
   const [, ppid, pgid, state, ...started] = output.trim().split(/\s+/);
