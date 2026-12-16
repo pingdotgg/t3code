@@ -180,7 +180,17 @@ const browserTestApiPort = 24_000 + ((Hash.string(import.meta.dirname) >>> 0) % 
 
 const browserTestProject = {
   extends: true,
-  optimizeDeps: { include: ["vite-plus/test/browser", "@effect/vitest", "effect/testing"] },
+  // Pre-bundle lazy dependencies (apps/web's image worker, the devtools) to avoid mid-run reloads:
+  // a reload loads a second copy of effect, so ui parts stop recognizing its element builders.
+  optimizeDeps: {
+    include: [
+      "vite-plus/test/browser",
+      "@effect/vitest",
+      "effect/testing",
+      "@effect/ui-devtools",
+      "tiff",
+    ],
+  },
   test: {
     name: "browser",
     include: ["src/**/*.browser.test.ts"],
