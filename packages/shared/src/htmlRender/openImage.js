@@ -1,5 +1,8 @@
 import { OPEN_IMAGE_METHOD } from "./protocol.ts";
 
+const zoomProperty =
+  /^(?:transform|scale|(?:(?:min|max)-)?(?:width|height|inline-size|block-size))$/;
+
 function transparent(element) {
   for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
     if (Number.parseFloat(getComputedStyle(node).opacity) === 0) return true;
@@ -47,6 +50,7 @@ export function listenForImages(post) {
       const clicked = describe(image);
       if (!clicked.src) return;
       const before = image.getBoundingClientRect();
+      const active = image.getAnimations();
 
       const open = (bubbled) => {
         if (bubbled !== event) return;
@@ -55,6 +59,11 @@ export function listenForImages(post) {
         // Pages can zoom the image in place without cancelling the click.
         const after = image.getBoundingClientRect();
         if (before.width !== after.width || before.height !== after.height) return;
+        // During a transition delay the box still has its original dimensions.
+        for (const animation of image.getAnimations()) {
+          if (!active.includes(animation) && zoomProperty.test(animation.transitionProperty))
+            return;
+        }
 
         const images = [];
         let index = -1;

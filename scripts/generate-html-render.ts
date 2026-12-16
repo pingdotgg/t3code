@@ -13,9 +13,16 @@ import { format } from "vite-plus/fmt";
 class HtmlRenderBuildError extends Schema.TaggedError<HtmlRenderBuildError>()(
   "HtmlRenderBuildError",
   {
-    message: Schema.String,
+    stage: Schema.Literals(["build", "format", "check"]),
+    cause: Schema.optionalKey(Schema.Defect()),
   },
-) {}
+) {
+  override get message() {
+    return this.stage === "check"
+      ? "HTML preview assets are stale. Run vp run html-render:generate."
+      : `HTML preview asset ${this.stage} failed.`;
+  }
+}
 
 export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (check: boolean) {
   const fs = yield* FileSystem.FileSystem;
@@ -42,7 +49,7 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
         target: "es2022",
         minify: true,
       }),
-    catch: (cause) => new HtmlRenderBuildError({ message: String(cause) }),
+    catch: (cause) => new HtmlRenderBuildError({ stage: "build", cause }),
   });
 
   const source = [
@@ -52,16 +59,13 @@ export const generateHtmlRender = Effect.fn("generateHtmlRender")(function* (che
         `export const ${path.parse(file).name}: string = ${JSON.stringify(text.trim())};`,
     ),
   ].join("\n");
-  const { code, errors } = yield* Effect.promise(() => format(output, source));
-  if (errors.length)
-    return yield* new HtmlRenderBuildError({
-      message: errors.map((error) => error.message).join("\n"),
-    });
+  const { code, errors } = yield* Effect.tryPromise({
+    try: () => format(output, source),
+    catch: (cause) => new HtmlRenderBuildError({ stage: "format", cause }),
+  });
+  if (errors.length) return yield* new HtmlRenderBuildError({ stage: "format", cause: errors });
   if ((yield* fs.exists(output)) && (yield* fs.readFileString(output)) === code) return;
-  if (check)
-    return yield* new HtmlRenderBuildError({
-      message: "HTML preview assets are stale. Run vp run html-render:generate.",
-    });
+  if (check) return yield* new HtmlRenderBuildError({ stage: "check" });
   yield* fs.writeFileString(output, code);
 });
 
