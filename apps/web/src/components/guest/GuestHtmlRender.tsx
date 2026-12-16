@@ -62,7 +62,11 @@ export function GuestHtmlRender({
       if (frame === null || event.source !== frame.contentWindow) return;
       const reported = readHtmlRenderContentHeight(event.data);
       if (reported !== undefined) {
-        const height = filterContentHeight(reported, frame.clientWidth);
+        const height = filterContentHeight(
+          reported,
+          { width: frame.clientWidth, height: frame.clientHeight },
+          performance.now(),
+        );
         if (height !== undefined) setContentHeight(height);
         return;
       }

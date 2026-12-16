@@ -12,6 +12,7 @@ import {
   isFilePreviewScrollRestored,
   readFilePreviewScroll,
   createHtmlRenderContentHeightFilter,
+  type HtmlRenderContentHeightFilter,
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
@@ -353,6 +354,8 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  /** Outlives this frame, for hosts that reopen a page at the height it last reported. */
+  readonly contentHeightFilter?: HtmlRenderContentHeightFilter;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -367,7 +370,8 @@ export function HtmlRenderDocument(props: {
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
-  const [filterContentHeight] = useState(createHtmlRenderContentHeightFilter);
+  const [ownFilter] = useState(createHtmlRenderContentHeightFilter);
+  const filterContentHeight = props.contentHeightFilter ?? ownFilter;
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
@@ -466,7 +470,11 @@ export function HtmlRenderDocument(props: {
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
     const reported = readHtmlRenderContentHeight(event.data);
     if (reported !== undefined) {
-      const height = filterContentHeight(reported, frame.clientWidth);
+      const height = filterContentHeight(
+        reported,
+        { width: frame.clientWidth, height: frame.clientHeight },
+        performance.now(),
+      );
       if (height !== undefined) props.onContentHeight?.(height);
       return;
     }

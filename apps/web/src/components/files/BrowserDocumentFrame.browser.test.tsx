@@ -1,4 +1,5 @@
 import {
+  createHtmlRenderContentHeightFilter,
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   injectHtmlRenderBootstrap,
@@ -109,11 +110,12 @@ describe("HtmlRenderDocument", () => {
   });
 
   it("stops growing the frame for a page that sizes itself from the frame's height", async () => {
-    // The page is always 20px taller than its viewport, so every fit makes it taller again.
+    // Each fit makes the page 5% plus 20px taller than its viewport, so it never converges.
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0">
       <div id="box"></div>
       <script>
-        const fit = () => (document.getElementById("box").style.height = innerHeight + 20 + "px");
+        const box = document.getElementById("box");
+        const fit = () => (box.style.height = Math.round(innerHeight * 1.05) + 20 + "px");
         addEventListener("resize", fit);
         fit();
       </script></body></html>`);
@@ -133,32 +135,43 @@ describe("HtmlRenderDocument", () => {
       },
       { signal: messages.signal },
     );
+    // Listeners run in registration order, so once this one sees the message the frame's has too.
+    const drain = async () => {
+      const delivered = new Promise<void>((resolve) =>
+        window.addEventListener("message", () => resolve(), { once: true }),
+      );
+      window.postMessage("drained", "*");
+      await delivered;
+    };
     const contentHeight = vi.fn((height: number) => {
       host.style.height = `${height}px`;
     });
-    await using _screen = await render(
+    const filter = createHtmlRenderContentHeightFilter();
+    const viewer = (key: string) => (
       <HtmlRenderDocument
+        key={key}
         src={src}
         title="Viewer"
         className="block size-full"
         containScroll
+        contentHeightFilter={filter}
         onContentHeight={contentHeight}
-      />,
-      { container: host },
+      />
     );
+    await using screen = await render(viewer("first"), { container: host });
 
-    // The page answers each fit by growing 36px (its 20px plus the injected padding), so the
-    // frame follows three equal answers and stops at the fourth.
-    await vi.waitFor(() => expect(reports).toEqual([636, 672, 708, 744, 780]));
-    // Listeners run in registration order, so once this one sees the message the frame's has too.
-    const delivered = new Promise<void>((resolve) =>
-      window.addEventListener("message", () => resolve(), { once: true }),
-    );
-    window.postMessage("drained", "*");
-    await delivered;
+    // The injected padding adds 16px to each report.
+    const fits = [666, 735, 808, 884, 964, 1048, 1136, 1229];
+    await vi.waitFor(() => expect(reports).toEqual([...fits, 1326]));
+    await drain();
+    expect(contentHeight.mock.calls.map(([height]) => height)).toEqual(fits);
 
-    expect(contentHeight.mock.calls.map(([height]) => height)).toEqual([636, 672, 708, 744]);
-    expect(host.style.height).toBe("744px");
+    // A remounted frame, as when the thread scrolls the reply back into view, stays held.
+    await screen.rerender(viewer("second"));
+    await vi.waitFor(() => expect(reports).toEqual([...fits, 1326, 1326]));
+    await drain();
+    expect(contentHeight.mock.calls.map(([height]) => height)).toEqual(fits);
+    expect(host.style.height).toBe("1229px");
   });
 
   it("opens a clicked issue link beside the thread, as chat Markdown does", async () => {

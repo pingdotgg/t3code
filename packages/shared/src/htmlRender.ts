@@ -139,31 +139,44 @@ export function htmlRenderFrameHeight(
   return clampHtmlRenderHeight(Math.min(cap, measuredHeight(heights, width)));
 }
 
-const HTML_RENDER_FEEDBACK_REPEATS = 3;
+const HTML_RENDER_ANSWER_MS = 100;
+const HTML_RENDER_RUNAWAY_FITS = 8;
+
+export type HtmlRenderContentHeightFilter = (
+  height: number,
+  frame: { readonly width: number; readonly height: number },
+  now: number,
+) => number | undefined;
 
 /**
- * Filters a frame's height reports. A page sized from its own viewport answers every fit by
- * growing exactly as much as the frame just did, so after a few such answers in a row the frame
- * stops following it. A new frame width lets the page reflow, so it lifts the hold.
+ * Filters a frame's height reports. A page sized from its own frame never converges: it answers
+ * each fit at once, growing at least as much as the last time, while animations and content
+ * changes slow down or stop. After a run of such answers the frame holds its height, until a new
+ * frame width lets the page reflow.
  */
-export function createHtmlRenderContentHeightFilter() {
+export function createHtmlRenderContentHeightFilter(): HtmlRenderContentHeightFilter {
   let width: number | undefined;
-  let last: number | undefined;
-  let growth = 0;
-  let repeats = 0;
-  return (height: number, frameWidth: number): number | undefined => {
-    if (frameWidth !== width) {
-      width = frameWidth;
-      growth = 0;
-      repeats = 0;
-    } else if (repeats >= HTML_RENDER_FEEDBACK_REPEATS) {
-      return undefined;
+  let held = false;
+  let fits = 0;
+  let last: { height: number; frameHeight: number; at: number; growth: number } | undefined;
+  return (height, frame, now) => {
+    if (frame.width !== width) {
+      width = frame.width;
+      held = false;
+      fits = 0;
     }
-    const next = last === undefined ? 0 : height - last;
-    repeats = next > 0 && next === growth ? repeats + 1 : 0;
-    growth = next;
-    last = height;
-    return repeats >= HTML_RENDER_FEEDBACK_REPEATS ? undefined : height;
+    if (held) return undefined;
+    const growth = last === undefined ? 0 : height - last.height;
+    const runsAway =
+      last !== undefined &&
+      frame.height !== last.frameHeight &&
+      now - last.at < HTML_RENDER_ANSWER_MS &&
+      growth > 0 &&
+      growth >= last.growth;
+    fits = runsAway ? fits + 1 : 0;
+    last = { height, frameHeight: frame.height, at: now, growth };
+    held = fits >= HTML_RENDER_RUNAWAY_FITS;
+    return held ? undefined : height;
   };
 }
 

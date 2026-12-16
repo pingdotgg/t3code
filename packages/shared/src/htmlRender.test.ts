@@ -31,21 +31,90 @@ describe("htmlRenderFrameHeight", () => {
 });
 
 describe("createHtmlRenderContentHeightFilter", () => {
-  it("stops following a page that grows as much as the frame did, until the width changes", () => {
+  const frameWidth = 728;
+  // Runs a page against a host that applies every height the filter lets through, one report per
+  // animation frame, until the page stops reporting.
+  const followPage = (
+    page: (frameHeight: number) => number,
+    frameHeight = 600,
+    width = frameWidth,
+  ) => {
     const filter = createHtmlRenderContentHeightFilter();
-    const follow = (heights: number[], width = 728) =>
-      heights.map((height) => filter(height, width));
+    const applied: number[] = [];
+    let reported: number | undefined;
+    for (let at = 0; at < 2000; at += 16) {
+      const height = page(frameHeight);
+      if (height === reported) break;
+      reported = height;
+      const next = filter(height, { width, height: frameHeight }, at);
+      if (next !== undefined) {
+        applied.push(next);
+        frameHeight = next;
+      }
+    }
+    return { applied, frameHeight };
+  };
 
-    expect(follow([636, 672, 708, 744])).toEqual([636, 672, 708, 744]);
-    expect(follow([780, 640, 900])).toEqual([undefined, undefined, undefined]);
-    expect(follow([500], 600)).toEqual([500]);
+  it("holds a page that grows by a fixed amount past every height it is given", () => {
+    const { applied, frameHeight } = followPage((frame) => frame + 36);
+
+    expect(applied).toEqual([636, 672, 708, 744, 780, 816, 852, 888]);
+    expect(frameHeight).toBe(888);
   });
 
-  it("keeps following content that grows by different amounts", () => {
-    const filter = createHtmlRenderContentHeightFilter();
-    const heights = [300, 500, 700, 750, 950, 900, 1100, 1300];
+  it("holds a page whose growth itself grows with the frame", () => {
+    const { applied, frameHeight } = followPage((frame) => Math.round(frame * 1.05) + 36);
 
-    expect(heights.map((height) => filter(height, 728))).toEqual(heights);
+    expect(applied).toHaveLength(8);
+    expect(frameHeight).toBe(applied.at(-1));
+    expect(frameHeight).toBeLessThan(1300);
+  });
+
+  it("follows a page whose height converges on the frame's", () => {
+    const { frameHeight } = followPage((frame) => Math.round(frame / 2) + 400);
+
+    expect(frameHeight).toBe(800);
+  });
+
+  it("follows reader actions however many grow the page in a row, and the collapse after", () => {
+    const filter = createHtmlRenderContentHeightFilter();
+    let frameHeight = 300;
+    const applied = [316, 416, 516, 616, 716, 316].map((height, click) => {
+      const next = filter(height, { width: frameWidth, height: frameHeight }, click * 400);
+      frameHeight = next ?? frameHeight;
+      return next;
+    });
+
+    expect(applied).toEqual([316, 416, 516, 616, 716, 316]);
+  });
+
+  it("follows an animation that slows as it ends, and rows added a few at a time", () => {
+    const filter = createHtmlRenderContentHeightFilter();
+    let frameHeight = 300;
+    const report = (height: number, at: number) => {
+      const next = filter(height, { width: frameWidth, height: frameHeight }, at);
+      frameHeight = next ?? frameHeight;
+      return next;
+    };
+    const eased = Array.from({ length: 18 }, (_, step) =>
+      Math.round(300 + 600 * Math.sin(((step + 1) / 18) * (Math.PI / 2))),
+    );
+    const rows = Array.from({ length: 20 }, (_, row) => 900 + (row + 1) * 24);
+
+    expect(eased.map((height, step) => report(height, step * 16))).toEqual(eased);
+    expect(rows.map((height, row) => report(height, 1000 + row * 300))).toEqual(rows);
+  });
+
+  it("lifts the hold when the frame width changes", () => {
+    const filter = createHtmlRenderContentHeightFilter();
+    let frameHeight = 600;
+    for (let at = 0; at < 160; at += 16) {
+      frameHeight =
+        filter(frameHeight + 36, { width: frameWidth, height: frameHeight }, at) ?? frameHeight;
+    }
+
+    expect(filter(400, { width: frameWidth, height: frameHeight }, 1000)).toBeUndefined();
+    expect(filter(400, { width: 600, height: frameHeight }, 1016)).toBe(400);
   });
 });
 

@@ -1,7 +1,9 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
+  createHtmlRenderContentHeightFilter,
   HTML_RENDER_FULLSCREEN_PARAM,
+  type HtmlRenderContentHeightFilter,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   type HtmlRenderReference,
@@ -21,18 +23,26 @@ import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
-const MAX_MEASURED_CONTENT_HEIGHTS = 200;
+const MAX_REMEMBERED_RENDERS = 200;
 
-// The height each render's page last reported, so a remounted frame opens at it before its page loads.
-const measuredContentHeights = new Map<string, number>();
+// The height each render's page last reported, so a remounted frame opens at it before its page
+// loads, with the filter that may be holding that height.
+const rememberedRenders = new Map<
+  string,
+  { height?: number; readonly filter: HtmlRenderContentHeightFilter }
+>();
 
-function rememberContentHeight(attachmentId: string, height: number) {
-  measuredContentHeights.delete(attachmentId);
-  measuredContentHeights.set(attachmentId, height);
-  if (measuredContentHeights.size > MAX_MEASURED_CONTENT_HEIGHTS) {
-    const oldest = measuredContentHeights.keys().next().value;
-    if (oldest !== undefined) measuredContentHeights.delete(oldest);
+function rememberedRender(attachmentId: string) {
+  const render = rememberedRenders.get(attachmentId) ?? {
+    filter: createHtmlRenderContentHeightFilter(),
+  };
+  rememberedRenders.delete(attachmentId);
+  rememberedRenders.set(attachmentId, render);
+  if (rememberedRenders.size > MAX_REMEMBERED_RENDERS) {
+    const oldest = rememberedRenders.keys().next().value;
+    if (oldest !== undefined) rememberedRenders.delete(oldest);
   }
+  return render;
 }
 
 export function HtmlRenderFrame(props: {
@@ -51,9 +61,10 @@ export function HtmlRenderFrame(props: {
     });
   };
   // Client fonts can exceed the server-measured height and cause nested scrolling.
-  const [contentHeight, setContentHeight] = useState(() =>
-    measuredContentHeights.get(attachmentId),
+  const [contentHeight, setContentHeight] = useState(
+    () => rememberedRenders.get(attachmentId)?.height,
   );
+  const [contentHeightFilter] = useState(() => rememberedRender(attachmentId).filter);
   const height = htmlRenderFrameHeight(props.htmlRender, width, contentHeight);
   const fileName = htmlRenderFileName(title);
   const resource = {
@@ -94,8 +105,9 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            contentHeightFilter={contentHeightFilter}
             onContentHeight={(height) => {
-              rememberContentHeight(attachmentId, height);
+              rememberedRender(attachmentId).height = height;
               setContentHeight(height);
             }}
             onFullscreenChange={onFullscreenChange}
