@@ -281,10 +281,10 @@ export function liveWorkEntryLabel(
     resolve,
   );
   if (toolPresentation) return toolPresentation.displayName;
+  const description = workEntryCommandDescription(entry, resolve);
+  if (description) return description;
   const command = entry.command?.trim();
   if (command) {
-    const label = workEntryCommandDescription(entry, resolve);
-    if (label) return label;
     const program = commandProgramName(command, windowsHost);
     if (program == null) {
       return genericCommandStatusLabel(status, resolve);
