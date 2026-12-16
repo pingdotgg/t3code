@@ -27,6 +27,7 @@ import { isEditableFocused } from "../../lib/editableFocus";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { rightPanelTabShortcutContext } from "../../shortcuts/rightPanelShortcuts";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "../../state/environments";
 import { environmentThreadShells } from "../../state/threads";
@@ -171,6 +172,23 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
 
   const open = (event: KeyboardEvent, backwards: boolean) => {
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
+    const panelContext = rightPanelTabShortcutContext(event.target);
+    if (
+      panelContext.rightPanelRecentFocus &&
+      resolveShortcutCommand(event, registry.get(primaryServerKeybindingsAtom), {
+        matchCommand: (command) =>
+          command === "rightPanel.tabRecent" ||
+          command === "thread.recent.next" ||
+          command === "thread.recent.previous",
+        readContext: () => ({
+          ...threadShortcutContext(routeThreadRef()),
+          ...panelContext,
+          editableFocus: isEditableFocused(event.target),
+        }),
+      }) === "rightPanel.tabRecent"
+    ) {
+      return false;
+    }
     takeEvent(event);
     const list = readList(backwards);
     // Only Ctrl is held for the list; any other binding switches at once.

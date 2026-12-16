@@ -8,6 +8,7 @@ import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { rightPanelTabShortcutContext } from "./rightPanelShortcuts";
 
 /** Return `false` to let the next scope handle the event. */
 export type CommandHandler = (event: KeyboardEvent) => boolean | void;
@@ -57,6 +58,7 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
     previewFocus: isPreviewFocused(doc),
     editableFocus: isEditableFocused(event.target),
     modelPickerOpen: isModelPickerOpen(doc),
+    ...rightPanelTabShortcutContext(event.target),
   };
 }
 
