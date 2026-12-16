@@ -897,8 +897,9 @@ describe("rendered Markdown selection", () => {
         "\n\n",
       );
     const contents =
-      selected("<!-- hidden -->\n\n[Guide][guide]") +
-      "\n\nAfter\n\n[guide]: https://example.com/guide";
+      selected(
+        "<!-- hidden -->\n\n[Guide][guide]\n\n<details><summary>Public</summary>Hidden body</details>",
+      ) + "\n\nAfter\n\n[guide]: https://example.com/guide";
     await using screen = await render(
       <div className="flex h-[500px] flex-col">{markdownPreview(false, contents, "drag.md")}</div>,
     );
@@ -926,7 +927,11 @@ describe("rendered Markdown selection", () => {
     list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
     await vi.waitFor(() => expect(list.textContent).toContain("Guide"));
     const { text, html } = copy();
-    expect(text).toBe(selected("[Guide](https://example.com/guide)"));
+    expect(text).toBe(
+      selected(
+        "[Guide](https://example.com/guide)\n\n<details>\n<summary>Public</summary>\n</details>",
+      ),
+    );
     // Rich editors get the offscreen rows formatted too, not just the mounted endpoints.
     const pasted = document.createElement("template");
     pasted.innerHTML = html;
@@ -935,6 +940,45 @@ describe("rendered Markdown selection", () => {
     );
     expect(pasted.content.textContent).toContain("Paragraph 50.");
     expect(pasted.content.textContent).toContain("To here");
+    expect(pasted.content.querySelector("details summary")?.textContent).toBe("Public");
+    expect(html).not.toContain("Hidden body");
+
+    // Released over a header button while still scrolled, the drag ends at the top visible text.
+    document.getSelection()?.removeAllRanges();
+    list.scrollTop = (list.scrollHeight - list.clientHeight) / 2;
+    const view = list.getBoundingClientRect();
+    const origin = await vi.waitFor(() => {
+      const paragraph = Array.from(list.querySelectorAll("p")).find((p) => {
+        const box = p.getBoundingClientRect();
+        return box.top > view.top + view.height / 2 && box.bottom < view.bottom;
+      });
+      expect(paragraph).toBeDefined();
+      return paragraph!.getBoundingClientRect();
+    });
+    const button = Array.from(screen.container.querySelectorAll("button"))
+      .map((b) => b.getBoundingClientRect())
+      .find((box) => box.bottom <= view.top && box.width > 0)!;
+    await mouse("mousePressed", origin.right - 2, origin.bottom - 6);
+    try {
+      await mouse("mouseMoved", origin.left + 1, origin.top - 30);
+      // Autoscroll up past rows that stay mounted above the viewport.
+      const before = list.scrollTop;
+      await mouse("mouseMoved", origin.left + 1, view.top + 2);
+      await mouse("mouseMoved", origin.left + 1, view.top - 4);
+      await vi.waitFor(() => expect(list.scrollTop).toBeLessThan(before - 200));
+      await mouse("mouseMoved", button.left + button.width / 2, button.top + button.height / 2);
+    } finally {
+      await mouse("mouseReleased", button.left + button.width / 2, button.top + button.height / 2);
+    }
+    const range = document.getSelection()!.getRangeAt(0);
+    const startRow = (
+      range.startContainer instanceof Element
+        ? range.startContainer
+        : range.startContainer.parentElement
+    )!.closest("[data-markdown-find-row]")!;
+    expect(startRow.getBoundingClientRect().bottom).toBeGreaterThan(
+      list.getBoundingClientRect().top,
+    );
   });
 
   it("copies only a word selected inside the preview", async () => {

@@ -45,6 +45,11 @@ function edgeCaret(container: HTMLElement, event: MouseEvent) {
   return position && row.contains(position.offsetNode) ? position : null;
 }
 
+function outside(container: HTMLElement, { clientX, clientY }: MouseEvent) {
+  const rect = container.getBoundingClientRect();
+  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
+}
+
 // A backward word or paragraph drag starts at the far end of the initial selection.
 function extendDrag(selection: Selection, origin: StaticRange, node: Node, offset: number) {
   const range = origin.startContainer.ownerDocument!.createRange();
@@ -181,7 +186,8 @@ export function useMarkdownSelection(copyAll: (clipboard: DataTransfer) => void,
     const release = (event: MouseEvent | FocusEvent) => {
       if (!drag) return;
       const selection = doc.getSelection();
-      // A release over the header ends the drag at the nearest visible preview text.
+      // A release over the header ends the drag at the nearest visible preview text. Chromium
+      // can leave the focus in a mounted row scrolled out of view, so go by where the pointer is.
       if (
         event.type === "mouseup" &&
         "clientX" in event &&
@@ -189,7 +195,9 @@ export function useMarkdownSelection(copyAll: (clipboard: DataTransfer) => void,
         container.contains(drag.origin.startContainer) &&
         container.contains(drag.origin.endContainer) &&
         selection &&
-        (!selection.focusNode || !selectionRow(container, selection.focusNode))
+        (outside(container, event) ||
+          !selection.focusNode ||
+          !selectionRow(container, selection.focusNode))
       ) {
         const pos = edgeCaret(container, event);
         if (pos) extendDrag(selection, drag.origin, pos.offsetNode, pos.offset);

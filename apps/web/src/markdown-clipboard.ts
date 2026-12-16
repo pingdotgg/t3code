@@ -1062,6 +1062,12 @@ export function markdownHtmlSerializer(
       node.properties = {};
       node.children = [{ type: "text", value: props.dataMarkdownCopy.trim() }];
     } else {
+      // A closed section shows only its summary; its body stays out of the copy too.
+      if (node.tagName === "details" && !props.open) {
+        node.children = node.children.filter(
+          (child) => child.type === "element" && child.tagName === "summary",
+        );
+      }
       for (const child of node.children) visit(child, numbers, rightToLeft);
     }
   };
