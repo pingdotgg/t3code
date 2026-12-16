@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
@@ -78,6 +79,7 @@ import { armFreshSession, disarmFreshSession, useFreshSessionArmed } from "./cha
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
+  invalidatePendingSubmit,
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
@@ -246,7 +248,7 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
-import { hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
+import { backgroundVoiceInput, hasPresentedActiveVoiceInput } from "../speech/voiceInputSession";
 import { DEFAULT_RESOLVED_KEYBINDINGS, isMacPlatform } from "@t3tools/shared/keybindings";
 import { effectiveShortcutsForCommand, shortcutLabelForCommand } from "../keybindings";
 import { cn } from "~/lib/utils";
@@ -286,7 +288,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
-  isSameSidebarThreadRef,
+  isSameFileDropTarget,
   useSidebarPendingFileDropStore,
 } from "../sidebarPendingFileDropStore";
 import {
@@ -306,7 +308,7 @@ import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query"
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
-import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
+import { primaryServerKeybindingsAtom } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
@@ -323,6 +325,7 @@ import {
   usePrimaryEnvironment,
 } from "../state/environments";
 import {
+  readThreadShell,
   resolveThreadDetailRef,
   useEnvironmentSupportsServerBrowser,
   useProject,
@@ -335,6 +338,7 @@ import {
   useThreadHistory,
   useDescendantSubagentShells,
   useQuietThreadShell,
+  useQuietThreadShellSelector,
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
@@ -356,7 +360,10 @@ import {
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
-import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import type {
+  MessagesTimelineHistoryControls,
+  TimelineTurnNavigation,
+} from "./chat/MessagesTimeline";
 import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
@@ -580,6 +587,10 @@ function createPromptHistoryReader(input: {
   };
 }
 
+const selectShellTitle = (shell: EnvironmentThreadShell | null) => shell?.title ?? null;
+const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
+  shell?.worktreePath ?? null;
+
 export default function ChatView(props: ChatViewProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -597,7 +608,10 @@ export default function ChatView(props: ChatViewProps) {
   // A thread pop-out draws the whole workspace in its own window. It is pinned to its thread:
   // only the main window's chat follows the app's route and takes app-wide actions.
   const poppedOut = !embedded && view !== window;
-  const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
+  const panelHostWorktreePath = useQuietThreadShellSelector(
+    parentPanel?.hostRef ?? null,
+    selectShellWorktreePath,
+  );
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
@@ -1095,7 +1109,10 @@ export default function ChatView(props: ChatViewProps) {
     }
     return scopeThreadRef(parentSubagentEnvironmentId, parentSubagentThreadId);
   })();
-  const parentSubagentThread = useQuietThreadShell(parentSubagentThreadRef);
+  const parentSubagentTitle = useQuietThreadShellSelector(
+    parentSubagentThreadRef,
+    selectShellTitle,
+  );
   // Workflow threads open with a script; their replacement plan lives on the parent's coordinator row.
   const workflowOpeningParentId =
     serverProjection === null
@@ -1128,15 +1145,15 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
-  const delegatedFromThread = useQuietThreadShell(delegatedFromRef);
+  const delegatedFromTitle = useQuietThreadShellSelector(delegatedFromRef, selectShellTitle);
   const sideChatParentRef =
     activeThread?.lineage.sideChat === true && activeThread.lineage.parentThreadId !== null
       ? scopeThreadRef(activeThread.environmentId, activeThread.lineage.parentThreadId)
       : null;
-  const sideChatParent = useQuietThreadShell(sideChatParentRef);
+  const sideChatParentTitle = useQuietThreadShellSelector(sideChatParentRef, selectShellTitle);
   const parentThreadLink = (() => {
     if (sideChatParentRef !== null) {
-      const title = sideChatParent?.title ?? gt`Parent thread`;
+      const title = sideChatParentTitle ?? gt`Parent thread`;
       // Embedded, the parent is the view around it.
       if (embedded) return { title, sideChat: true };
       return {
@@ -1151,7 +1168,7 @@ export default function ChatView(props: ChatViewProps) {
       };
     }
     if (parentSubagentThreadRef !== null) {
-      const title = parentSubagentThread?.title ?? gt`Parent thread`;
+      const title = parentSubagentTitle ?? gt`Parent thread`;
       // Embedded in its parent's panel, the parent is the view around it.
       if (
         parentPanel !== undefined &&
@@ -1167,7 +1184,7 @@ export default function ChatView(props: ChatViewProps) {
             params: buildThreadRouteParams(
               resolveThreadOpenRoute(
                 parentSubagentThreadRef,
-                parentSubagentThread,
+                readThreadShell(parentSubagentThreadRef),
                 view !== window,
               ),
             ),
@@ -1192,7 +1209,7 @@ export default function ChatView(props: ChatViewProps) {
     if (delegatedFrom === null || delegatedFromRef === null) return null;
     const parentRef = delegatedFromRef;
     return {
-      title: delegatedFromThread?.title ?? delegatedFrom.title,
+      title: delegatedFromTitle ?? delegatedFrom.title,
       environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
       // Only an environment this client is connected to can open the parent.
       ...(delegatedFromEnvironment === null
@@ -1213,7 +1230,7 @@ export default function ChatView(props: ChatViewProps) {
       ? null
       : {
           threadId: parentSubagentThreadRef.threadId,
-          title: parentSubagentThread?.title ?? gt`Parent thread`,
+          title: parentSubagentTitle ?? gt`Parent thread`,
         };
   const { threadError, sessionDismissal: threadErrorSessionDismissal } = resolveThreadErrorBanner({
     isServerThread,
@@ -1579,8 +1596,16 @@ export default function ChatView(props: ChatViewProps) {
     threadHasStarted(activeThread),
   );
   const selectedProviderByThreadId = composerModelSelectionApplies ? composerActiveProvider : null;
+  // A handoff can start in the detail projection before the shell catches up.
+  const composerThreadModelSelection =
+    serverProjection &&
+    serverProjection.thread.modelSelection.instanceId !== activeThread?.modelSelection.instanceId &&
+    serverLatestRun?.requestedAt &&
+    serverLatestRun.requestedAt > (activeThread?.latestRun?.requestedAt ?? "")
+      ? serverProjection.thread.modelSelection
+      : activeThread?.modelSelection;
   const threadProvider =
-    activeThread?.modelSelection.instanceId ??
+    composerThreadModelSelection?.instanceId ??
     activeProjectDefaultModelSelection?.instanceId ??
     null;
   const lockedProvider = deriveLockedProvider({
@@ -2051,11 +2076,10 @@ export default function ChatView(props: ChatViewProps) {
   const backgroundThread = use(BackgroundThreadContext);
   const ownerDocument = view.document;
   const scriptKeybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
+    environmentById.get(environmentId)?.serverConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS;
   const openInEnvironmentId = activeThread?.environmentId ?? environmentId;
   const availableEditors =
-    useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
+    environmentById.get(openInEnvironmentId)?.serverConfig?.availableEditors ?? [];
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
   const remoteOpenState = useRemoteOpenState(openInEnvironmentId);
   const showOpenInPicker = shouldShowOpenInPicker({
@@ -2967,7 +2991,7 @@ export default function ChatView(props: ChatViewProps) {
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
     (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
-    activeThread?.modelSelection;
+    composerThreadModelSelection;
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>
       entry.instanceId === pendingHandoffSelection?.instanceId &&
@@ -3269,6 +3293,7 @@ export default function ChatView(props: ChatViewProps) {
   });
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
+  const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
@@ -3299,6 +3324,14 @@ export default function ChatView(props: ChatViewProps) {
       "thread.copyReference": ({ event }) => {
         if (!event.repeat) copyActiveThreadReference();
       },
+      "thread.previousTurn": ({ event }) =>
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        turnNavigationRef.current?.step("previous") === true,
+      "thread.nextTurn": ({ event }) =>
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        turnNavigationRef.current?.step("next") === true,
       "chat.find": () => {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
@@ -3316,7 +3349,7 @@ export default function ChatView(props: ChatViewProps) {
       },
       "thread.steerQueuedMessage": ({ event }) => {
         if (event.isComposing || event.keyCode === 229) return false;
-        // Frozen dictation blurs the composer to the page; keep Ctrl+Enter free for dictation submit on non-Mac.
+        // Leave Ctrl+Enter to dictation submission on non-Mac platforms.
         if (
           (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput()) &&
           event.key === "Enter" &&
@@ -3339,11 +3372,13 @@ export default function ChatView(props: ChatViewProps) {
         // Leave Escape to dictation while it runs.
         if (
           event.key === "Escape" &&
-          (composerRef.current?.isVoiceInputActive() || hasPresentedActiveVoiceInput())
+          (composerRef.current?.isVoiceInputActive() ||
+            hasPresentedActiveVoiceInput() ||
+            backgroundVoiceInput())
         ) {
           return false;
         }
-        if (!event.repeat) void onInterruptStable();
+        if (!event.repeat && composerRef.current?.requestStop() !== true) void onInterruptStable();
       },
     },
     fallback: (command) => {
@@ -3402,7 +3437,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== (panelHostShell?.worktreePath ?? null);
+    embedded && (activeThread?.worktreePath ?? null) !== panelHostWorktreePath;
   // A maximized panel covers the terminal drawer the command runs in.
   const runSideChatShellCommandStable = useStableCallback((command: string) => {
     if (activeThreadRef) useRightPanelStore.getState().setMaximized(activeThreadRef, false);
@@ -3651,10 +3686,12 @@ export default function ChatView(props: ChatViewProps) {
     !isProviderSubagent &&
     activeThreadRef !== null;
   const onAttachPreviewFile = useStableCallback(async (readFile: () => Promise<File>) => {
-    const draftKey = composerRef.current?.getAttachmentTargetKey();
-    if (!canAttachPreviewFile || draftKey === undefined) return;
+    const composer = composerRef.current;
+    if (!canAttachPreviewFile || !composer?.acceptsNewAttachments) return;
+    const draftKey = composer.getAttachmentTargetKey();
     // Claims the clicked draft so it cannot be sent or stashed while the file is read.
     pendingDraftWork.begin(draftKey);
+    let staged = false;
     const attach = async () => {
       const file = await readFile();
       if (
@@ -3665,9 +3702,10 @@ export default function ChatView(props: ChatViewProps) {
         return;
       const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
         focus: false,
+        reservedDraftKey: draftKey,
       });
       if (staging) {
-        await staging;
+        staged = await staging;
         return;
       }
       toastManager.add({
@@ -3690,7 +3728,10 @@ export default function ChatView(props: ChatViewProps) {
           description: thrownErrorMessage(error, messages) ?? gt`The attachment is unavailable.`,
         });
       })
-      .finally(() => pendingDraftWork.end(draftKey));
+      .finally(() => {
+        if (!staged) invalidatePendingSubmit(draftKey);
+        pendingDraftWork.end(draftKey);
+      });
   });
   const steerShortcuts = effectiveShortcutsForCommand(keybindings, "thread.steerQueuedMessage", {
     context: { terminalFocus: false },
@@ -3858,9 +3899,8 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (pendingSidebarFileDrops.length === 0) return;
     if (
-      typeof composerDraftTarget === "string" ||
       !pendingSidebarFileDrops.some((drop) =>
-        isSameSidebarThreadRef(composerDraftTarget, drop.threadRef),
+        isSameFileDropTarget(composerDraftTarget, drop.target),
       )
     ) {
       return;
@@ -3868,7 +3908,7 @@ export default function ChatView(props: ChatViewProps) {
     if (!activeThread) return;
     if (!composerRef.current) {
       const raf = window.requestAnimationFrame(() => {
-        if (!composerRef.current || typeof composerDraftTarget === "string") return;
+        if (!composerRef.current) return;
         const files = consumePendingFileDrop(composerDraftTarget);
         if (files !== null) composerRef.current?.addDroppedFiles(files);
       });
@@ -4136,6 +4176,7 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
+                  turnNavigationRef={turnNavigationRef}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -4444,7 +4485,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeProjectDefaultModelSelection={
                                   activeProjectDefaultModelSelection
                                 }
-                                activeThreadModelSelection={activeThread?.modelSelection}
+                                activeThreadModelSelection={composerThreadModelSelection}
                                 activeProjectId={activeProject?.id ?? null}
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
