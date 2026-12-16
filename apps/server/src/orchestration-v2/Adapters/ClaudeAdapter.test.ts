@@ -80,7 +80,7 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
-import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { attachmentRelativePath, createAttachmentId } from "../../attachmentStore.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -626,6 +626,24 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     });
     assert.isUndefined(bare.plugins);
     assert.isNull(bare.extraArgs?.["plugin-dir"]);
+  });
+
+  it("does not grant a thread's Claude session the attachments of other threads", () => {
+    const otherThreadImage = NodePath.join(
+      "/attachments",
+      createAttachmentId("thread-b", ".png") ?? "",
+    );
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-thread-a",
+      resume: false,
+      cwd: "/workspace",
+      attachmentsDir: "/attachments",
+    });
+    const grantsOtherThreadImage = (options.additionalDirectories ?? []).some(
+      (directory) => !NodePath.relative(directory, otherThreadImage).startsWith(".."),
+    );
+    assert.isFalse(grantsOtherThreadImage);
   });
 
   it("makes a resumed Claude session wait for its MCP servers before the first request", () => {
