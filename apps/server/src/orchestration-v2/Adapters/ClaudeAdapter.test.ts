@@ -5157,6 +5157,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         for (const row of [
           {
             toolName: "Edit",
+            operation: "edit" as const,
             toolInput: {
               file_path: "/workspace/src/math.ts",
               old_string: "  return a - b;",
@@ -5189,6 +5190,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           },
           {
             toolName: "Write",
+            operation: "create" as const,
             toolInput: { file_path: "/workspace/notes.md", content: "# Notes\n\nShip it.\n" },
             toolUseResult: {
               type: "create",
@@ -5217,7 +5219,11 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               ]);
               yield* h.awaitTerminal(1);
               const item = h.harness.turnItems().find((i) => i.nativeItemRef?.nativeId === id);
-              assert.equal(item?.type === "file_change" ? item.diffStr : undefined, row.diffStr);
+              assert.deepInclude(item, {
+                type: "file_change",
+                operation: row.operation,
+                diffStr: row.diffStr,
+              });
             }),
           );
         }
