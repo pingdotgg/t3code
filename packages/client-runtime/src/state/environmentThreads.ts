@@ -307,9 +307,6 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
   return true;
 }
 
-// Bound cold IndexedDB reads while connected so slow disk I/O does not stall live server sync.
-const COLD_CONNECTED_CACHE_LOAD_TIMEOUT = Duration.millis(150);
-
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
@@ -345,27 +342,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       : candidate;
   const owner = {};
   if (resumeCache) resumeCache.owner = owner;
-  const sessionConnected = Option.isSome(yield* SubscriptionRef.get(supervisor.session));
-  const loadCachedThread = cache.loadThread(environmentId, threadId).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("Could not load cached thread.").pipe(
-        Effect.annotateLogs({
-          environmentId,
-          threadId,
-          ...safeErrorLogAttributes(error),
-        }),
-        Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
-      ),
-    ),
-  );
   const loaded =
     retained === undefined
-      ? sessionConnected
-        ? yield* loadCachedThread.pipe(
-            Effect.timeoutOption(COLD_CONNECTED_CACHE_LOAD_TIMEOUT),
-            Effect.map(Option.flatten),
-          )
-        : yield* loadCachedThread
+      ? yield* cache.loadThread(environmentId, threadId).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not load cached thread.").pipe(
+              Effect.annotateLogs({
+                environmentId,
+                threadId,
+                ...safeErrorLogAttributes(error),
+              }),
+              Effect.as(Option.none<OrchestrationV2ThreadDetailSnapshot>()),
+            ),
+          ),
+        )
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
   const cached = Option.filter(

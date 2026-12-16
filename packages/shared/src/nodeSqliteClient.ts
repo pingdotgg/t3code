@@ -45,11 +45,9 @@ const ReadOnly = Context.Reference<typeof Effect.interruptible | undefined>(
   { defaultValue: () => undefined },
 );
 
-type ReadOnlyPriorityLevel = "default" | "interactive";
-
-const ReadOnlyPriority = Context.Reference<ReadOnlyPriorityLevel>(
-  "@t3tools/shared/nodeSqliteClient/ReadOnlyPriority",
-  { defaultValue: () => "default" },
+const InteractiveRead = Context.Reference<boolean>(
+  "@t3tools/shared/nodeSqliteClient/InteractiveRead",
+  { defaultValue: () => false },
 );
 
 /** Wrap the whole transaction; existing write transactions retain the writer, and writes on the reader fail as readonly. */
@@ -58,17 +56,15 @@ export const readOnly = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect
     restore(Effect.provideService(effect, ReadOnly, restore)),
   );
 
-/** Prefer reserved interactive WAL reader capacity for nested `readOnly` queries without routing writes to a reader. */
+/** Route nested `readOnly` transactions to reserved reader slots that background reads never occupy. */
 export const withInteractiveReadPriority = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => Effect.provideService(effect, ReadOnlyPriority, "interactive");
+): Effect.Effect<A, E, R> => Effect.provideService(effect, InteractiveRead, true);
 
-/** Stream equivalent of `withInteractiveReadPriority` for subscription catch-up queries. */
 export const withInteractiveReadPriorityStream = <A, E, R>(
   stream: Stream.Stream<A, E, R>,
-): Stream.Stream<A, E, R> => Stream.provideService(stream, ReadOnlyPriority, "interactive");
+): Stream.Stream<A, E, R> => Stream.provideService(stream, InteractiveRead, true);
 
-/** Interactive foreground read: uses reserved WAL reader capacity and wakes ahead of background reads. */
 export const readOnlyInteractive = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => readOnly(withInteractiveReadPriority(effect));
@@ -76,7 +72,6 @@ export const readOnlyInteractive = <A, E, R>(
 interface Acquired {
   readonly connection: "writer" | "reader";
   readonly lockWaitMs: number;
-  readonly readerPriority?: ReadOnlyPriorityLevel;
 }
 
 interface ConnectionOwner {
@@ -107,9 +102,6 @@ const annotateAcquired = (
   if (span?._tag !== "Span" || acquired === undefined) return;
   span.attribute("db.connection", acquired.connection);
   span.attribute("db.lock_wait_ms", acquired.lockWaitMs);
-  if (acquired.readerPriority === "interactive") {
-    span.attribute("db.reader_priority", acquired.readerPriority);
-  }
   if (ownerAtWaitStart !== undefined) {
     span.attribute("db.lock_owner_at_start.fiber_id", ownerAtWaitStart.fiberId);
     span.attribute("db.lock_owner_at_start.name", ownerAtWaitStart.name);
@@ -460,9 +452,8 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
-// Reserved lazy WAL reader slots keep interactive reads (thread switches, auth) off background queues.
+// Extra lazy readers only interactive reads use, so scans cannot queue a thread switch.
 const INTERACTIVE_READER_POOL_SIZE = 2;
-const TOTAL_READER_POOL_SIZE = READER_POOL_SIZE + INTERACTIVE_READER_POOL_SIZE;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -1115,136 +1106,29 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const readerPool = { unavailable: false };
   const readers =
     options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: TOTAL_READER_POOL_SIZE }), () =>
-          Effect.map(
-            Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
-            ([acquire, lock]) => ({
-              acquire,
-              lock,
-              claimed: false,
-            }),
-          ),
+      ? yield* Effect.forEach(
+          Array.from({ length: READER_POOL_SIZE + INTERACTIVE_READER_POOL_SIZE }),
+          () =>
+            Effect.map(
+              Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
+              ([acquire, lock]) => ({
+                acquire,
+                lock,
+                claimed: false,
+              }),
+            ),
         )
       : [];
-  type ReaderSlot = (typeof readers)[number];
-  interface ReaderWaiter {
-    readonly priority: ReadOnlyPriorityLevel;
-    cancelled: boolean;
-    slot: ReaderSlot | undefined;
-    readonly wake: (slot: ReaderSlot) => void;
-  }
-  let defaultReadersActive = 0;
-  const interactiveWaiters: Array<ReaderWaiter> = [];
-  const defaultWaiters: Array<ReaderWaiter> = [];
-
-  const takeFreeReaderSlot = (priority: ReadOnlyPriorityLevel): ReaderSlot | undefined => {
-    // Cap default reads to READER_POOL_SIZE so interactive reads retain reserved WAL workers.
-    if (
-      priority === "default" &&
-      (defaultReadersActive >= READER_POOL_SIZE || interactiveWaiters.length > 0)
-    ) {
-      return undefined;
-    }
-    // Lowest index wins so idle slots never spawn extra workers.
-    const slot = readers.find((candidate) => !candidate.claimed);
-    if (slot === undefined) return undefined;
-    slot.claimed = true;
-    if (priority === "default") defaultReadersActive += 1;
-    return slot;
-  };
-
-  const nextLiveReaderWaiter = (queue: Array<ReaderWaiter>): ReaderWaiter | undefined => {
-    while (queue.length > 0) {
-      const waiter = queue.shift()!;
-      if (!waiter.cancelled) return waiter;
-    }
-    return undefined;
-  };
-
-  const releaseReaderSlot = (slot: ReaderSlot, priority: ReadOnlyPriorityLevel) => {
-    if (priority === "default") defaultReadersActive -= 1;
-    const interactive = nextLiveReaderWaiter(interactiveWaiters);
-    if (interactive !== undefined) {
-      interactive.slot = slot;
-      interactive.wake(slot);
-      return;
-    }
-    if (defaultReadersActive < READER_POOL_SIZE) {
-      const nextDefault = nextLiveReaderWaiter(defaultWaiters);
-      if (nextDefault !== undefined) {
-        defaultReadersActive += 1;
-        nextDefault.slot = slot;
-        nextDefault.wake(slot);
-        return;
-      }
-    }
-    slot.claimed = false;
-  };
-
-  const claimReaderSlot = (
-    priority: ReadOnlyPriorityLevel,
-    claimed: (release: Effect.Effect<void>) => Effect.Effect<void>,
-    restore: typeof Effect.interruptible,
-  ): Effect.Effect<ReaderSlot> =>
-    Effect.suspend(() => {
-      const immediate = takeFreeReaderSlot(priority);
-      if (immediate !== undefined) {
-        return Effect.as(
-          claimed(Effect.sync(() => releaseReaderSlot(immediate, priority))),
-          immediate,
-        );
-      }
-      let settled = false;
-      let waiter: ReaderWaiter;
-      const wait = restore(
-        Effect.callback<ReaderSlot>(function (this: Scheduler.Scheduler, resume) {
-          const dispatcher = this.makeDispatcher();
-          waiter = {
-            priority,
-            cancelled: false,
-            slot: undefined,
-            wake: (slot) => {
-              dispatcher.scheduleTask(() => {
-                if (waiter.cancelled) {
-                  waiter.slot = undefined;
-                  releaseReaderSlot(slot, priority);
-                  return;
-                }
-                settled = true;
-                resume(Effect.succeed(slot));
-              }, 0);
-            },
-          };
-          const queue = priority === "interactive" ? interactiveWaiters : defaultWaiters;
-          queue.push(waiter);
-          return Effect.sync(() => {
-            waiter.cancelled = true;
-            const index = queue.indexOf(waiter);
-            if (index !== -1) queue.splice(index, 1);
-          });
-        }),
-      );
-      return Effect.tap(wait, (slot) => {
-        waiter.slot = undefined;
-        return claimed(Effect.sync(() => releaseReaderSlot(slot, priority)));
-      }).pipe(
-        Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            if (settled && waiter.slot !== undefined) {
-              const slot = waiter.slot;
-              waiter.slot = undefined;
-              releaseReaderSlot(slot, priority);
-            }
-          }),
-        ),
-      );
-    });
+  // One permit per slot, so a queued read waits for any reader, not one it picked while all were busy.
+  const makeReaderPool = (slots: typeof readers) =>
+    Effect.map(Semaphore.make(slots.length), (admission) => ({ slots, admission }));
+  const backgroundReaders = yield* makeReaderPool(readers.slice(0, READER_POOL_SIZE));
+  const interactiveReaders = yield* makeReaderPool(readers.slice(READER_POOL_SIZE));
 
   interface Target {
     readonly name: Acquired["connection"];
     readonly lock: Semaphore.Semaphore;
     readonly connection: Connection;
-    readonly readerPriority?: ReadOnlyPriorityLevel;
   }
   const writer = Effect.map(writerConnection, (connection): Target => ({
     name: "writer",
@@ -1262,10 +1146,26 @@ const make = Effect.fn("makeWithDatabase")(function* (
       if (readers.length === 0 || readerPool.unavailable || !Context.get(fiber.context, ReadOnly)) {
         return writer;
       }
-      const priority = Context.get(fiber.context, ReadOnlyPriority);
-      const claim = claimReaderSlot(priority, claimed, restore);
+      const pool = Context.get(fiber.context, InteractiveRead)
+        ? interactiveReaders
+        : backgroundReaders;
+      const claim = Effect.andThen(
+        restore(pool.admission.take(1)),
+        Effect.suspend(() => {
+          // Holding a permit leaves a slot idle; the lowest wins, so idle slots never start a worker.
+          const reader = pool.slots.find((slot) => !slot.claimed)!;
+          reader.claimed = true;
+          const release = Effect.andThen(
+            Effect.sync(() => {
+              reader.claimed = false;
+            }),
+            pool.admission.release(1),
+          );
+          return Effect.as(claimed(release), reader);
+        }),
+      );
       return Effect.flatMap(
-        // A scheduler yield after taking the slot must not precede its release finalizer.
+        // A scheduler yield after taking the permit must not precede its release finalizer.
         Effect.provideService(claim, Scheduler.PreventSchedulerYield, true),
         (reader) =>
           Effect.flatMap(
@@ -1277,23 +1177,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
                     name: "reader",
                     lock: reader.lock,
                     connection: readerConnection,
-                    readerPriority: priority,
                   }),
           ),
       );
     });
 
   const acquired = (
-    target: {
-      readonly name: Acquired["connection"];
-      readonly readerPriority?: ReadOnlyPriorityLevel;
-    },
+    target: { readonly name: Acquired["connection"] },
     clock: Clock.Clock,
     start: bigint,
   ): Acquired => ({
     connection: target.name,
     lockWaitMs: Number((clock.monotonicTimeNanosUnsafe() - start) / 1000n) / 1000,
-    ...(target.readerPriority === undefined ? {} : { readerPriority: target.readerPriority }),
   });
 
   const borrower: Borrower = (use) =>

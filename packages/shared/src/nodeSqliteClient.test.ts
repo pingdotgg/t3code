@@ -853,87 +853,45 @@ it.effect("keeps writes moving while an outside reader pins the WAL, then trims 
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "isolates interactive reads from saturated background readers and wakes them ahead of default waiters",
-  () =>
-    withReaderClient((sql) =>
-      Effect.gen(function* () {
-        const releaseDefault = yield* Deferred.make<void>();
-        let enteredDefault = 0;
-        const allDefaultHeld = yield* Deferred.make<void>();
-        const defaultHolders = yield* Effect.forEach(Array.from({ length: 4 }), () =>
-          sql
-            .withTransaction(
-              Effect.gen(function* () {
-                yield* countEntries(sql);
-                enteredDefault += 1;
-                if (enteredDefault === 4) yield* Deferred.succeed(allDefaultHeld, undefined);
-                yield* Deferred.await(releaseDefault);
-              }),
-            )
-            .pipe(SqliteClient.readOnly, Effect.forkChild),
-        );
-        yield* Deferred.await(allDefaultHeld);
-
-        // A 5th default read queues behind the 4 saturated default slots.
-        const queuedDefaultEntered = yield* Deferred.make<void>();
-        const queuedDefault = yield* sql
+it.effect("serves interactive reads while background reads hold every default reader", () =>
+  withReaderClient((sql) =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const allHeld = yield* Deferred.make<void>();
+      let held = 0;
+      const holders = yield* Effect.forEach(Array.from({ length: 4 }), () =>
+        sql
           .withTransaction(
-            Deferred.succeed(queuedDefaultEntered, undefined).pipe(
-              Effect.andThen(countEntries(sql)),
+            countEntries(sql).pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  ++held === 4 ? Deferred.succeed(allHeld, undefined) : Effect.void,
+                ),
+              ),
+              Effect.andThen(Deferred.await(release)),
             ),
           )
-          .pipe(SqliteClient.readOnly, Effect.forkChild);
+          .pipe(SqliteClient.readOnly, Effect.forkChild),
+      );
+      yield* Deferred.await(allHeld);
+      const backgroundEntered = yield* Deferred.make<void>();
+      const background = yield* sql
+        .withTransaction(
+          Deferred.succeed(backgroundEntered, undefined).pipe(Effect.andThen(countEntries(sql))),
+        )
+        .pipe(SqliteClient.readOnly, Effect.forkChild);
 
-        // An interactive read uses reserved WAL reader capacity immediately while all 4 default slots are held.
-        const interactiveCount = yield* countEntries(sql).pipe(SqliteClient.readOnlyInteractive);
-        assert.equal(interactiveCount, 1);
-        assert.isFalse(yield* Deferred.isDone(queuedDefaultEntered));
+      assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnlyInteractive), 1);
+      assert.isFalse(yield* Deferred.isDone(backgroundEntered));
+      // Writes under interactive priority still go to the writer, so later readers see them.
+      yield* Effect.gen(function* () {
+        yield* sql`INSERT INTO entries VALUES ('interactive-write')`;
+        assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 2);
+      }).pipe(SqliteClient.withInteractiveReadPriority);
 
-        // withInteractiveReadPriority keeps writes on the writer while routing nested readOnly to interactive slots.
-        yield* Effect.gen(function* () {
-          yield* sql`INSERT INTO entries VALUES ('interactive-write')`;
-          assert.equal(yield* countEntries(sql).pipe(SqliteClient.readOnly), 2);
-        }).pipe(SqliteClient.withInteractiveReadPriority);
-
-        // Hold both reserved interactive slots too, then verify a 3rd interactive waiter wakes before queued default.
-        const releaseInteractive = yield* Deferred.make<void>();
-        let enteredInteractive = 0;
-        const allInteractiveHeld = yield* Deferred.make<void>();
-        const interactiveHolders = yield* Effect.forEach(Array.from({ length: 2 }), () =>
-          sql
-            .withTransaction(
-              Effect.gen(function* () {
-                yield* countEntries(sql);
-                enteredInteractive += 1;
-                if (enteredInteractive === 2)
-                  yield* Deferred.succeed(allInteractiveHeld, undefined);
-                yield* Deferred.await(releaseInteractive);
-              }),
-            )
-            .pipe(SqliteClient.readOnlyInteractive, Effect.forkChild),
-        );
-        yield* Deferred.await(allInteractiveHeld);
-
-        const wakeOrder: Array<string> = [];
-        const queuedInteractive = yield* sql
-          .withTransaction(
-            Effect.sync(() => {
-              wakeOrder.push("interactive");
-            }).pipe(Effect.andThen(countEntries(sql))),
-          )
-          .pipe(SqliteClient.readOnlyInteractive, Effect.forkChild);
-        yield* eventLoopTurn;
-
-        // Release one interactive holder; the queued interactive read must claim it ahead of queuedDefault.
-        yield* Deferred.succeed(releaseInteractive, undefined);
-        assert.equal(yield* Fiber.join(queuedInteractive), 2);
-        assert.isFalse(yield* Deferred.isDone(queuedDefaultEntered));
-        assert.deepEqual(wakeOrder, ["interactive"]);
-
-        yield* Deferred.succeed(releaseDefault, undefined);
-        yield* Fiber.joinAll([...defaultHolders, ...interactiveHolders, queuedDefault]);
-        assert.isTrue(yield* Deferred.isDone(queuedDefaultEntered));
-      }),
-    ),
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.joinAll([...holders, background]);
+      assert.isTrue(yield* Deferred.isDone(backgroundEntered));
+    }),
+  ),
 );
