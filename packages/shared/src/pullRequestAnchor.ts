@@ -204,11 +204,14 @@ export function resolvePullRequestReviewAnchor(
   reviewThreads: ReadonlyArray<{ readonly comments: ReadonlyArray<AnchoredComment> }>,
 ): string {
   if (!/^pullrequestreview-\d+$/i.test(anchor)) return anchor;
-  if (comments.some((comment) => pullRequestAnchorMatchesUrl(anchor, comment.url))) return anchor;
+  const target = normalizePullRequestCommentAnchor(anchor);
+  const matches = (url: string | null | undefined) =>
+    normalizePullRequestCommentAnchor(pullRequestUrlHash(url)) === target;
+  if (comments.some((comment) => matches(comment.url))) return anchor;
   // The earliest comment the review posted; `toSorted` is missing from Hermes.
   let posted: AnchoredComment | undefined;
   for (const comment of reviewThreads.flatMap((thread) => thread.comments)) {
-    if (comment.url === null || !pullRequestAnchorMatchesUrl(anchor, comment.reviewUrl)) continue;
+    if (comment.url === null || !matches(comment.reviewUrl)) continue;
     if (posted === undefined || comment.createdAt < posted.createdAt) posted = comment;
   }
   const own = posted ? normalizePullRequestCommentAnchor(pullRequestUrlHash(posted.url)) : "";

@@ -477,7 +477,9 @@ const MAX_LEAD_IN = 400;
  */
 export function readAloudSentenceStart(text: string, at: number) {
   const ends = [
-    ...text.slice(0, at).matchAll(/[.!?؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
+    ...text
+      .slice(0, at)
+      .matchAll(/[.!?]["'”’)\]]*\s+|[؟۔।॥]\s+|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu),
   ];
   const end = ends.at(-1);
   const start = end ? end.index + end[0].length : 0;
