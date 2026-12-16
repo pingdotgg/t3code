@@ -16,6 +16,7 @@ import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import {
   assertBotPersonalOwnerAccess,
+  assertBotMaySendTo,
   resolveEffectiveCallerRuntimeMode,
 } from "../../botOrchestrationAccess.ts";
 import { readCaller } from "../../threadAccess.ts";
@@ -322,6 +323,7 @@ const handlers = {
       (input) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
+          yield* assertBotMaySendTo(scope, input.threadId);
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service.sendToThread(scope, input);
         }),

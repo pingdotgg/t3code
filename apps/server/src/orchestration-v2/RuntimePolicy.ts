@@ -24,6 +24,7 @@ import { writeWindowAskerKey } from "../bots/BotWriteWindows.ts";
 import * as BotWorkspace from "../bots/BotWorkspace.ts";
 import {
   botToolAllowed,
+  BOT_THREAD_SEND_TOOL,
   botTurnToolPolicy,
   mcpToolName,
   supportsBotToolPolicy,
@@ -228,6 +229,7 @@ const helperToolPolicy = (
       new Set([
         ...policy.deny,
         ...HELPER_DENIED_MEMORY_TOOLS,
+        BOT_THREAD_SEND_TOOL,
         ...(gatewayName === undefined ? [] : [mcpToolName(gatewayName, "*")]),
       ]),
     ),
@@ -453,7 +455,10 @@ export const layerEnforcingBotPolicy: Layer.Layer<
           bot.kind === "personal"
             ? identity.ownerGatewayEligible
             : BotThreads.ownerGatewayTurn(effectiveAsker);
-        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn, operator });
+        // Messaging the owner's other threads needs the owner asking a personal bot themselves.
+        const threadSend =
+          bot.kind === "personal" && BotThreads.canRunUnfenced(bot.kind, effectiveAsker);
+        const turnPolicy = botTurnToolPolicy(bot.toolPolicy, { ownerTurn, operator, threadSend });
         const instructions = botInstructions(
           { ...bot, toolPolicy: turnPolicy },
           yield* coreContextOf(bot.brainPath),

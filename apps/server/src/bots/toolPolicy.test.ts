@@ -14,6 +14,7 @@ import {
   BOT_OWNER_CONFIGURE_TOOLS,
   BOT_REQUEST_SECRET_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
+  BOT_THREAD_SEND_TOOL,
   botSkillInvocationAllowed,
   botToolAllowed,
   botToolHardNo,
@@ -377,7 +378,7 @@ describe("full access, the default for a new bot", () => {
       },
     );
     assert.deepStrictEqual(visitor.allow, BOT_SHARED_ALLOW_GLOBS);
-    assert.deepStrictEqual(visitor.deny, ["mcp__t3-code__t3_bot_create"]);
+    assert.deepStrictEqual(visitor.deny, ["mcp__t3-code__t3_bot_create", BOT_THREAD_SEND_TOOL]);
     for (const tool of ["Bash", "PowerShell", "Monitor", "WebFetch"]) {
       assert.isFalse(botToolAllowed(visitor, tool), tool);
     }
@@ -404,8 +405,14 @@ describe("full access, the default for a new bot", () => {
 
   it("leaves a narrowed bot's list as its owner wrote it, in any turn", () => {
     const narrow = { mcpServers: [], allow: ["Read", "Bash"], deny: [] };
-    assert.strictEqual(botTurnToolPolicy(narrow, { ownerTurn: false }), narrow);
-    assert.strictEqual(botTurnToolPolicy(narrow, { ownerTurn: true }), narrow);
+    // Only the thread-send gate is added: it opens on the owner's own turn alone.
+    const asWritten = { ...narrow, deny: [BOT_THREAD_SEND_TOOL] };
+    assert.deepStrictEqual(botTurnToolPolicy(narrow, { ownerTurn: false }), asWritten);
+    assert.deepStrictEqual(botTurnToolPolicy(narrow, { ownerTurn: true }), asWritten);
+    assert.deepStrictEqual(
+      botTurnToolPolicy(narrow, { ownerTurn: true, threadSend: true }),
+      narrow,
+    );
   });
 });
 
@@ -489,5 +496,54 @@ describe("configuring TruHub for the owner", () => {
     }
     assert.isFalse(botToolAllowed(ownerTurn, "mcp__gusto__run_payroll"));
     assert.isFalse(botToolAllowed(ownerTurn, "mcp__stripe__create_payment_intent"));
+  });
+});
+
+describe("a bot sending to its owner's threads", () => {
+  const full = {
+    mcpServers: [],
+    allow: [...DEFAULT_BOT_ALLOW_GLOBS],
+    deny: [],
+    ownerGateway: DEFAULT_BOT_OWNER_GATEWAY,
+    fullAccessOffer: "not-offered" as const,
+  };
+  const narrow = { mcpServers: [], allow: ["Read"], deny: [] };
+
+  it("is offered only on a turn the owner of a personal bot asked for", () => {
+    const owner = botTurnToolPolicy(full, { ownerTurn: true, threadSend: true });
+    assert.isTrue(botToolAllowed(owner, BOT_THREAD_SEND_TOOL));
+    // Even a narrow allow list: the owner asked, and the server checks the rest.
+    assert.isTrue(
+      botToolAllowed(
+        botTurnToolPolicy(narrow, { ownerTurn: true, threadSend: true }),
+        BOT_THREAD_SEND_TOOL,
+      ),
+    );
+  });
+
+  it("is hidden and refused on every other turn, the owner's own team-bot turns included", () => {
+    for (const turn of [
+      { ownerTurn: false },
+      { ownerTurn: true },
+      { ownerTurn: false, operator: true },
+      { ownerTurn: false, threadSend: false },
+    ]) {
+      const turnPolicy = botTurnToolPolicy(full, turn);
+      assert.isFalse(botToolAllowed(turnPolicy, BOT_THREAD_SEND_TOOL), JSON.stringify(turn));
+      assert.include(claudeDisallowedToolsForBot(turnPolicy, []), BOT_THREAD_SEND_TOOL);
+    }
+  });
+
+  it("stays refused when the owner denied it, and keeps attachments and launches closed", () => {
+    const denied = { ...full, deny: [BOT_THREAD_SEND_TOOL] };
+    assert.isFalse(
+      botToolAllowed(
+        botTurnToolPolicy(denied, { ownerTurn: true, threadSend: true }),
+        BOT_THREAD_SEND_TOOL,
+      ),
+    );
+    const owner = botTurnToolPolicy(full, { ownerTurn: true, threadSend: true });
+    assert.isFalse(botToolAllowed(owner, "mcp__t3-code__t3_thread_send_attachments"));
+    assert.isFalse(botToolAllowed(owner, "mcp__t3-code__t3_thread_launch"));
   });
 });

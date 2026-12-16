@@ -65,6 +65,7 @@ import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
 import {
   BOT_OWNER_CONFIGURE_TOOLS,
+  BOT_THREAD_SEND_TOOL,
   botToolAllowed,
   mcpToolName,
   T3_MCP_SERVER_NAME,
@@ -2048,8 +2049,10 @@ const layerBotToolFence = McpServer.visibility(
         return false;
       const currentScope = Option.getOrUndefined(scope);
       const caller = currentScope?.thread;
-      // Changing TruHub is for the owner's own turns of their enabled personal bot, never a helper's.
-      if (BOT_OWNER_CONFIGURE_TOOLS.has(mcpToolName(T3_MCP_SERVER_NAME, target))) {
+      // Changing TruHub, or messaging the owner's other threads, is for the owner's own turns of
+      // their enabled personal bot, never a helper's.
+      const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
+      if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {
         if (!bot.enabled || bot.kind !== "personal" || caller?.subagent === true) return false;
         if (method === "tools/list") return true;
         if (currentScope === undefined) return false;

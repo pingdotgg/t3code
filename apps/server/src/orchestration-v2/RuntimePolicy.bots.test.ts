@@ -22,7 +22,12 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as BotThreads from "../bots/BotThreads.ts";
-import { botToolAllowed, mcpToolName, T3_MCP_SERVER_NAME } from "../bots/toolPolicy.ts";
+import {
+  BOT_THREAD_SEND_TOOL,
+  botToolAllowed,
+  mcpToolName,
+  T3_MCP_SERVER_NAME,
+} from "../bots/toolPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import { AntigravityProviderCapabilities } from "./Adapters/AntigravityAdapter.ts";
@@ -400,6 +405,8 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+const withoutThreadSend = { ...toolPolicy, deny: [...toolPolicy.deny, BOT_THREAD_SEND_TOOL] };
+
 it.effect.each([codex, antigravity])(
   "runs only the personal bot owner's turn on %s",
   (instanceId) =>
@@ -411,9 +418,10 @@ it.effect.each([codex, antigravity])(
       assert.instanceOf(error, RuntimePolicy.RuntimePolicyBotRefusedError);
       assert.strictEqual(error.reason, "provider-cannot-enforce-tool-policy");
       assert.include(error.message, "owner");
+      // Someone else's turn may not message the owner's threads.
       assert.deepStrictEqual(
         (yield* resolve(botThreadId, claude, "other")).bot?.toolPolicy,
-        toolPolicy,
+        withoutThreadSend,
       );
     }).pipe(Effect.provide(layer())),
 );
@@ -519,7 +527,7 @@ it.effect("reads the gateway every turn, so a server added later reaches the nex
 it.effect("keeps the owner's gateway from someone else's turn unless the owner shares it", () =>
   Effect.gen(function* () {
     const visitor = yield* resolve(botThreadId, claude, "visitor");
-    assert.deepStrictEqual(visitor.bot?.toolPolicy, toolPolicy);
+    assert.deepStrictEqual(visitor.bot?.toolPolicy, withoutThreadSend);
   }).pipe(
     Effect.provide(
       layer(true, false).pipe(Layer.provide(gatewaySettings(["tailscale", "sheets"]))),

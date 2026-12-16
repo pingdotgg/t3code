@@ -30,7 +30,8 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
   "SendMessage",
   ...[
     "t3_thread_launch",
-    "t3_thread_send",
+    // `t3_thread_send` is not here: a personal bot may send on its owner's own turn (see
+    // BOT_THREAD_SEND_TOOL). Attachments stay closed: they would hand the bot's files over.
     "t3_thread_send_attachments",
     "t3_thread_transfer",
     "t3_thread_handoff",
@@ -91,6 +92,13 @@ export const BOT_MESSAGE_OWNER_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_me
 
 /** Every bot may ask its owner for a credential through the secret card, unless denied. */
 export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_request_secret");
+
+/**
+ * A personal bot may message its owner's other threads, only on a turn the owner asked for (in
+ * T3 Code or a verified DM). Every other turn denies it, so the model never sees it; the MCP
+ * server checks the bot, asker and target again when it is called.
+ */
+export const BOT_THREAD_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_send");
 
 /** Every bot may list the names of the secrets its owner saved for it, unless denied. */
 export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
@@ -213,6 +221,7 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
   if (policy.deny.some((glob) => globMatches(glob, toolName))) return false;
   if (
     toolName === BOT_MESSAGE_OWNER_TOOL ||
+    toolName === BOT_THREAD_SEND_TOOL ||
     toolName === BOT_REQUEST_SECRET_TOOL ||
     toolName === BOT_SECRETS_TOOL
   ) {
@@ -241,6 +250,21 @@ export const BOT_SHELL_TOOLS: ReadonlyArray<string> = ["Bash", "PowerShell", "Mo
  * before each call. A policy the owner narrowed applies as written to every turn.
  */
 export function botTurnToolPolicy(
+  policy: BotToolPolicy,
+  input: {
+    readonly ownerTurn: boolean;
+    readonly operator?: boolean;
+    /** A personal bot's turn its owner asked for: it may message the owner's threads. */
+    readonly threadSend?: boolean;
+  },
+): BotToolPolicy {
+  const turn = turnPolicyFor(policy, input);
+  return input.threadSend === true || turn.deny.includes(BOT_THREAD_SEND_TOOL)
+    ? turn
+    : { ...turn, deny: [...turn.deny, BOT_THREAD_SEND_TOOL] };
+}
+
+function turnPolicyFor(
   policy: BotToolPolicy,
   input: { readonly ownerTurn: boolean; readonly operator?: boolean },
 ): BotToolPolicy {
