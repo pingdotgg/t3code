@@ -181,7 +181,7 @@ describe("attachment preview classification", () => {
     ["monster.fbs", "", "text"],
     ["user.avsc", "application/octet-stream", "text"],
     ["config.pbtxt", "", "text"],
-    ["message.textproto", "text/plain", "text"],
+    ["message.textproto", "", "text"],
     ["layout.kdl", "", "text"],
     ["settings.ron", "application/octet-stream", "text"],
     ["config.hjson", "", "text"],
