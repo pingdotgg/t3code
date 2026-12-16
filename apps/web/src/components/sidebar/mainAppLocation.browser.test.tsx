@@ -180,14 +180,19 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
-  it("leaves a first-run importer forward by replacing it", async () => {
-    await using screen = await render(<ReturnControls />, { router: "/welcome" });
+  it("does not reopen Settings with Forward when the importer leaves to the page under it", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/" });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
-    const before = router.history.length;
+    await settled(router, router.navigate({ href: "/settings/about" }));
+    await settled(router, router.navigate({ href: "/welcome#agents:environment-one" }));
     await userEvent.click(screen.getByRole("button", { name: "Leave importer" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
-    expect(router.history.length).toBe(before);
+
+    using go = vi.spyOn(router.history, "go");
+    router.history.forward();
+    await vi.waitFor(() => expect(go).toHaveBeenCalledWith(-1));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 });

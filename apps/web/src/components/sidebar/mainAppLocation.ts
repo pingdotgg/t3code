@@ -41,8 +41,8 @@ interface AppModalReturnLocation {
   readonly historyIndex: number;
   /** Whether the history entry is exactly `href`, so it can be stepped back to. */
   readonly isHistoryEntry: boolean;
-  /** Whether a modal entry directly precedes this page, as when the importer opens from Settings. */
-  readonly followsModal: boolean;
+  /** Keys of the modal entries directly before this page, as when the importer opens from Settings. */
+  readonly precedingModalEntryKeys: readonly string[];
   readonly threadTarget: ThreadRouteTarget | null;
 }
 // Pages a modal can return to, in history order; the last one is under the current entry. A
@@ -90,14 +90,14 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    const followsModal = appModalEntryKeys.length > 0;
+    const precedingModalEntryKeys = appModalEntryKeys;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnLocations.push({
       href,
       historyIndex,
       isHistoryEntry: href === router.state.location.href,
-      followsModal,
+      precedingModalEntryKeys,
       threadTarget: resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}),
     });
     if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
@@ -165,14 +165,16 @@ export function useLeaveImporterForward() {
     const steps = importer && below ? importer.historyIndex - below.historyIndex : Number.NaN;
     // Negated so a missing (NaN) index keeps the plain replace.
     if (!(
-      importer?.followsModal &&
+      importer?.precedingModalEntryKeys.length &&
       below?.isHistoryEntry &&
       below.historyIndex >= initialHistoryIndex &&
       steps > 0
     )) {
       return navigateForward({ replace: true });
     }
-    // Push after stepping back so the modal and importer entries leave forward history.
+    // Push after stepping back so the modal and importer entries leave forward history. A
+    // destination equal to the page under the modal pushes nothing, so dismiss the modal too.
+    dismissAppModalEntries(importer.precedingModalEntryKeys);
     return new Promise<unknown>((resolve) => {
       const unsubscribe = router.history.subscribe(() => {
         unsubscribe();
