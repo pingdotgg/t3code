@@ -28,6 +28,16 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `T3-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
   access.
+- **Check the destination on the sending server.** Only this side knows the caller's project
+  and can ask its user. Route agent work through [PeerForwarding](../../apps/server/src/peer/PeerForwarding.ts)
+  and classify new ways to start or steer work in [RemoteWork](../../apps/server/src/peer/RemoteWork.ts).
+  A project ID supplied by an agent carries no approval. Automatic selection needs one match by
+  origin and path within the repository, since forks share upstreams and monorepo folders share
+  remotes. The server owns the live approval and consumes its answer inside the waiting call.
+  Sending that answer to the provider would try to resume a request the provider never made.
+  A caller without a T3 thread cannot forward work for approval. A user-confirmed handoff and
+  a workflow step with a destination defined by the workflow have their own launch paths.
+  The [environment remains the filesystem boundary](./04_environment-auth.md#the-environment-is-the-filesystem-boundary).
 - **Non-full-access links are fenced by `linkOrigin`.** Threads launched by a peer link (and their
   derived forks, subagents, and spawned threads) carry an immutable `linkOrigin` stamp enforced in
   shared access rules ([`mcp/linkOrigin.ts`](../../apps/server/src/mcp/linkOrigin.ts)). Below full

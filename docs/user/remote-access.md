@@ -100,7 +100,15 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
-- **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+- **Delegation** starts automatically when exactly one project on the linked machine matches your repository and folder within it. If the machine isn't linked yet, the agent can ask you to link it in the thread.
+
+### Choose where remote work runs
+
+If there are several checkouts, no match, or you want a different project, name the destination in your request. Check the machine, folder, and proposed action in the requesting thread. **Allow once** approves that action, even with Full access. **Decline** or stop the turn to cancel it. A later message or task in another project needs its own approval. Approving a schedule lets it run at the times you set.
+
+For a machine-only task, ask the agent to delegate in a **scratch folder**. For example, “Check the operating system version on my build machine in a scratch folder.” T3 asks before starting in a new folder without a checkout. It never switches to scratch automatically when setup fails. The agent keeps its normal permissions on the machine.
+
+You can still read, wait for, and stop remote work without approving a destination. Starting work through a link requires a T3 thread. Outside MCP clients can connect to the destination directly.
 
 ### Read a linked machine's threads
 
