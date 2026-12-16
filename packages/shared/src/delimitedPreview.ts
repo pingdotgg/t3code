@@ -90,10 +90,10 @@ export function parseDelimitedPreview(
     } else {
       boundary.lastIndex = index + 1;
       const next = boundary.exec(text)?.index ?? text.length;
-      if (cell.length <= maxCellLength) {
-        const available = Math.floor(maxCellLength) + 1 - cell.length;
-        cell += text.slice(index, Math.min(next, index + available));
-      } else truncated = true;
+      // Keep one code unit past the limit so endCell still sees and reports the overflow.
+      if (cell.length <= maxCellLength)
+        cell += text.slice(index, Math.min(next, index + maxCellLength + 1 - cell.length));
+      else truncated = true;
       index = next - 1;
     }
   }
