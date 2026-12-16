@@ -7266,7 +7266,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:paged-scrollback");
       const runId = RunId.make("run:paged-scrollback");
-      const itemCount = 1_200;
+      const itemCount = 2_100;
       yield* projectionStore.apply({
         id: EventId.make("event:paged-scrollback:thread"),
         type: "thread.created",
@@ -7389,6 +7389,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.deepEqual(timelineIds, itemIds);
       assert.isAtLeast(timelinePages, 4);
+
+      // Exercise both the recent-suffix calculation and its deeper prefix fallback.
+      for (const position of [0, 1, itemCount - 2, itemCount - 1]) {
+        const page = yield* projectionStore.getTimelinePage(threadId, {
+          view: "activity",
+          itemId: TurnItemId.make(itemIds[position]!),
+          limit: 1,
+        });
+        assert.equal(page.items[0]?.position, position);
+      }
 
       const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
 
