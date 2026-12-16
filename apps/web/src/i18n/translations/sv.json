@@ -23605,5 +23605,15 @@
   "db7510b9fd01d062": "Åsidosättningar",
   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
   "1c62629150f90c20": "Alla repon som ägaren har",
-  "d474542c17ada902": "Lägg till åsidosättning"
+  "d474542c17ada902": "Lägg till åsidosättning",
+  "34f05c7cf31db3b3": [
+    "T3 Code sparar trådar utan projekt i ",
+    ["baseDir"],
+    ", som ligger i Git-repot på ",
+    ["repositoryRoot"],
+    ". För att skydda det repot är de här trådarna inaktiverade på den här datorn."
+  ],
+  "1d72c719e3ff8136": "Det går inte att starta en tråd utan ett projekt",
+  "3413968f32a12a5b": "Så åtgärdar du det",
+  "cdd62cfda13b358c": "Så åtgärdar du det"
 }

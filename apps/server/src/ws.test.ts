@@ -488,7 +488,8 @@ const makeLayerConfigSources = () => {
     }),
     overrideService(ManagedProjectFolders.ManagedProjectFolders, {
       scratchRoot: Effect.succeedNone,
-      settledScratchRoot: Effect.succeedNone,
+      scratchBlockedByRepository: Effect.succeedNone,
+      settledScratch: Effect.succeed({ root: Option.none(), blockedByRepository: Option.none() }),
       namedProjectsRoot: process.cwd(),
     }),
   ).pipe(Layer.provideMerge(platform));
@@ -2054,8 +2055,9 @@ it.effect(
         ),
         overrideService(ManagedProjectFolders.ManagedProjectFolders, {
           scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Deferred.await(finishScratch).pipe(
-            Effect.as(Option.some("/t3/scratch")),
+          scratchBlockedByRepository: Effect.succeedNone,
+          settledScratch: Deferred.await(finishScratch).pipe(
+            Effect.as({ root: Option.some("/t3/scratch"), blockedByRepository: Option.none() }),
           ),
           namedProjectsRoot: process.cwd(),
         }),
@@ -2135,6 +2137,70 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("a repository found once a timed-out Git check answers reaches the client", () =>
+  Effect.gen(function* () {
+    const finishScratch = yield* Deferred.make<void>();
+    const blocked = { baseDir: "/home/user/.t3", repositoryRoot: "/home/user" };
+    const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const configRpcServices = Layer.mergeAll(
+      layerServerConfigRpcServices("config-scratch-blocked-test"),
+      overrideService(ManagedProjectFolders.ManagedProjectFolders, {
+        scratchRoot: Effect.succeedNone,
+        scratchBlockedByRepository: Effect.succeedNone,
+        settledScratch: Deferred.await(finishScratch).pipe(
+          Effect.as({ root: Option.none(), blockedByRepository: Option.some(blocked) }),
+        ),
+        namedProjectsRoot: process.cwd(),
+      }),
+    );
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+              discard: true,
+            })
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("config-scratch-blocked-test").pipe(
+          Layer.provide(configRpcServices),
+        ),
+      ),
+    );
+    const requestId = RpcMessage.RequestId("config-scratch-blocked");
+    const acknowledge = server.write(0, { _tag: "Ack", requestId });
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: { discoveryDeltas: true },
+      headers: Headers.empty,
+    });
+
+    const snapshot = yield* Queue.take(responses);
+    if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+    assert.isUndefined(snapshot.config.scratchBlockedByRepository);
+    yield* acknowledge;
+
+    yield* Deferred.succeed(finishScratch, undefined);
+    // Discovery deltas may arrive first; the scratch outcome is the next full snapshot.
+    const nextSnapshot: Effect.Effect<ServerConfigStreamEvent> = Queue.take(responses).pipe(
+      Effect.tap(() => acknowledge),
+      Effect.filterOrElse(
+        (event) => event.type === "snapshot",
+        () => nextSnapshot,
+      ),
+    );
+    const recovered = yield* nextSnapshot;
+    if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
+    assert.deepEqual(recovered.config.scratchBlockedByRepository, blocked);
+    assert.isUndefined(recovered.config.scratchWorkspaceRoot);
+
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
