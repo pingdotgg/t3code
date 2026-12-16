@@ -43,6 +43,7 @@ const environment = Layer.mock(ServerEnvironment.ServerEnvironment, {
 });
 
 let handoffStarted = Promise.withResolvers<void>();
+const closedTabs: Array<{ readonly threadId: string; readonly tabId: string }> = [];
 
 const manager = Layer.mock(PreviewManager.PreviewManager, {
   open: (input) =>
@@ -62,7 +63,10 @@ const manager = Layer.mock(PreviewManager.PreviewManager, {
     Effect.sync(() => {
       if (input.handoff !== null) handoffStarted.resolve();
     }),
-  close: () => Effect.void,
+  close: (input) =>
+    Effect.sync(() => {
+      closedTabs.push({ threadId: input.threadId, tabId: input.tabId ?? "" });
+    }),
   events: Stream.empty,
 });
 
@@ -296,6 +300,7 @@ describe("WebExtensionBackend", () => {
     program(
       Effect.gen(function* () {
         const { backend } = yield* openExtensionTab;
+        handoffStarted = Promise.withResolvers<void>();
         const pending = yield* backend
           .runOperation({
             threadId,
@@ -306,11 +311,93 @@ describe("WebExtensionBackend", () => {
             timeoutMs: 6_000,
           })
           .pipe(Effect.forkChild);
-        handoffStarted = Promise.withResolvers<void>();
         yield* Effect.promise(() => handoffStarted.promise);
         expect(yield* backend.resolveHandoff("thread-1", "tab-1", "resumed")).toBe(true);
         const result = yield* Fiber.join(pending);
         expect(result).toMatchObject({ resumed: true, outcome: "resumed" });
+      }),
+    ),
+  );
+
+  it.effect("returns control to the agent after a handoff where the human acted", () =>
+    program(
+      Effect.gen(function* () {
+        const { backend, registration } = yield* openExtensionTab;
+        handoffStarted = Promise.withResolvers<void>();
+        const pending = yield* backend
+          .runOperation({
+            threadId,
+            tabId: "tab-1",
+            operation: "handoff",
+            input: { reason: "Sign in", kind: "login", timeoutMs: 5_000 },
+            agentSessionId: "agent-1",
+            timeoutMs: 6_000,
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => handoffStarted.promise);
+        yield* registration.handleMessage({
+          type: "bridge.tabEvent",
+          threadId,
+          tabId: "tab-1",
+          event: "humanInput",
+        });
+        expect(yield* backend.resolveHandoff("thread-1", "tab-1", "resumed")).toBe(true);
+        yield* Fiber.join(pending);
+
+        const next = yield* backend
+          .runOperation({
+            threadId,
+            tabId: "tab-1",
+            operation: "evaluate",
+            input: { expression: "1 + 1" },
+            agentSessionId: "agent-1",
+            timeoutMs: 2_000,
+          })
+          .pipe(Effect.forkChild);
+        const request = yield* takeMessage(registration, "bridge.request");
+        expect(request.operation).toBe("evaluate");
+        yield* respond(registration, request.requestId, 2);
+        expect(yield* Fiber.join(next)).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("ignores bridge frames from a connection that does not own the tab", () =>
+    program(
+      Effect.gen(function* () {
+        const { backend, registration } = yield* openExtensionTab;
+        const frames: Array<{ readonly data: string }> = [];
+        const viewerId = yield* backend.addViewer({
+          threadId,
+          tabId: "tab-1",
+          paused: true,
+          maxWidth: 800,
+          maxHeight: 600,
+          quality: 60,
+          push: (frame) => frames.push(frame),
+        });
+        yield* backend.setViewerPaused(viewerId, false);
+        const other = yield* backend.register(hello());
+        yield* other.handleMessage({
+          type: "bridge.frame",
+          threadId,
+          tabId: "tab-1",
+          mimeType: "image/jpeg",
+          data: "AA==",
+          width: 1,
+          height: 1,
+        });
+        expect(frames).toEqual([]);
+        yield* registration.handleMessage({
+          type: "bridge.frame",
+          threadId,
+          tabId: "tab-1",
+          mimeType: "image/jpeg",
+          data: "BB==",
+          width: 1,
+          height: 1,
+        });
+        expect(frames).toEqual([{ data: "BB==", width: 1, height: 1, mimeType: "image/jpeg" }]);
       }),
     ),
   );
@@ -338,6 +425,60 @@ describe("WebExtensionBackend", () => {
         });
         const exit = yield* Fiber.await(pending);
         expect(Exit.isFailure(exit)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("clears a script handoff and the human lock after the script times out", () =>
+    program(
+      Effect.gen(function* () {
+        const { backend, registration } = yield* openExtensionTab;
+        handoffStarted = Promise.withResolvers<void>();
+        const pending = yield* backend
+          .runOperation({
+            threadId,
+            tabId: "tab-1",
+            operation: "run",
+            input: {
+              script: `
+                const pending = page.handoff("Sign in", "login");
+                await page.eval("return 1");
+                return pending;
+              `,
+              timeoutMs: 500,
+            },
+            agentSessionId: "agent-1",
+            timeoutMs: 10_000,
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => handoffStarted.promise);
+        const scriptRequest = yield* takeMessage(registration, "bridge.request");
+        expect(scriptRequest.operation).toBe("evaluate");
+        yield* registration.handleMessage({
+          type: "bridge.tabEvent",
+          threadId,
+          tabId: "tab-1",
+          event: "humanInput",
+        });
+        const exit = yield* Fiber.await(pending);
+        expect(Exit.isFailure(exit)).toBe(true);
+        const status = yield* backend.status(threadId, "tab-1", "agent-1");
+        expect(status.handoff).toBeNull();
+        expect(status.control?.owner).toBe("agent");
+        const next = yield* backend
+          .runOperation({
+            threadId,
+            tabId: "tab-1",
+            operation: "evaluate",
+            input: { expression: "1 + 1" },
+            agentSessionId: "agent-1",
+            timeoutMs: 2_000,
+          })
+          .pipe(Effect.forkChild);
+        const request = yield* takeMessage(registration, "bridge.request");
+        expect(request.operation).toBe("evaluate");
+        yield* respond(registration, request.requestId, 2);
+        expect(yield* Fiber.join(next)).toBe(2);
       }),
     ),
   );
@@ -472,6 +613,39 @@ describe("WebExtensionBackend", () => {
         const result = yield* Fiber.join(pending);
         expect(result).toMatchObject({ resumed: false, outcome: "cancelled" });
         expect(gone).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("closes managed preview tabs when the bridge connection disconnects", () =>
+    program(
+      Effect.gen(function* () {
+        const backend = yield* WebExtensionBackend.WebExtensionBackend;
+        const scope = yield* Scope.make();
+        const registration = yield* backend
+          .register(hello())
+          .pipe(Effect.provideService(Scope.Scope, scope));
+        const opened = yield* backend
+          .openTab({
+            threadId,
+            url: "https://example.com",
+            profileId: "ext:zen/work",
+            agentSessionId: "agent-1",
+          })
+          .pipe(Effect.forkChild);
+        const openRequest = yield* takeMessage(registration, "bridge.request");
+        yield* respond(registration, openRequest.requestId, {
+          tabId: "tab-1",
+          url: "https://example.com",
+          title: "Example",
+        });
+        yield* Fiber.join(opened);
+        closedTabs.length = 0;
+
+        yield* Scope.close(scope, Exit.void);
+
+        expect(yield* backend.hasTab(threadId, "tab-1")).toBe(false);
+        expect(closedTabs).toContainEqual({ threadId: "thread-1", tabId: "tab-1" });
       }),
     ),
   );

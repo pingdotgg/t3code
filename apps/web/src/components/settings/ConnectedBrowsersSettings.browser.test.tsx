@@ -143,6 +143,12 @@ function setup() {
   state.backends = backends();
   state.defaultBackendId = null;
   state.permitted = true;
+  state.refresh.mockReset();
+  state.updateSettings
+    .mockReset()
+    .mockImplementation((_patch: unknown, options?: { readonly onSaved?: () => void }) => {
+      options?.onSaved?.();
+    });
   state.createPairingCredential.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { credential: "ABCD-1234" },
@@ -189,10 +195,16 @@ describe("ConnectedBrowsersSettings", () => {
     expect(state.refresh).toHaveBeenCalledTimes(1);
 
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(state.updateSettings).toHaveBeenCalledWith({
-      externalChromiumCdpEndpoint: "http://127.0.0.1:9222",
-    });
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      {
+        externalChromiumCdpEndpoint: "http://127.0.0.1:9222",
+      },
+      { onSaved: state.refresh },
+    );
     expect(state.refresh).toHaveBeenCalledTimes(2);
+    expect(state.refresh.mock.invocationCallOrder[1]!).toBeGreaterThan(
+      state.updateSettings.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("refreshes the backend list after resetting the CDP endpoint", async () => {
@@ -202,7 +214,10 @@ describe("ConnectedBrowsersSettings", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Reset" }));
 
-    expect(state.updateSettings).toHaveBeenCalledWith({ externalChromiumCdpEndpoint: null });
+    expect(state.updateSettings).toHaveBeenCalledWith(
+      { externalChromiumCdpEndpoint: null },
+      { onSaved: state.refresh },
+    );
     expect(state.refresh).toHaveBeenCalledTimes(1);
   });
 

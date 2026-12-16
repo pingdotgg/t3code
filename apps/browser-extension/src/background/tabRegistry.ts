@@ -35,6 +35,7 @@ export interface TabRegistryOptions {
   readonly emit: TabEventSink;
   readonly onCapture?: (threadId: string, tabId: string) => void;
   readonly onContentReady?: (tab: ManagedTab) => void;
+  readonly onClosed?: (tab: ManagedTab) => void;
 }
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
@@ -97,7 +98,7 @@ export class TabRegistry {
 
   emitHumanInput(browserTabId: number): void {
     const tab = this.byBrowserTab.get(browserTabId);
-    if (tab === undefined) return;
+    if (tab === undefined || !this.allowedTabUrl(tab, tab.url)) return;
     this.options.emit({ threadId: tab.threadId, tabId: tab.tabId, event: "humanInput" });
   }
 
@@ -108,6 +109,7 @@ export class TabRegistry {
     readonly containerId?: string | undefined;
     readonly timeoutMs?: number | undefined;
   }): Promise<{ readonly url: string; readonly title: string }> {
+    await this.close(input.threadId, input.tabId);
     const cookieStoreId = await this.resolveContainer(input.containerId);
     const created = await this.options.api.tabs.create({
       ...(input.url === undefined ? {} : { url: input.url }),
@@ -138,6 +140,15 @@ export class TabRegistry {
       if (refreshed?.url !== undefined) tab.url = refreshed.url;
       if (refreshed?.title !== undefined) tab.title = refreshed.title;
     }
+    if (input.url !== undefined) {
+      try {
+        this.options.policy.checkUrl(tab.url);
+      } catch (error) {
+        this.forget(tab);
+        await this.options.api.tabs.remove(tab.browserTabId).catch(() => undefined);
+        throw error;
+      }
+    }
     await this.injectContent(tab);
     void this.groupTab(tab, created.windowId);
     return { url: tab.url ?? "", title: tab.title ?? "" };
@@ -161,6 +172,16 @@ export class TabRegistry {
     const refreshed = await this.options.api.tabs.get(tab.browserTabId).catch(() => undefined);
     tab.url = refreshed?.url ?? input.url;
     tab.title = refreshed?.title ?? tab.title;
+    try {
+      this.options.policy.checkUrl(tab.url);
+    } catch (error) {
+      await this.options.api.tabs
+        .update(tab.browserTabId, { url: "about:blank" })
+        .catch(() => undefined);
+      tab.url = "about:blank";
+      tab.title = null;
+      throw error;
+    }
     return { url: tab.url, title: tab.title ?? "" };
   }
 
@@ -173,7 +194,7 @@ export class TabRegistry {
       threadId: tab.threadId,
       tabId: tab.tabId,
       event: "closed",
-      ...(tab.url === null ? {} : { url: tab.url }),
+      ...(tab.url !== null && this.allowedTabUrl(tab, tab.url) ? { url: tab.url } : {}),
     });
   }
 
@@ -295,11 +316,20 @@ export class TabRegistry {
     for (const finish of waiters) finish();
   }
 
+  private allowedTabUrl(tab: ManagedTab, url: string | null): boolean {
+    return (
+      !this.options.policy.isPaused &&
+      this.options.policy.isContainerAuthorized(tab.cookieStoreId) &&
+      this.options.policy.isUrlAllowed(url)
+    );
+  }
+
   private handleCommitted(details: WebNavigationDetails): void {
     if ((details.frameId ?? 0) !== 0) return;
     const tab = this.byBrowserTab.get(details.tabId);
     if (tab === undefined) return;
     tab.url = details.url;
+    if (!this.allowedTabUrl(tab, details.url)) return;
     this.options.emit({
       threadId: tab.threadId,
       tabId: tab.tabId,
@@ -314,6 +344,10 @@ export class TabRegistry {
     const tab = this.byBrowserTab.get(details.tabId);
     if (tab === undefined) return;
     tab.url = details.url;
+    if (!this.allowedTabUrl(tab, details.url)) {
+      this.settleLoad(details.tabId);
+      return;
+    }
     this.options.emit({
       threadId: tab.threadId,
       tabId: tab.tabId,
@@ -335,6 +369,10 @@ export class TabRegistry {
     if ((details.frameId ?? 0) !== 0) return;
     const tab = this.byBrowserTab.get(details.tabId);
     if (tab === undefined) return;
+    if (!this.allowedTabUrl(tab, details.url)) {
+      this.settleLoad(details.tabId);
+      return;
+    }
     tab.url = details.url;
     this.options.emit({
       threadId: tab.threadId,
@@ -355,7 +393,7 @@ export class TabRegistry {
       threadId: tab.threadId,
       tabId: tab.tabId,
       event: "closed",
-      ...(tab.url === null ? {} : { url: tab.url }),
+      ...(tab.url !== null && this.allowedTabUrl(tab, tab.url) ? { url: tab.url } : {}),
     });
   }
 
@@ -365,5 +403,8 @@ export class TabRegistry {
     if (this.latestByThread.get(tab.threadId) === tab.tabId) {
       this.latestByThread.delete(tab.threadId);
     }
+    const hasOtherTabs = [...this.byKey.values()].some((other) => other.threadId === tab.threadId);
+    if (!hasOtherTabs) this.groupByThread.delete(tab.threadId);
+    this.options.onClosed?.(tab);
   }
 }

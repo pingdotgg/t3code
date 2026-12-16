@@ -18,10 +18,12 @@ const mutate = Effect.fn("WorkItemMcp.mutate")(function* (input: WorkItemCommand
       yield* resolveInteractionMode(context.limits.interactionMode, participant.interactionMode);
     }
   }
-  if (input.type === "stop") {
+  if (input.type === "stop" || input.type === "delivery_scope") {
     const item = yield* service.get(input.id).pipe(Effect.mapError(unavailable));
     for (const execution of item.executions.filter(executionIsActive)) {
-      if (input.executionId !== undefined && execution.id !== input.executionId) continue;
+      if (input.type === "stop") {
+        if (input.executionId !== undefined && execution.id !== input.executionId) continue;
+      } else if (execution.deliveryRevision === undefined) continue;
       const target = yield* context.threads
         .getThreadShell(execution.threadId)
         .pipe(Effect.mapError(unavailable));

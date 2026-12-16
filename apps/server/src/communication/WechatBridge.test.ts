@@ -603,6 +603,48 @@ it.effect("requires the one-time binding code when QR login has no scanner ident
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("ignores empty sender identities while waiting for the binding code", () =>
+  Effect.gen(function* () {
+    const fixture = yield* setup({
+      updates: () =>
+        Effect.succeed({
+          messages: [
+            {
+              message_id: 1,
+              from_user_id: "",
+              create_time_ms: 1,
+              message_type: 1,
+              item_list: [{ type: 1, text_item: { text: "injected" } }],
+            },
+            {
+              message_id: 2,
+              from_user_id: "",
+              create_time_ms: 1,
+              message_type: 1,
+              item_list: [{ type: 1, text_item: { text: "/bind VERIFY" } }],
+            },
+          ],
+          cursor: "after",
+        }),
+    });
+    yield* fixture.store.save({ ...connection, userId: "", activated: false });
+    fixture.bytes.set(
+      "wechat-test",
+      new TextEncoder().encode('{"token":"token","bindingCode":"VERIFY"}'),
+    );
+    yield* Effect.gen(function* () {
+      const bridge = yield* Bridge.WechatBridge;
+      yield* bridge.start;
+      yield* Queue.take(fixture.received);
+      yield* TestClock.adjust("2 seconds");
+      assert.equal((yield* fixture.store.connection)?.userId, "");
+      assert.equal((yield* fixture.store.connection)?.cursor, "after");
+      assert.equal(yield* Queue.size(fixture.dispatched), 0);
+      assert.equal((yield* fixture.store.inbox("test")).length, 0);
+    }).pipe(Effect.provide(fixture.layer));
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("does not forward private subagent results when project-wide push is enabled", () =>
   Effect.gen(function* () {
     const fixture = yield* setup({ nested: true });

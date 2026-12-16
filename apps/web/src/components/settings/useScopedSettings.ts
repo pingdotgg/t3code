@@ -65,7 +65,7 @@ function useRunScopedPlan() {
   return (
     environments: Parameters<typeof writeScopedSettings>[0],
     planner: Parameters<typeof writeScopedSettings>[1],
-    onFailed?: () => void,
+    options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
   ) => {
     const plan = planner(environments);
     if (plan.unavailableReason) {
@@ -74,7 +74,7 @@ function useRunScopedPlan() {
         title: t("Setting not saved"),
         description: plan.unavailableReason,
       });
-      onFailed?.();
+      options?.onFailed?.();
       return;
     }
     const save = {};
@@ -123,8 +123,9 @@ function useRunScopedPlan() {
       },
       persistClientSettingsPatch,
     ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
+      if (savedEnvironmentCount > 0 || failedEnvironments.length === 0) options?.onSaved?.();
       if (failedEnvironments.length === 0) return;
-      onFailed?.();
+      options?.onFailed?.();
       toastManager.add({
         type: "error",
         title: t(
@@ -155,11 +156,14 @@ export function useUpdateScopedSettings() {
   const { scope, environments, deviceOnly } = useSettingsScope();
   const run = useRunScopedPlan();
   /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
-  return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
+  return (
+    patch: ScopedSettingsPatch,
+    options?: { readonly onFailed?: () => void; readonly onSaved?: () => void },
+  ) =>
     run(
       environments,
       (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly }, m),
-      options?.onFailed,
+      options,
     );
 }
 

@@ -106,6 +106,7 @@ interface ConnectionState {
   readonly browser: Browser;
   readonly browserCdp: CDPSession;
   refs: number;
+  queue: Promise<void>;
 }
 
 export interface ResolvedExternalCdpTarget {
@@ -258,7 +259,10 @@ const defaultProbe = async (rawUrl: string): Promise<ProbeOutcome> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
-    const response = await fetch(versionUrlFor(parsed), { signal: controller.signal });
+    const response = await fetch(versionUrlFor(parsed), {
+      signal: controller.signal,
+      redirect: "error",
+    });
     if (!response.ok)
       return {
         ok: false,
@@ -601,7 +605,12 @@ const make = (options: ExternalChromiumBackendOptions) =>
       const promise = (async () => {
         const browser = await connectOverCDP(wsEndpoint);
         const browserCdp = await browser.newBrowserCDPSession();
-        const connection: ConnectionState = { browser, browserCdp, refs: 0 };
+        const connection: ConnectionState = {
+          browser,
+          browserCdp,
+          refs: 0,
+          queue: Promise.resolve(),
+        };
         connections.set(backendId, connection);
         browser.once?.("disconnected", () => {
           if (connections.get(backendId) === connection) connections.delete(backendId);
@@ -616,42 +625,55 @@ const make = (options: ExternalChromiumBackendOptions) =>
       backendId: string,
       connection: ConnectionState,
     ): Promise<ExternalCdpPage> => {
-      const context = connection.browser.contexts()[0] ?? (await connection.browser.newContext());
-      const before = new Set(context.pages());
-      const { targetId } = await connection.browserCdp.send("Target.createTarget", {
-        url: "about:blank",
-        background: true,
-      });
-      let page = await waitForNewPage(context, before);
-      if (page === null) {
-        await connection.browserCdp.send("Target.closeTarget", { targetId }).catch(() => {});
-        page = await context.newPage();
-      }
-      let cdp: CDPSession;
+      connection.refs += 1;
+      let page: Page | null = null;
       try {
-        cdp = await context.newCDPSession(page);
+        // Serialize target creation so concurrent opens never snapshot the same `before` page set.
+        const queued = connection.queue.then(async () => {
+          const context =
+            connection.browser.contexts()[0] ?? (await connection.browser.newContext());
+          const before = new Set(context.pages());
+          const { targetId } = await connection.browserCdp.send("Target.createTarget", {
+            url: "about:blank",
+            background: true,
+          });
+          let created = await waitForNewPage(context, before);
+          if (created === null) {
+            await connection.browserCdp.send("Target.closeTarget", { targetId }).catch(() => {});
+            created = await context.newPage();
+          }
+          return { context, page: created };
+        });
+        connection.queue = queued.then(
+          () => undefined,
+          () => undefined,
+        );
+        const createdPage = await queued;
+        page = createdPage.page;
+        const openedPage = createdPage.page;
+        const cdp = await createdPage.context.newCDPSession(openedPage);
         // A background tab still runs input; emulating focus keeps click, type, and keys working
         // without the browser switching to the tab and stealing the user's focus.
         await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+        let closed = false;
+        return {
+          page: openedPage,
+          cdp,
+          close: async () => {
+            if (closed) return;
+            closed = true;
+            await openedPage.close().catch(() => {});
+            connection.refs = Math.max(0, connection.refs - 1);
+            if (connection.refs === 0) await detachConnection(backendId, connection);
+          },
+        };
       } catch (cause) {
-        // Nothing holds the page or the connection yet, so a half-opened tab must clean both up.
-        await page.close().catch(() => {});
+        // A half-opened tab must clean up its page and release its ref on the shared connection.
+        if (page !== null) await page.close().catch(() => {});
+        connection.refs = Math.max(0, connection.refs - 1);
         if (connection.refs === 0) await detachConnection(backendId, connection);
         throw cause;
       }
-      connection.refs += 1;
-      let closed = false;
-      return {
-        page,
-        cdp,
-        close: async () => {
-          if (closed) return;
-          closed = true;
-          await page.close().catch(() => {});
-          connection.refs = Math.max(0, connection.refs - 1);
-          if (connection.refs === 0) await detachConnection(backendId, connection);
-        },
-      };
     };
 
     const openBackgroundPage: ExternalChromiumBackend["Service"]["openBackgroundPage"] = Effect.fn(

@@ -1,6 +1,12 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  WorkItemExecutionId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
@@ -85,6 +91,93 @@ it.effect("refuses a task participant whose runtime exceeds the calling agent", 
     }),
   ),
 );
+
+it.effect("refuses delivery scope updates that would stop a run above the caller's limits", () => {
+  const callerThreadId = ThreadId.make("caller");
+  const item = {
+    id: "task-1",
+    projectId: ProjectId.make("project:mcp-test"),
+    sources: [],
+    executions: [
+      {
+        id: WorkItemExecutionId.make("exec-1"),
+        threadId: ThreadId.make("delivery-thread"),
+        status: "running",
+        deliveryRevision: 1,
+      },
+    ],
+  } as never;
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server.callTool({
+      name: "work_item_update_delivery_scope",
+      arguments: {
+        id: "task-1",
+        commandId: "scope-1",
+        expectedVersion: 1,
+        requiredPullRequests: [],
+        changedServices: [],
+      },
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "text",
+          text: expect.stringContaining("runtime_mode_escalation_denied"),
+        }),
+      ]),
+    );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerWorkItemToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.succeed(WorkItems.WorkItemService, {
+            get: () => Effect.succeed(item),
+            mutate: () => Effect.die("An unauthorized delivery scope must never be applied"),
+          } as never),
+        ),
+        Layer.provide(
+          Layer.succeed(Threads.ThreadManagementService, {
+            getThreadShell: (id: ThreadId) =>
+              Effect.succeed(
+                liveThreadShell(id, {
+                  runtimeMode: id === callerThreadId ? "approval-required" : "full-access",
+                }),
+              ),
+          } as never),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(Layer.succeed(DeliveryAutomation.DeliveryAutomationService, {} as never)),
+      ),
+    ),
+    Effect.provideService(Invocation.McpInvocationContext, {
+      environmentId: EnvironmentId.make("test-environment"),
+      requestNamespace: "test-session",
+      issuedAt: 0,
+      thread: {
+        threadId: callerThreadId,
+        providerSessionId: "session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities: new Set(["orchestration"] as const),
+    }),
+    Effect.provideService(McpSchema.McpServerClient, {
+      clientId: 1,
+      protocolVersion: "2025-06-18",
+      clientCapabilities: {},
+      clientInfo: { name: "test", version: "1" },
+      initializePayload: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "test", version: "1" },
+      },
+      getClient: Effect.die("unused"),
+    }),
+  );
+});
 
 it.effect("lets the Bot read tasks across projects while a coding thread stays confined", () =>
   Effect.gen(function* () {

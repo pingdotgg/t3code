@@ -14,7 +14,7 @@ export interface DiagnosticsTarget {
 
 export interface DiagnosticsRecorderOptions {
   readonly api: BrowserApi;
-  readonly lookup: (browserTabId: number) => DiagnosticsTarget | undefined;
+  readonly lookup: (browserTabId: number, requestUrl: string) => DiagnosticsTarget | undefined;
   readonly emit: (target: DiagnosticsTarget, entry: BridgeNetworkEntry) => void;
   readonly now?: () => number;
 }
@@ -76,7 +76,7 @@ export class DiagnosticsRecorder {
   }
 
   private record(details: WebRequestDetails, status: number | null, failed: boolean): void {
-    const target = this.options.lookup(details.tabId);
+    const target = this.options.lookup(details.tabId, details.url);
     if (target === undefined || !isHttpUrl(details.url)) return;
     const timestamp = new Date(
       details.timeStamp ?? this.options.now?.() ?? Date.now(),

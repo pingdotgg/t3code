@@ -323,6 +323,85 @@ describe("ExternalChromiumBackend", () => {
     }),
   );
 
+  it.effect("serializes concurrent background tab creation without colliding pages", () =>
+    withTempCandidate("9222\n/devtools/browser/abc\n", (candidate) => {
+      const pages: Array<{ url: () => string; close: ReturnType<typeof vi.fn> }> = [];
+      let activeTargets = 0;
+      let maxActiveTargets = 0;
+      const pageCdp = { send: vi.fn(async () => ({})) };
+      const context = {
+        pages: () => pages,
+        newCDPSession: async () => pageCdp,
+        newPage: async () => {
+          const page = { url: () => "about:blank", close: vi.fn(async () => {}) };
+          pages.push(page);
+          return page;
+        },
+      };
+      const browserCdp = {
+        send: vi.fn(async (method: string, _params: unknown) => {
+          if (method === "Target.createTarget") {
+            activeTargets += 1;
+            maxActiveTargets = Math.max(maxActiveTargets, activeTargets);
+            await Promise.resolve();
+            const page = { url: () => "about:blank", close: vi.fn(async () => {}) };
+            pages.push(page);
+            activeTargets -= 1;
+            return { targetId: `target-${pages.length}` };
+          }
+          return {};
+        }),
+        detach: vi.fn(async () => {}),
+      };
+      const browser = {
+        contexts: () => [context],
+        newBrowserCDPSession: async () => browserCdp,
+        newContext: async () => context,
+        close: vi.fn(async () => {}),
+      };
+      const connectOverCDP = vi.fn(async () => browser as never);
+
+      return program(
+        Effect.gen(function* () {
+          const backend = yield* ExternalChromiumBackend.ExternalChromiumBackend;
+          yield* backend.refresh;
+          const [first, second] = yield* Effect.all(
+            [backend.openBackgroundPage("cdp:chrome"), backend.openBackgroundPage("cdp:chrome")],
+            { concurrency: "unbounded" },
+          );
+          expect(maxActiveTargets).toBe(1);
+          expect(first.page).not.toBe(second.page);
+          expect(pages).toHaveLength(2);
+
+          yield* Effect.promise(() => first.close());
+          yield* Effect.promise(() => second.close());
+          expect(pages[0]?.close).toHaveBeenCalledTimes(1);
+          expect(pages[1]?.close).toHaveBeenCalledTimes(1);
+        }),
+        { candidates: [candidate], probe: onlineProbe, connectOverCDP },
+      );
+    }),
+  );
+
+  it.effect("rejects redirects while probing the CDP endpoint", () => {
+    const fetchMock = vi.fn(async () => {
+      throw new TypeError("redirect blocked");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return program(
+      Effect.gen(function* () {
+        const backend = yield* ExternalChromiumBackend.ExternalChromiumBackend;
+        const result = yield* backend.probeEndpoint("http://127.0.0.1:9222");
+        expect(result.ok).toBe(false);
+        expect(fetchMock).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ redirect: "error" }),
+        );
+      }),
+      { candidates: [] },
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
+  });
+
   it.effect("reconnects after the external browser disconnects", () =>
     withTempCandidate("9222\n/devtools/browser/abc\n", (candidate) => {
       const pages: Array<{ url: () => string; close: ReturnType<typeof vi.fn> }> = [];

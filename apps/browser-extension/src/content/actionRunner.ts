@@ -343,7 +343,7 @@ export const pressKey = (input: TargetInput): null => {
   };
   target.dispatchEvent(new KeyboardEvent("keydown", init));
   if (key === "Enter" || key === " ") target.dispatchEvent(new KeyboardEvent("keypress", init));
-  if (isTextKey(key) && !key.startsWith("Arrow") && !key.startsWith("F")) {
+  if (isTextKey(key)) {
     if (!labels.includes("Control") && !labels.includes("Alt") && !labels.includes("Meta")) {
       insertText(key);
     }

@@ -395,13 +395,21 @@ export function startThreadNotifications(
 
   const watchEnvironment = (environmentId: EnvironmentId): WatchedEnvironment => {
     let stopDeliveryAlerts = () => {};
+    let deliveryAlertsInitialized = false;
+    let deliveryAlertsEnabled = false;
     const announcedDeliveryAlerts = new Set<string>();
     const unsubscribeDeliveryConfig = registry.subscribe(
       serverEnvironment.configValueAtom(environmentId),
       (config) => {
+        const nextEnabled = config?.workItemDelivery === true;
+        if (nextEnabled === deliveryAlertsEnabled) return;
+        deliveryAlertsEnabled = nextEnabled;
         stopDeliveryAlerts();
         stopDeliveryAlerts = () => {};
-        if (config?.workItemDelivery !== true) return;
+        if (!nextEnabled) {
+          deliveryAlertsInitialized = false;
+          return;
+        }
         stopDeliveryAlerts = registry.subscribe(
           serverEnvironment.workItemsLive({
             environmentId,
@@ -409,12 +417,26 @@ export function startThreadNotifications(
           }),
           (result) => {
             const snapshot = AsyncResult.getOrElse(result, () => null);
-            for (const item of snapshot?.items ?? []) {
+            if (snapshot === null) return;
+            if (!deliveryAlertsInitialized) {
+              deliveryAlertsInitialized = true;
+              for (const item of snapshot.items) {
+                if (!item.issue || !item.deliverySummary || item.archived) continue;
+                const summary = item.deliverySummary;
+                boundedAdd(
+                  announcedDeliveryAlerts,
+                  `${item.id}:${summary.revision}:${summary.progress}:${summary.error ?? ""}`,
+                  1000,
+                );
+              }
+              return;
+            }
+            for (const item of snapshot.items) {
               if (!item.issue || !item.deliverySummary || item.archived) continue;
               const summary = item.deliverySummary;
               const key = `${item.id}:${summary.revision}:${summary.progress}:${summary.error ?? ""}`;
               if (announcedDeliveryAlerts.has(key)) continue;
-              announcedDeliveryAlerts.add(key);
+              boundedAdd(announcedDeliveryAlerts, key, 1000);
               const settings = getClientSettings();
               const title = translateUi(settings.uiLanguage, "Delivery needs attention");
               const open = () => {
@@ -484,18 +506,23 @@ export function startThreadNotifications(
     };
     let stopApprovalAlerts = () => {};
     let approvalAlertsInitialized = false;
+    let approvalAlertsEnabled = false;
     const announcedApprovalRecords = new Set<string>();
     const unsubscribeApprovalConfig = registry.subscribe(
       serverEnvironment.configValueAtom(environmentId),
       (config) => {
+        const nextEnabled =
+          config?.environment.capabilities.daxiangApprovalMonitor === true &&
+          isMeituanServiceEnabled(config.settings, "daxiang") &&
+          config.settings.daxiang.approvalMonitor.enabled;
+        if (nextEnabled === approvalAlertsEnabled) return;
+        approvalAlertsEnabled = nextEnabled;
         stopApprovalAlerts();
         stopApprovalAlerts = () => {};
-        if (
-          config?.environment.capabilities.daxiangApprovalMonitor !== true ||
-          !isMeituanServiceEnabled(config.settings, "daxiang") ||
-          !config.settings.daxiang.approvalMonitor.enabled
-        )
+        if (!nextEnabled) {
+          approvalAlertsInitialized = false;
           return;
+        }
         stopApprovalAlerts = registry.subscribe(
           serverEnvironment.daxiangApproval({ environmentId, input: {} }),
           (result) => {

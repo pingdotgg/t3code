@@ -1,7 +1,8 @@
-// oxlint-disable effecttsgo/global-timers -- a worker thread is the isolation boundary.
-// oxlint-disable unicorn/require-post-message-target-origin -- a Worker's postMessage takes no target origin.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/node-builtin-import -- a locked-down child process is the isolation boundary.
 import * as Schema from "effect/Schema";
-import * as NodeWorkerThreads from "node:worker_threads";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeSea from "node:sea";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 /** The script-side API; every call is an async hop back to the tab that owns the page. */
 export interface ScriptPageHost {
@@ -72,7 +73,7 @@ export interface RunScriptInput {
   readonly script: string;
   readonly host: ScriptPageHost;
   readonly timeoutMs?: number | undefined;
-  /** Fires on tab takeover or close; the worker is killed at once and nothing more is dispatched. */
+  /** Fires on tab takeover or close; the script process is killed at once and nothing more is dispatched. */
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -107,68 +108,90 @@ export class PreviewScriptExecutionError extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/**
- * Runs in an inline worker. The script is compiled in a fresh `vm` context holding only a
- * `console`, so `require`, `process`, and module closures are absent; `page` and `log` are its
- * only arguments. Isolation is the worker thread, not the vm context: an escaped host function
- * can still reach the worker's own globals, which hold no server state.
- */
-const WORKER_SOURCE = String.raw`
-const { parentPort, workerData } = require("node:worker_threads");
-const vm = require("node:vm");
+// A `--permission` child process with string codegen disabled runs the script in a bare `vm`
+// context; the script arrives over stdin so argv has no size limit.
+const RUNNER_SOURCE = String.raw`
+"use strict";
+const processRef = process;
+const stdin = processRef.stdin;
+const stdout = processRef.stdout;
+const nodeVm = require("node:vm");
 const pending = new Map();
 let sequence = 0;
+let started = false;
+const send = (message) => {
+  try {
+    stdout.write(JSON.stringify(message) + "\n");
+  } catch {
+    // The parent closed the pipe; there is nobody left to tell.
+  }
+};
 const callHost = (method) => (...args) =>
   new Promise((resolve, reject) => {
     const id = ++sequence;
     pending.set(id, { resolve, reject });
-    parentPort.postMessage({ type: "call", id, method, args });
+    send({ type: "call", id, method, args });
   });
-parentPort.on("message", (message) => {
-  if (!message || message.type !== "reply") return;
-  const entry = pending.get(message.id);
-  if (!entry) return;
-  pending.delete(message.id);
-  if (message.ok) entry.resolve(message.value);
-  else entry.reject(new Error(String(message.error)));
-});
-const logs = [];
-const format = (value) => {
-  if (typeof value === "string") return value.slice(0, 2000);
+const neutralize = (target, key) => {
   try {
-    const text = JSON.stringify(value);
-    return (text === undefined ? String(value) : text).slice(0, 2000);
-  } catch {
-    return String(value).slice(0, 2000);
+    delete target[key];
+  } catch {}
+  try {
+    if (target[key] !== undefined) {
+      Object.defineProperty(target, key, {
+        value: undefined,
+        configurable: false,
+        writable: false,
+      });
+    }
+  } catch {}
+};
+neutralize(processRef, "getBuiltinModule");
+neutralize(processRef, "binding");
+neutralize(processRef, "_linkedBinding");
+neutralize(globalThis, "fetch");
+neutralize(globalThis, "WebSocket");
+
+const start = (script) => {
+  const logs = [];
+  const format = (value) => {
+    if (typeof value === "string") return value.slice(0, 2000);
+    try {
+      const text = JSON.stringify(value);
+      return (text === undefined ? String(value) : text).slice(0, 2000);
+    } catch {
+      return String(value).slice(0, 2000);
+    }
+  };
+  const log = (...args) => {
+    if (logs.length >= 100) return;
+    logs.push(args.map(format).join(" ").slice(0, 4000));
+  };
+  const page = Object.freeze({
+    goto: callHost("goto"),
+    snapshot: callHost("snapshot"),
+    click: callHost("click"),
+    fill: callHost("fill"),
+    press: callHost("press"),
+    select: callHost("select"),
+    scroll: callHost("scroll"),
+    waitFor: callHost("waitFor"),
+    eval: callHost("eval"),
+    handoff: callHost("handoff"),
+  });
+  let run;
+  try {
+    const context = nodeVm.createContext(
+      { console: Object.freeze({ log, warn: log, error: log, info: log, debug: log }) },
+      { codeGeneration: { strings: false, wasm: false } },
+    );
+    run = nodeVm.runInContext("(async (page, log) => {\n" + script + "\n})", context, {
+      filename: "preview-run.js",
+    });
+  } catch (error) {
+    send({ type: "error", message: String((error && error.message) || error) });
+    return;
   }
-};
-const log = (...args) => {
-  if (logs.length >= 100) return;
-  logs.push(args.map(format).join(" ").slice(0, 4000));
-};
-const page = Object.freeze({
-  goto: callHost("goto"),
-  snapshot: callHost("snapshot"),
-  click: callHost("click"),
-  fill: callHost("fill"),
-  press: callHost("press"),
-  select: callHost("select"),
-  scroll: callHost("scroll"),
-  waitFor: callHost("waitFor"),
-  eval: callHost("eval"),
-  handoff: callHost("handoff"),
-});
-let run;
-try {
-  run = vm.runInNewContext(
-    "(async (page, log) => {\n" + workerData.script + "\n})",
-    { console: Object.freeze({ log, warn: log, error: log, info: log, debug: log }) },
-    { filename: "preview-run.js" },
-  );
-} catch (error) {
-  parentPort.postMessage({ type: "error", message: String((error && error.message) || error) });
-}
-if (run) {
   Promise.resolve()
     .then(() => run(page, log))
     .then(
@@ -182,16 +205,51 @@ if (run) {
             note: "The script returned a value that is not JSON-serializable.",
           };
         }
-        parentPort.postMessage({ type: "done", value: safe, logs });
+        send({ type: "done", value: safe, logs });
       },
       (error) =>
-        parentPort.postMessage({
+        send({
           type: "error",
           message: String((error && error.message) || error),
           logs,
         }),
     );
-}
+};
+
+let input = "";
+const handleLine = (line) => {
+  if (line.length === 0) return;
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (!message || typeof message !== "object") return;
+  if (message.type === "start" && !started) {
+    started = true;
+    start(typeof message.script === "string" ? message.script : "");
+    return;
+  }
+  if (message.type === "reply") {
+    const entry = pending.get(message.id);
+    if (!entry) return;
+    pending.delete(message.id);
+    if (message.ok) entry.resolve(message.value);
+    else entry.reject(new Error(String(message.error)));
+  }
+};
+stdin.setEncoding("utf8");
+stdin.on("data", (chunk) => {
+  input += chunk;
+  let newline = input.indexOf("\n");
+  while (newline !== -1) {
+    const line = input.slice(0, newline);
+    input = input.slice(newline + 1);
+    handleLine(line);
+    newline = input.indexOf("\n");
+  }
+});
 `;
 
 const encodedSize = (value: unknown) => Buffer.byteLength(JSON.stringify(value) ?? "null", "utf8");
@@ -240,18 +298,48 @@ const hostMethods: ReadonlySet<string> = new Set([
 const isHostMethod = (value: unknown): value is keyof ScriptPageHost =>
   typeof value === "string" && hostMethods.has(value);
 
+interface WritablePipe {
+  write(chunk: string): unknown;
+}
+
+const writeLine = (sink: WritablePipe | null, message: unknown): void => {
+  if (sink === null) return;
+  try {
+    sink.write(`${JSON.stringify(message)}\n`);
+  } catch {
+    // The pipe closed; the exit/timeout path settles the run.
+  }
+};
+
 export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
   const timeoutMs = Math.min(
     SCRIPT_TIMEOUT_MAX_MS,
     Math.max(1, input.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   );
   return new Promise<ScriptRunResult>((resolve, reject) => {
-    const worker = new NodeWorkerThreads.Worker(WORKER_SOURCE, {
-      eval: true,
-      workerData: { script: input.script },
-      stdout: false,
-      stderr: false,
-    });
+    if (input.signal?.aborted) {
+      reject(new PreviewScriptAbortedError());
+      return;
+    }
+    const isSea = NodeSea.isSea();
+    const child = NodeChildProcess.spawn(
+      process.execPath,
+      isSea
+        ? ["__preview-script-runner"]
+        : ["--permission", "--disallow-code-generation-from-strings", "-e", RUNNER_SOURCE],
+      {
+        env: isSea
+          ? { NODE_OPTIONS: "--permission --disallow-code-generation-from-strings" }
+          : {
+              ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}),
+              ...(HostProcess.Platform.defaultValue() === "win32" &&
+              process.env.SystemRoot !== undefined
+                ? { SystemRoot: process.env.SystemRoot }
+                : {}),
+            },
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
     let settled = false;
     const timer = setTimeout(() => {
       fail(new PreviewAutomationTimeoutError({ timeoutMs }));
@@ -260,7 +348,16 @@ export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
     const cleanup = () => {
       clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
-      void worker.terminate().catch(() => {});
+      try {
+        child.stdin?.destroy();
+      } catch {
+        // Already closed.
+      }
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // Already exited.
+      }
     };
     const fail = (error: unknown) => {
       if (settled) return;
@@ -274,16 +371,16 @@ export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
       cleanup();
       resolve(result);
     };
-    if (input.signal?.aborted) {
-      fail(new PreviewScriptAbortedError());
-      return;
-    }
     input.signal?.addEventListener("abort", onAbort, { once: true });
-    worker.on("message", (message: unknown) => {
-      // After an abort or timeout the worker is being killed; dispatch nothing more.
-      if (settled) return;
-      if (typeof message !== "object" || message === null) return;
-      const event = message as {
+
+    // EPIPE is expected when the child is killed between a reply write and the pipe close.
+    child.stdin?.on("error", () => {});
+    child.stderr?.resume();
+    writeLine(child.stdin, { type: "start", script: input.script });
+
+    const handleMessage = (raw: unknown) => {
+      if (typeof raw !== "object" || raw === null) return;
+      const event = raw as {
         readonly type?: unknown;
         readonly id?: unknown;
         readonly method?: unknown;
@@ -296,7 +393,7 @@ export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
       };
       if (event.type === "call") {
         if (!isHostMethod(event.method)) {
-          worker.postMessage({
+          writeLine(child.stdin, {
             type: "reply",
             id: event.id,
             ok: false,
@@ -309,21 +406,12 @@ export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
         ) => Promise<unknown>;
         const args = Array.isArray(event.args) ? event.args : [];
         const reply = (message: unknown) => {
-          // A reply can arrive after an abort terminated the worker; dropping it is correct.
+          // A reply can arrive after an abort killed the child; dropping it is correct.
           if (settled) return;
           try {
-            worker.postMessage(message);
+            writeLine(child.stdin, message);
           } catch {
-            try {
-              worker.postMessage({
-                type: "reply",
-                id: event.id,
-                ok: false,
-                error: "The page returned a value the script cannot receive.",
-              });
-            } catch {
-              // The worker is gone; the run has already settled.
-            }
+            // The child is gone; the run has already settled.
           }
         };
         Promise.resolve()
@@ -355,16 +443,38 @@ export const runScript = (input: RunScriptInput): Promise<ScriptRunResult> => {
           }),
         );
       }
+    };
+
+    let pendingOutput = "";
+    child.stdout?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      pendingOutput += chunk;
+      let newline = pendingOutput.indexOf("\n");
+      while (newline !== -1) {
+        const line = pendingOutput.slice(0, newline);
+        pendingOutput = pendingOutput.slice(newline + 1);
+        if (line.length > 0) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(line);
+          } catch {
+            parsed = undefined;
+          }
+          // After an abort or timeout the child is being killed; dispatch nothing more.
+          if (!settled && parsed !== undefined) handleMessage(parsed);
+        }
+        newline = pendingOutput.indexOf("\n");
+      }
     });
-    worker.on("error", (cause) =>
+    child.on("error", (cause) =>
       fail(new PreviewScriptExecutionError({ message: cause.message, cause })),
     );
-    worker.on("exit", (code) => {
-      // A settled worker is one we terminated ourselves.
+    child.on("close", (code, signal) => {
+      // A settled child is one we killed ourselves.
       if (!settled) {
         fail(
           new PreviewScriptExecutionError({
-            message: `The preview script worker stopped unexpectedly (exit ${code}).`,
+            message: `The preview script process stopped unexpectedly (exit ${code ?? signal ?? "unknown"}).`,
           }),
         );
       }

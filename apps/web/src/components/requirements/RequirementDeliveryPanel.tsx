@@ -10,6 +10,7 @@ import {
   type DeliverySummary,
   type IssueOption,
   type ScopedThreadRef,
+  type WorkItemId,
 } from "@t3tools/contracts";
 import {
   canManageMeituanRelease,
@@ -62,7 +63,13 @@ export function RequirementDeliveryPanel({
   const refresh = useAtomCommand(serverEnvironment.refreshWorkItemDelivery);
   const createMcmPlan = useAtomCommand(serverEnvironment.createWorkItemMcmPlan);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [state, setState] = useState("");
+  const [reopenDraft, setReopenDraft] = useState<{ itemId: WorkItemId; value: string } | null>(
+    null,
+  );
+  const [completionDraft, setCompletionDraft] = useState<{
+    itemId: WorkItemId;
+    value: string;
+  } | null>(null);
   const delivery = item.delivery;
   const meituanEnabled = useEnvironmentSettings(environmentId, (settings) =>
     isMeituanServiceEnabled(settings, "requirements"),
@@ -90,6 +97,8 @@ export function RequirementDeliveryPanel({
       : null,
   );
   if (!delivery) return null;
+  const reopenState = reopenDraft?.itemId === item.id ? reopenDraft.value : "";
+  const completionState = completionDraft?.itemId === item.id ? completionDraft.value : "";
   const effectiveTransitions =
     transitions.length > 0 ? transitions : (fallbackIssueDetail.data?.transitions ?? []);
   const releaseSkipped = delivery.releaseSkippedRevision === delivery.scope.revision;
@@ -142,7 +151,7 @@ export function RequirementDeliveryPanel({
     setBusyAction(null);
   };
   const handleCompletionState = async () => {
-    if (busyAction !== null || !state) return;
+    if (busyAction !== null || !completionState) return;
     setBusyAction("completion_state");
     const result = await mutate({
       environmentId,
@@ -151,10 +160,11 @@ export function RequirementDeliveryPanel({
         commandId: CommandId.make(randomUUID()),
         id: item.id,
         expectedVersion: item.version,
-        state,
+        state: completionState,
       },
     });
     if (result._tag === "Success") {
+      setCompletionDraft(null);
       await refresh({ environmentId, input: { id: item.id } });
     }
     setBusyAction(null);
@@ -210,14 +220,14 @@ export function RequirementDeliveryPanel({
         <div className="space-y-2">
           <IssueSelect
             label={t("Reopen issue")}
-            value={state}
+            value={reopenState}
             options={[{ value: "", label: t("Choose reopened state") }, ...effectiveTransitions]}
-            onChange={setState}
+            onChange={(value) => setReopenDraft({ itemId: item.id, value })}
           />
           <Button
             size="sm"
             variant="outline"
-            disabled={!canRefresh || busyAction !== null || !state}
+            disabled={!canRefresh || busyAction !== null || !reopenState}
             onClick={async () => {
               setBusyAction("reopen_delivery");
               const result = await mutate({
@@ -227,11 +237,13 @@ export function RequirementDeliveryPanel({
                   commandId: CommandId.make(randomUUID()),
                   id: item.id,
                   expectedVersion: item.version,
-                  state,
+                  state: reopenState,
                 },
               });
-              if (result._tag === "Success")
+              if (result._tag === "Success") {
+                setReopenDraft(null);
                 await refresh({ environmentId, input: { id: item.id } });
+              }
               setBusyAction(null);
             }}
           >
@@ -429,16 +441,16 @@ export function RequirementDeliveryPanel({
           <div className="mt-3 space-y-2">
             <IssueSelect
               label={t("Completed workflow state")}
-              value={state}
+              value={completionState}
               options={[
                 { value: "", label: t("Choose completed state") },
                 ...effectiveTransitions.filter((transition) => transition.category === "DONE"),
               ]}
-              onChange={setState}
+              onChange={(value) => setCompletionDraft({ itemId: item.id, value })}
             />
             <Button
               size="xs"
-              disabled={!canRefresh || busyAction !== null || !state}
+              disabled={!canRefresh || busyAction !== null || !completionState}
               onClick={() => void handleCompletionState()}
             >
               {busyAction === "completion_state" ? <Spinner size="xs" /> : null}

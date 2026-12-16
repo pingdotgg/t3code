@@ -62,6 +62,7 @@ interface Options {
   readonly ticketStatus?: number;
   readonly requestContext?: (request: { operation: string }) => Record<string, unknown>;
   readonly dispatch?: () => Promise<unknown>;
+  readonly onDisconnect?: () => void;
 }
 
 const jsonResponse = (body: unknown, status = 200): Response =>
@@ -118,6 +119,7 @@ const setup = (options: Options = {}) => {
       },
     containers: async () => [{ id: "firefox-container-1", name: "T3 Agent" }],
     onViewerState: vi.fn(),
+    ...(options.onDisconnect === undefined ? {} : { onDisconnect: options.onDisconnect }),
     fetchImpl: fetchMock as unknown as typeof fetch,
     WebSocketImpl: FakeSocket,
   });
@@ -279,6 +281,16 @@ describe("BridgeClient", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("notifies onDisconnect when the socket closes or the client disconnects", async () => {
+    const onDisconnect = vi.fn();
+    const { client } = setup({ onDisconnect });
+    const socket = await connect(client);
+    socket.emit("close", {});
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    await client.disconnect();
+    expect(onDisconnect).toHaveBeenCalledTimes(2);
   });
 
   it("aborts in-flight requests when the kill switch flips", async () => {

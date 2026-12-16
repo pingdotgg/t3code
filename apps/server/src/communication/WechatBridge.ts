@@ -518,6 +518,7 @@ const make = Effect.gen(function* () {
         ) {
           const binding = privateMessages.find(
             (message) =>
+              message.from_user_id.length > 0 &&
               message.item_list
                 .map((item) => item.text_item?.text ?? "")
                 .join("\n")
@@ -530,7 +531,10 @@ const make = Effect.gen(function* () {
           }
         }
         const userId = current.userId;
-        const allowed = privateMessages.filter((message) => message.from_user_id === userId);
+        const allowed =
+          userId.length > 0
+            ? privateMessages.filter((message) => message.from_user_id === userId)
+            : [];
 
         const contextToken = allowed.findLast((message) => message.context_token)?.context_token;
         if (contextToken) {
@@ -673,6 +677,16 @@ const make = Effect.gen(function* () {
     return { threadId: botShell.id, projectId: botShell.projectId };
   });
   const onEvent = Effect.fn("WechatBridge.onEvent")(function* (stored: OrchestrationV2StoredEvent) {
+    const event = stored.event;
+    if (
+      (event.type === "run.updated" && !Threads.isTerminalRunStatus(event.payload.status)) ||
+      (event.type === "runtime-request.updated" &&
+        event.payload.status === "pending" &&
+        (event.payload.kind === "dynamic_tool_call" || event.payload.kind === "auth_refresh"))
+    )
+      return;
+    const cached = yield* store.connection;
+    if (!cached?.enabled || !cached.pushEnabled || stored.sequence <= cached.sequence) return;
     yield* mutex.withPermit(
       Effect.gen(function* () {
         const connection = yield* store.connection;
@@ -684,7 +698,6 @@ const make = Effect.gen(function* () {
           return;
         yield* claim();
         let enqueued = false;
-        const event = stored.event;
         if (event.type === "runtime-request.updated" && event.payload.status !== "pending") {
           yield* store.discardRequest(connection.generation, event.payload.id);
         }
@@ -764,8 +777,10 @@ const make = Effect.gen(function* () {
           }
         }
         yield* store.save({ ...connection, sequence: stored.sequence });
-        yield* publish();
-        if (enqueued) yield* wakeUp;
+        if (enqueued) {
+          yield* publish();
+          yield* wakeUp;
+        }
       }),
     );
   });

@@ -92,4 +92,36 @@ describe("PolicyGate", () => {
       gate.checkRequest({ operation: "click", currentUrl: "https://vault.bitwarden.com" }),
     ).toThrow();
   });
+
+  it("normalizes ports, credentials, and bracketed IPv6 in user rules", () => {
+    const gate = new PolicyGate({
+      denylist: ["localhost:3000", "https://admin.corp:8443/secret", "user@blocked.example:9443"],
+    });
+    expect(() => gate.checkUrl("http://localhost:3000/")).toThrow(/blocked/);
+    expect(() => gate.checkUrl("https://admin.corp:8443/")).toThrow(/blocked/);
+    expect(() => gate.checkUrl("https://blocked.example/")).toThrow(/blocked/);
+    expect(gate.isUrlAllowed("https://example.com:8443")).toBe(true);
+    expect(gate.isUrlAllowed("https://vault.bitwarden.com")).toBe(false);
+    expect(gate.isUrlAllowed(null)).toBe(true);
+
+    const ipv6 = new PolicyGate({ denylist: ["[::1]:8443"] });
+    expect(ipv6.isUrlAllowed("http://[::1]:8443/")).toBe(false);
+    expect(ipv6.isUrlAllowed("https://example.com")).toBe(true);
+    const bareIpv6 = new PolicyGate({ denylist: ["2001:db8::1"] });
+    expect(bareIpv6.isUrlAllowed("https://example.com")).toBe(true);
+  });
+
+  it("rejects requests for a container after it is revoked", () => {
+    const gate = new PolicyGate({ authorizedContainerIds: ["work"] });
+    gate.revokeContainer("work");
+    const error = errorOf(() =>
+      gate.checkRequest({
+        operation: "click",
+        containerId: "work",
+        currentUrl: "https://example.com",
+      }),
+    );
+    expect(error.tag).toBe("PreviewAutomationExecutionError");
+    expect(error.detail).toMatchObject({ containerUnauthorized: true });
+  });
 });

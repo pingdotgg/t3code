@@ -80,6 +80,9 @@ if (
     // Single executables host the launcher here; other builds start process-launcher.mjs directly.
     const { runProcessLauncher } = await import("./process/processLauncherWorker.ts");
     runProcessLauncher();
+  } else if (process.argv[2] === "__preview-script-runner" && process.argv.length === 3) {
+    const { runPreviewScriptWorker } = await import("./preview/scriptRunnerWorker.ts");
+    runPreviewScriptWorker();
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

@@ -233,18 +233,14 @@ const make = Effect.gen(function* () {
       return yield* new WorkItemError({ code: "not_found", message: "Task not found." });
     return yield* decodeItem(rows[0].item_json);
   }, Effect.mapError(persistenceError));
-  const save = Effect.fn("WorkItemService.save")(function* (
-    item: WorkItem,
-    eventType: string,
-    payload: unknown,
-  ) {
+  const save = Effect.fn("WorkItemService.save")(function* (item: WorkItem, eventType: string) {
     const json = yield* encodeItem(item);
-    const eventJson = yield* encodeJson(payload);
     const activeCount = item.executions.filter(executionIsActive).length;
     yield* sql`INSERT INTO work_items (id, project_id, updated_at, active_count, item_json) VALUES (${item.id}, ${item.projectId}, ${item.updatedAt}, ${activeCount}, ${json})
       ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, updated_at = excluded.updated_at, active_count = excluded.active_count, item_json = excluded.item_json`;
-    yield* sql`INSERT INTO work_item_events (work_item_id, event_type, occurred_at, payload_json)
-      VALUES (${item.id}, ${eventType}, ${item.updatedAt}, ${eventJson})`;
+    if (eventType === "link_issue" || eventType === "start")
+      yield* sql`INSERT INTO work_item_events (work_item_id, event_type, occurred_at, payload_json)
+        VALUES (${item.id}, ${eventType}, ${item.updatedAt}, '{}')`;
   });
   const readItems = Effect.fn("WorkItemService.readItems")(function* (input: WorkItemListInput) {
     const limit = (input.limit ?? 50) + 1;
@@ -390,9 +386,12 @@ const make = Effect.gen(function* () {
               entry.id === executionId ? { ...next, updatedAt: now } : entry,
             ),
           };
-          if (next.runId !== current.runId && patch.stopRequested === false)
+          if (
+            (next.runId !== current.runId && patch.stopRequested === false) ||
+            !executionIsActive(next)
+          )
             yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${executionId} AND effect_type = 'stop'`;
-          yield* save(updated, "execution.updated", { executionId, ...patch });
+          yield* save(updated, "execution.updated");
           return true;
         }),
       ),
@@ -698,7 +697,10 @@ const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const item = yield* get(WorkItemId.make(row.work_item_id));
               const execution = item.executions.find((entry) => entry.id === row.execution_id);
-              if (!execution) return;
+              if (!execution) {
+                yield* sql`DELETE FROM work_item_outbox WHERE execution_id = ${row.execution_id} AND effect_type = ${row.effect_type} AND command_id = ${row.command_id}`;
+                return;
+              }
               const savedLimits =
                 row.caller_limits_json === null
                   ? undefined
@@ -833,7 +835,7 @@ const make = Effect.gen(function* () {
                     }
                   }
                 }
-              } else {
+              } else if (executionIsActive(execution)) {
                 const shell = yield* Effect.result(threads.getThreadShell(execution.threadId));
                 if (shell._tag === "Failure") {
                   yield* updateExecution(item.id, execution.id, {
@@ -996,6 +998,68 @@ const make = Effect.gen(function* () {
     );
   }, Effect.mapError(persistenceError));
 
+  const syncThreadIssues = Effect.fnUntraced(function* (
+    previousItem: WorkItem | undefined,
+    next: WorkItem,
+    callerThreadId: ThreadId | undefined,
+  ) {
+    const issue = next.delivery?.issue;
+    if (issue) {
+      const ref = parseBranchIssueUrl(issue.url);
+      if (ref) {
+        const linkedPreviously =
+          previousItem?.delivery?.issue?.url === issue.url
+            ? new Set(previousItem.sources.map((source) => source.threadId))
+            : new Set<ThreadId>();
+        for (const source of next.sources) {
+          if (linkedPreviously.has(source.threadId)) continue;
+          const shell = yield* threads.getThreadShell(source.threadId);
+          if (shell === null || shell.deletedAt !== null) continue;
+          yield* threadIssues
+            .link({
+              threadId: source.threadId,
+              ref: {
+                projectId: shell.projectId,
+                tracker: IssueTrackerKind.make(ref.provider),
+                host: new URL(ref.url).host,
+                scope: ref.repository,
+                key: ref.id,
+              },
+              url: ref.url,
+              displayKey: `#${ref.id}`,
+              title: source.title || next.title,
+              source: callerThreadId === undefined ? "manual" : "agent",
+            })
+            .pipe(Effect.mapError(persistenceError));
+        }
+      }
+    }
+    const previousIssue = previousItem?.delivery?.issue;
+    if (previousItem && previousIssue) {
+      const ref = parseBranchIssueUrl(previousIssue.url);
+      if (ref) {
+        const remaining = new Set(next.sources.map((source) => source.threadId));
+        for (const source of previousItem.sources) {
+          if (remaining.has(source.threadId)) continue;
+          const shell = yield* threads.getThreadShell(source.threadId);
+          if (shell === null || shell.deletedAt !== null) continue;
+          yield* threadIssues
+            .unlink({
+              threadId: source.threadId,
+              key: {
+                tracker: IssueTrackerKind.make(ref.provider),
+                host: new URL(ref.url).host,
+                scope: ref.repository,
+                key: ref.id,
+                url: ref.url,
+              },
+            })
+            .pipe(Effect.mapError(persistenceError));
+        }
+      }
+    }
+  });
+
   const mutate = Effect.fn("WorkItemService.mutate")(function* (
     input: WorkItemCommandInput,
     callerThreadId?: ThreadId,
@@ -1026,6 +1090,7 @@ const make = Effect.gen(function* () {
                 result: { item },
                 mutated: false,
                 hasPendingOutbox: pendingOutbox.length > 0,
+                previousItem: undefined,
               };
             }
             if (
@@ -1056,6 +1121,7 @@ const make = Effect.gen(function* () {
                 message: "Enable the Meituan requirements integration first.",
               });
             const now = yield* nowIso;
+            let previousItem: WorkItem | undefined;
             let next: WorkItem;
             if (input.type === "create") {
               yield* requireProject(input.projectId);
@@ -1080,6 +1146,7 @@ const make = Effect.gen(function* () {
               };
             } else {
               let item = yield* get(input.id);
+              previousItem = item;
               yield* requireProject(item.projectId);
               if (
                 input.type === "report" &&
@@ -1186,6 +1253,7 @@ const make = Effect.gen(function* () {
                   (entry) =>
                     entry.stopRequested &&
                     executionIsActive(entry) &&
+                    (input.type === "stop" || entry.deliveryRevision !== undefined) &&
                     (input.type !== "stop" ||
                       input.executionId === undefined ||
                       input.executionId === entry.id),
@@ -1233,13 +1301,11 @@ const make = Effect.gen(function* () {
                     message: "Task sources must belong to the same project.",
                   });
               }
-            yield* save(next, input.type, {
-              command: input,
-              item: next,
-              actor: callerThreadId === undefined ? "user" : "agent",
-            });
+            yield* save(next, input.type);
             if (
-              (input.type === "update" || input.type === "unlink_issue_thread") &&
+              (input.type === "update" ||
+                input.type === "unlink_issue_thread" ||
+                input.type === "link_issue") &&
               next.delivery
             ) {
               const sourceThreads = yield* Effect.forEach(next.sources, (source) =>
@@ -1256,17 +1322,25 @@ const make = Effect.gen(function* () {
                 yield* sql`INSERT INTO work_item_issue_projects (work_item_id, project_id) VALUES (${next.id}, ${projectId})`;
             }
             yield* sql`INSERT INTO work_item_commands (command_id, input_json, result_json) VALUES (${input.commandId}, ${inputJson}, ${yield* encodeItem(next)})`;
-            return { result: { item: next }, mutated: true, hasPendingOutbox: false };
+            yield* sql`DELETE FROM work_item_commands WHERE command_id NOT LIKE 'delivery:issue:%' AND rowid NOT IN (SELECT rowid FROM work_item_commands WHERE command_id NOT LIKE 'delivery:issue:%' ORDER BY rowid DESC LIMIT 500)`;
+            return { result: { item: next }, mutated: true, hasPendingOutbox: false, previousItem };
           }),
         ),
       )
       .pipe(Effect.mapError(persistenceError));
     // Resuming a command must not reassign a stop already claimed by the worker.
-    const { result, mutated, hasPendingOutbox } = yield* input.type === "report" ||
-    input.type === "stop"
+    const { result, mutated, hasPendingOutbox, previousItem } = yield* input.type === "report" ||
+    input.type === "stop" ||
+    input.type === "delivery_scope" ||
+    input.type === "skip_release"
       ? effects.withPermits(1)(operation)
       : operation;
-    if (mutated) yield* notify;
+    if (mutated) {
+      yield* syncThreadIssues(previousItem, result.item, callerThreadId).pipe(
+        Effect.mapError(persistenceError),
+      );
+      yield* notify;
+    }
     if (mutated || hasPendingOutbox) yield* Queue.offer(pending, undefined);
     return result;
   });
@@ -1283,7 +1357,11 @@ const make = Effect.gen(function* () {
         sql.withTransaction(
           Effect.gen(function* () {
             const thread = yield* threads.getThreadShell(input.threadId);
-            if (thread === null || thread.projectId !== input.projectId)
+            if (
+              thread === null ||
+              thread.deletedAt !== null ||
+              thread.projectId !== input.projectId
+            )
               return yield* new WorkItemError({
                 code: "invalid_request",
                 message: "The issue source must match its conversation project.",
@@ -1354,7 +1432,7 @@ const make = Effect.gen(function* () {
                     evidence: { pullRequests: [], releases: [], planIds: [], anomaly: null },
                   },
                 };
-            yield* save(next, "issue.associated", { threadId: input.threadId, issue: normalized });
+            yield* save(next, "issue.associated");
             yield* sql`INSERT OR IGNORE INTO work_item_issue_projects (work_item_id, project_id) VALUES (${next.id}, ${input.projectId})`;
             return { item: next, changed: true };
           }),
@@ -1412,11 +1490,7 @@ const make = Effect.gen(function* () {
               version: current.version + 1,
               updatedAt: yield* nowIso,
             };
-            yield* save(
-              next,
-              "delivery.updated",
-              status === current.status ? { delivery } : { delivery, status },
-            );
+            yield* save(next, "delivery.updated");
             return next;
           }),
         ),
@@ -1467,10 +1541,7 @@ const make = Effect.gen(function* () {
               version: item.version + 1,
               updatedAt: now,
             };
-            yield* save(next, "todo.thread_attached", {
-              threadId: input.threadId,
-              projectId: input.projectId,
-            });
+            yield* save(next, "todo.thread_attached");
             return next;
           }),
         ),
@@ -1506,9 +1577,7 @@ const make = Effect.gen(function* () {
               version: item.version + 1,
               updatedAt: yield* nowIso,
             };
-            yield* save(next, input.archived ? "todo.archived" : "todo.unarchived", {
-              archived: input.archived,
-            });
+            yield* save(next, input.archived ? "todo.archived" : "todo.unarchived");
             return { item: next, changed: true };
           }),
         ),

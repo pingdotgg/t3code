@@ -65,6 +65,9 @@ const normalizeDomain = (value: string): string =>
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/\/.*$/, "")
+    .replace(/^.*@/, "")
+    .replace(/^\[([^\]]+)\](?::\d+)?$/, "[$1]")
+    .replace(/^([^:]+):\d+$/, "$1")
     .replace(/^\*\./, "")
     .replace(/^\./, "");
 
@@ -147,6 +150,15 @@ export class PolicyGate {
 
   getUserAllowlist(): string[] {
     return [...this.allowlist];
+  }
+
+  isUrlAllowed(url: string | null | undefined): boolean {
+    try {
+      this.checkUrl(url);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   checkUrl(url: string | null | undefined): void {

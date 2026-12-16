@@ -6,6 +6,7 @@ import {
   WechatError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -104,20 +105,41 @@ export class WechatStore extends Context.Service<
   }
 >()("t3/communication/WechatStore") {}
 
+const CONNECTION_CACHE_TTL_MS = 5_000;
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const storageError = () => new WechatError({ reason: "storage" });
-  const connection = sql<{
+  const readConnection = sql<{
     payload: string;
   }>`SELECT payload FROM wechat_connection WHERE id = 1`.pipe(
     Effect.flatMap((rows) => (rows[0] ? decodeConnection(rows[0].payload) : Effect.succeed(null))),
     Effect.mapError(storageError),
+  );
+  let cachedConnection: Connection | null | undefined;
+  let cachedConnectionAt = 0;
+  const connection = Effect.suspend(() =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      if (cachedConnection !== undefined && now - cachedConnectionAt < CONNECTION_CACHE_TTL_MS)
+        return cachedConnection;
+      return yield* readConnection.pipe(
+        Effect.tap((value) =>
+          Effect.sync(() => {
+            cachedConnection = value;
+            cachedConnectionAt = now;
+          }),
+        ),
+      );
+    }),
   );
   return WechatStore.of({
     connection,
     save: Effect.fn("WechatStore.save")(function* (value) {
       const payload = yield* encodeConnection(value);
       yield* sql`INSERT INTO wechat_connection (id, payload) VALUES (1, ${payload}) ON CONFLICT(id) DO UPDATE SET payload = excluded.payload`;
+      cachedConnection = value;
+      cachedConnectionAt = yield* Clock.currentTimeMillis;
     }, Effect.mapError(storageError)),
     clear: sql
       .withTransaction(
@@ -127,7 +149,16 @@ const make = Effect.gen(function* () {
           yield* sql`DELETE FROM wechat_deliveries`;
         }),
       )
-      .pipe(Effect.asVoid, Effect.mapError(storageError)),
+      .pipe(
+        Effect.asVoid,
+        Effect.tap(() =>
+          Effect.gen(function* () {
+            cachedConnection = null;
+            cachedConnectionAt = yield* Clock.currentTimeMillis;
+          }),
+        ),
+        Effect.mapError(storageError),
+      ),
     receive: Effect.fn("WechatStore.receive", { attributes: routineSpan })(function* (
       generation,
       messages,
@@ -144,6 +175,10 @@ const make = Effect.gen(function* () {
           WHERE json_extract(payload, '$.generation') = ${generation}`;
         }),
       );
+      if (cachedConnection && cachedConnection.generation === generation) {
+        cachedConnection = { ...cachedConnection, cursor };
+        cachedConnectionAt = yield* Clock.currentTimeMillis;
+      }
     }, Effect.mapError(storageError)),
     inbox: Effect.fn("WechatStore.inbox", { attributes: routineSpan })((generation: string) =>
       sql<typeof Pending.Type>`
@@ -151,10 +186,15 @@ const make = Effect.gen(function* () {
     `.pipe(Effect.mapError(storageError)),
     ),
     complete: Effect.fn("WechatStore.complete")((id: string) =>
-      sql`UPDATE wechat_inbox SET done = 1, payload = '{}' WHERE id = ${id}`.pipe(
-        Effect.asVoid,
-        Effect.mapError(storageError),
-      ),
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`UPDATE wechat_inbox SET done = 1, payload = '{}' WHERE id = ${id}`;
+            yield* sql`DELETE FROM wechat_inbox WHERE done = 1 AND rowid NOT IN (
+            SELECT rowid FROM wechat_inbox WHERE done = 1 ORDER BY rowid DESC LIMIT 200)`;
+          }),
+        )
+        .pipe(Effect.asVoid, Effect.mapError(storageError)),
     ),
     enqueue: Effect.fn("WechatStore.enqueue")(function* (generation, id, text, now, request) {
       const requestJson = request === undefined ? null : yield* encodeDeliveryRequest(request);
@@ -172,7 +212,7 @@ const make = Effect.gen(function* () {
           INSERT OR IGNORE INTO wechat_deliveries (id, generation, text, status, created_at, attempts, next_at, request_json)
           VALUES (${`${generation}:${id}:${index}`}, ${generation}, ${chunk}, 'pending', ${now}, 0, 0, ${requestJson})`;
           yield* sql`DELETE FROM wechat_deliveries WHERE id IN (
-          SELECT id FROM wechat_deliveries WHERE status = 'sent' ORDER BY rowid DESC LIMIT -1 OFFSET 50)`;
+          SELECT id FROM wechat_deliveries WHERE status IN ('sent', 'failed', 'unknown') ORDER BY rowid DESC LIMIT -1 OFFSET 50)`;
         }),
       );
     }, Effect.mapError(storageError)),
@@ -216,6 +256,8 @@ const make = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             yield* sql`UPDATE wechat_inbox SET done = 1, payload = '{}' WHERE generation = ${generation}`;
+            yield* sql`DELETE FROM wechat_inbox WHERE done = 1 AND rowid NOT IN (
+              SELECT rowid FROM wechat_inbox WHERE done = 1 ORDER BY rowid DESC LIMIT 200)`;
             yield* sql`UPDATE wechat_deliveries SET status = 'failed' WHERE generation = ${generation} AND status = 'pending'`;
           }),
         )
@@ -226,11 +268,22 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError),
     ),
     lease: Effect.fn("WechatStore.lease", { attributes: routineSpan })(function* (owner, now) {
-      yield* sql`INSERT OR IGNORE INTO wechat_lease (id, owner, expires_at) VALUES (1, '', 0)`;
-      const rows = yield* sql`UPDATE wechat_lease SET owner = ${owner}, expires_at = ${now + 120000}
-        WHERE id = 1 AND (owner = ${owner} OR expires_at <= ${now}) RETURNING id`;
-      return rows.length === 1;
-    }, Effect.mapError(storageError)),
+      return yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`INSERT OR IGNORE INTO wechat_lease (id, owner, expires_at) VALUES (1, '', 0)`;
+            const prior = yield* sql<{
+              owner: string;
+            }>`SELECT owner FROM wechat_lease WHERE id = 1`;
+            const rows =
+              yield* sql`UPDATE wechat_lease SET owner = ${owner}, expires_at = ${now + 120000}
+              WHERE id = 1 AND (owner = ${owner} OR expires_at <= ${now}) RETURNING id`;
+            if (rows.length === 0 || prior[0]?.owner !== owner) cachedConnection = undefined;
+            return rows.length === 1;
+          }),
+        )
+        .pipe(Effect.mapError(storageError));
+    }),
     release: Effect.fn("WechatStore.release")((owner: string) =>
       sql`UPDATE wechat_lease SET expires_at = 0 WHERE owner = ${owner}`.pipe(
         Effect.asVoid,
