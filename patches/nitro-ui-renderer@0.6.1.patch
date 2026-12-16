@@ -5279,15 +5279,14 @@ diff --git a/src/components/List/ListDataSource.ts b/src/components/List/ListDat
 index c0210c41232c4b871de2790962d33c992b029f58..b73827046c969486600136c43f775521b49197ea 100644
 --- a/src/components/List/ListDataSource.ts
 +++ b/src/components/List/ListDataSource.ts
-@@ -18,8 +18,9 @@ export type ListItem<
+@@ -18,8 +18,8 @@ export type ListItem<
  }[Key]
  
  export function listItemId(type: string, key: string): string {
 -  const identity = [type, key]
 -  return JSON.stringify(identity)
-+  // Row type names never contain the unit separator, so the first one splits the ID. NUL could be cut short in
-+  // C strings on the way to native.
-+  return `${type}\u001f${key}`
++  // Length-prefixing the type keeps IDs unique for any type and key without JSON.stringify's array and escaping cost.
++  return `${type.length}:${type}:${key}`
  }
  
  function isValidDimension(dimension: number | undefined): boolean {
