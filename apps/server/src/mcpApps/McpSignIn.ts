@@ -460,11 +460,21 @@ const make = Effect.gen(function* () {
     // A failed read is reported: an empty list would look like no servers at all.
     const current = yield* settings.value.getSettings;
     // Every configured server, switched off ones included, so a sign-in they hold can go.
-    const switchedOn = new Set(
-      resolveAgentTools(current, projectId ?? switchedFor ?? null).servers.map(
-        (server) => server.name,
-      ),
-    );
+    const onFor = (id: ProjectId | null) =>
+      new Set(resolveAgentTools(current, id).servers.map((server) => server.name));
+    const switchedOn = onFor(projectId ?? null);
+    if (projectId === undefined && switchedFor !== undefined) {
+      // The project's switch only reaches a server it inherits: one with its own address replaces
+      // the environment's, which keeps the environment's switch.
+      const projectOn = onFor(switchedFor);
+      for (const [name, entry] of Object.entries(
+        current.projectSettingsOverrides[switchedFor]?.mcpServers ?? {},
+      )) {
+        if (entry.transport !== undefined) continue;
+        if (projectOn.has(name)) switchedOn.add(name);
+        else switchedOn.delete(name);
+      }
+    }
     const own =
       projectId === undefined
         ? current.mcpServers
