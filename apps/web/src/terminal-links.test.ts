@@ -213,6 +213,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it("opens the script of a GNU sed error at its line", () => {
+    expect(extractTerminalLinks("sed: file fix.sed line 2: unterminated `s' command")).toEqual([
+      { kind: "path", text: "fix.sed:2", start: 10, end: 17 },
+    ]);
+  });
+
   it.each([
     ["test_app.py:12: AssertionError", "test_app.py:12"],
     ['app.py:12: error: Name "x" is not defined  [name-defined]', "app.py:12"],
