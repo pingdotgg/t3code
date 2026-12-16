@@ -204,7 +204,9 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
       const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
       const sourceLines = position.end.line - position.start.line + 1;
-      const valueLines = node.value.length === 0 ? 0 : node.value.split(/\r\n|\r|\n/).length;
+      let valueLines = node.value.length === 0 ? 0 : 1;
+      const breaks = /\r\n?|\n/g;
+      while (breaks.test(node.value)) valueLines++;
       if (
         opener !== undefined &&
         lastLineStart > 0 &&
