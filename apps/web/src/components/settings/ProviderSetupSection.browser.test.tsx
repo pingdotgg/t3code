@@ -209,3 +209,45 @@ describe("Antigravity setup", () => {
     expect(screen.occurrences("Signed in.")).toBe(1);
   });
 });
+
+describe("Claude sign-in method", () => {
+  it("explains Anthropic Console billing and confirms before switching a signed-in instance", async () => {
+    resetSetup();
+    setup.auth = authState({
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      methods: [
+        {
+          id: "claudeai",
+          name: "Claude subscription",
+          description: "Use a Claude Pro, Max, Team, or Enterprise plan.",
+          type: "agent",
+        },
+        {
+          id: "console",
+          name: "Anthropic Console",
+          description: "Use API usage billing from an Anthropic Console account.",
+          type: "agent",
+        },
+      ],
+    });
+    await using screen = await renderSetup({
+      provider: {
+        ...provider,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        status: "ready",
+        auth: { status: "authenticated" },
+      },
+    });
+
+    await screen.getByRole("combobox", { name: "Sign-in method" }).click();
+    await screen.getByRole("option", { name: /Anthropic Console/ }).click();
+    expect(screen.occurrences("API usage billing")).toBeGreaterThan(0);
+
+    await screen.click("Change account");
+    expect(setup.confirm).toHaveBeenCalledTimes(1);
+    expect(setup.startAuth).not.toHaveBeenCalled();
+  });
+});
