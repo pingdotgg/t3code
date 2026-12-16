@@ -138,7 +138,7 @@ export function BotQueueDock({
             <div className="flex flex-col gap-0.5 px-1 pb-0.5">
               {showSectionHeaders && sortedNeeds.length > 0 ? (
                 <div className="px-1.5 pt-1 pb-0.5 text-2xs font-medium text-muted-foreground">
-                  {gt`Needs decision`}
+                  {gt`Needs your call`}
                 </div>
               ) : null}
               {sortedNeeds.map((item) => {

@@ -197,6 +197,7 @@ const applicationServerSettingsTransferPolicy = {
   botActivityWindow: "portable",
   botWechatEnabled: "local",
   botModelSelection: "local",
+  botLaneModelSelection: "local",
   botGlobalSupervision: "portable",
   botAutoRemediate: "portable",
   botWatchdogSemanticInspection: "portable",

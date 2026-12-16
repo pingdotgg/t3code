@@ -23,10 +23,10 @@ export const BOT_ROUTER_INBOX_KIND_LABELS: Readonly<Record<BotRouterInboxItemKin
   {
     approval: msg`Approval`,
     user_input: msg`Question`,
-    milestone_ready: msg`Milestone ready`,
-    watchdog_circuit_open: msg`Circuit open`,
-    watchdog_confirmation: msg`Watchdog confirmation`,
-    lane_attention: msg`Lane attention`,
+    milestone_ready: msg`Milestone`,
+    watchdog_circuit_open: msg`Auto-retry paused`,
+    watchdog_confirmation: msg`Needs confirmation`,
+    lane_attention: msg`Supervision`,
     mention: msg`Mention`,
     delivery_attention: msg`Delivery`,
     issue_create_confirm: msg`Create issue`,
@@ -193,6 +193,7 @@ export function parseBotInstructionBullets(instructions: string): readonly strin
 
 /** The one decision a Router card offers; `null` when the reader can only open or dismiss it. */
 export type BotInboxPrimaryActionKind =
+  | "approve"
   | "start_lane"
   | "continue_thread"
   | "clarify"
@@ -206,7 +207,13 @@ export type BotInboxPrimaryActionKind =
   | "reset_circuit";
 
 /** Every action a card can run, including the icon-only dismiss. */
-export type BotInboxActionKind = BotInboxPrimaryActionKind | "dismiss" | "skip_release";
+export type BotInboxActionKind =
+  | BotInboxPrimaryActionKind
+  | "dismiss"
+  | "skip_release"
+  | "decline"
+  | "answer_user_input"
+  | "mute_1h";
 
 export interface BotInboxPrimaryPermissions {
   readonly canAct: boolean;
@@ -215,6 +222,20 @@ export interface BotInboxPrimaryPermissions {
   readonly canConfirmIssueCreate: boolean;
   readonly canActOnTriage: boolean;
   readonly canCreateMcm?: boolean;
+  readonly canRespondToRuntimeRequest?: boolean;
+}
+
+/**
+ * Live-derived requests, deliveries, and persisted triage cards are not dismissed through the
+ * generic inbox dismiss RPC (triage uses its own ignore flow; requests and deliveries clear live).
+ */
+export function canDismissBotRouterInboxItem(item: Pick<BotRouterInboxItem, "kind">): boolean {
+  return (
+    item.kind !== "approval" &&
+    item.kind !== "user_input" &&
+    item.kind !== "delivery_attention" &&
+    item.kind !== "triage_proposal"
+  );
 }
 
 /**
@@ -226,6 +247,14 @@ export function resolveBotInboxPrimaryKind(
   permissions: BotInboxPrimaryPermissions,
   options?: { readonly selectedProjectId?: ProjectId | undefined },
 ): BotInboxPrimaryActionKind | null {
+  if (
+    item.kind === "approval" &&
+    item.approval?.responseCapability === "live" &&
+    (permissions.canRespondToRuntimeRequest ?? false) &&
+    (item.requestThreadId ?? item.targetThreadId) !== null
+  ) {
+    return "approve";
+  }
   if (item.kind === "watchdog_circuit_open" && permissions.canAct && item.targetThreadId !== null) {
     return "reset_circuit";
   }
@@ -262,6 +291,96 @@ export function resolveBotInboxPrimaryKind(
     return "continue_thread";
   }
   return null;
+}
+
+/** Shared primary action copy, so web and mobile never duplicate the label switches. */
+export function formatBotInboxPrimaryActionLabel(
+  kind: BotInboxPrimaryActionKind,
+  item: BotRouterInboxItem,
+  resolve: M = mFallback,
+): string {
+  switch (kind) {
+    case "approve":
+      return resolve(msg({ context: "verb, allows a pending permission request" })`Allow`);
+    case "reset_circuit":
+      return resolve(msg`Resume & retry`);
+    case "recover_now":
+      return resolve(msg`Recover now`);
+    case "confirm_scope":
+      return resolve(msg`Confirm scope`);
+    case "create_mcm":
+      return item.delivery?.activeMcmThreadId !== undefined
+        ? resolve(msg`Open MCM session`)
+        : resolve(msg`Create MCM`);
+    case "refresh_delivery":
+      return resolve(msg`Refresh delivery`);
+    case "confirm_create":
+      return resolve(msg`Confirm create`);
+    case "continue_thread":
+      return resolve(
+        msg({
+          context: "continue a triaged issue in an existing active coding thread",
+        })`Continue thread`,
+      );
+    case "start_lane":
+      return resolve(msg({ context: "start a coding thread for a triaged issue" })`Start thread`);
+    case "clarify":
+      return resolve(msg`Clarify`);
+    case "add_todo":
+      return resolve(msg`Save to To do`);
+    case "ignore":
+      return resolve(msg`Ignore`);
+  }
+}
+
+export function formatBotInboxSettledActionLabel(
+  kind: BotInboxActionKind,
+  resolve: M = mFallback,
+): string {
+  switch (kind) {
+    case "approve":
+      return resolve(msg`Allowed`);
+    case "decline":
+      return resolve(msg`Declined`);
+    case "answer_user_input":
+      return resolve(msg`Answered`);
+    case "mute_1h":
+      return resolve(msg`Muted for 1h`);
+    case "reset_circuit":
+      return resolve(msg`Resumed auto-retry`);
+    case "recover_now":
+      return resolve(msg`Recovery started`);
+    case "confirm_scope":
+      return resolve(msg`Scope confirmed`);
+    case "create_mcm":
+      return resolve(msg`MCM plan created`);
+    case "skip_release":
+      return resolve(msg`Skipped release`);
+    case "refresh_delivery":
+      return resolve(msg`Refreshed delivery`);
+    case "confirm_create":
+      return resolve(msg`Issue created`);
+    case "continue_thread":
+      return resolve(msg`Continued in thread`);
+    case "start_lane":
+      return resolve(msg`Started thread`);
+    case "clarify":
+      return resolve(msg`Clarification queued`);
+    case "add_todo":
+      return resolve(msg`Saved to To do`);
+    case "ignore":
+      return resolve(msg`Ignored`);
+    case "dismiss":
+      return resolve(msg`Dismissed`);
+  }
+}
+
+/** Pending decision count shared by sidebar, topbar, mobile tab, banner, and inspector badges. */
+export function resolveBotPendingDecisionCount(
+  overview: BotRouterOverviewSnapshot | null | undefined,
+): number {
+  if (overview === null || overview === undefined || !Array.isArray(overview.inboxItems)) return 0;
+  return partitionBotRouterInboxItems(overview.inboxItems).needsYou.length;
 }
 
 /** `ONES #2048001 · <title>` for a triage item, `ONES #42 · <title>` for a delivery item. */
@@ -304,7 +423,7 @@ export function hasQueueDockContent(counts: {
   return counts.items > 0 || counts.lanes > 0 || (counts.receipts ?? 0) > 0;
 }
 
-export const BOT_SUPERVISION_LANE_ERROR_LABEL: string | Msg = msg`Lane error`;
+export const BOT_SUPERVISION_LANE_ERROR_LABEL: string | Msg = msg`Supervision error`;
 
 /** A failed supervision lane is surfaced as an error tag without marking the target failed. */
 export function hasBotSupervisionLaneError(

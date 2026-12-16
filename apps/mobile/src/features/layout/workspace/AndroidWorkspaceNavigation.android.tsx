@@ -29,7 +29,7 @@ import { useSoftKeyboardShowing } from "../../keyboard/useSoftKeyboardShowing";
 import { useAdaptiveWorkspaceLayout } from "../adaptive-workspace-context";
 import { useAndroidWorkspaceRoot } from "./AndroidWorkspaceTabsProvider";
 import { useNavigationTabOrder, useHiddenNavigationTabs } from "./navigation-tabs";
-import { useActiveBotIcon, useActiveBotName } from "../../../state/bot";
+import { useActiveBotIcon, useActiveBotName, useActiveBotPendingCount } from "../../../state/bot";
 import { useWorkspaceTabs } from "./WorkspaceTabsContext";
 import {
   FLOATING_TABS,
@@ -102,6 +102,11 @@ export function AndroidWorkspaceNavigation(props: {
   const hidden = useHiddenNavigationTabs();
   const botName = useActiveBotName();
   const botIcon = useActiveBotIcon();
+  const botPendingCount = useActiveBotPendingCount();
+  // Android's native navigation view has no badge prop; keep the count in the Bot tab label and
+  // accessibility description until the native view supports one.
+  const botTabTitle =
+    botPendingCount > 0 ? gt`${{ name: botName }} · ${{ count: botPendingCount }}` : botName;
   const root = useAndroidWorkspaceRoot();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
@@ -159,10 +164,10 @@ export function AndroidWorkspaceNavigation(props: {
           expandRail: t("Expand navigation rail"),
         }}
         tabTitles={Object.fromEntries(
-          tabs.map((tab) => [tab, tab === "bot" ? botName : m(TAB_TITLES[tab])]),
+          tabs.map((tab) => [tab, tab === "bot" ? botTabTitle : m(TAB_TITLES[tab])]),
         )}
         expandedTabTitles={{
-          bot: botName,
+          bot: botTabTitle,
           requirements: m(NAVIGATION_TAB_LABELS.requirements),
           pullRequests: gt`Pull requests`,
         }}

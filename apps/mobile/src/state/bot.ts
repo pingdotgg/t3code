@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveBotPendingDecisionCount } from "@t3tools/client-runtime/bot-inbox";
 import {
   DEFAULT_BOT_ICON,
   DEFAULT_BOT_NAME,
   effectiveBotName,
   type BotIconId,
+  type BotRouterOverviewSnapshot,
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
@@ -12,7 +14,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import type { ActiveBotTarget, BotEnvironmentSnapshot } from "../features/bot/bot.logic";
 import { appAtomRegistry } from "./atom-registry";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentServerConfigsAtom } from "./server";
+import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { workspaceConnections } from "./workspace";
 
 export type { ActiveBotTarget, BotEnvironmentSnapshot };
@@ -199,6 +201,38 @@ export function usePreferredBotEnvironmentId(): EnvironmentId | null {
 
 export function useWorkspaceBotEnvironmentId(): EnvironmentId | null | undefined {
   return useAtomValue(effectiveWorkspaceBotEnvironmentIdAtom);
+}
+
+const EMPTY_BOT_ROUTER_OVERVIEW_ATOM = Atom.make(
+  AsyncResult.success<BotRouterOverviewSnapshot | null>(null),
+).pipe(Atom.withLabel("mobile:bot-router-overview:empty"));
+
+export function activeBotPendingDecisionCount(
+  overview: BotRouterOverviewSnapshot | null | undefined,
+): number {
+  return resolveBotPendingDecisionCount(overview);
+}
+
+export function useActiveBotPendingCount(environmentId?: EnvironmentId | null): number {
+  const target = useActiveBotTarget();
+  const targetEnvironmentId =
+    environmentId !== undefined ? environmentId : (target?.environmentId ?? null);
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const connected =
+    targetEnvironmentId !== null &&
+    environments.some(
+      (environment) =>
+        environment.environmentId === targetEnvironmentId &&
+        environment.connectionState === "connected",
+    );
+  const queryAtom =
+    connected && targetEnvironmentId !== null
+      ? serverEnvironment.botRouterOverview({ environmentId: targetEnvironmentId, input: {} })
+      : EMPTY_BOT_ROUTER_OVERVIEW_ATOM;
+  const result = useAtomValue(
+    queryAtom as Atom.Atom<AsyncResult.AsyncResult<BotRouterOverviewSnapshot | null, unknown>>,
+  );
+  return activeBotPendingDecisionCount(AsyncResult.isSuccess(result) ? result.value : null);
 }
 
 export function useBotEnvironmentSnapshot(

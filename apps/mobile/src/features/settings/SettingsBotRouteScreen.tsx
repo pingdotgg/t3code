@@ -44,6 +44,7 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotPetIcon } from "../bot/BotPetIcon";
+import { botSymbolName } from "../bot/bot.logic";
 import { useAppearancePreferences } from "./appearance/AppearancePreferencesProvider";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -163,20 +164,10 @@ function BotCustomInstructionsField(props: {
   readonly onChange: (value: string) => void;
 }) {
   const gt = useGT();
-  const draft = useRef<{ text: string; over: string } | null>(null);
-  const save = useEffectEvent(() => {
-    const edit = draft.current;
-    draft.current = null;
-    if (edit === null || edit.over !== props.value) return;
-    if (edit.text !== props.value) props.onChange(edit.text);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves an unsent instructions edit when Android Back unmounts the field without ending editing
-  useEffect(() => () => save(), []);
   return (
     <AppTextInput
-      key={props.value}
       accessibilityLabel={gt`Custom instructions`}
-      defaultValue={props.value}
+      value={props.value}
       placeholder={gt`Add personality, preferences, or standing instructions…`}
       editable={!props.disabled}
       multiline
@@ -184,10 +175,7 @@ function BotCustomInstructionsField(props: {
       maxLength={16000}
       textAlignVertical="top"
       className="min-h-28 rounded-xl border border-border px-3 py-2.5 text-base text-foreground"
-      onChangeText={(text) => {
-        draft.current = { text, over: props.value };
-      }}
-      onEndEditing={() => save()}
+      onChangeText={props.onChange}
     />
   );
 }
@@ -324,6 +312,8 @@ function BotWechatBindingSection(props: {
 function BotModelPickerSheet(props: {
   readonly serverConfig: T3ServerConfig;
   readonly selectedModel: ModelSelection | null;
+  readonly autoLabel?: string;
+  readonly autoSubtitle?: string;
   readonly onSelect: (selection: ModelSelection | null) => void;
   readonly onClose: () => void;
 }) {
@@ -353,8 +343,8 @@ function BotModelPickerSheet(props: {
         renderItem={({ item: row }) =>
           row.kind === "auto" ? (
             <SelectionRow
-              title={gt`Automatic`}
-              subtitle={gt`Use the environment's default ready model`}
+              title={props.autoLabel ?? gt`Automatic`}
+              subtitle={props.autoSubtitle ?? gt`Use the environment's default ready model`}
               selected={props.selectedModel === null}
               onPress={() => {
                 props.onSelect(null);
@@ -415,9 +405,19 @@ export function SettingsBotRouteScreen({
   // picker closes instead of silently retargeting its next write. Resetting during render keeps
   // this in step with `activeEnvironmentId` without a state-sync effect.
   const [modelPickerEnvId, setModelPickerEnvId] = useState<EnvironmentId | null>(null);
+  const [supervisionModelPickerEnvId, setSupervisionModelPickerEnvId] =
+    useState<EnvironmentId | null>(null);
   const [activityPickerEnvId, setActivityPickerEnvId] = useState<EnvironmentId | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [instructionsDraft, setInstructionsDraft] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly text: string;
+  } | null>(null);
   if (modelPickerEnvId !== null && modelPickerEnvId !== activeEnvironmentId) {
     setModelPickerEnvId(null);
+  }
+  if (supervisionModelPickerEnvId !== null && supervisionModelPickerEnvId !== activeEnvironmentId) {
+    setSupervisionModelPickerEnvId(null);
   }
   if (activityPickerEnvId !== null && activityPickerEnvId !== activeEnvironmentId) {
     setActivityPickerEnvId(null);
@@ -461,8 +461,21 @@ export function SettingsBotRouteScreen({
   };
 
   const selectEnvironment = (environmentId: EnvironmentId) => {
+    if (instructionsDraft !== null) {
+      const target = availableTargets.find(
+        (entry) => entry.environmentId === instructionsDraft.environmentId,
+      );
+      if (
+        target !== undefined &&
+        instructionsDraft.text !== target.serverConfig.settings.botCustomInstructions
+      ) {
+        writeToTarget(target, { botCustomInstructions: instructionsDraft.text });
+      }
+      setInstructionsDraft(null);
+    }
     setManualSelection({ forRouteEnvironmentId: routeEnvironmentId, environmentId });
     setModelPickerEnvId(null);
+    setSupervisionModelPickerEnvId(null);
     setActivityPickerEnvId(null);
   };
 
@@ -475,7 +488,7 @@ export function SettingsBotRouteScreen({
     scopedTarget === null ? undefined : managedSettingReason([scopedTarget], keys, m);
   const managedSubtitle = (key: string, subtitle: string) => {
     const reason = managed(key);
-    return reason === undefined ? subtitle : gt`${{ subtitle }} ${{ reason }}`;
+    return reason === undefined ? subtitle : gt`${{ subtitle }} · ${{ reason }}`;
   };
   const disabledFor = (key: string) => disabled || managed(key) !== undefined;
 
@@ -528,6 +541,54 @@ export function SettingsBotRouteScreen({
           );
           return match ? `${match.label} · ${match.providerLabel}` : currentModel.model;
         })();
+  const currentLaneModel = scopedTarget?.settings.botLaneModelSelection ?? null;
+  const laneModelOptions =
+    referenceServerConfig && currentLaneModel !== null
+      ? buildModelOptions(referenceServerConfig, currentLaneModel, undefined, null)
+      : modelOptions;
+  const currentLaneModelLabel =
+    currentLaneModel === null
+      ? gt`Same as Bot`
+      : (() => {
+          const match = laneModelOptions.find((option) =>
+            sameModelSelection(option.selection, currentLaneModel),
+          );
+          return match ? `${match.label} · ${match.providerLabel}` : currentLaneModel.model;
+        })();
+  const savedInstructions = optimisticValue(
+    "botCustomInstructions",
+    scopedTarget?.settings.botCustomInstructions ?? "",
+  );
+  const activeInstructionsDraft =
+    instructionsDraft !== null && instructionsDraft.environmentId === activeEnvironmentId
+      ? instructionsDraft
+      : null;
+  const instructionsValue = activeInstructionsDraft?.text ?? savedInstructions;
+  const instructionsDirty =
+    activeInstructionsDraft !== null && activeInstructionsDraft.text !== savedInstructions;
+  const flushInstructionDraft = useEffectEvent(() => {
+    const draft = instructionsDraft;
+    if (draft === null) return;
+    const target = availableTargets.find((entry) => entry.environmentId === draft.environmentId);
+    if (target === undefined) return;
+    if (draft.text !== target.serverConfig.settings.botCustomInstructions) {
+      writeToTarget(target, { botCustomInstructions: draft.text });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves an unsent instructions edit when the page unmounts or switches environments
+  useEffect(
+    () => () => {
+      if (activeEnvironmentId !== null) flushInstructionDraft();
+    },
+    [activeEnvironmentId],
+  );
+  const saveInstructions = () => {
+    if (activeEnvironment === null || activeInstructionsDraft === null || !instructionsDirty) {
+      return;
+    }
+    writeOptimistic({ botCustomInstructions: activeInstructionsDraft.text });
+    setInstructionsDraft(null);
+  };
 
   const environmentMenu: AppBarMenu | null =
     availableTargets.length > 1 && activeEnvironment !== null
@@ -564,195 +625,277 @@ export function SettingsBotRouteScreen({
           </Text>
         ) : (
           <>
-            <SettingsSection title={gt`Identity`} footer={managed("botName", "botIcon")}>
-              <View className="gap-3 p-4">
-                <View className="gap-1.5">
-                  <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Name`}</Text>
-                  <BotNameField
-                    key={scopedTarget.environment.environmentId}
-                    value={scopedTarget.settings.botName}
-                    disabled={disabledFor("botName")}
-                    onChange={(botName) => writeToTarget(scopedTarget.environment, { botName })}
-                  />
-                </View>
-                <View className="gap-2 pt-1">
-                  <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Icon`}</Text>
-                  {/* Explicit 3x3 rows: flex-wrap lets Android Yoga stretch the first row and
+            <SettingsSection title={gt`Bot`} footer={managed("botEnabled")}>
+              <SettingsSwitchRow
+                icon={botSymbolName(scopedTarget.settings.botIcon)}
+                label={gt`Enable Bot`}
+                subtitle={managedSubtitle(
+                  "botEnabled",
+                  gt`Turn Bot on for this environment to coordinate threads and deliveries.`,
+                )}
+                value={optimisticValue("botEnabled", scopedTarget.settings.botEnabled)}
+                disabled={disabledFor("botEnabled")}
+                onValueChange={(value) => writeOptimistic({ botEnabled: value })}
+              />
+            </SettingsSection>
+            {optimisticValue("botEnabled", scopedTarget.settings.botEnabled) !== true ? null : (
+              <>
+                <SettingsSection title={gt`Identity`} footer={managed("botName", "botIcon")}>
+                  <View className="gap-3 p-4">
+                    <View className="gap-1.5">
+                      <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Name`}</Text>
+                      <BotNameField
+                        key={scopedTarget.environment.environmentId}
+                        value={scopedTarget.settings.botName}
+                        disabled={disabledFor("botName")}
+                        onChange={(botName) => writeToTarget(scopedTarget.environment, { botName })}
+                      />
+                    </View>
+                    <View className="gap-2 pt-1">
+                      <Text className="text-sm font-t3-medium text-foreground-muted">{gt`Icon`}</Text>
+                      {/* Explicit 3x3 rows: flex-wrap lets Android Yoga stretch the first row and
                       clip the rest inside this card. */}
-                  <View className="gap-2">
-                    {BOT_ICON_ROWS.map((row) => (
-                      <View key={row[0]} className="flex-row gap-2">
-                        {row.map((iconId) => {
-                          const selected = scopedTarget.settings.botIcon === iconId;
-                          const label = m(BOT_ICON_LABELS[iconId]);
-                          return (
-                            <Pressable
-                              key={iconId}
-                              accessibilityRole="button"
-                              accessibilityLabel={label}
-                              accessibilityState={{ selected, disabled: disabledFor("botIcon") }}
-                              disabled={disabledFor("botIcon")}
-                              onPress={() =>
-                                writeToTarget(scopedTarget.environment, { botIcon: iconId })
-                              }
-                              className={cn(
-                                "flex-1 items-center justify-center gap-1.5 rounded-2xl border px-2 py-2.5",
-                                selected
-                                  ? "border-primary bg-primary/10"
-                                  : "border-border-subtle bg-surface",
-                                disabledFor("botIcon") && "opacity-50",
-                              )}
-                            >
-                              <BotPetIcon
-                                icon={iconId}
-                                size={20}
-                                color={
-                                  selected
-                                    ? themeVariables["--color-primary"]
-                                    : themeVariables["--color-icon"]
-                                }
-                              />
-                              <Text
-                                numberOfLines={1}
-                                className={cn(
-                                  "text-xs",
-                                  selected
-                                    ? "font-t3-semibold text-primary"
-                                    : "text-foreground-muted",
-                                )}
-                              >
-                                {label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
+                      <View className="gap-2">
+                        {BOT_ICON_ROWS.map((row) => (
+                          <View key={row[0]} className="flex-row gap-2">
+                            {row.map((iconId) => {
+                              const selected = scopedTarget.settings.botIcon === iconId;
+                              const label = m(BOT_ICON_LABELS[iconId]);
+                              return (
+                                <Pressable
+                                  key={iconId}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={label}
+                                  accessibilityState={{
+                                    selected,
+                                    disabled: disabledFor("botIcon"),
+                                  }}
+                                  disabled={disabledFor("botIcon")}
+                                  onPress={() =>
+                                    writeToTarget(scopedTarget.environment, { botIcon: iconId })
+                                  }
+                                  className={cn(
+                                    "flex-1 items-center justify-center gap-1.5 rounded-2xl border px-2 py-2.5",
+                                    selected
+                                      ? "border-primary bg-primary/10"
+                                      : "border-border-subtle bg-surface",
+                                    disabledFor("botIcon") && "opacity-50",
+                                  )}
+                                >
+                                  <BotPetIcon
+                                    icon={iconId}
+                                    size={20}
+                                    color={
+                                      selected
+                                        ? themeVariables["--color-primary"]
+                                        : themeVariables["--color-icon"]
+                                    }
+                                  />
+                                  <Text
+                                    numberOfLines={1}
+                                    className={cn(
+                                      "text-xs",
+                                      selected
+                                        ? "font-t3-semibold text-primary"
+                                        : "text-foreground-muted",
+                                    )}
+                                  >
+                                    {label}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ))}
                       </View>
-                    ))}
+                    </View>
                   </View>
-                </View>
-              </View>
-            </SettingsSection>
+                </SettingsSection>
 
-            <SettingsSection title={gt`Model`} footer={managed("botModelSelection")}>
-              <ListRow
-                leading={
-                  <BotPetIcon
-                    icon={scopedTarget.settings.botIcon}
-                    size={20}
-                    color={themeVariables["--color-icon"]}
+                <SettingsSection title={gt`Model`} footer={managed("botModelSelection")}>
+                  <ListRow
+                    leading={
+                      <BotPetIcon
+                        icon={scopedTarget.settings.botIcon}
+                        size={20}
+                        color={themeVariables["--color-icon"]}
+                      />
+                    }
+                    label={gt`Model`}
+                    description={currentModelLabel}
+                    disabled={disabledFor("botModelSelection")}
+                    onPress={() => setModelPickerEnvId(scopedTarget.environment.environmentId)}
                   />
-                }
-                label={gt`Model`}
-                description={currentModelLabel}
-                disabled={disabledFor("botModelSelection")}
-                onPress={() => setModelPickerEnvId(scopedTarget.environment.environmentId)}
-              />
-            </SettingsSection>
+                </SettingsSection>
 
-            <SettingsSection title={gt`Supervision`} footer={managed("botGlobalSupervision")}>
-              <ListChoiceRow
-                label={gt`Supervise all active threads`}
-                description={gt`Automatically supervise all active top-level threads unless paused per thread.`}
-                selected={scopedTarget.settings.botGlobalSupervision === true}
-                disabled={disabledFor("botGlobalSupervision")}
-                onPress={() =>
-                  writeToTarget(scopedTarget.environment, { botGlobalSupervision: true })
-                }
-              />
-              <ListChoiceRow
-                label={gt`Only threads I @-mention`}
-                description={gt`Only supervise threads where you @-mention this assistant or resume supervision manually.`}
-                selected={scopedTarget.settings.botGlobalSupervision === false}
-                separated
-                disabled={disabledFor("botGlobalSupervision")}
-                onPress={() =>
-                  writeToTarget(scopedTarget.environment, { botGlobalSupervision: false })
-                }
-              />
-            </SettingsSection>
+                <SettingsSection
+                  title={gt`Supervision`}
+                  footer={managed("botGlobalSupervision", "botLaneModelSelection")}
+                >
+                  <ListRow
+                    icon="exclamationmark.shield"
+                    label={gt`Supervision model`}
+                    description={currentLaneModelLabel}
+                    disabled={disabledFor("botLaneModelSelection")}
+                    onPress={() =>
+                      setSupervisionModelPickerEnvId(scopedTarget.environment.environmentId)
+                    }
+                  />
+                  <ListChoiceRow
+                    label={gt`Supervise all active threads`}
+                    description={gt`Automatically supervise all active top-level threads unless paused per thread.`}
+                    selected={scopedTarget.settings.botGlobalSupervision === true}
+                    disabled={disabledFor("botGlobalSupervision")}
+                    onPress={() =>
+                      writeToTarget(scopedTarget.environment, { botGlobalSupervision: true })
+                    }
+                  />
+                  <ListChoiceRow
+                    label={gt`Only threads I @-mention`}
+                    description={gt`Only supervise threads where you @-mention this assistant or resume supervision manually.`}
+                    selected={scopedTarget.settings.botGlobalSupervision === false}
+                    separated
+                    disabled={disabledFor("botGlobalSupervision")}
+                    onPress={() =>
+                      writeToTarget(scopedTarget.environment, { botGlobalSupervision: false })
+                    }
+                  />
+                </SettingsSection>
 
-            <SettingsSection
-              title={gt`Subagent & background history`}
-              footer={managed("botActivityWindow")}
-            >
-              <ListRow
-                icon="clock"
-                label={gt`History window`}
-                description={m(BOT_ACTIVITY_WINDOW_LABELS[scopedTarget.settings.botActivityWindow])}
-                disabled={disabledFor("botActivityWindow")}
-                onPress={() => setActivityPickerEnvId(scopedTarget.environment.environmentId)}
-              />
-            </SettingsSection>
+                <SettingsSection title={gt`Automation`}>
+                  <SettingsSwitchRow
+                    icon="wrench.and.screwdriver"
+                    label={gt`Automatically fix issues before reporting`}
+                    subtitle={managedSubtitle(
+                      "botAutoRemediate",
+                      gt`Wake coding threads to fix failing checks or review feedback before reporting back.`,
+                    )}
+                    value={optimisticValue(
+                      "botAutoRemediate",
+                      scopedTarget.settings.botAutoRemediate,
+                    )}
+                    disabled={disabledFor("botAutoRemediate")}
+                    onValueChange={(value) => writeOptimistic({ botAutoRemediate: value })}
+                  />
+                </SettingsSection>
 
-            <SettingsSection title={gt`Automation`}>
-              <SettingsSwitchRow
-                icon="wrench.and.screwdriver"
-                label={gt`Automatically fix issues before reporting`}
-                subtitle={managedSubtitle(
-                  "botAutoRemediate",
-                  gt`Wake coding threads to fix failing checks or review feedback before reporting back.`,
-                )}
-                value={optimisticValue("botAutoRemediate", scopedTarget.settings.botAutoRemediate)}
-                disabled={disabledFor("botAutoRemediate")}
-                onValueChange={(value) => writeOptimistic({ botAutoRemediate: value })}
-              />
-              <SettingsSwitchRow
-                icon="exclamationmark.shield"
-                label={gt`Semantic stall inspection`}
-                subtitle={managedSubtitle(
-                  "botWatchdogSemanticInspection",
-                  gt`Occasionally ask a lightweight text model whether a watched thread that stopped advancing is semantically stuck.`,
-                )}
-                value={optimisticValue(
-                  "botWatchdogSemanticInspection",
-                  scopedTarget.settings.botWatchdogSemanticInspection,
-                )}
-                disabled={disabledFor("botWatchdogSemanticInspection")}
-                onValueChange={(value) => writeOptimistic({ botWatchdogSemanticInspection: value })}
-              />
-              <SettingsSwitchRow
-                icon="magnifyingglass"
-                label={gt`Pre-triage newly assigned issues`}
-                subtitle={managedSubtitle(
-                  "botAutoTriageNewIssues",
-                  gt`Record a watermark when enabled and never replay existing issues. Only newly opened or newly assigned requirements get a read-only three-line pre-triage card in the Router inbox. It never edits code or posts tracker comments.`,
-                )}
-                value={optimisticValue(
-                  "botAutoTriageNewIssues",
-                  scopedTarget.settings.botAutoTriageNewIssues,
-                )}
-                disabled={disabledFor("botAutoTriageNewIssues")}
-                onValueChange={(value) => writeOptimistic({ botAutoTriageNewIssues: value })}
-              />
-            </SettingsSection>
+                <SettingsSection
+                  title={gt`Custom instructions`}
+                  footer={managed("botCustomInstructions")}
+                >
+                  <View className="gap-3 p-4">
+                    <BotCustomInstructionsField
+                      value={instructionsValue}
+                      disabled={disabledFor("botCustomInstructions")}
+                      onChange={(text) =>
+                        setInstructionsDraft({
+                          environmentId: scopedTarget.environment.environmentId,
+                          text,
+                        })
+                      }
+                    />
+                    {instructionsDirty ? (
+                      <View className="flex-row justify-end gap-2">
+                        <Button
+                          label={gt`Discard`}
+                          size="inline"
+                          tone="secondary"
+                          disabled={disabledFor("botCustomInstructions")}
+                          onPress={() => setInstructionsDraft(null)}
+                        />
+                        <Button
+                          label={gt`Save`}
+                          size="inline"
+                          tone="primary"
+                          disabled={disabledFor("botCustomInstructions")}
+                          onPress={saveInstructions}
+                        />
+                      </View>
+                    ) : null}
+                  </View>
+                </SettingsSection>
 
-            <SettingsSection
-              title={gt`Custom instructions`}
-              footer={managed("botCustomInstructions")}
-            >
-              <View className="p-4">
-                <BotCustomInstructionsField
-                  key={scopedTarget.environment.environmentId}
-                  value={scopedTarget.settings.botCustomInstructions}
-                  disabled={disabledFor("botCustomInstructions")}
-                  onChange={(botCustomInstructions) =>
-                    writeToTarget(scopedTarget.environment, { botCustomInstructions })
-                  }
-                />
-              </View>
-            </SettingsSection>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: advancedOpen }}
+                  onPress={() => setAdvancedOpen((value) => !value)}
+                  className="min-h-11 flex-row items-center justify-between px-2 active:opacity-70"
+                >
+                  <Text className="text-xs font-t3-semibold text-foreground-muted">{gt`Advanced`}</Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {advancedOpen ? gt`Hide` : gt`Show`}
+                  </Text>
+                </Pressable>
 
-            <BotWechatBindingSection
-              key={scopedTarget.environment.environmentId}
-              environmentId={scopedTarget.environment.environmentId}
-              botName={displayBotName}
-              botThreadId={scopedTarget.settings.botThreadId}
-              wechatEnabled={scopedTarget.settings.botWechatEnabled}
-              switchDisabled={disabledFor("botWechatEnabled")}
-              onEnabledChange={(botWechatEnabled) =>
-                writeToTarget(scopedTarget.environment, { botWechatEnabled })
-              }
-            />
+                {advancedOpen ? (
+                  <>
+                    <SettingsSection title={gt`Automation`}>
+                      <SettingsSwitchRow
+                        icon="exclamationmark.shield"
+                        label={gt`Semantic stall inspection`}
+                        subtitle={managedSubtitle(
+                          "botWatchdogSemanticInspection",
+                          gt`Occasionally ask a lightweight text model whether a watched thread that stopped advancing is semantically stuck.`,
+                        )}
+                        value={optimisticValue(
+                          "botWatchdogSemanticInspection",
+                          scopedTarget.settings.botWatchdogSemanticInspection,
+                        )}
+                        disabled={disabledFor("botWatchdogSemanticInspection")}
+                        onValueChange={(value) =>
+                          writeOptimistic({ botWatchdogSemanticInspection: value })
+                        }
+                      />
+                      <SettingsSwitchRow
+                        icon="magnifyingglass"
+                        label={gt`Pre-triage newly assigned issues`}
+                        subtitle={managedSubtitle(
+                          "botAutoTriageNewIssues",
+                          gt`Record a watermark when enabled and never replay existing issues. Only newly opened or newly assigned requirements get a read-only three-line pre-triage card in the Router inbox. It never edits code or posts tracker comments.`,
+                        )}
+                        value={optimisticValue(
+                          "botAutoTriageNewIssues",
+                          scopedTarget.settings.botAutoTriageNewIssues,
+                        )}
+                        disabled={disabledFor("botAutoTriageNewIssues")}
+                        onValueChange={(value) =>
+                          writeOptimistic({ botAutoTriageNewIssues: value })
+                        }
+                      />
+                    </SettingsSection>
+
+                    <SettingsSection
+                      title={gt`Subagent & background history`}
+                      footer={managed("botActivityWindow")}
+                    >
+                      <ListRow
+                        icon="clock"
+                        label={gt`History window`}
+                        description={m(
+                          BOT_ACTIVITY_WINDOW_LABELS[scopedTarget.settings.botActivityWindow],
+                        )}
+                        disabled={disabledFor("botActivityWindow")}
+                        onPress={() =>
+                          setActivityPickerEnvId(scopedTarget.environment.environmentId)
+                        }
+                      />
+                    </SettingsSection>
+
+                    <BotWechatBindingSection
+                      key={scopedTarget.environment.environmentId}
+                      environmentId={scopedTarget.environment.environmentId}
+                      botName={displayBotName}
+                      botThreadId={scopedTarget.settings.botThreadId}
+                      wechatEnabled={scopedTarget.settings.botWechatEnabled}
+                      switchDisabled={disabledFor("botWechatEnabled")}
+                      onEnabledChange={(botWechatEnabled) =>
+                        writeToTarget(scopedTarget.environment, { botWechatEnabled })
+                      }
+                    />
+                  </>
+                ) : null}
+              </>
+            )}
           </>
         )}
       </ScrollView>
@@ -765,6 +908,21 @@ export function SettingsBotRouteScreen({
           selectedModel={currentModel}
           onSelect={(botModelSelection) => writeToTarget(activeEnvironment, { botModelSelection })}
           onClose={() => setModelPickerEnvId(null)}
+        />
+      ) : null}
+      {supervisionModelPickerEnvId !== null &&
+      supervisionModelPickerEnvId === activeEnvironmentId &&
+      activeEnvironment !== null &&
+      referenceServerConfig !== null ? (
+        <BotModelPickerSheet
+          serverConfig={referenceServerConfig}
+          selectedModel={currentLaneModel}
+          autoLabel={gt`Same as Bot`}
+          autoSubtitle={gt`Use the model selected for Bot`}
+          onSelect={(botLaneModelSelection) =>
+            writeToTarget(activeEnvironment, { botLaneModelSelection })
+          }
+          onClose={() => setSupervisionModelPickerEnvId(null)}
         />
       ) : null}
       {activityPickerEnvId !== null &&

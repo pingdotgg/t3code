@@ -1,10 +1,10 @@
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import {
   WORKSPACE_TAB_LABELS,
   NAVIGATION_TAB_ICONS,
   useEnabledNavigationTabs,
 } from "./navigation-tabs";
-import { useActiveBotIcon, useActiveBotName } from "../../../state/bot";
+import { useActiveBotIcon, useActiveBotName, useActiveBotPendingCount } from "../../../state/bot";
 import { botNativeIosSfSymbol } from "../../bot/bot.logic";
 import {
   useEffect,
@@ -168,6 +168,17 @@ export function WorkspaceNativeTabs(props: {
   const order = useEnabledNavigationTabs();
   const botName = useActiveBotName();
   const botIcon = useActiveBotIcon();
+  const botPendingCount = useActiveBotPendingCount();
+  const botAccessibilityLabel =
+    botPendingCount > 0
+      ? gt`${plural(
+          { count: botPendingCount },
+          {
+            one: part`${{ name: botName }}, ${{ count: botPendingCount }} needs your call`,
+            other: part`${{ name: botName }}, ${{ count: botPendingCount }} need your call`,
+          },
+        )}`
+      : botName;
   const primaryTabs = order.slice(0, 4);
   const overflow = order[4];
   const selectTab = useSelectWorkspaceTab();
@@ -265,8 +276,15 @@ export function WorkspaceNativeTabs(props: {
                 key={slot}
                 screenKey={slot}
                 title=""
+                badgeValue={
+                  tab === "bot" && botPendingCount > 0 ? String(botPendingCount) : undefined
+                }
                 tabBarItemAccessibilityLabel={
-                  settings ? gt`Settings` : tab === "bot" ? botName : m(WORKSPACE_TAB_LABELS[tab])
+                  settings
+                    ? gt`Settings`
+                    : tab === "bot"
+                      ? botAccessibilityLabel
+                      : m(WORKSPACE_TAB_LABELS[tab])
                 }
                 ios={{
                   prewarmRequest: prewarmRequests.get(slot) ?? 0,

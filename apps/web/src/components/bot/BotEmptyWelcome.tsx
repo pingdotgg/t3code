@@ -57,7 +57,7 @@ export function BotEmptyWelcome({
           to="/settings/bot"
           className="font-medium underline-offset-4 hover:text-foreground hover:underline"
         >
-          {gt`Bot settings`}
+          {gt`${{ name: botName }} settings`}
         </Link>
       </div>
     </div>

@@ -81,6 +81,7 @@ interface SettingsSnapshot {
   readonly botThreadId: ThreadId | null;
   readonly botName: string;
   readonly botModelSelection: ModelSelection | null;
+  readonly botLaneModelSelection: ModelSelection | null;
 }
 
 interface ActionableOrphanPullRequest {
@@ -439,6 +440,7 @@ const make = Effect.gen(function* () {
       botThreadId: settings.botThreadId,
       botName: nextBotName,
       botModelSelection: settings.botModelSelection,
+      botLaneModelSelection: settings.botLaneModelSelection,
     };
 
     if (Option.isSome(issueTriage)) {
@@ -466,6 +468,16 @@ const make = Effect.gen(function* () {
         prevSnapshot !== null
           ? !sameOptionalModelSelection(prevSnapshot.botModelSelection, settings.botModelSelection)
           : settings.botModelSelection !== null;
+      const laneModelSettingChanged =
+        prevSnapshot !== null
+          ? !sameOptionalModelSelection(
+              prevSnapshot.botLaneModelSelection,
+              settings.botLaneModelSelection,
+            )
+          : settings.botLaneModelSelection !== null;
+      if (laneModelSettingChanged && Option.isSome(laneService)) {
+        yield* laneService.value.syncLaneModels().pipe(Effect.ignore);
+      }
 
       if (nameChanged || modelSettingChanged) {
         const botShell = yield* projections
@@ -810,6 +822,7 @@ const make = Effect.gen(function* () {
         botThreadId: initial.botThreadId,
         botName: initialName,
         botModelSelection: initial.botModelSelection,
+        botLaneModelSelection: initial.botLaneModelSelection,
       };
       if (initial.botEnabled) {
         yield* forkParked(syncCharterIfNeeded());

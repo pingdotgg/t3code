@@ -263,7 +263,8 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { themeVariables } = useAppearancePreferences();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { availableTargets, selectedTargets, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -288,9 +289,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
   ): SettingsListRow => ({ id: target, icon, label, target, ...extra });
   const serverPage = (target: SettingsPageTarget, icon: SettingsListRow["icon"], label: string) =>
     page(target, icon, label, { disabled: noServerTargets });
-  const botTarget = selectedTargets.find(
-    (target) => target.serverConfig.settings.botEnabled === true,
-  );
+  const botTarget =
+    selectedTargets.find((target) => target.serverConfig.settings.botEnabled === true) ??
+    selectedTargets[0] ??
+    availableTargets[0];
   // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
     {
@@ -323,6 +325,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
                 label: effectiveBotName(botTarget.serverConfig.settings.botName),
                 target: "SettingsBot",
                 disabled: noServerTargets,
+                ...(botTarget.serverConfig.settings.botEnabled === true ? {} : { value: gt`Off` }),
               } satisfies SettingsListRow,
             ]
           : []),

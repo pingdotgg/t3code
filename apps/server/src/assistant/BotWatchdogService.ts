@@ -2,14 +2,14 @@ import {
   BotWatchdogError,
   type BotWatchdogActionInput,
   type BotWatchdogActionResult,
-  type BotWatchdogCircuitState,
-  type BotWatchdogFaultKind,
-  type BotWatchdogHealthStatus,
+  BotWatchdogCircuitState,
+  BotWatchdogFaultKind,
+  BotWatchdogHealthStatus,
   type BotWatchdogLogAction,
   type BotWatchdogLogEntry,
   type BotRouterInboxItemKind,
   type BotWatchdogSnapshot,
-  type BotWatchdogTargetKind,
+  BotWatchdogTargetKind,
   type BotWatchdogTargetSnapshot,
   type BotWatchdogTier2Status,
   CommandId,
@@ -24,9 +24,9 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
   PositiveInt,
-  type RunId,
+  RunId,
   type ServerSettings,
-  type ThreadId,
+  ThreadId,
   TrimmedNonEmptyString,
   botLaneTargetThreadId,
   botLaneThreadIdFor,
@@ -38,6 +38,8 @@ import {
 import { routineSpan } from "@t3tools/shared/observability";
 import { isPullRequestWatchTask } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- bounded alert ids need deterministic hashing before dispatch.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
@@ -45,21 +47,28 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { BotLaneStateStore } from "./BotLaneStateStore.ts";
 import { BotSemanticInspector } from "./BotSemanticInspector.ts";
 import * as BotService from "./BotService.ts";
 import { BotSupervisionLaneService } from "./BotSupervisionLaneService.ts";
+import { resolveBotWorkspaceDir } from "./botCharter.ts";
 
 /** 30s–60s zero-token deterministic probe. */
 const WATCHDOG_TIER1_INTERVAL: Duration.Duration = Duration.seconds(45);
@@ -147,6 +156,62 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set
 
 /** The recorded age of a continuation chain that still counts against the recovery budget. */
 const CONTINUATION_CHAIN_WINDOW_MS = 5 * 60_000;
+
+const WATCHDOG_STATE_VERSION = 1;
+
+const PersistedWatchdogTarget = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  targetKind: BotWatchdogTargetKind,
+  healthStatus: BotWatchdogHealthStatus,
+  circuitState: BotWatchdogCircuitState,
+  faultKind: Schema.NullOr(BotWatchdogFaultKind),
+  recoveryCount: NonNegativeInt,
+  lastErrorFingerprint: Schema.NullOr(Schema.String),
+  lastErrorSummary: Schema.NullOr(Schema.String),
+  fingerprintCounts: Schema.Record(Schema.String, NonNegativeInt),
+  nextRetryAtMs: Schema.NullOr(Schema.Number),
+  mutedUntilMs: Schema.NullOr(Schema.Number),
+  confirmationReason: Schema.NullOr(Schema.String),
+  lastObservedFailureRunId: Schema.NullOr(RunId),
+  lastRecoveredAtMs: Schema.NullOr(Schema.Number),
+});
+type PersistedWatchdogTarget = typeof PersistedWatchdogTarget.Type;
+
+const WatchdogState = Schema.Struct({
+  version: Schema.Literal(WATCHDOG_STATE_VERSION),
+  targets: Schema.Array(PersistedWatchdogTarget),
+});
+type WatchdogState = typeof WatchdogState.Type;
+
+const decodeWatchdogState = Schema.decodeUnknownOption(Schema.fromJsonString(WatchdogState));
+const encodeWatchdogState = Schema.encodeSync(fromJsonStringPretty(WatchdogState));
+const emptyWatchdogState = (): WatchdogState => ({
+  version: WATCHDOG_STATE_VERSION,
+  targets: [],
+});
+
+function isCleanTargetForReset(state: TargetState, nowMs: number): boolean {
+  const stillMuted = state.mutedUntilMs !== null && state.mutedUntilMs > nowMs;
+  if (state.mutedUntilMs !== null && !stillMuted) return false;
+  const expectedHealth = stillMuted ? "muted" : "healthy";
+  return (
+    state.healthStatus === expectedHealth &&
+    state.circuitState === "closed" &&
+    state.recoveryCount === 0 &&
+    state.fingerprintCounts.size === 0 &&
+    state.nextRetryAtMs === null &&
+    state.lastErrorFingerprint === null &&
+    state.lastErrorSummary === null &&
+    state.faultKind === null &&
+    state.confirmationReason === null &&
+    state.activeRunKey === null &&
+    state.lastDispatchedResumeRunId === null &&
+    state.lastObservedFailureRunId === null &&
+    state.tier2Status !== "stagnant" &&
+    state.tier2Status !== "error"
+  );
+}
 
 interface HighRiskInterruptionBoundary {
   readonly highRisk: boolean;
@@ -408,6 +473,65 @@ function resetState(state: TargetState, nowMs: number): void {
   state.healthStatus = state.mutedUntilMs !== null ? "muted" : "healthy";
 }
 
+function targetStateFromPersisted(row: PersistedWatchdogTarget, nowMs: number): TargetState {
+  const mutedUntilMs =
+    row.mutedUntilMs !== null && row.mutedUntilMs > nowMs ? row.mutedUntilMs : null;
+  const healthStatus: BotWatchdogHealthStatus =
+    mutedUntilMs !== null
+      ? "muted"
+      : row.healthStatus === "muted"
+        ? row.circuitState === "open"
+          ? "circuit_open"
+          : "healthy"
+        : row.healthStatus;
+  return {
+    threadId: row.threadId,
+    targetKind: row.targetKind,
+    title: row.title,
+    healthStatus,
+    circuitState: row.circuitState,
+    faultKind: row.faultKind,
+    recoveryCount: row.recoveryCount,
+    lastErrorFingerprint: row.lastErrorFingerprint,
+    lastErrorSummary: row.lastErrorSummary,
+    nextRetryAtMs: row.nextRetryAtMs,
+    mutedUntilMs,
+    lastCheckedAtMs: null,
+    lastRecoveredAtMs: row.lastRecoveredAtMs,
+    lanePath: null,
+    confirmationReason: row.confirmationReason,
+    activeRunKey: null,
+    lastDispatchedResumeRunId: null,
+    lastObservedFailureRunId: row.lastObservedFailureRunId,
+    tier2Status: "idle",
+    tier2CheckedAtMs: null,
+    tier2Summary: null,
+    tier2InspectedRunKey: null,
+    tier2InspectedAtMs: null,
+    fingerprintCounts: new Map(Object.entries(row.fingerprintCounts)),
+  };
+}
+
+function persistedTargetOf(state: TargetState): PersistedWatchdogTarget {
+  return {
+    threadId: state.threadId,
+    title: state.title,
+    targetKind: state.targetKind,
+    healthStatus: state.healthStatus,
+    circuitState: state.circuitState,
+    faultKind: state.faultKind,
+    recoveryCount: state.recoveryCount,
+    lastErrorFingerprint: state.lastErrorFingerprint,
+    lastErrorSummary: state.lastErrorSummary,
+    fingerprintCounts: Object.fromEntries(state.fingerprintCounts),
+    nextRetryAtMs: state.nextRetryAtMs,
+    mutedUntilMs: state.mutedUntilMs,
+    confirmationReason: state.confirmationReason,
+    lastObservedFailureRunId: state.lastObservedFailureRunId,
+    lastRecoveredAtMs: state.lastRecoveredAtMs,
+  };
+}
+
 /**
  * A run making progress is healthy again, but recovery counters stay: an interrupted continuation
  * must keep counting toward the backoff schedule and the circuit breaker.
@@ -434,9 +558,16 @@ const make = Effect.gen(function* () {
   const laneStore = yield* BotLaneStateStore;
   const laneService = yield* Effect.serviceOption(BotSupervisionLaneService);
   const semanticInspector = yield* Effect.serviceOption(BotSemanticInspector);
+  const config = yield* ServerConfig.ServerConfig;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
 
   const targets = new Map<ThreadId, TargetState>();
   let botTarget: TargetState | null = null;
+  let stateLoaded = false;
+  const stateLoadMutex = yield* Semaphore.make(1);
+  const statePersistMutex = yield* Semaphore.make(1);
   const logs: Array<BotWatchdogLogEntry> = [];
   const reportedAlerts = new Set<string>();
   const reportedFaults = new Set<string>();
@@ -455,6 +586,68 @@ const make = Effect.gen(function* () {
     "t3/bot/WatchdogAlertSink",
     { defaultValue: () => null },
   );
+
+  const stateFilePath = Effect.fnUntraced(function* () {
+    const scratchRoot = yield* managedFolders.scratchRoot;
+    const botWorkspaceDir = resolveBotWorkspaceDir({
+      path,
+      scratchRoot: Option.getOrNull(scratchRoot),
+      baseDir: config.baseDir,
+    });
+    return path.join(botWorkspaceDir, "watchdog-state.json");
+  });
+
+  const loadState = Effect.fnUntraced(function* () {
+    if (stateLoaded) return;
+    yield* stateLoadMutex.withPermit(
+      Effect.gen(function* () {
+        if (stateLoaded) return;
+        const filePath = yield* stateFilePath();
+        const contents = yield* fileSystem
+          .readFileString(filePath)
+          .pipe(Effect.orElseSucceed(() => null));
+        const decoded =
+          contents === null
+            ? emptyWatchdogState()
+            : Option.getOrElse(decodeWatchdogState(contents), emptyWatchdogState);
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        for (const row of decoded.targets) {
+          const state = targetStateFromPersisted(row, nowMs);
+          if (state.targetKind === "bot_router") {
+            botTarget = state;
+          } else {
+            targets.set(state.threadId, state);
+          }
+        }
+        stateLoaded = true;
+      }),
+    );
+  });
+
+  const persistState = Effect.fnUntraced(function* () {
+    yield* loadState();
+    yield* statePersistMutex.withPermit(
+      Effect.gen(function* () {
+        const persistedTargets: Array<PersistedWatchdogTarget> = [...targets.values()].map(
+          persistedTargetOf,
+        );
+        if (botTarget !== null) persistedTargets.push(persistedTargetOf(botTarget));
+        const filePath = yield* stateFilePath();
+        yield* writeFileStringAtomically({
+          filePath,
+          contents: `${encodeWatchdogState({ version: WATCHDOG_STATE_VERSION, targets: persistedTargets })}\n`,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logWarning("Bot watchdog state write failed", { filePath, cause }),
+          ),
+        );
+      }),
+    );
+  });
 
   const runKeyOf = (shell: OrchestrationV2ThreadShell): string =>
     String(shell.latestRunId ?? shell.activeRunId ?? shell.status);
@@ -675,10 +868,12 @@ const make = Effect.gen(function* () {
   });
 
   const resetTarget = Effect.fn("BotWatchdogService.resetTarget")(function* (threadId: ThreadId) {
+    yield* loadState();
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const state =
       botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
     if (state === undefined || state === null) return;
+    if (isCleanTargetForReset(state, nowMs)) return;
     const hadWatchdogEscalation =
       state.circuitState === "open" ||
       state.healthStatus === "awaiting_confirmation" ||
@@ -710,6 +905,7 @@ const make = Effect.gen(function* () {
       .getThreadShell(threadId)
       .pipe(Effect.orElseSucceed(() => null));
     if (shell !== null) yield* syncLane(state, shell, "reset");
+    yield* persistState();
   });
 
   const openCircuit = Effect.fn("BotWatchdogService.openCircuit")(function* (
@@ -736,6 +932,7 @@ const make = Effect.gen(function* () {
       detail: fingerprint,
       dedupeKey: `${String(state.threadId)}\0watchdog_circuit_open\0${fingerprint}`,
     });
+    yield* persistState();
   });
 
   /** A clickable thread reference, falling back to the plain id when no environment is present. */
@@ -912,6 +1109,7 @@ const make = Effect.gen(function* () {
       yield* openCircuit(state, input.fingerprint, "Repeated identical failure reached the limit");
       return { observed: true, circuitOpened: true } as const;
     }
+    yield* persistState();
     return { observed: true, circuitOpened: false } as const;
   });
 
@@ -1041,6 +1239,7 @@ const make = Effect.gen(function* () {
                   ? "Bot self-heal could not relaunch the Bot session"
                   : "Bot self-heal re-ensured the Bot session",
             });
+            yield* persistState();
           }
         }
         if (state.recoveryCount >= MAX_RECOVERY_ATTEMPTS) {
@@ -1160,6 +1359,7 @@ const make = Effect.gen(function* () {
         // A recovered self-heal is a real reset; any other progress keeps recovery counters intact.
         if (state.faultKind === "bot_self_unhealthy") {
           resetState(state, input.nowMs);
+          yield* persistState();
         } else {
           markProgressing(state, input.nowMs);
         }
@@ -1183,6 +1383,7 @@ const make = Effect.gen(function* () {
       state.healthStatus = "degraded";
       state.faultKind = null;
       state.nextRetryAtMs = null;
+      yield* persistState();
       return;
     }
     if (isSettledOrSnoozed(shell, nowMs)) return;
@@ -1219,6 +1420,7 @@ const make = Effect.gen(function* () {
       state.healthStatus = "degraded";
       state.faultKind = null;
       state.nextRetryAtMs = null;
+      yield* persistState();
       return;
     }
 
@@ -1245,6 +1447,7 @@ const make = Effect.gen(function* () {
       state.faultKind = "restart_orphan";
       state.confirmationReason = boundary.reason ?? "auto-remediation is disabled for this thread";
       state.nextRetryAtMs = null;
+      yield* persistState();
       if (!shouldReportFault(shell.id, runKey, "restart_orphan")) return;
       yield* appendLog({
         threadId: shell.id,
@@ -1309,6 +1512,7 @@ const make = Effect.gen(function* () {
       !TERMINAL_RUN_STATUSES.has(existingContinuation.status)
     ) {
       state.healthStatus = "degraded";
+      yield* persistState();
       return;
     }
 
@@ -1332,6 +1536,7 @@ const make = Effect.gen(function* () {
       // This run already got its one successful resume; its continuation has not started yet.
       // Checked before the limit: the third resume just dispatched must still get to run.
       state.healthStatus = "degraded";
+      yield* persistState();
       return;
     }
 
@@ -1365,6 +1570,7 @@ const make = Effect.gen(function* () {
     }
     if (nowMs < state.nextRetryAtMs) {
       state.healthStatus = "stalled";
+      yield* persistState();
       return;
     }
 
@@ -1411,6 +1617,7 @@ const make = Effect.gen(function* () {
       });
     }
     yield* syncLane(state, shell, dispatched ? "auto_resume" : "dispatch_failed");
+    yield* persistState();
   });
 
   const evaluateSupervised = Effect.fn("BotWatchdogService.evaluateSupervised", {
@@ -1529,6 +1736,7 @@ const make = Effect.gen(function* () {
             ].join("\n"),
           });
           yield* syncLane(state, shell, "queue_stuck");
+          yield* persistState();
         }
       } else {
         markProgressing(state, nowMs);
@@ -1572,6 +1780,7 @@ const make = Effect.gen(function* () {
         ].join("\n"),
       });
       yield* syncLane(state, shell, "zombie_subagent");
+      yield* persistState();
       return;
     }
 
@@ -1623,6 +1832,7 @@ const make = Effect.gen(function* () {
         ].join("\n"),
       });
       yield* syncLane(state, shell, "silent_stall");
+      yield* persistState();
       return;
     }
 
@@ -1816,15 +2026,20 @@ const make = Effect.gen(function* () {
     "BotWatchdogService.probeOnce",
     { attributes: routineSpan },
   )(function* () {
+    yield* loadState();
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.botEnabled) return;
     const botThreadId = settings.botThreadId;
     if (botThreadId === null) {
-      targets.clear();
+      if (targets.size > 0) {
+        targets.clear();
+        yield* persistState();
+      }
       return;
     }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const scanAlerts: Array<WatchdogAlert> = [];
+    let prunedTargets = false;
     yield* Effect.gen(function* () {
       let threads: ReadonlyArray<OrchestrationV2ThreadShell>;
       let byId: Map<ThreadId, OrchestrationV2ThreadShell>;
@@ -1907,9 +2122,13 @@ const make = Effect.gen(function* () {
         }
       }
       for (const threadId of targets.keys()) {
-        if (!supervisedIds.has(threadId)) targets.delete(threadId);
+        if (!supervisedIds.has(threadId)) {
+          targets.delete(threadId);
+          prunedTargets = true;
+        }
       }
     }).pipe(Effect.provideService(WatchdogAlertSink, scanAlerts));
+    if (prunedTargets) yield* persistState();
     // One periodic probe can discover many restart orphans at once; deliver a single coalesced
     // Router message instead of waking it once per interrupted thread.
     yield* dispatchAlertBatch(scanAlerts, settings);
@@ -1918,6 +2137,7 @@ const make = Effect.gen(function* () {
   const handleThreadMilestone: BotWatchdogService["Service"]["handleThreadMilestone"] = Effect.fn(
     "BotWatchdogService.handleThreadMilestone",
   )(function* (event) {
+    yield* loadState();
     if (event.threadId === null) return;
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (settings === null || !settings.botEnabled) return;
@@ -2014,6 +2234,7 @@ const make = Effect.gen(function* () {
   const getSnapshot: BotWatchdogService["Service"]["getSnapshot"] = Effect.fn(
     "BotWatchdogService.getSnapshot",
   )(function* () {
+    yield* loadState();
     const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const now = yield* DateTime.now;
     const tier2Enabled = settings?.botWatchdogSemanticInspection === true;
@@ -2034,15 +2255,18 @@ const make = Effect.gen(function* () {
     } satisfies BotWatchdogSnapshot;
   });
 
-  const isCircuitOpen: BotWatchdogService["Service"]["isCircuitOpen"] = (threadId) =>
-    Effect.sync(() => {
-      const state =
-        botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
-      return state?.circuitState === "open";
-    });
+  const isCircuitOpen: BotWatchdogService["Service"]["isCircuitOpen"] = Effect.fn(
+    "BotWatchdogService.isCircuitOpen",
+  )(function* (threadId) {
+    yield* loadState();
+    const state =
+      botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
+    return state?.circuitState === "open";
+  });
 
   const isMuted: BotWatchdogService["Service"]["isMuted"] = Effect.fn("BotWatchdogService.isMuted")(
     function* (threadId) {
+      yield* loadState();
       const state =
         botTarget !== null && botTarget.threadId === threadId ? botTarget : targets.get(threadId);
       if (state === undefined || state === null || state.mutedUntilMs === null) return false;
@@ -2054,6 +2278,7 @@ const make = Effect.gen(function* () {
   const performAction: BotWatchdogService["Service"]["performAction"] = Effect.fn(
     "BotWatchdogService.performAction",
   )(function* (input) {
+    yield* loadState();
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new BotWatchdogError({ reason: "action_failed", cause })),
     );
@@ -2114,6 +2339,7 @@ const make = Effect.gen(function* () {
             state.confirmationReason = boundary.reason;
             state.nextRetryAtMs = null;
             yield* syncLane(state, shell, "awaiting_confirmation");
+            yield* persistState();
             return yield* new BotWatchdogError({ reason: "confirmation_required" });
           }
         }
@@ -2151,6 +2377,7 @@ const make = Effect.gen(function* () {
           fingerprint: state.lastErrorFingerprint,
           message: "Manual recovery requested",
         });
+        yield* persistState();
         return {
           ok: true,
           target: toTargetSnapshot(state),
@@ -2175,6 +2402,7 @@ const make = Effect.gen(function* () {
           fingerprint: null,
           message: "Circuit reset manually",
         });
+        yield* persistState();
         return { ok: true, target: toTargetSnapshot(state), message: "Circuit reset." };
       }
       case "mute": {
@@ -2190,6 +2418,7 @@ const make = Effect.gen(function* () {
           message: `Muted for ${minutes} minutes`,
         });
         yield* syncLane(state, shell, "mute");
+        yield* persistState();
         return {
           ok: true,
           target: toTargetSnapshot(state),
@@ -2208,6 +2437,7 @@ const make = Effect.gen(function* () {
           message: "Unmuted",
         });
         yield* syncLane(state, shell, "unmute");
+        yield* persistState();
         return { ok: true, target: toTargetSnapshot(state), message: "Unmuted." };
       }
     }
@@ -2292,6 +2522,7 @@ const make = Effect.gen(function* () {
 
   const start: BotWatchdogService["Service"]["start"] = Effect.fn("BotWatchdogService.start")(
     function* () {
+      yield* loadState();
       yield* forkParked(
         Effect.gen(function* () {
           if (yield* backgroundPolicy.shouldRunHostWork) {

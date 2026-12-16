@@ -139,7 +139,7 @@ import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowU
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import { SettingsBotRouteScreen } from "./features/settings/SettingsBotRouteScreen";
 import { BotRouteScreen } from "./features/bot/BotTabScreen";
-import { BotSupervisionRouteScreen } from "./features/bot/BotSupervisionScreen";
+import { BotSupervisionRouteScreen } from "./features/bot/BotSupervisionRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
@@ -807,12 +807,12 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     Bot: createNativeStackScreen({
       screen: BotRouteScreen,
-      linking: "bot",
+      linking: "bot/:environmentId?",
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     BotSupervision: createNativeStackScreen({
       screen: BotSupervisionRouteScreen,
-      linking: "bot/supervision",
+      linking: "bot/supervision/:environmentId?",
       options: pageRoute(),
     }),
     NewTaskProject: createNativeStackScreen({

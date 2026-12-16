@@ -2,6 +2,19 @@ import { BOT_LANE_THREAD_PREFIX, effectiveBotName } from "@t3tools/contracts";
 
 export const BOT_FOLDER = "bot";
 
+export function resolveBotWorkspaceDir(input: {
+  readonly path: {
+    readonly join: (...paths: ReadonlyArray<string>) => string;
+    readonly resolve: (...paths: ReadonlyArray<string>) => string;
+  };
+  readonly scratchRoot: string | null;
+  readonly baseDir: string;
+}): string {
+  return input.scratchRoot !== null
+    ? input.path.join(input.scratchRoot, BOT_FOLDER)
+    : input.path.resolve(input.baseDir, BOT_FOLDER);
+}
+
 export function buildBotAgentsMd(options: {
   readonly botName: string;
   readonly globalSupervision: boolean;

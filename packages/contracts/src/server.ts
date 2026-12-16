@@ -31,8 +31,9 @@ import { IssueTrackerKind } from "./issue.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
-import { RuntimeMode } from "./providerPolicy.ts";
+import { ProviderApprovalOption, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { OrchestrationV2ShellThreadStatus } from "./orchestrationV2.ts";
+import { UserInputQuestion } from "./providerRuntime.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
@@ -1216,6 +1217,24 @@ export const BotRouterActOnTriageResult = Schema.Struct({
 });
 export type BotRouterActOnTriageResult = typeof BotRouterActOnTriageResult.Type;
 
+export const BotRouterInboxApprovalPayload = Schema.Struct({
+  requestId: RuntimeRequestId,
+  requestKind: ProviderRequestKind,
+  prompt: Schema.optional(Schema.String.check(Schema.isMaxLength(1_600))),
+  reason: Schema.optional(Schema.String.check(Schema.isMaxLength(600))),
+  appName: Schema.optional(TrimmedNonEmptyString),
+  responseCapability: Schema.Literals(["live", "not_resumable"]),
+  options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+});
+export type BotRouterInboxApprovalPayload = typeof BotRouterInboxApprovalPayload.Type;
+
+export const BotRouterInboxUserInputPayload = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questions: Schema.Array(UserInputQuestion),
+  responseCapability: Schema.Literals(["live", "message", "not_resumable"]),
+});
+export type BotRouterInboxUserInputPayload = typeof BotRouterInboxUserInputPayload.Type;
+
 export const BotRouterInboxItem = Schema.Struct({
   id: Schema.String,
   kind: BotRouterInboxItemKind,
@@ -1228,6 +1247,9 @@ export const BotRouterInboxItem = Schema.Struct({
   requestId: Schema.NullOr(RuntimeRequestId),
   createdAt: IsoDateTime,
   resolvedAt: Schema.NullOr(IsoDateTime),
+  requestThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+  approval: Schema.optional(BotRouterInboxApprovalPayload),
+  userInput: Schema.optional(BotRouterInboxUserInputPayload),
   delivery: Schema.optional(BotRouterInboxDeliveryPayload),
   issueCreate: Schema.optional(BotRouterInboxIssueCreatePayload),
   triage: Schema.optional(BotRouterInboxTriagePayload),

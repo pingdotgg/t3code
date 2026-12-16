@@ -1,0 +1,585 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- renders the panel against mocked environment queries and commands, matching the existing bot browser tests.
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  WorkItemId,
+  type BotRouterInboxItem,
+  type BotRouterOverviewSnapshot,
+  type BotSupervisionLaneSummary,
+  type BotWatchdogSnapshot,
+  type WorkItemSummary,
+} from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+import { render } from "../../../test/render";
+import { BotMemoryDrawer } from "./BotMemoryDrawer";
+import { BotMissionPanel } from "./BotMissionPanel";
+import { useBotInboxActions } from "./useBotInboxActions";
+import "../../index.css";
+
+const ENV = EnvironmentId.make("env:test");
+const PROJECT_ID = ProjectId.make("proj:1");
+const THREAD_ID = ThreadId.make("thread:work");
+const BOT_THREAD_ID = ThreadId.make("thread:bot");
+const WORK_ITEM_ID = WorkItemId.make("wi:todo");
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+
+const state = vi.hoisted(() => ({
+  overview: null as BotRouterOverviewSnapshot | null,
+  watchdog: null as BotWatchdogSnapshot | null,
+  workItems: [] as ReadonlyArray<WorkItemSummary>,
+  shellThreads: [] as ReadonlyArray<EnvironmentThreadShell>,
+  lanes: [] as ReadonlyArray<BotSupervisionLaneSummary>,
+  projects: [] as unknown[],
+  configs: new Map() as ReadonlyMap<string, unknown>,
+  settings: null as Record<string, unknown> | null,
+  memoryContent: "- Remember the deploy checklist\n",
+  canActOnTriage: true,
+  queryKinds: [] as string[],
+  commands: {} as Record<string, ReturnType<typeof vi.fn>>,
+  toasts: [] as unknown[],
+  refreshOverview: vi.fn(),
+  refreshWatchdog: vi.fn(),
+  refreshWorkItems: vi.fn(),
+  queueBotHandoff: vi.fn(),
+  updateBotSupervision: vi.fn(async (..._args: unknown[]) => ({ _tag: "Success", value: {} })),
+  navigate: vi.fn(),
+  onOpenLane: vi.fn(),
+  onOpenLedger: vi.fn(),
+}));
+
+vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useNavigate: () => state.navigate,
+}));
+vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAtomValue: ((atom: { readonly kind?: string }) =>
+    atom?.kind === "actOnTriage" ? state.canActOnTriage : true) as never,
+}));
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useServerConfigs: (() => state.configs) as never,
+  useProjects: (() => state.projects) as never,
+  useQuietThreadShells: (() => state.shellThreads) as never,
+}));
+vi.mock(import("../../state/query"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentQuery: ((atom: { readonly __kind?: string } | null) => {
+    if (atom?.__kind !== undefined) state.queryKinds.push(atom.__kind);
+    const base = {
+      dataUpdatedAt: 1,
+      error: null as string | null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    };
+    if (atom?.__kind === "watchdog") {
+      return { ...base, data: state.watchdog, refresh: state.refreshWatchdog };
+    }
+    if (atom?.__kind === "workItems") {
+      return {
+        ...base,
+        data: { items: state.workItems },
+        refresh: state.refreshWorkItems,
+      };
+    }
+    if (atom?.__kind === "memory") {
+      return {
+        ...base,
+        data: {
+          exists: true,
+          content: state.memoryContent,
+          updatedAt: "2026-01-01T00:00:00Z",
+          revision: "rev-1",
+        },
+      };
+    }
+    return { ...base, data: null, isPending: false };
+  }) as never,
+}));
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const token = (kind: string) => ({ kind, permissionAtom: () => ({ kind }) });
+  const query = (kind: string) => () => ({ __kind: kind });
+  return {
+    ...(await importOriginal()),
+    serverEnvironment: {
+      botWatchdogSnapshot: query("watchdog"),
+      workItemsLive: query("workItems"),
+      botMemory: query("memory"),
+      botMemoryUpdate: token("memoryUpdate"),
+      botWatchdogAction: token("watchdogAction"),
+      botRouterDismissInboxItem: token("dismissInboxItem"),
+      botRouterDismissInboxItems: token("dismissInboxItems"),
+      mutateWorkItem: {
+        ...token("mutateWorkItem"),
+        permissionAtom: () => ({ kind: "mutateWorkItem" }),
+      },
+      refreshWorkItemDelivery: token("refreshWorkItemDelivery"),
+      createWorkItemMcmPlan: token("createWorkItemMcmPlan"),
+      botRouterConfirmIssueCreate: token("confirmIssueCreate"),
+      botRouterActOnTriage: token("actOnTriage"),
+      updateSettings: token("updateSettings"),
+    } as never,
+  };
+});
+vi.mock("../../state/threads", () => ({
+  threadEnvironment: {
+    respondToApproval: { kind: "respondToApproval" },
+    respondToUserInput: { kind: "respondToUserInput" },
+  },
+}));
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: (resource: { readonly kind?: string }) =>
+    state.commands[resource.kind ?? ""] ?? vi.fn(async () => ({ _tag: "Success" })),
+}));
+vi.mock(import("../../lib/botHandoff"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  queueBotHandoff: (...args: unknown[]) => state.queueBotHandoff(...args),
+}));
+vi.mock("../../lib/botSupervisionUpdates", () => ({
+  updateBotSupervision: (...args: unknown[]) => state.updateBotSupervision(...args),
+}));
+vi.mock("../ui/toast", () => ({
+  toastManager: { add: (toast: unknown) => state.toasts.push(toast) },
+  stackedThreadToast: (toast: unknown) => toast,
+}));
+
+function settings(overrides: Record<string, unknown> = {}) {
+  return {
+    botEnabled: true,
+    botThreadId: null,
+    botName: "Bot",
+    botIcon: "cat",
+    botGlobalSupervision: true,
+    botExcludedThreadIds: [],
+    botWatchedThreadIds: [],
+    botCustomInstructions: "Always keep changes small.",
+    ...overrides,
+  };
+}
+
+function threadShell(overrides: Partial<EnvironmentThreadShell> = {}): EnvironmentThreadShell {
+  return {
+    environmentId: ENV,
+    id: THREAD_ID,
+    projectId: PROJECT_ID,
+    title: "Running lane work",
+    branch: "lg/feat",
+    archivedAt: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: THREAD_ID },
+    handoff: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    source: { status: "running", pendingBackgroundTasks: [] },
+    pullRequests: [],
+    updatedAt: new Date(NOW).toISOString(),
+    ...overrides,
+  } as unknown as EnvironmentThreadShell;
+}
+
+function watchdogTarget(overrides: Record<string, unknown> = {}) {
+  return {
+    threadId: THREAD_ID,
+    title: "Running lane work",
+    targetKind: "supervised_thread",
+    healthStatus: "healthy",
+    circuitState: "closed",
+    faultKind: null,
+    recoveryCount: 0,
+    maxRecoveryAttempts: 3,
+    lastErrorFingerprint: null,
+    lastErrorSummary: null,
+    nextRetryAt: null,
+    mutedUntil: null,
+    lastCheckedAt: null,
+    lastRecoveredAt: null,
+    lanePath: null,
+    confirmationReason: null,
+    ...overrides,
+  };
+}
+
+function watchdogSnapshot(
+  targets: ReadonlyArray<unknown>,
+  botTarget: unknown = null,
+): BotWatchdogSnapshot {
+  return {
+    enabled: true,
+    tier1IntervalSeconds: 45,
+    botTarget,
+    targets,
+    logs: [],
+    updatedAt: new Date(NOW).toISOString(),
+    tier2Enabled: false,
+  } as unknown as BotWatchdogSnapshot;
+}
+
+function overview(items: ReadonlyArray<BotRouterInboxItem>): BotRouterOverviewSnapshot {
+  return {
+    enabled: true,
+    botThreadId: BOT_THREAD_ID,
+    routerContextTokens: 100,
+    routerContextWindowTokens: 200000,
+    totalBypassedEventCount: 0,
+    totalEscalatedEventCount: 0,
+    inboxItems: items,
+    lanes: state.lanes,
+    updatedAt: new Date(NOW).toISOString(),
+  } as unknown as BotRouterOverviewSnapshot;
+}
+
+function approvalItem(): BotRouterInboxItem {
+  return {
+    id: "approval:1",
+    kind: "approval",
+    targetThreadId: THREAD_ID,
+    targetTitle: "Release candidate",
+    laneThreadId: null,
+    summary: "Waiting for approval to run the release command.",
+    detail: null,
+    requestId: "req-1",
+    createdAt: new Date(NOW - 5 * 60 * 1000).toISOString(),
+    resolvedAt: null,
+    requestThreadId: THREAD_ID,
+    approval: {
+      requestId: "req-1",
+      requestKind: "command_execution",
+      prompt: "rm -rf /tmp/dist && pnpm build",
+      responseCapability: "live",
+      options: [
+        { decision: "accept", label: "Allow" },
+        { decision: "acceptForSession", label: "Allow for session" },
+      ],
+    },
+  } as unknown as BotRouterInboxItem;
+}
+
+function questionItem(): BotRouterInboxItem {
+  return {
+    id: "question:1",
+    kind: "user_input",
+    targetThreadId: THREAD_ID,
+    targetTitle: "Deploy the build",
+    laneThreadId: null,
+    summary: "Asked a question about the deploy target.",
+    detail: null,
+    requestId: "req-2",
+    createdAt: new Date(NOW - 11 * 60 * 1000).toISOString(),
+    resolvedAt: null,
+    requestThreadId: THREAD_ID,
+    userInput: {
+      requestId: "req-2",
+      responseCapability: "live",
+      questions: [
+        {
+          id: "q1",
+          header: "Environment",
+          question: "Which environment should I deploy to?",
+          multiSelect: false,
+          options: [
+            { label: "Staging", description: "Deploy to staging", value: "staging" },
+            { label: "Production", description: "Deploy to production", value: "prod" },
+          ],
+        },
+      ],
+    },
+  } as unknown as BotRouterInboxItem;
+}
+
+function todoItem(): WorkItemSummary {
+  return {
+    id: WORK_ITEM_ID,
+    projectId: PROJECT_ID,
+    title: "Write release notes",
+    description: "",
+    specRevision: 1,
+    version: 2,
+    status: "todo",
+    priority: "P2",
+    archived: false,
+    createdAt: new Date(NOW).toISOString(),
+    updatedAt: new Date(NOW).toISOString(),
+    executionCount: 0,
+    activeExecutionCount: 0,
+  } as unknown as WorkItemSummary;
+}
+
+function reset(overrides: { readonly settings?: Record<string, unknown> } = {}) {
+  state.settings = settings(overrides.settings);
+  state.overview = overview([]);
+  state.watchdog = watchdogSnapshot([]);
+  state.workItems = [];
+  state.shellThreads = [];
+  state.lanes = [];
+  state.projects = [
+    {
+      environmentId: ENV,
+      id: PROJECT_ID,
+      title: "Project One",
+      workspaceRoot: "/repo",
+      isScratch: false,
+      archivedAt: null,
+    },
+  ];
+  state.configs = new Map([[ENV, { settings: state.settings, workItems: true }]]);
+  state.memoryContent = "- Remember the deploy checklist\n";
+  state.canActOnTriage = true;
+  state.queryKinds = [];
+  state.commands = {};
+  state.toasts = [];
+  state.refreshOverview.mockClear();
+  state.refreshWatchdog.mockClear();
+  state.refreshWorkItems.mockClear();
+  state.queueBotHandoff.mockClear();
+  state.updateBotSupervision.mockClear();
+  state.navigate.mockClear();
+  state.onOpenLane.mockClear();
+  state.onOpenLedger.mockClear();
+}
+
+function Harness() {
+  const inbox = useBotInboxActions({
+    environmentId: ENV,
+    overview: state.overview,
+    onRefresh: () => state.refreshOverview(),
+  });
+  return (
+    <BotMissionPanel
+      environmentId={ENV}
+      botName="Bot"
+      botIcon="cat"
+      overview={state.overview}
+      overviewLoading={false}
+      overviewError={null}
+      onRetryOverview={() => state.refreshOverview()}
+      inbox={inbox}
+      lanes={state.lanes}
+      onOpenLane={(laneThreadId) => state.onOpenLane(laneThreadId)}
+      onOpenLedger={() => state.onOpenLedger()}
+    />
+  );
+}
+
+it("renders a single-line queue header and allows or declines an approval inline", async () => {
+  reset();
+  state.overview = overview([approvalItem()]);
+  state.commands.respondToApproval = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  await using screen = await render(<Harness />, { router: false });
+
+  const card = screen.container.querySelector<HTMLElement>(
+    '[data-bot-inbox-card-id="approval:1"]',
+  )!;
+  expect(card.textContent).toContain("Approval");
+  expect(card.textContent).toContain("Release candidate");
+  expect(card.firstElementChild?.children.length).toBe(3);
+  expect(card.querySelector(".tabular-nums")?.textContent?.trim().length).toBeGreaterThan(0);
+  expect(card.textContent).toContain("rm -rf /tmp/dist && pnpm build");
+  expect(card.querySelector('[data-privacy="title"]')?.textContent).toBe("Release candidate");
+
+  await userEvent.click(page.getByRole("button", { name: "Allow" }));
+  await vi.waitFor(() =>
+    expect(state.commands.respondToApproval).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD_ID, requestId: "req-1", decision: "accept" },
+    }),
+  );
+  expect(state.refreshOverview).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(page.getByRole("button", { name: "Decline" }));
+  await vi.waitFor(() =>
+    expect(state.commands.respondToApproval).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD_ID, requestId: "req-1", decision: "decline" },
+    }),
+  );
+
+  await userEvent.click(page.getByRole("button", { name: "More approval actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Allow for session" }));
+  await vi.waitFor(() =>
+    expect(state.commands.respondToApproval).toHaveBeenLastCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD_ID, requestId: "req-1", decision: "acceptForSession" },
+    }),
+  );
+});
+
+it("answers a single-question user input inline", async () => {
+  reset();
+  state.overview = overview([questionItem()]);
+  state.commands.respondToUserInput = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  await using screen = await render(<Harness />, { router: false });
+
+  expect(screen.container.textContent).toContain("Which environment should I deploy to?");
+  await userEvent.click(page.getByRole("button", { name: "Staging" }));
+  await vi.waitFor(() =>
+    expect(state.commands.respondToUserInput).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: {
+        threadId: THREAD_ID,
+        requestId: "req-2",
+        answers: { q1: "staging" },
+      },
+    }),
+  );
+  expect(state.refreshOverview).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByRole("button", { name: "Open thread" })).toBeVisible();
+});
+
+it("expands a fleet row for diagnosis and quick-adds a todo", async () => {
+  reset();
+  state.shellThreads = [threadShell()];
+  state.lanes = [
+    {
+      targetThreadId: THREAD_ID,
+      laneThreadId: ThreadId.make(`bot:lane:${THREAD_ID}`),
+      targetTitle: "Running lane work",
+      laneStatus: "running",
+      laneExists: true,
+      bypassedEventCount: 0,
+      escalatedEventCount: 0,
+      lastEventAt: new Date(NOW).toISOString(),
+      lastEventSummary: "Patch applied",
+      lanePath: null,
+      targetStatus: "running",
+    } as unknown as BotSupervisionLaneSummary,
+  ];
+  state.watchdog = watchdogSnapshot(
+    [
+      watchdogTarget({
+        healthStatus: "circuit_open",
+        circuitState: "open",
+        faultKind: "repeated_failure",
+        recoveryCount: 3,
+        lastErrorSummary: "Repeated failing command",
+      }),
+    ],
+    {
+      ...watchdogTarget({
+        threadId: BOT_THREAD_ID,
+        title: "Bot",
+        targetKind: "bot_router",
+        healthStatus: "healthy",
+      }),
+    },
+  );
+  state.workItems = [todoItem()];
+  state.commands.watchdogAction = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  state.commands.mutateWorkItem = vi.fn(async () => ({ _tag: "Success", value: {} }));
+  await using screen = await render(<Harness />, { router: false });
+
+  await userEvent.click(page.getByRole("tab", { name: /Active & deliveries/ }));
+  await expect.element(page.getByText("Running lane work")).toBeVisible();
+  expect(screen.container.textContent).toContain("Project One");
+  expect(screen.container.textContent).toContain("Auto-retry paused");
+  expect(screen.container.textContent).toContain("0 running · 0 waiting · 1 paused");
+
+  await userEvent.click(page.getByRole("button", { name: "1 attention" }));
+  await expect.element(page.getByText("Bot self-check")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Refresh" }));
+  expect(state.refreshWatchdog).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByRole("link", { name: "Full diagnostics" })).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Diagnosis" }));
+  await expect.element(page.getByText("Fault diagnosis")).toBeVisible();
+  await expect.element(page.getByText("Repeated failing command")).toBeVisible();
+  await expect.element(page.getByText("Latest supervision note")).toBeVisible();
+  await expect.element(page.getByText("Patch applied")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Resume & retry" }));
+  await vi.waitFor(() =>
+    expect(state.commands.watchdogAction).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: { threadId: THREAD_ID, action: "reset_circuit" },
+    }),
+  );
+  expect(state.refreshWatchdog).toHaveBeenCalled();
+  expect(state.refreshOverview).toHaveBeenCalled();
+
+  const todoInput = page.getByRole("textbox", { name: "New todo" });
+  await userEvent.type(todoInput, "Ship the mission panel{Enter}");
+  await vi.waitFor(() =>
+    expect(state.commands.mutateWorkItem).toHaveBeenCalledWith({
+      environmentId: ENV,
+      input: expect.objectContaining({
+        type: "create",
+        projectId: PROJECT_ID,
+        title: "Ship the mission panel",
+        priority: "P2",
+      }),
+    }),
+  );
+  expect(state.refreshWorkItems).toHaveBeenCalledTimes(1);
+
+  await userEvent.click(page.getByRole("button", { name: "Start thread" }));
+  expect(state.queueBotHandoff).toHaveBeenCalledWith(
+    ENV,
+    expect.stringContaining("Write release notes"),
+  );
+});
+
+it("opens Memory & instructions in a slide-over drawer and switches tabs", async () => {
+  reset();
+  await using _screen = await render(
+    <BotMemoryDrawer open onOpenChange={() => {}} environmentId={ENV} botName="Bot" />,
+    { router: false },
+  );
+
+  await expect.element(page.getByText("Memory & instructions")).toBeVisible();
+  await expect.element(page.getByText("Remember the deploy checklist")).toBeVisible();
+
+  await userEvent.click(page.getByRole("button", { name: "Standing instructions" }));
+  await expect.element(page.getByText("Always keep changes small.")).toBeVisible();
+});
+
+it("keeps triage details expandable for read-only viewers and defers fleet queries off the queue tab", async () => {
+  reset();
+  state.canActOnTriage = false;
+  state.overview = overview([
+    {
+      id: "triage:ro",
+      kind: "triage_proposal",
+      targetThreadId: null,
+      targetTitle: "Check the invoice job",
+      laneThreadId: null,
+      summary: "New issue needs review.",
+      detail: null,
+      requestId: null,
+      createdAt: new Date(NOW - 60_000).toISOString(),
+      resolvedAt: null,
+      triage: {
+        projectId: PROJECT_ID,
+        projectTitle: "Project One",
+        tracker: "github",
+        host: "github.com",
+        scope: "org/repo",
+        issueKey: "99",
+        displayKey: "#99",
+        issueUrl: "https://github.com/org/repo/issues/99",
+        title: "Check the invoice job",
+        problemSummary: "Invoice sync skipped yesterday.",
+        suspectedFiles: ["src/invoice.ts"],
+        missingInfo: "Missing tenant id",
+        clarificationPrompt: "",
+      },
+    } as unknown as BotRouterInboxItem,
+  ]);
+  await using screen = await render(<Harness />, { router: false });
+
+  expect(state.queryKinds).not.toContain("watchdog");
+  expect(state.queryKinds).not.toContain("workItems");
+
+  await userEvent.click(page.getByRole("button", { name: "More actions" }));
+  await expect.element(page.getByRole("menuitem", { name: "Details" })).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Clarify");
+  expect(screen.container.textContent).not.toContain("Ignore");
+  await userEvent.click(page.getByRole("menuitem", { name: "Details" }));
+  await expect.element(page.getByText("src/invoice.ts")).toBeVisible();
+});
