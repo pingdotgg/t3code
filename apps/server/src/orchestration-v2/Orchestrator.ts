@@ -5718,8 +5718,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
             pinnedAt: null,
             pinOrderKey: null,
-            activeOrderKey: null,
-            activeOrderAt: null,
+            // A grouped thread keeps its drag so the group holds its Active place; reopening drops it.
+            ...(thread.group == null ? { activeOrderKey: null, activeOrderAt: null } : {}),
             snoozedUntil: null,
             snoozedAt: null,
             updatedAt:
@@ -5734,6 +5734,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             settledOverride: "active",
             settledAt: null,
+            ...(thread.settledOverride === "settled"
+              ? { activeOrderKey: null, activeOrderAt: null }
+              : {}),
             unsettledAt: alreadyPinnedActive
               ? (thread.unsettledAt ?? null)
               : restoredUnsettledAt === undefined
@@ -5782,7 +5785,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledOverride:
               thread.settledOverride === "settled" ? "active" : thread.settledOverride,
             settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
-            ...(thread.settledOverride === "settled" ? { unsettledAt: now } : {}),
+            ...(thread.settledOverride === "settled"
+              ? { unsettledAt: now, activeOrderKey: null, activeOrderAt: null }
+              : {}),
             snoozedUntil: null,
             snoozedAt: null,
             lastSnoozeWakeAt: thread.snoozedUntil == null ? thread.lastSnoozeWakeAt : now,
@@ -5816,12 +5821,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.group.set":
+        case "thread.group.set": {
+          // A settled thread's kept drag placed its old group; it must not move the new one.
+          const regrouped =
+            thread.settledOverride === "settled" && command.group?.id !== thread.group?.id
+              ? { ...thread, group: command.group, activeOrderKey: null, activeOrderAt: null }
+              : { ...thread, group: command.group };
           return groupSnoozedUntil === null
-            ? { ...thread, group: command.group }
+            ? regrouped
             : {
-                ...thread,
-                group: command.group,
+                ...regrouped,
                 snoozedUntil: groupSnoozedUntil,
                 limitRecovery: thread.limitRecovery
                   ? { ...thread.limitRecovery, snooze: false }
@@ -5829,6 +5838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 snoozedAt: now,
                 updatedAt: now,
               };
+        }
         case "thread.tag.set": {
           const current = thread.tags ?? [];
           return {
@@ -8435,6 +8445,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...projection.thread,
         settledOverride: null,
         settledAt: null,
+        ...(projection.thread.settledOverride === "settled"
+          ? { activeOrderKey: null, activeOrderAt: null }
+          : {}),
         unsettledAt:
           projection.thread.settledOverride === "active"
             ? (projection.thread.unsettledAt ?? null)

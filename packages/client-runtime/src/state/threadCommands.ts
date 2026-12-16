@@ -107,8 +107,7 @@ function applySettle(
         settledOverride: "settled",
         settledAt: thread.settledOverride === "settled" ? (thread.settledAt ?? now) : now,
         unsettledAt: thread.activeOrderKey == null ? thread.unsettledAt : null,
-        activeOrderKey: null,
-        activeOrderAt: null,
+        ...(thread.group == null ? { activeOrderKey: null, activeOrderAt: null } : {}),
         pinnedAt: null,
         pinOrderKey: null,
         snoozedAt: null,
@@ -683,6 +682,9 @@ export function createThreadEnvironmentAtoms<R, E>(
         ...thread,
         settledOverride: input.reason === "user" ? "active" : null,
         settledAt: null,
+        ...(thread.settledOverride === "settled"
+          ? { activeOrderKey: null, activeOrderAt: null }
+          : {}),
         unsettledAt:
           thread.settledOverride === "active"
             ? (thread.unsettledAt ?? null)
@@ -722,6 +724,8 @@ export function createThreadEnvironmentAtoms<R, E>(
             settledOverride: "active" as const,
             settledAt: null,
             unsettledAt: now,
+            activeOrderKey: null,
+            activeOrderAt: null,
           }
         : {}),
       snoozedUntil: null,

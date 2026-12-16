@@ -505,6 +505,8 @@ export const layer: Layer.Layer<
               ...thread,
               settledOverride: null,
               settledAt: null,
+              activeOrderKey: null,
+              activeOrderAt: null,
               unsettledAt: now,
               updatedAt: now,
             },
