@@ -505,8 +505,9 @@ const make = Effect.gen(function* () {
             if (inStore && !inspectRepositories) return empty;
             const stat = yield* fs.lstat(target);
             if (stat.type === "SymbolicLink") return empty;
-            if ((yield* fs.realPath(target)) !== target) return null;
             if (stat.type === "Directory") {
+              // Only directories are walked further, so only they need the symlinked-parent check.
+              if ((yield* fs.realPath(target)) !== target) return null;
               if (!inStore && !bytesExceeded) {
                 const names = yield* fs.readDirectory(target);
                 return { target, bytes: 0, names, children: names, directoriesOnly: false };
