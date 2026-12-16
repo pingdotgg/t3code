@@ -70,7 +70,12 @@ export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly la
 export function filterProjectIconNames(query: string): ReadonlyArray<string> {
   const normalized = query.trim().toLowerCase().replaceAll(/\s+/g, "-");
   if (!normalized) return POPULAR_PROJECT_ICONS;
-  return lucideIconNames.filter((name) => name.includes(normalized)).slice(0, 60);
+  const matches: string[] = [];
+  for (const name of lucideIconNames) {
+    if (name.includes(normalized)) matches.push(name);
+    if (matches.length === 60) break;
+  }
+  return matches;
 }
 
 // The server also rejects monograms longer than two graphemes (ProjectCommands.ts).
