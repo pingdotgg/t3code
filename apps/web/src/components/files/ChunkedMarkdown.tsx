@@ -357,7 +357,7 @@ export function findFragmentDestination(
 function copyEnclosedMarkdown(
   event: ClipboardEvent,
   container: HTMLElement,
-  getSource: () => string | null,
+  getSource: (previewOnly: boolean) => string | null,
   copyFormatted: (clipboard: DataTransfer, source: string) => void,
 ) {
   const list = container.firstElementChild;
@@ -395,9 +395,10 @@ function copyEnclosedMarkdown(
   event.preventDefault();
   // A rendered piece's own handler may already have written just its part.
   event.clipboardData.clearData();
-  const markdown = getSource();
+  const previewOnly = range.startContainer === container && range.endContainer === container;
+  const markdown = getSource(previewOnly);
   if (markdown === null) return;
-  if (range.startContainer === container && range.endContainer === container) {
+  if (previewOnly) {
     event.clipboardData.setData("text/plain", markdown);
     copyFormatted(event.clipboardData, markdown);
     return;
@@ -517,8 +518,9 @@ export function ChunkedMarkdown(props: {
     });
   const messages = useMessages();
   const theme = useRenderedAppearance();
-  const getSource = () => {
-    if (!props.loading) return joinMarkdownChunks(chunks);
+  // A selection that also holds page text copies the rows loaded so far rather than losing it.
+  const getSource = (previewOnly: boolean) => {
+    if (!props.loading || !previewOnly) return joinMarkdownChunks(chunks);
     toastManager.add({
       type: "info",
       title: messages(msg("The file is still loading. Try again in a moment.")),
