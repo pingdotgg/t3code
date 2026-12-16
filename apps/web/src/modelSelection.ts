@@ -349,6 +349,7 @@ export function defaultModelSelectionsAreMixed(
     settings: ServerSettings;
     providers: ReadonlyArray<ServerProvider>;
   }>,
+  shownIndex = 0,
 ): boolean {
   const selections = targets.map(({ projectId, settings, providers }) => {
     const stored = settings.defaultModelSelection;
@@ -372,7 +373,8 @@ export function defaultModelSelectionsAreMixed(
         : null,
     };
   });
-  const first = selections[0];
+  // Account matching is directional, so compare from the shown target like the picker and saves do.
+  const first = selections[shownIndex];
   return (
     first !== undefined &&
     selections.some(

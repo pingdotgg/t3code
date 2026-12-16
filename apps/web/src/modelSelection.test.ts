@@ -99,6 +99,32 @@ describe("instance-scoped model selection", () => {
     expect(mixed("high")).toBe(true);
   });
 
+  it("compares from the shown target when another account holds its instance id elsewhere", () => {
+    const account = (instanceId: string, email: string) => {
+      const local = provider({ instanceId, models: ["gpt-5.5"] });
+      return { ...local, auth: { ...local.auth, email } };
+    };
+    const target = (providers: ServerProvider[], instanceId: string) => ({
+      projectId: null,
+      providers,
+      settings: {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        defaultModelSelection: {
+          instanceId: ProviderInstanceId.make(instanceId),
+          model: "gpt-5.5",
+        },
+      },
+    });
+    const remote = target([account("codex", "work@example.com")], "codex");
+    const shown = target(
+      [account("codex", "personal@example.com"), account("codex_work", "work@example.com")],
+      "codex_work",
+    );
+    expect(defaultModelSelectionsAreMixed(DEFAULT_UNIFIED_SETTINGS, [remote, shown], 1)).toBe(
+      false,
+    );
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

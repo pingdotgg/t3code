@@ -92,6 +92,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       settings: candidate.settings,
       providers: providersByEnvironment.get(candidate.environmentId) ?? EMPTY_SERVER_PROVIDERS,
     })),
+    target ? Math.max(targets.indexOf(target), 0) : 0,
   );
   const automaticModel =
     targets.length > 0 &&
