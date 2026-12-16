@@ -193,6 +193,7 @@ import {
   __resetClientSettingsPersistenceForTests,
   updateClientSettings,
 } from "~/hooks/useSettings";
+import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import { I18nProvider } from "~/i18n/I18nProvider";
 import { initializeI18n } from "~/i18n/initializeI18n";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
@@ -1802,6 +1803,38 @@ describe("rendered Markdown keyboard scrolling", () => {
     await userEvent.click(heading);
     await userEvent.keyboard("{PageDown}");
     await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+  });
+
+  it("pages with Space and Shift+Space instead of typing into the composer", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    const typed: string[] = [];
+    const redirect = (event: KeyboardEvent) => {
+      if (!shouldTypeToFocusComposer(event)) return;
+      event.preventDefault();
+      typed.push(event.key);
+    };
+    await using _screen = await render(
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        {markdownPreview(false, longMarkdown, "long.md")}
+      </div>,
+    );
+    window.addEventListener("keydown", redirect, true);
+    using _redirect = {
+      [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+    };
+    const heading = await vi.waitFor(() => {
+      const first = document.querySelector("h2");
+      expect(first).not.toBeNull();
+      return first!;
+    });
+    await userEvent.click(heading);
+    await userEvent.keyboard(" ");
+    expect(typed).toEqual([]);
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+    await userEvent.keyboard("{Shift>} {/Shift}");
+    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    expect(typed).toEqual([]);
   });
 
   it.each([
