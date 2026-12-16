@@ -237,7 +237,8 @@ describe("secretRequestSources", () => {
 
 describe("detectPastedSecret", () => {
   const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
-  const base62 = (length: number) => "aB3dE5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+  const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+  const aiza = `AIza${base62(35)}`;
 
   it("names a known key shape and masks all but its prefix and last four characters", () => {
     const key = `sk-or-v1-${hex(64)}`;
@@ -247,13 +248,28 @@ describe("detectPastedSecret", () => {
       masked: `sk-or-v1-••••••••${key.slice(-4)}`,
     });
     expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
-    expect(detectPastedSecret(`sk-ant-api03-${base62(95)}`)?.name).toBe("ANTHROPIC_API_KEY");
-    expect(detectPastedSecret(`sk-proj-${base62(120)}`)?.name).toBe("OPENAI_API_KEY");
+    expect(detectPastedSecret(`sk-ant-api03-${base62(93)}AA`)?.name).toBe("ANTHROPIC_API_KEY");
+    expect(detectPastedSecret(`sk-proj-${base62(74)}T3BlbkFJ${base62(74)}`)?.name).toBe(
+      "OPENAI_API_KEY",
+    );
+    expect(detectPastedSecret(`hf_${"aBCdefGH".repeat(5).slice(0, 34)}`)?.name).toBe("HF_TOKEN");
+    expect(detectPastedSecret(aiza)?.name).toBe("GOOGLE_API_KEY");
   });
 
   it("keeps the name of a single NAME=value line", () => {
     const key = `gsk_${base62(52)}`;
     expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
+    expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("leaves a NAME=value line alone when a build tool publishes that name", () => {
+    for (const name of [
+      "NEXT_PUBLIC_FIREBASE_API_KEY",
+      "VITE_GOOGLE_MAPS_KEY",
+      "EXPO_PUBLIC_KEY",
+    ]) {
+      expect(detectPastedSecret(`${name}=${aiza}`), name).toBeNull();
+    }
   });
 
   it("leaves prose, hashes, ids, links, code and unknown shapes alone", () => {
@@ -265,6 +281,10 @@ describe("detectPastedSecret", () => {
       `sk-or-v1-${hex(64)} sk-or-v1-${hex(64)}`,
       "const key = process.env.OPENROUTER_API_KEY;",
       "sk-proj-this-is-the-name-of-a-very-long-project-slug",
+      "sk-proj-My-Project-2024-backend-service-deployment-config",
+      `sk-ant-api03-${"My-Readable-Project-Name-2024-".repeat(4).slice(0, 93)}AA`,
+      "sk_test_RunIntegrationSuiteV2Final",
+      "hf_DownloadPretrainedWeightsV2Local12",
       `ghp_${"a".repeat(36)}`,
       `API_KEY=${hex(40)}`,
       base62(48),
