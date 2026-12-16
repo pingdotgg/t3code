@@ -18,6 +18,7 @@ import { chooseOption, showAlert } from "../../ui/uikit.ts";
 import { queueComposerDraft } from "../thread/Composer.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import {
+  incomingShareFingerprint,
   mergeSharedText,
   parseIncomingSharePayloads,
   type ParsedIncomingShare,
@@ -126,7 +127,15 @@ async function ingestOnce(): Promise<void> {
   waitingForTarget = null;
   if (parsed !== null) await cleanupShareFiles(parsed.allFileURIs);
   try {
-    platform.clearIncomingSharePayloads();
+    // Both platforms keep one batch. A new share can replace it while we wait for the picker or files.
+    if (
+      parsed !== null &&
+      incomingShareFingerprint(platform.getIncomingSharePayloads()) !== parsed.fingerprint
+    ) {
+      pendingRerun = true;
+    } else {
+      platform.clearIncomingSharePayloads();
+    }
     pendingClearFingerprint = null;
   } catch {}
 }
