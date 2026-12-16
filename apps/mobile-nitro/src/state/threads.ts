@@ -345,8 +345,26 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
   reconcile();
 }
 
-// Counts picks per thread, so a send releases only its own pick and never an identical later one.
+// Numbers each permission pick per thread, so a send applies only the pick it was submitted
+// with, and a pick the thread already holds is never saved again.
 const runtimeModePickCounts = new Map<string, number>();
+const savedRuntimeModePicks = new Map<string, number>();
+
+function releaseRuntimeModePick(ref: ThreadRef, pickCount: number) {
+  const key = `${ref.environmentId}:${ref.threadId}`;
+  savedRuntimeModePicks.set(key, Math.max(savedRuntimeModePicks.get(key) ?? 0, pickCount));
+  if ((runtimeModePickCounts.get(key) ?? 0) !== pickCount) return;
+  updateComposerSettings(ref, ({ runtimeMode: _released, ...rest }) => rest);
+}
+
+/** Drops the composer's permission pick once a new thread launched with it. */
+export function releaseLaunchedRuntimeModePick(ref: ThreadRef, launched: RuntimeMode) {
+  if (appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode !== launched) return;
+  releaseRuntimeModePick(
+    ref,
+    runtimeModePickCounts.get(`${ref.environmentId}:${ref.threadId}`) ?? 0,
+  );
+}
 
 /** The permissions the next message saves on the thread before it runs. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
@@ -468,20 +486,21 @@ export function sendMessage(
         ...(input.freshContext ? { freshContext: true } : {}),
       },
     });
+  const pickKey = `${input.environmentId}:${input.threadId}`;
+  const runtimePick =
+    settings.runtimeMode === undefined
+      ? undefined
+      : { mode: settings.runtimeMode, count: runtimeModePickCounts.get(pickKey) ?? 0 };
   const deliver = async () => {
-    // Read when the send runs, so a queued send never re-saves a pick an earlier one applied.
-    const pickKey = `${input.environmentId}:${input.threadId}`;
-    const picked = appAtomRegistry.get(composerSettingsAtom(input)).runtimeMode;
     // Every explicit pick is saved: the projection can lag an earlier save, so it cannot say
     // whether this one is needed.
-    if (picked !== undefined) {
-      const pickCount = runtimeModePickCounts.get(pickKey);
-      const saved = await saveRuntimeMode(picked);
+    if (
+      runtimePick !== undefined &&
+      runtimePick.count > (savedRuntimeModePicks.get(pickKey) ?? 0)
+    ) {
+      const saved = await saveRuntimeMode(runtimePick.mode);
       if (saved._tag !== "Success") return saved;
-      // The thread holds the pick now; drop it so later changes from other clients show.
-      if (runtimeModePickCounts.get(pickKey) === pickCount) {
-        updateComposerSettings(input, ({ runtimeMode: _released, ...rest }) => rest);
-      }
+      releaseRuntimeModePick(input, runtimePick.count);
     }
     if (input.compactFirst) {
       const compacted = await compact();
