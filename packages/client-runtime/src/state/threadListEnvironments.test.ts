@@ -32,8 +32,11 @@ function makeConfig(
           : { threadAutoSettleOptOut: options.threadAutoSettleOptOut },
       platform: { machine: options.machine ?? "laptop" },
     },
-    settings:
-      options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] },
+    settings: {
+      providerInstances: {},
+      projectSettingsOverrides: {},
+      ...(options.snoozePresets === undefined ? {} : { snoozePresets: [...options.snoozePresets] }),
+    },
   } as unknown as ServerConfig;
 }
 

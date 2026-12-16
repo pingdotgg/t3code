@@ -1,5 +1,7 @@
 import {
+  ProjectId,
   resolveEnvironmentMachineKind,
+  resolveReportedProviderEnabled,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ServerConfig,
@@ -7,10 +9,41 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+/**
+ * `enabled` follows machine settings: the server's snapshot also enables instances that only some
+ * project uses. `enabledByProjectId` holds the projects that enable or disable this instance.
+ */
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"
->;
+> & { readonly enabledByProjectId?: Readonly<Record<string, boolean>> | undefined };
+
+function projectEnablement(
+  settings: ServerConfig["settings"],
+  provider: ServerProvider,
+): Readonly<Record<string, boolean>> | undefined {
+  let enabledByProjectId: Record<string, boolean> | undefined;
+  for (const [projectId, overrides] of Object.entries(settings.projectSettingsOverrides)) {
+    if (overrides.providerInstances?.[provider.instanceId]?.enabled === undefined) continue;
+    enabledByProjectId ??= {};
+    enabledByProjectId[projectId] = resolveReportedProviderEnabled(
+      settings,
+      ProjectId.make(projectId),
+      provider,
+    );
+  }
+  return enabledByProjectId;
+}
+
+function sameRecord(
+  left: Readonly<Record<string, boolean>> | undefined,
+  right: Readonly<Record<string, boolean>> | undefined,
+) {
+  if (left === right) return true;
+  if (left === undefined || right === undefined) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => left[key] === right[key]);
+}
 
 interface ListEnvironment {
   readonly config: ServerConfig;
@@ -33,6 +66,7 @@ function sameProviders(
         provider.instanceId === other.instanceId &&
         provider.driver === other.driver &&
         provider.enabled === other.enabled &&
+        sameRecord(provider.enabledByProjectId, other.enabledByProjectId) &&
         provider.displayName === other.displayName &&
         provider.accentColor === other.accentColor &&
         provider.iconUrl === other.iconUrl
@@ -80,19 +114,19 @@ function selectEnvironment(
   if (prior !== undefined && prior.config === config) {
     return prior.isConnected === isConnected ? prior : { ...prior, isConnected };
   }
+  const nextProviders = config.providers.map((provider) => ({
+    instanceId: provider.instanceId,
+    driver: provider.driver,
+    enabled: resolveReportedProviderEnabled(config.settings, null, provider),
+    enabledByProjectId: projectEnablement(config.settings, provider),
+    displayName: provider.displayName,
+    accentColor: provider.accentColor,
+    iconUrl: provider.iconUrl,
+  }));
   const providers =
-    prior !== undefined && sameProviders(prior.providers, config.providers)
+    prior !== undefined && sameProviders(prior.providers, nextProviders)
       ? prior.providers
-      : config.providers.map(
-          ({ instanceId, driver, enabled, displayName, accentColor, iconUrl }) => ({
-            instanceId,
-            driver,
-            enabled,
-            displayName,
-            accentColor,
-            iconUrl,
-          }),
-        );
+      : nextProviders;
   const machineKind = resolveEnvironmentMachineKind(config);
   const threadAutoSettleOptOut = config.environment.capabilities.threadAutoSettleOptOut === true;
   const snoozePresets =
