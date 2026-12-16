@@ -691,7 +691,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       "/proc/5000/environ": "PATH=/usr/bin\0",
     };
     const procAgent: Record<string, string> = {
-      "/proc/4242/stat": "4242 (node) S 1 4242 4242 0",
+      "/proc/4242/stat": "4242 (node) S 4300 4242 4242 0",
       "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
       "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
     };
@@ -725,7 +725,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                   : Effect.succeed(processOutput(lsofStdout));
               }
               if (input.args[0] === "-A") {
-                return Effect.succeed(processOutput(`4242 1 4242\n4300 ${process.pid} 4300\n`));
+                return Effect.succeed(processOutput(`4242 4300 4242\n4300 ${process.pid} 4300\n`));
               }
               if (environmentFails) {
                 return Effect.fail(
@@ -739,7 +739,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               environmentReads += 1;
               return Effect.succeed(
                 processOutput(
-                  `  4242 1 4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
+                  `  4242 4300 4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
                     `  4300 ${process.pid} 4300 agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
                     "  5000     1 5000 postgres -D /data PATH=/usr/bin\n",
                 ),
@@ -875,17 +875,19 @@ effectIt.effect.each(["linux", "darwin"] as const)(
 );
 
 // https://github.com/pingdotgg/t3code/issues/57211
-effectIt.effect.each(["linux", "darwin"] as const)(
+effectIt.effect.each(["linux", "darwin", "win32"] as const)(
   "does not pin a session on a stdio MCP server in its own process group on %s",
   (platform) => {
     // firecrawl-local under `codex app-server`, as the report's process tree: Codex starts the MCP
     // server as a process group of its own, it inherits the thread id, and it listens on loopback
-    // until the app-server exits, so counting it keeps the session from ever idling out.
+    // until the app-server exits, so counting it keeps the session from ever idling out. The
+    // Codex adapter names each stdio MCP server it configures in the server's environment.
     const missing = FileSystem.makeNoop({});
+    const mcpEnvironment = `${PortScanner.AGENT_THREAD_ENV}=thread-agent ${PortScanner.AGENT_MCP_SERVER_ENV}=firecrawl`;
     const procFiles: Record<string, string> = {
       "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
       "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
-      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/4500/environ": `${mcpEnvironment.replace(" ", "\0")}\0`,
       "/proc/4500/stat": "4500 (firecrawl-local) S 4300 4500 4500 0",
     };
     const layer = layerScanner.pipe(
@@ -898,20 +900,40 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             },
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: (input) =>
-              Effect.succeed(
+            run: (input) => {
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : "  TCP    127.0.0.1:56858        0.0.0.0:0              LISTENING       4500\r\n",
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const script = Buffer.from(input.args.at(-1) ?? "", "base64").toString("utf16le");
+                const value = script.includes(PortScanner.AGENT_MCP_SERVER_ENV)
+                  ? "firecrawl"
+                  : "thread-agent";
+                return Effect.succeed(
+                  processOutput(`4500\t4300\t1\t${value}\tfirecrawl-local mcp`),
+                );
+              }
+              return Effect.succeed(
                 processOutput(
                   input.command === "lsof"
                     ? "p4500\ncfirecrawl-local\nn127.0.0.1:56858\n"
                     : input.args.includes("-E")
-                      ? `4500 4300 4500 firecrawl-local mcp --public-only ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n`
+                      ? `4500 4300 4500 firecrawl-local mcp --public-only ${mcpEnvironment}\n`
                       : input.args.includes("pid=,ppid=")
                         ? `4300 ${process.pid}\n`
                         : `4300 ${process.pid} 4300\n4500 4300 4500\n`,
                 ),
-              ),
+              );
+            },
           }),
           Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
           FetchHttpClient.layer.pipe(
             Layer.provide(
               Layer.succeed(FetchHttpClient.Fetch, () =>
@@ -928,60 +950,11 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       expect(
         yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("thread-agent")])),
       ).toBe(false);
-    }).pipe(Effect.provide(layer));
-  },
-);
-
-effectIt.effect.each(["linux", "darwin"] as const)(
-  "still pins a session on a server a command started directly under its agent CLI on %s",
-  (platform) => {
-    // `bash -lc "python3 -m http.server"` execs the server in place, so it is the command's group
-    // leader and a direct child of the CLI, like a stdio MCP server, but carries the command's name.
-    const missing = FileSystem.makeNoop({});
-    const procFiles: Record<string, string> = {
-      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
-      "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
-      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0COMMAND_ID=call-1\0`,
-      "/proc/4500/stat": "4500 (python3) S 4300 4500 4500 0",
-    };
-    const layer = layerScanner.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          FileSystem.layerNoop({
-            readFileString: (path) => {
-              const content = procFiles[path];
-              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
-            },
-          }),
-          Layer.succeed(ProcessRunner.ProcessRunner, {
-            run: (input) =>
-              Effect.succeed(
-                processOutput(
-                  input.command === "lsof"
-                    ? "p4500\ncpython3\nn127.0.0.1:8000\n"
-                    : input.args.includes("-E")
-                      ? `4500 4300 4500 python3 -m http.server ${PortScanner.AGENT_THREAD_ENV}=thread-agent COMMAND_ID=call-1\n`
-                      : `4300 ${process.pid}\n`,
-                ),
-              ),
-          }),
-          Layer.succeed(HostProcess.Platform, platform),
-          FetchHttpClient.layer,
-        ),
-      ),
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
     );
-
-    return Effect.gen(function* () {
-      const scanner = yield* PortScanner.PortDiscovery;
-      yield* scanner.watchAgentCommandStops({
-        variable: "COMMAND_ID",
-        onStop: () => Effect.void,
-        onStopAbandoned: () => Effect.void,
-      });
-      expect(
-        yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("thread-agent")])),
-      ).toBe(true);
-    }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
 
@@ -1195,6 +1168,13 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                 );
               }
               if (input.command.endsWith("powershell.exe")) {
+                const script = Buffer.from(input.args.at(-1) ?? "", "base64").toString("utf16le");
+                if (script.includes(PortScanner.AGENT_MCP_SERVER_ENV)) {
+                  const requested = (input.stdin ?? "").split(",");
+                  return Effect.succeed(
+                    processOutput(requested.map((pid) => `${pid}\t1\t0\t\tnode`).join("\r\n")),
+                  );
+                }
                 const rows: Record<string, string> = {
                   "4242": reused
                     ? "4242\t1\t0\t\tnode dev-a.js"
