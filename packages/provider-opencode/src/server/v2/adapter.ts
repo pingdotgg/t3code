@@ -4785,6 +4785,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // User servers an unloaded thread failed to remove, retried at shutdown.
     const strandedUserMcp: Array<{ readonly name: string; readonly directory: string }> = [];
+    // OpenCode can start turns in an unloaded thread's session (automations), so T3's server stays until shutdown.
+    const unloadedMcp = new Map<string, { readonly name: string; readonly directory: string }>();
 
     yield* Effect.addFinalizer(() =>
       Effect.forEach(
@@ -4793,6 +4795,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ...(state.mcp === undefined ? [] : [state.mcp]),
             ...state.userMcp,
           ]),
+          ...unloadedMcp.values(),
           ...strandedUserMcp,
         ],
         removeMcp,
@@ -5916,7 +5919,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childOwners.delete(child);
           threads.delete(child);
         }
-        if (state.mcp !== undefined) yield* removeMcp(state.mcp);
+        if (state.mcp !== undefined) {
+          unloadedMcp.set(`${state.mcp.directory}\0${state.mcp.name}`, state.mcp);
+        }
         strandedUserMcp.push(
           ...(yield* Effect.filter(
             state.userMcp,

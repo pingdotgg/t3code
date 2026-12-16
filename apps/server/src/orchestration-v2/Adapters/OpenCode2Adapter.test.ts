@@ -2777,16 +2777,28 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       const mcp = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcp.clear(threadId));
       yield* setMcpSession(mcp);
-      // No mcp.remove is scripted: the replay rejects one the unload sends.
-      const { thread, session } = yield* openResumed([
-        ...req("mcp.add", "<any>"),
-        ...promptSeq(),
-        execOk(),
-      ]);
+      const server = "t3-code-c26f2f1fb6fbbcc2";
+      let mcpCalls = 0;
+      // The only mcp.remove is the adapter's shutdown, after the unload.
+      const { thread, session } = yield* openResumed(
+        [
+          ...req("mcp.add", "<any>"),
+          ...promptSeq(),
+          execOk(),
+          ...req("mcp.remove", { server, "location[directory]": WORK }),
+        ],
+        {
+          beforeResponse: (path) =>
+            Effect.sync(() => {
+              if (path === `/api/experimental/mcp/${server}`) mcpCalls += 1;
+            }),
+        },
+      );
       const started = yield* thread.startTurn("hi").pipe(Effect.forkScoped);
       yield* TestClock.adjust("250 millis");
       assert.equal((yield* (yield* Fiber.join(started)).awaitTerminal()).status, "completed");
       yield* session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      assert.equal(mcpCalls, 1);
     }),
   );
 
