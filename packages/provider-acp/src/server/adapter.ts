@@ -2130,6 +2130,8 @@ interface ActiveAcpTurn {
     }
   >;
   interrupted: boolean;
+  /** The prompt returned without failing and its roster scan has not been applied yet. */
+  promptSettling: boolean;
   /** Done when Stop interrupts the turn, so a roster scan in flight is abandoned. */
   readonly stopRequested: Deferred.Deferred<void>;
   finalized: boolean;
@@ -11731,6 +11733,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
             if (!stillCurrent()) return;
+            // Prompt settlement decides how the turn ends once its roster scan is applied.
+            if (context.promptSettling) return;
             // A roster scan in flight may be about to report a subagent back at work.
             const reconcile = context.outlivingSubagentReconcile;
             if (reconcile !== undefined) {
@@ -12506,6 +12510,68 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.appContextOffered = settle.appContext.before;
             }
           };
+          const settleReconciledPrompt = Effect.fnUntraced(function* (
+            status: "completed" | "cancelled" | "interrupted" | "failed",
+            outlivingSubagents: OutlivingSubagentsRead | undefined,
+          ) {
+            yield* applyOutlivingSubagentsRead(context, outlivingSubagents);
+            if (context.finalized) return;
+            const deferredBackgroundWork =
+              defersFinalizeForBackgroundWork &&
+              !context.interrupted &&
+              hasDeferredBackgroundWork(context);
+            const pendingReply =
+              !deferredBackgroundWork &&
+              defersFinalizeForBackgroundWork &&
+              status === "completed" &&
+              !context.interrupted &&
+              flavor.hasPendingReply !== undefined
+                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                : false;
+            const pendingSteerReply =
+              !pendingReply &&
+              deferredBackgroundWork &&
+              status === "completed" &&
+              !context.interrupted &&
+              context.pendingPromptSteers.length > 0 &&
+              flavor.hasPendingReply !== undefined
+                ? yield* flavor.hasPendingReply(context.nativeThreadId)
+                : false;
+            if (context.finalized) return;
+            if (deferredBackgroundWork || pendingReply) {
+              if (!pendingReply && !pendingSteerReply) {
+                yield* settlePendingPromptSteers(context, status);
+              }
+              yield* closeTextStreams(context);
+              yield* schedulePostSettleHoldExpiry(context);
+              if (pendingReply || pendingSteerReply) {
+                context.replyOpen = true;
+                context.steerBoundary?.onReplyResumed?.();
+                if (pendingReply) yield* scheduleDeferredFinalize(context);
+              }
+              yield* options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void;
+              return;
+            }
+            if (status === "cancelled") {
+              // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
+              context.promptSettled = true;
+              context.promptSettledStatus = status;
+              const generation = context.backgroundFinalizeGeneration;
+              yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    context.finalized || context.backgroundFinalizeGeneration !== generation
+                      ? Effect.void
+                      : finalizeTurn(context, status),
+                  ),
+                ),
+                Effect.forkIn(sessionScope),
+                Effect.asVoid,
+              );
+              return;
+            }
+            yield* finalizeTurn(context, status);
+          });
           return Effect.acquireUseRelease(
             Effect.sync(() => {
               const pending = {};
@@ -12532,17 +12598,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               }),
             ),
             Effect.tap(() => options.testHooks?.afterPromptWireSettled?.() ?? Effect.void),
-            // Scanned before the callback permit, which permissions, updates and Stop all wait on.
             Effect.flatMap((result) =>
-              Effect.gen(function* () {
-                const outlivingSubagents =
-                  context.finalized || followsAgentWorkState || superseded()
-                    ? undefined
-                    : yield* readOutlivingSubagents(context);
-                return { result, outlivingSubagents };
-              }),
-            ),
-            Effect.flatMap(({ result, outlivingSubagents }) =>
               runRuntimeCallbackAtGeneration(
                 settle.generation,
                 Effect.gen(function* () {
@@ -12686,67 +12742,37 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     });
                     return;
                   }
-                  yield* applyOutlivingSubagentsRead(context, outlivingSubagents);
-                  if (context.finalized) return;
-                  const deferredBackgroundWork =
-                    defersFinalizeForBackgroundWork &&
-                    !context.interrupted &&
-                    hasDeferredBackgroundWork(context);
-                  const pendingReply =
-                    !deferredBackgroundWork &&
-                    defersFinalizeForBackgroundWork &&
-                    status === "completed" &&
-                    !context.interrupted &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
-                      : false;
-                  const pendingSteerReply =
-                    !pendingReply &&
-                    deferredBackgroundWork &&
-                    status === "completed" &&
-                    !context.interrupted &&
-                    context.pendingPromptSteers.length > 0 &&
-                    flavor.hasPendingReply !== undefined
-                      ? yield* flavor.hasPendingReply(context.nativeThreadId)
-                      : false;
-                  if (context.finalized) return;
-                  if (deferredBackgroundWork || pendingReply) {
-                    if (!pendingReply && !pendingSteerReply) {
-                      yield* settlePendingPromptSteers(context, status);
-                    }
-                    yield* closeTextStreams(context);
-                    yield* schedulePostSettleHoldExpiry(context);
-                    if (pendingReply || pendingSteerReply) {
-                      context.replyOpen = true;
-                      context.steerBoundary?.onReplyResumed?.();
-                      if (pendingReply) yield* scheduleDeferredFinalize(context);
-                    }
-                    yield* (
-                      options.testHooks?.afterPromptSettledWithBackgroundWork?.() ?? Effect.void
-                    );
+                  if (flavor.subagentsOutlivingPrompt === undefined) {
+                    yield* settleReconciledPrompt(status, undefined);
                     return;
                   }
-                  if (status === "cancelled") {
-                    // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
-                    context.promptSettled = true;
-                    context.promptSettledStatus = status;
-                    const generation = context.backgroundFinalizeGeneration;
-                    yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
-                      Effect.andThen(
-                        Effect.suspend(() =>
-                          context.finalized || context.backgroundFinalizeGeneration !== generation
-                            ? Effect.void
-                            : finalizeTurn(context, status),
-                        ),
-                      ),
-                      Effect.forkIn(sessionScope),
-                      Effect.asVoid,
-                    );
-                    return;
-                  }
-                  yield* finalizeTurn(context, status);
+                  // Failures are reported above; only the rest waits for the roster, off this permit.
+                  context.promptSettling = true;
+                  return status;
                 }),
               ).pipe(
+                Effect.flatMap((settled) => {
+                  const status = Option.getOrUndefined(settled);
+                  if (typeof status !== "string") return Effect.void;
+                  return readOutlivingSubagents(context).pipe(
+                    Effect.flatMap((outlivingSubagents) =>
+                      runRuntimeCallbackAtGeneration(
+                        settle.generation,
+                        Effect.suspend(() => {
+                          context.promptSettling = false;
+                          return context.finalized || superseded()
+                            ? Effect.void
+                            : settleReconciledPrompt(status, outlivingSubagents);
+                        }),
+                      ),
+                    ),
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        context.promptSettling = false;
+                      }),
+                    ),
+                  );
+                }),
                 Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
                 Effect.asVoid,
               ),
@@ -13037,6 +13063,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               earlyInjectedReportObserved: false,
               plans: new Map(),
               interrupted: false,
+              promptSettling: false,
               stopRequested: yield* Deferred.make<void>(),
               finalized: false,
               finalizedStatus: null,

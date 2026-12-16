@@ -2628,13 +2628,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
                 yield* Deferred.await(promptCancelled);
                 return { stopReason: "cancelled" as const };
               }
-              return END_TURN;
+              return promptCount === 5 ? { stopReason: "refusal" as const } : END_TURN;
             }),
           },
           flavorOverrides: {
             outlivingSubagentsAtWork: () =>
               Effect.gen(function* () {
-                if (gateSettlementRead && promptCount === 4) {
+                if (gateSettlementRead && promptCount >= 4) {
                   gateSettlementRead = false;
                   yield* Deferred.succeed(readEntered, undefined);
                   yield* Deferred.await(releaseRead);
@@ -2732,6 +2732,13 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* Deferred.await(readEntered);
         yield* settling.interrupt({ requestRuntimeRestart: true });
         assert.equal((yield* settling.awaitTerminal()).status, "interrupted");
+        yield* Deferred.succeed(releaseRead, undefined);
+
+        // A prompt the agent refused fails at once; it has no roster to wait for.
+        yield* resetReadGate;
+        gateSettlementRead = true;
+        const refused = yield* agy.thread.startTurn("refused");
+        assert.equal((yield* refused.awaitTerminal()).status, "failed");
         yield* Deferred.succeed(releaseRead, undefined);
       }).pipe(Effect.provide(layerSession)),
   );
