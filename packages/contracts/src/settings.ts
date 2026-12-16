@@ -2091,7 +2091,7 @@ export interface ReportedProvider {
  * This client retires the legacy Grok driver. An older server can still have it
  * signed in and ready. That snapshot outranks the retirement.
  */
-export const reportedLegacyGrokStillRuns = (provider: ReportedProvider): boolean =>
+const reportedLegacyGrokStillRuns = (provider: ReportedProvider): boolean =>
   provider.driver === "grok" &&
   provider.enabled &&
   provider.installed &&
@@ -2112,11 +2112,13 @@ export const resolveReportedProviderEnabled = (
       ? undefined
       : settings.projectSettingsOverrides[projectId]?.providerInstances?.[provider.instanceId]
           ?.enabled;
-  if (override === false) return false;
+  if (override !== undefined) return override;
   const instance = Object.hasOwn(settings.providerInstances, provider.instanceId)
     ? settings.providerInstances[provider.instanceId]
     : undefined;
-  return instance?.enabled !== false;
+  return (
+    instance?.enabled !== false && providerInstanceConfigEnabledFlag(instance?.config) !== false
+  );
 };
 
 /** The text generator a selection names, if any; it takes precedence over a provider instance. */

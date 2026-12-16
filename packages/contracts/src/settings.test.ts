@@ -276,59 +276,40 @@ describe("ServerSettings project overrides across versions", () => {
 describe("resolveReportedProviderEnabled", () => {
   const instanceId = ProviderInstanceId.make("grok");
   const projectId = ProjectId.make("project-a");
+  const grok = { driver: ProviderDriverKind.make("grok"), enabled: true };
+  const settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: { [instanceId]: grok },
+  };
+  // Older servers omit `availability`.
   const live = {
     instanceId,
     driver: "grok",
     enabled: true,
     installed: true,
-    availability: "available" as const,
     auth: { status: "authenticated" },
   };
-  const settings: ServerSettings = {
-    ...DEFAULT_SERVER_SETTINGS,
-    providerInstances: {
-      [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
-    },
-  };
 
-  it("keeps legacy Grok selectable when an older server still runs it", () => {
-    expect(resolveProjectProviderInstanceEnabled(settings, null, instanceId)).toBe(false);
+  it("keeps a legacy Grok an older server still runs selectable", () => {
     expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
     expect(
       resolveReportedProviderEnabled(settings, null, {
-        instanceId: live.instanceId,
-        driver: live.driver,
-        enabled: live.enabled,
-        installed: live.installed,
-        auth: live.auth,
-      }),
-    ).toBe(true);
-  });
-
-  it("leaves retired Grok off when the server no longer runs it", () => {
-    expect(
-      resolveReportedProviderEnabled(settings, null, {
         ...live,
-        enabled: false,
         installed: false,
         availability: "unavailable",
       }),
     ).toBe(false);
   });
 
-  it("still honors an off switch and a project override for a live Grok server", () => {
-    expect(
+  it("still honors every off switch for a live legacy Grok", () => {
+    const off = (instance: ServerSettings["providerInstances"][ProviderInstanceId]) =>
       resolveReportedProviderEnabled(
-        {
-          ...settings,
-          providerInstances: {
-            [instanceId]: { driver: ProviderDriverKind.make("grok"), enabled: false },
-          },
-        },
+        { ...settings, providerInstances: { [instanceId]: instance } },
         null,
         live,
-      ),
-    ).toBe(false);
+      );
+    expect(off({ ...grok, enabled: false })).toBe(false);
+    expect(off({ driver: grok.driver, config: { enabled: false } })).toBe(false);
     expect(
       resolveReportedProviderEnabled(
         {

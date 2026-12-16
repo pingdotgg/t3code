@@ -16,7 +16,6 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
-  resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
@@ -86,37 +85,15 @@ function providerDisplayLabel(provider: {
 
 function isProviderEnabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | {
-        readonly instanceId: ModelSelection["instanceId"];
-        readonly driver?: string;
-        readonly enabled: boolean;
-        readonly installed?: boolean;
-        readonly availability?: "available" | "unavailable";
-        readonly auth?: { readonly status: string };
-      }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   projectId: ProjectId | null,
 ): boolean {
   if (!provider) {
     return false;
   }
-  if (!config?.settings) return provider.enabled;
-  if (
-    provider.driver === undefined ||
-    provider.installed === undefined ||
-    provider.auth === undefined
-  ) {
-    return resolveProjectProviderInstanceEnabled(config.settings, projectId, provider.instanceId);
-  }
-  return resolveReportedProviderEnabled(config.settings, projectId, {
-    instanceId: provider.instanceId,
-    driver: provider.driver,
-    enabled: provider.enabled,
-    installed: provider.installed,
-    availability: provider.availability,
-    auth: provider.auth,
-  });
+  return config?.settings
+    ? resolveReportedProviderEnabled(config.settings, projectId, provider)
+    : provider.enabled;
 }
 
 function isProjectDisabledOverride(
@@ -135,9 +112,7 @@ function isProjectDisabledOverride(
 
 function isDisabledForProject(
   config: T3ServerConfig | null | undefined,
-  provider:
-    | { readonly instanceId: ModelSelection["instanceId"]; readonly enabled: boolean }
-    | undefined,
+  provider: T3ServerConfig["providers"][number] | undefined,
   instanceId: ModelSelection["instanceId"],
   projectId: ProjectId | null,
 ): boolean {

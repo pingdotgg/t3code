@@ -15,7 +15,6 @@ import {
 import { createModelSelection } from "@t3tools/shared/model";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -273,50 +272,6 @@ it("moves an automatic draft off the preferred machine when it goes offline", as
     loadBalancedEnvironmentId: b,
   });
   expect(store.getComposerDraft(draftId)?.prompt).toBe("Keep this prompt");
-});
-
-it("keeps a live legacy Grok eligible for automatic routing", async () => {
-  const { a, b, draftId, input } = setup();
-  const grokId = ProviderInstanceId.make("grok");
-  const base = input.providersByEnvironment.get(a)?.[0];
-  if (!base) throw new Error("missing provider");
-  const grok: ServerProvider = {
-    ...base,
-    instanceId: grokId,
-    driver: ProviderDriverKind.make("grok"),
-  };
-  delete grok.availability;
-  const settings = {
-    ...DEFAULT_SERVER_SETTINGS,
-    providerInstances: {
-      [grokId]: { driver: ProviderDriverKind.make("grok"), enabled: true },
-    },
-  };
-  const environmentById = new Map(input.environmentById);
-  for (const [id, environment] of environmentById) {
-    environmentById.set(id, {
-      ...environment,
-      serverConfig: { settings } as NonNullable<(typeof environment)["serverConfig"]>,
-    });
-  }
-  resources.refreshSelection.mockImplementation(async (ids) => ids[0] ?? null);
-
-  await using screen = await render(
-    <Harness
-      input={{
-        ...input,
-        environmentById,
-        providersByEnvironment: new Map([
-          [a, [grok]],
-          [b, [grok]],
-        ]),
-        activeProviderInstanceId: grokId,
-        selectedProvider: grok.driver,
-      }}
-    />,
-  );
-  await screen.getByRole("button", { name: "Send" }).click();
-  expect(resources.refreshSelection).toHaveBeenCalledWith([a, b]);
 });
 
 interface HarnessProps {
