@@ -226,6 +226,8 @@
   "cb27bf7770f47446": "Confiar y usar",
   "0b5b18ce5695dd0c": "Ha cambiado la identidad del servidor de la interfaz",
   "15966797423d9820": "¿Confías en este servidor de interfaz?",
+  "9efd067b0f0bee1e": "Miniventana de agentes",
+  "db3cdd00fc8a7839": "Mostrar Biscuit Code",
   "b98a6454af6f04d4": "Con HTTP sin cifrar, otras personas pueden ver tu código y el tráfico de recarga en caliente. Usa HTTPS o Tailscale en redes compartidas.",
   "4a406815f8830c75": "Compara esta huella con la que aparece en el terminal del servidor. Continúa solo si coinciden y confías en la red.",
   "45e4a6de6b15817b": "Sin sugerencias",

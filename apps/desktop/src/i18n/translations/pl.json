@@ -222,6 +222,8 @@
   "cb27bf7770f47446": "Zaufaj i użyj",
   "0b5b18ce5695dd0c": "Zmieniła się tożsamość serwera interfejsu",
   "15966797423d9820": "Ufać temu serwerowi interfejsu?",
+  "9efd067b0f0bee1e": "Mini okno agentów",
+  "db3cdd00fc8a7839": "Pokaż Biscuit Code",
   "b98a6454af6f04d4": "Nieszyfrowany protokół HTTP może ujawnić Twój kod i ruch związany z przeładowywaniem na żywo. W sieciach współdzielonych korzystaj z HTTPS lub Tailscale.",
   "4a406815f8830c75": "Porównaj ten odcisk klucza z widocznym w terminalu serwera. Kontynuuj tylko wtedy, gdy są zgodne i ufasz sieci.",
   "45e4a6de6b15817b": "Brak podpowiedzi",

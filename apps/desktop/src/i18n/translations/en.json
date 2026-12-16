@@ -221,6 +221,8 @@
   "cb27bf7770f47446": "Trust and Use",
   "0b5b18ce5695dd0c": "The frontend server identity has changed",
   "15966797423d9820": "Trust this frontend server?",
+  "9efd067b0f0bee1e": "Agents mini window",
+  "db3cdd00fc8a7839": "Show Biscuit Code",
   "b98a6454af6f04d4": "Plain HTTP can expose your code and hot reload traffic. Use HTTPS or Tailscale on shared networks.",
   "4a406815f8830c75": "Compare this fingerprint with the one printed in the server terminal. Only continue if they match and you trust the network.",
   "45e4a6de6b15817b": "No suggestions",
