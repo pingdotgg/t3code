@@ -128,7 +128,7 @@ export function LinkSeveralEnvironmentsDialog({
   );
   const canLinkBack = (machine: { readonly environmentId: EnvironmentId }) =>
     linkBack.offerFor(machine.environmentId).kind === "offered";
-  const backOffered = linkBack.source !== null && selectable.some(canLinkBack);
+  const backSource = selectable.some(canLinkBack) ? linkBack.automaticSource : null;
   const oneWayOnly = chosen.filter((machine) => !canLinkBack(machine)).length;
   const busy = linking.size > 0;
   const summary = linkBatchSummary(outcomes);
@@ -170,10 +170,10 @@ export function LinkSeveralEnvironmentsDialog({
           ? Result.succeed(result.value)
           : Result.fail(squashAtomCommandFailure(result));
       },
-      ...(alsoLinkBack && linkBack.source !== null
+      ...(alsoLinkBack && backSource !== null
         ? {
             back: {
-              source: linkBack.source,
+              source: backSource,
               targets: new Set(chosen.filter(canLinkBack).map((machine) => machine.environmentId)),
               link: async (targetId, input) => {
                 const result = await linkOn({ environmentId: targetId, input });
@@ -391,7 +391,7 @@ export function LinkSeveralEnvironmentsDialog({
               </p>
             ) : null}
             <LinkAccessPicker value={access} onChange={setAccess} disabled={busy} />
-            {backOffered && sourceLabel !== undefined ? (
+            {backSource !== null && sourceLabel !== undefined ? (
               <label className="flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default">
                 <Checkbox
                   checked={alsoLinkBack}

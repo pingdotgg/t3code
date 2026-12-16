@@ -10,6 +10,8 @@ import {
   linkThroughRoutes,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
+import { parseUrl } from "@t3tools/shared/url";
 import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -143,6 +145,18 @@ export function useLinkThroughRoutes(sourceId: EnvironmentId, enabled: boolean) 
   });
 }
 
+// PeerLinks rejects plain HTTP outside Tailscale, even on a LAN the client itself can use.
+export const hasPeerLinkAddress = (urls: ReadonlyArray<string>) =>
+  urls.some((url) => {
+    const parsed = parseUrl(url);
+    return (
+      parsed !== null &&
+      !isLocalLoopbackHost(parsed.hostname) &&
+      (parsed.protocol === "https:" ||
+        (parsed.protocol === "http:" && isTailnetHost(parsed.hostname)))
+    );
+  });
+
 const NOT_OFFERED: LinkBackOffer = { kind: "hidden" };
 
 /**
@@ -199,7 +213,8 @@ export function useLinkBackOffers(
     );
   }
   return {
-    source: source ?? null,
+    // Only the single-link dialog can ask for a reverse address and a fresh code.
+    automaticSource: source && hasPeerLinkAddress(source.urls) ? source : null,
     offerFor: (targetId: EnvironmentId | null): LinkBackOffer =>
       (targetId === null ? undefined : offers.get(targetId)) ?? NOT_OFFERED,
   };

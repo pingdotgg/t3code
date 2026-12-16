@@ -2,6 +2,7 @@ import { ANOTHER_ADDRESS } from "@t3tools/client-runtime/link-request";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import { AsyncResult } from "effect/reactivity";
 import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -14,8 +15,10 @@ const mocks = vi.hoisted(() => ({
   link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   through: { allowed: false },
+  mint: vi.fn(),
 }));
 
+vi.mock(import("~/state/peerPairingCode"), () => ({ mintPairingCodeOn: mocks.mint }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
@@ -26,6 +29,15 @@ vi.mock(import("~/state/use-atom-command"), async (original) => ({
 vi.mock(import("~/state/peerLinks"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
+  const machine = (id: string) => ({
+    environmentId: id,
+    label: id === "mac" ? "Studio" : "Workstation",
+    machine: "server",
+    connected: true,
+    linked: false,
+    saved: { enabled: true, connection: { phase: "connected" } },
+    urls: id === "mac" ? ["http://192.168.1.10:3773/"] : ["https://workstation.example.com/"],
+  });
   const denied = Atom.make(false);
   const allowed = Atom.make(true);
   return {
@@ -37,20 +49,25 @@ vi.mock(import("~/state/peerLinks"), async (original) => {
         permissionAtom: () => (mocks.through.allowed ? allowed : denied),
       },
     },
-    useLinkableMachines: (() => []) as never,
+    useLinkableMachines: ((id: string) => [machine(id === "mac" ? "vm" : "mac")]) as never,
     useLinkThroughRoutes: (() => new Map()) as never,
-    useLinkBackOffers: (() => ({ source: null, offerFor: () => ({ kind: "none" }) })) as never,
+    useLinkBackOffers: ((id: string) => ({
+      automaticSource: null,
+      offerFor: (target: string | null) => ({
+        kind: id === "mac" && target === "vm" ? "offered" : "hidden",
+      }),
+    })) as never,
   };
 });
 vi.mock(import("~/state/environments"), async (original) => ({
   ...(await original()),
   useEnvironment: ((environmentId: string | null) =>
-    environmentId === "nucbox" ? { environmentId, label: "nucbox" } : null) as never,
+    environmentId === null ? null : { environmentId, label: environmentId }) as never,
 }));
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
-  usePreparedConnection: (() => Option.none()) as never,
-  useEnvironmentScope: (() => false) as never,
+  usePreparedConnection: (() => Option.some({})) as never,
+  useEnvironmentScope: (() => true) as never,
 }));
 
 import { LinkEnvironmentDialog, type LinkEnvironmentPrefill } from "./LinkedEnvironmentsSettings";
@@ -65,6 +82,7 @@ const through = {
 };
 
 function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
+  mocks.mint.mockReset().mockResolvedValue(Result.succeed("AUTOMATIC"));
   mocks.link.mockReset();
   // Settles as a cancelled link, so the dialog stays quiet once the request is seen.
   mocks.link.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
@@ -100,6 +118,36 @@ const linkInput = () =>
   (mocks.link.mock.calls[0]![0] as { readonly input: Record<string, unknown> }).input;
 
 describe("LinkEnvironmentDialog", () => {
+  it("keeps the first link and asks for the return address before sending a second code", async () => {
+    await using _screen = await renderDialog({ choice: vmId, address: "" });
+    mocks.link.mockResolvedValueOnce(
+      AsyncResult.success({ environmentId: vmId, label: "Workstation" }),
+    );
+    const link = page.getByRole("button", { name: "Link", exact: true });
+    const address = page.getByPlaceholder("https://box.example.ts.net");
+    await userEvent.click(page.getByRole("checkbox"));
+    await userEvent.click(link);
+    await expect.element(address).toBeVisible();
+    expect(mocks.mint).toHaveBeenCalledOnce();
+    expect(mocks.mint).toHaveBeenCalledWith(vmId, "approval-required");
+    expect(mocks.link).toHaveBeenCalledOnce();
+    await userEvent.fill(address, "https://studio.example.com");
+    await userEvent.fill(page.getByPlaceholder("Paste the code"), "RETURN");
+    await userEvent.click(link);
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledTimes(2));
+    expect(mocks.link.mock.calls[1]![0]).toEqual({
+      environmentId: vmId,
+      input: {
+        url: "https://studio.example.com",
+        expectedEnvironmentId: sourceId,
+        expectedLabel: "Studio",
+        pairingCode: "RETURN",
+        access: "approval-required",
+      },
+    });
+    expect(mocks.mint).toHaveBeenCalledOnce();
+  });
+
   it("links a map machine at its reported address only if that address answers as it", async () => {
     await using _screen = await renderDialog();
 
