@@ -125,12 +125,16 @@ const SKILL_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
+// `:skill-name` expands a local skill into prompt text; `:` alone or before a letter, digit, `_` or `-`.
+const COLON_SKILL_TRIGGER_PATTERN = /^:(?=[\p{L}\p{N}_-]|$)(\S*)$/u;
+
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
 export function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
-  const match = SKILL_TRIGGER_PATTERN.exec(token);
+  const colonMatch = COLON_SKILL_TRIGGER_PATTERN.exec(token);
+  const match = colonMatch ?? SKILL_TRIGGER_PATTERN.exec(token);
   if (!match) return undefined;
   const query = match[1] ?? "";
-  if (isCurrencyAmountQuery(query)) return null;
+  if (!colonMatch && isCurrencyAmountQuery(query)) return null;
   return {
     kind: "skill" as const,
     query,
