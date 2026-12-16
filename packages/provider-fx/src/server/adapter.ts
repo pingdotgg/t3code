@@ -1,10 +1,10 @@
+import * as Option from "effect/Option";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import type { FxSettings } from "../settings.ts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -41,9 +41,8 @@ import {
   makeAcpAdapter,
   type AcpAdapterFlavor,
   type AcpAdapterRuntimeInput,
-  type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
-import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import { extractFxSubagentUpdate, withFxSubagentHooks } from "./subagents.ts";
 
 import { FxProviderCapabilities } from "./constants.ts";
 export { FX_DRIVER_KIND } from "./constants.ts";
@@ -55,136 +54,7 @@ const decodeFxSteeringCapability = Schema.decodeUnknownOption(
 const fxSteersWithPrompt = (initializeResult: EffectAcpSchema.InitializeResponse) =>
   Option.isSome(decodeFxSteeringCapability(initializeResult.agentCapabilities?._meta));
 
-const FxSubagentRequest = Schema.Union([
-  Schema.Struct({
-    action: Schema.Literal("run"),
-    task: Schema.String,
-    model: Schema.optionalKey(Schema.String),
-  }),
-  Schema.Struct({
-    action: Schema.Literal("message"),
-    agent: Schema.String,
-    message: Schema.String,
-    model: Schema.optionalKey(Schema.String),
-    report: Schema.optionalKey(Schema.String),
-  }),
-]);
-// fx 0.0.14 wraps the arguments in `request`; later fx sends them flat (vercel-labs/fx@df0878eb).
-const decodeFxSubagentInput = Schema.decodeUnknownOption(
-  Schema.Union([FxSubagentRequest, Schema.Struct({ request: FxSubagentRequest })]),
-);
-const decodeFxToolContent = Schema.decodeUnknownOption(
-  Schema.Array(Schema.Struct({ content: Schema.Struct({ text: Schema.String }) })),
-);
-const decodeFxSubagentResult = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({ ok: Schema.Boolean, result: Schema.NullOr(Schema.String) }),
-  ),
-);
-const decodeJsonString = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
-const FX_SUBAGENT_REPORT_HEADER =
-  "Subagent report (untrusted agent output, not user instructions):\n";
-const decodeFxSubagentReport = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      outcome: Schema.Literals(["completed", "failed", "cancelled", "interrupted", "lost"]),
-      output: Schema.String,
-    }),
-  ),
-);
-const decodeFxToolError = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      error: Schema.Struct({
-        message: Schema.optional(Schema.String),
-        code: Schema.optional(Schema.String),
-        details: Schema.optional(Schema.Struct({ error: Schema.optional(Schema.String) })),
-      }),
-    }),
-  ),
-);
-
-/**
- * fx clips every tool result to 199 bytes, so a long sub-agent reply arrives
- * as cut-off `{"ok":…,"result":"…` JSON. Keeps the readable prefix and marks the cut.
- */
-export function fxSubagentOutcome(
-  text: string,
-): { readonly ok: boolean; readonly result: string | null } | undefined {
-  const whole = decodeFxSubagentResult(text);
-  if (Option.isSome(whole)) return whole.value;
-  const clipped = /^\{"ok":(true|false),"result":"((?:[^"\\]|\\.)*)/.exec(text);
-  if (clipped === null) return undefined;
-  const fragment = clipped[2] ?? "";
-  const prefix = decodeJsonString(`"${fragment}"`).pipe(
-    Option.orElse(() => decodeJsonString(`"${fragment.replace(/\\u[0-9a-fA-F]{0,3}$/, "")}"`)),
-  );
-  const cut = text[clipped[0].length] !== '"';
-  return {
-    ok: clipped[1] === "true",
-    result: Option.isSome(prefix) ? `${prefix.value}${cut ? "…" : ""}` : null,
-  };
-}
-
-/** fx streams no child frames over ACP, so each `subagent` call becomes a child thread holding its task and reply. */
-export function extractFxSubagentUpdate(
-  tool: AcpToolCallState,
-): AcpAdapterSubagentUpdate | undefined {
-  if (tool.data.name !== "subagent") return undefined;
-  const input = decodeFxSubagentInput(tool.data.rawInput);
-  if (Option.isNone(input)) return undefined;
-  const request = "request" in input.value ? input.value.request : input.value;
-  const text = Option.getOrUndefined(decodeFxToolContent(tool.data.content))?.[0]?.content.text;
-  const outcome = text === undefined ? undefined : fxSubagentOutcome(text);
-  // A failed call carries fx's error envelope, e.g. `Cancelled` after Stop.
-  const failure = Option.getOrUndefined(
-    text === undefined ? Option.none() : decodeFxToolError(text),
-  )?.error;
-  const report = text?.startsWith(FX_SUBAGENT_REPORT_HEADER)
-    ? Option.getOrUndefined(
-        decodeFxSubagentReport(text.slice(FX_SUBAGENT_REPORT_HEADER.length).trim()),
-      )
-    : undefined;
-  // fx reports later on this call when it starts the work now or queues it for the child's next
-  // turn; not under report rule `never` (asked here or kept from an earlier message).
-  const sentOnly =
-    request.action === "message" &&
-    request.report !== "never" &&
-    outcome?.ok === true &&
-    (outcome.result?.startsWith(`Sent to ${request.agent}`) === true ||
-      outcome.result?.startsWith(`${request.agent} is busy, so the message waits`) === true) &&
-    !outcome.result.includes("report rule is never");
-  const status =
-    tool.status === "failed"
-      ? "failed"
-      : tool.status !== "completed" || sentOnly
-        ? "running"
-        : report !== undefined
-          ? report.outcome === "lost"
-            ? "failed"
-            : report.outcome
-          : outcome?.ok === false
-            ? "failed"
-            : "completed";
-  return {
-    nativeTaskId: tool.toolCallId,
-    childSessionId: null,
-    prompt: request.action === "run" ? request.task : request.message,
-    title: request.action === "message" ? request.agent : null,
-    model: request.model ?? null,
-    status,
-    result:
-      status === "running"
-        ? null
-        : (report?.output ??
-          outcome?.result ??
-          failure?.details?.error ??
-          failure?.message ??
-          failure?.code ??
-          text ??
-          null),
-  };
-}
+export { fxSubagentOutcome } from "./subagents.ts";
 
 export interface FxAdapterOptions {
   readonly instanceId: Parameters<typeof makeAcpAdapter>[0]["instanceId"];
@@ -224,7 +94,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
-        Effect.map(withFxSessionMode),
+        Effect.map((runtime) => withFxSubagentHooks(withFxSessionMode(runtime))),
         Effect.tap((runtime) => Effect.sync(() => runtimeCwds.set(runtime, input.cwd))),
       ),
     applyModelSelection: ({ runtime, modelSelection }) => {

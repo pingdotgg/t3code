@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { extractFxSubagentUpdate, fxSubagentOutcome } from "./adapter.ts";
+import { extractFxSubagentUpdate, fxSubagentOutcome } from "./subagents.ts";
 
 describe("fx subagent replies", () => {
   it.each([0])("recovers incomplete Unicode escapes after %i literal backslashes", (slashes) => {

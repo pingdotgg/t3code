@@ -27,6 +27,7 @@ import {
   AcpProviderCapabilities,
   type AcpAdapterExtensionContext,
   type AcpAdapterFlavor,
+  type AcpAdapterSubagentUpdate,
   type AcpAdapterOptions,
   type AcpPromptBackgroundActivity,
   acpPerTurnPromptUsage,
@@ -4720,6 +4721,216 @@ describe("AcpAdapter", () => {
         );
       }
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "projects changed full results in the completed-root finalization window once per result",
+    () =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        const finalizationClockRead = yield* Deferred.make<void>();
+        const releaseFinalizationClockRead = yield* Deferred.make<void>();
+        let blockNextClockRead = false;
+        const blockingClock: Clock.Clock = {
+          ...baseClock,
+          currentTimeMillis: Effect.suspend(() => {
+            if (!blockNextClockRead) return baseClock.currentTimeMillis;
+            blockNextClockRead = false;
+            return Deferred.succeed(finalizationClockRead, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFinalizationClockRead)),
+              Effect.andThen(baseClock.currentTimeMillis),
+            );
+          }),
+        };
+        yield* Effect.gen(function* () {
+          const firstChildSessionId = "mock-child-session-finalize-window-first";
+          const secondChildSessionId = "mock-child-session-finalize-window-second";
+          let firstSubagentStatus: "running" | "completed" = "running";
+          let secondSubagentStatus: "waiting" | "completed" = "waiting";
+          let secondSubagentResult: string | null = "SECOND_DONE";
+          const promptSettled = yield* Deferred.make<void>();
+          const nextPromptStarted = yield* Deferred.make<void>();
+          let promptCount = 0;
+          const acp = yield* openAcpHarness({
+            threadId: ThreadId.make("thread-acp-subagent-finalize-window"),
+            continuation: true,
+            testHooks: {
+              afterPromptSettledWithBackgroundWork: () =>
+                Deferred.succeed(promptSettled, undefined).pipe(Effect.asVoid),
+            },
+            flavor: {
+              deferFinalizeForBackgroundWork: true,
+              enablePostSettleContinuation: true,
+              extractSubagentUpdate: (toolCall) => {
+                if (toolCall.toolCallId === "tool-call-generic-1") {
+                  return {
+                    nativeTaskId: "task-finalize-window-first",
+                    prompt: "first background subagent",
+                    title: "first background subagent",
+                    model: null,
+                    status: firstSubagentStatus,
+                    childSessionId: firstChildSessionId,
+                    result: firstSubagentStatus === "completed" ? "FIRST_DONE" : null,
+                    suppressNormalTool: true,
+                  };
+                }
+                if (toolCall.toolCallId === "tool-call-generic-2") {
+                  return {
+                    nativeTaskId: "task-finalize-window-second",
+                    prompt: "second background subagent",
+                    title: "second background subagent",
+                    model: null,
+                    status: secondSubagentStatus,
+                    childSessionId: secondChildSessionId,
+                    result: secondSubagentStatus === "completed" ? secondSubagentResult : null,
+                    suppressNormalTool: true,
+                  } as AcpAdapterSubagentUpdate;
+                }
+                return undefined;
+              },
+            },
+            runtime: {
+              onPrompt: (_p, _o, ctrl) =>
+                ++promptCount === 1
+                  ? emit(
+                      ctrl,
+                      u.tc("tool-call-generic-1", "first background subagent", "other", "pending", {
+                        rawInput: {},
+                      }),
+                      u.tc(
+                        "tool-call-generic-2",
+                        "second background subagent",
+                        "other",
+                        "pending",
+                        { rawInput: {} },
+                      ),
+                    ).pipe(Effect.as(END_TURN))
+                  : Deferred.succeed(nextPromptStarted, undefined).pipe(
+                      Effect.andThen(Effect.never),
+                    ),
+            },
+          });
+          const hasPendingBackgroundWork = acp.harness.session.hasPendingBackgroundWork!;
+          const ctrl = acp.controller();
+          const t1 = yield* acp.thread.startTurn("turn 1");
+          yield* Deferred.await(promptSettled);
+          yield* TestClock.adjust("1 second");
+
+          firstSubagentStatus = "completed";
+          yield* ctrl.emitSessionUpdate(
+            u.tcu("tool-call-generic-1", {
+              title: "first background subagent",
+              kind: "other",
+              status: "completed",
+              rawOutput: { content: "FIRST_DONE" },
+            }),
+          );
+          yield* ctrl.emitSessionUpdate(
+            u.tcu("tool-call-generic-2", {
+              title: "second background subagent",
+              kind: "other",
+              status: "in_progress",
+              rawOutput: {},
+            }),
+          );
+          assert.isTrue(yield* hasPendingBackgroundWork);
+
+          blockNextClockRead = true;
+          const adjustFiber = yield* TestClock.adjust("3 seconds").pipe(Effect.forkScoped);
+          yield* Deferred.await(finalizationClockRead);
+          secondSubagentStatus = "completed";
+          const secondUpdate = (content: string | null) =>
+            u.tcu("tool-call-generic-2", {
+              title: "second background subagent",
+              kind: "other",
+              status: "completed",
+              rawOutput: { content },
+            });
+          yield* ctrl.emitSessionUpdate(secondUpdate("SECOND_DONE"), secondChildSessionId);
+          for (const result of ["SECOND_FULL_RESULT", "SECOND_FULL_RESULT", null]) {
+            secondSubagentResult = result;
+            yield* ctrl.emitSessionUpdate(secondUpdate(result), secondChildSessionId);
+          }
+          yield* Deferred.succeed(releaseFinalizationClockRead, undefined);
+          yield* Fiber.join(adjustFiber);
+          assert.equal((yield* t1.awaitTerminal()).status, "completed");
+
+          yield* ctrl.emitSessionUpdate(
+            u.msgAuth("late-child-message", "LATE_CHILD_ONLY"),
+            secondChildSessionId,
+          );
+          const snapshot = yield* acp.thread.readSnapshot();
+          assert.isFalse(
+            snapshot.messages.some((message) => message.text.includes("LATE_CHILD_ONLY")),
+          );
+          const isSecondResult =
+            (result: string) => (event: ProviderAdapter.ProviderAdapterEvent) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "subagent" &&
+              event.turnItem.result === result;
+          for (const result of ["AFTER_CLEANUP_FULL_RESULT", "AFTER_CLEANUP_FULL_RESULT", null]) {
+            secondSubagentResult = result;
+            yield* ctrl.emitSessionUpdate(secondUpdate(result));
+          }
+          yield* acp.harness.awaitMatchingEvent(isSecondResult("AFTER_CLEANUP_FULL_RESULT"));
+          // Checked before turn 2: its never-settling prompt RPC counts as pending work.
+          assert.isFalse(
+            yield* hasPendingBackgroundWork,
+            "finalize-window terminal must clear the carryover pin",
+          );
+          yield* acp.thread.startTurn("turn 2");
+          yield* Deferred.await(nextPromptStarted);
+          secondSubagentResult = "DURING_NEXT_TURN_FULL_RESULT";
+          yield* ctrl.emitSessionUpdate(secondUpdate(secondSubagentResult));
+          yield* acp.harness.awaitMatchingEvent(isSecondResult("DURING_NEXT_TURN_FULL_RESULT"));
+
+          const observed = acp.harness.events();
+          const results = observed.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "subagent" &&
+            event.turnItem.nativeItemRef?.nativeId === "task-finalize-window-second" &&
+            event.turnItem.status === "completed"
+              ? [event.turnItem.result]
+              : [],
+          );
+          assert.deepEqual(results, [
+            "SECOND_DONE",
+            "SECOND_FULL_RESULT",
+            "AFTER_CLEANUP_FULL_RESULT",
+            "DURING_NEXT_TURN_FULL_RESULT",
+          ]);
+          const childUpdates = observed.flatMap((event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "task-finalize-window-second" &&
+            event.subagent.status === "completed"
+              ? [event.subagent]
+              : [],
+          );
+          assert.deepEqual(
+            childUpdates.map(({ result }) => result),
+            results,
+          );
+          assert.equal(childUpdates[1]?.completedAt, childUpdates[0]?.completedAt);
+          assert.equal(childUpdates[2]?.completedAt, childUpdates[0]?.completedAt);
+          assert.equal(childUpdates[3]?.runId, childUpdates[0]?.runId);
+          assert.equal(childUpdates[3]?.parentNodeId, childUpdates[0]?.parentNodeId);
+          assert.equal(childUpdates[3]?.completedAt, childUpdates[0]?.completedAt);
+          const replies = observed.flatMap((event) =>
+            event.type === "message.updated" &&
+            event.message.threadId === childUpdates[0]?.childThreadId &&
+            event.message.role === "assistant"
+              ? [event.message]
+              : [],
+          );
+          assert.deepEqual(
+            replies.map(({ text }) => text),
+            results,
+          );
+          assert.equal(replies[1]?.id, replies[0]?.id);
+          assert.equal(replies[2]?.id, replies[0]?.id);
+          assert.equal(replies[3]?.id, replies[0]?.id);
+        }).pipe(Effect.provideService(Clock.Clock, blockingClock));
+      }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
