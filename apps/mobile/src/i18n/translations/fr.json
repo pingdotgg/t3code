@@ -14305,7 +14305,6 @@
   "e5e2176f7186dfa4": "Fermer le bot",
   "8d7f717587d4fea0": "Ouvrir le bot",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Choisir la machine du bot",
   "5dbdbf91e2cddabd": "Impossible de démarrer le bot",
   "c179aea432feccf4": "Aucun modèle n’est disponible sur cette machine.",
@@ -14313,5 +14312,5 @@
   "deb0bc25c872b03a": "Démarrage du bot…",
   "8e0d3ef2d381d5f3": "Dossier du bot",
   "4fc83d1c1f8d08dc": "Dossier par défaut",
-  "da9934970180e147": "Le dossier dans lequel le bot travaille. Laissez vide pour utiliser le dossier par défaut."
+  "a146667c98003bd7": "Le dossier dans lequel le bot travaille. Laissez vide pour utiliser le dossier par défaut."
 }

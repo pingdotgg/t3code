@@ -14297,7 +14297,6 @@
   "e5e2176f7186dfa4": "Bot schließen",
   "8d7f717587d4fea0": "Bot öffnen",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Rechner des Bots wählen",
   "5dbdbf91e2cddabd": "Bot konnte nicht gestartet werden",
   "c179aea432feccf4": "Auf diesem Rechner ist kein Modell verfügbar.",
@@ -14305,5 +14304,5 @@
   "deb0bc25c872b03a": "Bot wird gestartet…",
   "8e0d3ef2d381d5f3": "Bot-Ordner",
   "4fc83d1c1f8d08dc": "Standardordner",
-  "da9934970180e147": "Der Ordner, in dem der Bot arbeitet. Leer lassen, um den Standardordner zu verwenden."
+  "a146667c98003bd7": "Der Ordner, in dem der Bot arbeitet. Leer lassen, um den Standardordner zu verwenden."
 }

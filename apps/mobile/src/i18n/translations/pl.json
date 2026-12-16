@@ -15363,7 +15363,6 @@
   "e5e2176f7186dfa4": "Zamknij bota",
   "8d7f717587d4fea0": "Otwórz bota",
   "0cbf3fb2f9d45aad": "Bot",
-  "95255d850826cdb5": ["Bot · ", ["machine"]],
   "5ce81af614a59854": "Wybierz komputer bota",
   "5dbdbf91e2cddabd": "Nie udało się uruchomić bota",
   "c179aea432feccf4": "Na tym komputerze nie ma dostępnego modelu.",
@@ -15371,5 +15370,5 @@
   "deb0bc25c872b03a": "Uruchamianie bota…",
   "8e0d3ef2d381d5f3": "Folder bota",
   "4fc83d1c1f8d08dc": "Folder domyślny",
-  "da9934970180e147": "Folder, w którym pracuje bot. Zostaw puste, aby użyć folderu domyślnego."
+  "a146667c98003bd7": "Folder, w którym pracuje bot. Zostaw puste, aby użyć folderu domyślnego."
 }
