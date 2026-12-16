@@ -64,7 +64,7 @@ function isStorageFullOutput(output: unknown): boolean {
   );
 }
 
-function hasStorageFullCause(cause: unknown): boolean {
+export function hasStorageFullCause(cause: unknown): boolean {
   const seen = new Set<unknown>();
   for (let depth = 0; depth < 16 && cause != null && !seen.has(cause); depth++) {
     seen.add(cause);

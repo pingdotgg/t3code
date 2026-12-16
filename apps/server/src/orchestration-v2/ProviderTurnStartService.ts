@@ -97,6 +97,7 @@ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2M
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
+  hasStorageFullCause,
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
@@ -1544,7 +1545,7 @@ export const layer: Layer.Layer<
           input.willRetry === true &&
           !requiresSignIn &&
           !workspaceMissing &&
-          makeProviderFailure({ cause: failure }).code !== "provider_storage_full"
+          !hasStorageFullCause(failure)
         )
           return yield* failure;
         yield* settleStartFailure({
@@ -1748,7 +1749,7 @@ export const layer: Layer.Layer<
         if (
           input.willRetry === true &&
           !outcomeUnknown(loaded.failure) &&
-          makeProviderFailure({ cause: loaded.failure }).code !== "provider_storage_full"
+          !hasStorageFullCause(loaded.failure)
         ) {
           return yield* loaded.failure;
         }
