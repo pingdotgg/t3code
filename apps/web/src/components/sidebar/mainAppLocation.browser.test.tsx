@@ -94,11 +94,13 @@ describe("main app return location", () => {
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
   });
 
-  it("closes Settings opened over the welcome page back to it", async () => {
+  // Settings › About opens agent setup on /welcome, which links back into Settings.
+  it("closes Settings opened over agent setup back to it", async () => {
     await using screen = await render(<ReturnControls />, { router: THREAD_PATH });
     const router = screen.router!;
     using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
 
+    await settled(router, router.navigate({ href: "/settings/about" }));
     await settled(router, router.navigate({ href: "/welcome#agents:environment-one" }));
     await settled(router, router.navigate({ href: "/settings/general" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
