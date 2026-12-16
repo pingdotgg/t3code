@@ -1136,7 +1136,13 @@ const layerMakeRoutes = Layer.mergeAll(
   // The same activity instance RunExecutionService reports to, by layer memoization.
   Layer.provide(
     ServerBrowser.layer.pipe(
-      Layer.provide(Layer.merge(DesktopBrowserChannel.layer, PreviewAgentActivity.layer)),
+      Layer.provide(
+        Layer.mergeAll(
+          DesktopBrowserChannel.layer,
+          PreviewAgentActivity.layer,
+          ProjectionStoreV2.layer,
+        ),
+      ),
     ),
   ),
   Layer.provide(PreviewBrowser.layer),
@@ -1160,7 +1166,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   Layer.provide(layerServerExtensionHost.pipe(Layer.provideMerge(layerServerSettings))),
-  Layer.provide(PreviewAutomationBroker.layer),
+  Layer.provide(PreviewAutomationBroker.layer.pipe(Layer.provide(ProjectionStoreV2.layer))),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),

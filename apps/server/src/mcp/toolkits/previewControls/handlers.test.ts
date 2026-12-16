@@ -24,9 +24,10 @@ import * as PreviewControlsHandlers from "./handlers.ts";
 import { PreviewControlsToolkit } from "./tools.ts";
 
 it.effect.each([
-  { name: "project opt-in", globalAccess: false, projectAccess: true },
-  { name: "project opt-out", globalAccess: true, projectAccess: false },
-])("list and close respect the credential for a $name", ({ globalAccess, projectAccess }) =>
+  { name: "project opt-in", globalAccess: false, projectAccess: true, bot: false },
+  { name: "project opt-out", globalAccess: true, projectAccess: false, bot: false },
+  { name: "stale bot credential", globalAccess: true, projectAccess: true, bot: true },
+])("list and close respect the credential for a $name", ({ globalAccess, projectAccess, bot }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("preview-controls-project");
     const threadId = ThreadId.make("preview-controls-thread");
@@ -47,7 +48,9 @@ it.effect.each([
         providerInstanceId: ProviderInstanceId.make("codex"),
       },
       client: undefined,
-      capabilities: new Set(effective.enableAgentBrowserAccess ? ["preview"] : []),
+      capabilities: new Set(
+        bot ? ["preview", "bot"] : effective.enableAgentBrowserAccess ? ["preview"] : [],
+      ),
       issuedAt: 0,
     };
     const manager = yield* Preview.make.pipe(
@@ -85,7 +88,7 @@ it.effect.each([
     const closed = yield* toolkit
       .handle("t3_preview_close", { tabId: tab.tabId })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
-    if (projectAccess) {
+    if (projectAccess && !bot) {
       expect(listed.at(-1)?.result).toMatchObject({ sessions: [tab], nextCursor: null });
       expect(closed.at(-1)?.result).toEqual({});
       expect((yield* manager.list({ threadId })).sessions).toEqual([]);

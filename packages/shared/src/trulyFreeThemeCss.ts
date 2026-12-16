@@ -178,7 +178,9 @@ const DARK_DUNES = svgDataUri(
 export const TRULY_FREE_THEME_CSS = [
   `:root { --tf-logo: ${TRULY_FREE_WORDMARK_DATA_URI}; --tf-wm: ${LIGHT_WATERMARK}; --tf-lighthouse: ${LIGHT_LIGHTHOUSE}; --tf-bay: ${LIGHT_BAY_SAILS}; --tf-dunes: ${LIGHT_DUNES}; --tf-sky: linear-gradient(to top, rgba(0,108,216,.065), rgba(9,121,105,.018) 140px, transparent 250px); }`,
   `.dark { --tf-wm: ${DARK_WATERMARK}; --tf-lighthouse: ${DARK_LIGHTHOUSE}; --tf-bay: ${DARK_BAY_SAILS}; --tf-dunes: ${DARK_DUNES}; --tf-sky: linear-gradient(to top, rgba(0,108,216,.11), rgba(32,201,151,.035) 135px, transparent 280px); }`,
-  `[data-workspace-area="conversation"] { background-image: var(--tf-wm), var(--tf-lighthouse), var(--tf-bay), var(--tf-dunes), var(--tf-sky) !important; background-repeat: no-repeat !important; background-position: center 42%, right 5% bottom 0, left 4% bottom 24px, center bottom, center bottom !important; background-size: min(290px, 44%) auto, auto 152px, auto 108px, 100% 132px, 100% 100% !important; }`,
+  // The bot pane spans both gutters and the details card. Paint one scene across it.
+  `[data-bot-pane] [data-chat-workspace], [data-bot-pane] [data-workspace-area="conversation"] { background-color: transparent !important; }`,
+  `[data-bot-pane], [data-workspace-area="conversation"]:not([data-bot-pane] *) { background-image: var(--tf-wm), var(--tf-lighthouse), var(--tf-bay), var(--tf-dunes), var(--tf-sky) !important; background-repeat: no-repeat !important; background-position: center 42%, right 5% bottom 0, left 4% bottom 24px, center bottom, center bottom !important; background-size: min(290px, 44%) auto, auto 152px, auto 108px, 100% 132px, 100% 100% !important; }`,
   `.dark .chat-markdown a { color: #66B2FF; }`,
   `:root:not(.dark) .chat-markdown a { color: #0056B3; }`,
   `.dark [data-slot="sidebar-inner"] { background-color: #1A1E24 !important; background-image: linear-gradient(90deg, #001E57, #006CD8 45%, #4BA3FF 68%, #20C997 88%, #006CD8) !important; background-repeat: no-repeat !important; background-position: top left !important; background-size: 100% 2px !important; }`,

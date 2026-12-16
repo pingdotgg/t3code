@@ -1804,8 +1804,20 @@ describe("PiAdapterV2", () => {
         modelSelection: modelSelection("default"),
         runtimePolicy,
       });
+      // A replacement process must pick up the current grant, even if the original had none.
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-pi-mcp"),
+        threadId: THREAD_ID,
+        providerSessionId: "mcp-session-replacement",
+        providerInstanceId: PI_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer replacement-pi-token",
+        browserToolsAvailable: true,
+      });
       failing.queueState({ sessionFile: "/fake/other-session.jsonl" });
       yield* runtime.resumeThread({ providerThread }).pipe(Effect.flip);
+
+      assert.equal(replacement.lastSpawn().env.T3_MCP_BEARER_TOKEN, "replacement-pi-token");
 
       // The turn's recovery path starts the thread over in a new native session.
       const fresh = yield* runtime

@@ -86,6 +86,7 @@ import type {
 } from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
+import { makeBotBrowserGuard } from "./BotBrowserAccess.ts";
 import * as ServerConfig from "../config.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -774,6 +775,7 @@ const CLIPBOARD_SCRIPT = `(() => {
 })();`;
 
 const make = Effect.gen(function* () {
+  const checkBotBrowser = yield* makeBotBrowserGuard();
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
@@ -2395,15 +2397,19 @@ const make = Effect.gen(function* () {
     return resolveBrowserProfiles([...profiles, ...managedProfiles.values()]);
   };
 
-  const profileStatus = () => {
-    const profiles = knownProfiles();
+  const profileStatus = (botProfile?: BrowserProfile) => {
+    const profiles = botProfile ? [botProfile] : knownProfiles();
     return {
       profiles: profiles.map((profile) => ({
         id: profile.id,
         name: profile.name,
         ...(profile.kind === "incognito" ? { incognito: true } : {}),
       })),
-      ...(reportedProfiles ? { defaultProfileId: reportedProfiles.defaultProfileId } : {}),
+      ...(botProfile
+        ? { defaultProfileId: botProfile.id }
+        : reportedProfiles
+          ? { defaultProfileId: reportedProfiles.defaultProfileId }
+          : {}),
     };
   };
 
@@ -2469,6 +2475,7 @@ const make = Effect.gen(function* () {
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
+    botProfile?: BrowserProfile,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2478,7 +2485,7 @@ const make = Effect.gen(function* () {
         url: null,
         title: null,
         loading: false,
-        ...profileStatus(),
+        ...profileStatus(botProfile),
       };
     }
     const loadError = loadErrorOf(tab);
@@ -2518,7 +2525,11 @@ const make = Effect.gen(function* () {
       viewportSetting: tab.setting,
       ...(viewport ? { viewport } : {}),
       tabs: [...tabs.values()]
-        .filter((candidate) => candidate.threadId === tab.threadId)
+        .filter(
+          (candidate) =>
+            candidate.threadId === tab.threadId &&
+            (!botProfile || candidate.profileId === botProfile.id),
+        )
         .map((candidate) => ({
           tabId: candidate.tabId,
           url: statusUrlOf(candidate),
@@ -2528,7 +2539,7 @@ const make = Effect.gen(function* () {
           visible: isVisible(candidate),
           ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
         })),
-      ...profileStatus(),
+      ...profileStatus(botProfile),
       downloads: tab.downloads.map(({ fileName, path, sizeBytes, url, completedAt }) => ({
         fileName,
         path,
@@ -2992,18 +3003,37 @@ const make = Effect.gen(function* () {
     }
   };
 
+  const checkProfile = (tab: ServerTab | undefined, profile: BrowserProfile | undefined) => {
+    if (profile && tab && tab.profileId !== profile.id)
+      throw new BrowserControlInterrupted({
+        message: "This tab is outside the bot's browser profile.",
+      });
+    return tab;
+  };
+
   const runOperation = async (
     request: PreviewAutomationRequest,
     deadlineMs: number,
   ): Promise<unknown> => {
+    const bot = await runPromise(
+      checkBotBrowser(ThreadId.make(request.threadId), request.agentSessionId),
+    );
+    if (bot === false)
+      throw new BrowserControlInterrupted({ message: "This turn has no bot browser access." });
+    const botProfile = bot && botBrowserProfile(bot);
+    if (botProfile) managedProfiles.set(botProfile.id, botProfile);
     const input = request.input;
     switch (request.operation) {
       case "status":
         return statusWithTitle(
-          request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId)),
+          checkProfile(
+            request.tabId === undefined
+              ? latestThreadTab(request.threadId, request.agentSessionId)
+              : tabs.get(tabKey(request.threadId, request.tabId)),
+            botProfile,
+          ),
           request.agentSessionId,
+          botProfile,
         );
       case "open": {
         if (!request.agentSessionId)
@@ -3011,6 +3041,10 @@ const make = Effect.gen(function* () {
             message: "The agent session is missing. Reconnect the provider.",
           });
         const open = input as PreviewAutomationOpenInput;
+        if (botProfile && open.profileId !== undefined && open.profileId !== botProfile.id)
+          throw new BrowserControlInterrupted({
+            message: "A bot may only open its own browser profile.",
+          });
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
         if (
@@ -3055,8 +3089,11 @@ const make = Effect.gen(function* () {
           found && (request.tabIdExplicit || found.control.agentId === request.agentSessionId)
             ? found
             : undefined;
+        checkProfile(existing, botProfile);
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing
+          ? undefined
+          : (botProfile?.id ?? resolveOpenProfile(open.profileId));
         if (!existing) closeIdleAgentTabs();
         const tab =
           existing ??
@@ -3136,7 +3173,7 @@ const make = Effect.gen(function* () {
                 ).then(constVoid);
             }
             await shown;
-            return statusWithTitle(tab, request.agentSessionId);
+            return statusWithTitle(tab, request.agentSessionId, botProfile);
           },
           deadlineMs,
         );
@@ -3174,10 +3211,12 @@ const make = Effect.gen(function* () {
         }
         // A stop cannot act twice (a retry finds no recording);
         // dropping a late one would leave capture running.
+        checkProfile(tab, botProfile);
         return tab.control.agent(request.agentSessionId ?? "", () => stopRecording(tab));
       }
     }
     const tab = await requireTab(request);
+    checkProfile(tab, botProfile);
     // Closing must unblock an action waiting on a dialog, without queueing behind it.
     if (request.operation === "close") {
       if (tab.control.agentId === null)
@@ -3209,7 +3248,7 @@ const make = Effect.gen(function* () {
         });
       const { accept, promptText, authChallengeId } = response;
       await resolveDialog(tab, { accept, promptText, authChallengeId });
-      return statusWithTitle(tab, request.agentSessionId);
+      return statusWithTitle(tab, request.agentSessionId, botProfile);
     }
     const agentSessionId = request.agentSessionId!;
 
@@ -3220,7 +3259,7 @@ const make = Effect.gen(function* () {
             message: "A browser dialog is pending. Read preview_status.",
             reason: "dialogPending",
           });
-        return executeTabOperation(tab, request, deadlineMs);
+        return executeTabOperation(tab, request, deadlineMs, botProfile);
       });
     }
     return tab.control.agent(
@@ -3236,7 +3275,7 @@ const make = Effect.gen(function* () {
         tab.agentOperating = !READ_OPERATIONS.has(request.operation);
         updateFileChooserInterception(tab);
         try {
-          return await executeTabOperation(tab, request, deadlineMs);
+          return await executeTabOperation(tab, request, deadlineMs, botProfile);
         } finally {
           tab.agentOperating = false;
           updateFileChooserInterception(tab);
@@ -3251,6 +3290,7 @@ const make = Effect.gen(function* () {
     tab: ServerTab,
     request: PreviewAutomationRequest,
     deadlineMs: number,
+    botProfile?: BrowserProfile,
   ) => {
     const input = request.input;
     switch (request.operation) {
@@ -3264,7 +3304,7 @@ const make = Effect.gen(function* () {
             navigateInput.timeoutMs ?? request.timeoutMs,
           ),
         );
-        return statusWithTitle(tab, request.agentSessionId);
+        return statusWithTitle(tab, request.agentSessionId, botProfile);
       }
       case "resize": {
         const setting = resolvePreviewViewport(input as PreviewAutomationResizeInput);

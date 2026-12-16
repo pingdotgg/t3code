@@ -3995,6 +3995,7 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
+      data-chat-workspace
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
       // Tells the split row to give this column room for its chat beside the inline panel.
       data-split-right-panel-open={

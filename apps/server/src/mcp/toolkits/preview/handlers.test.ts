@@ -109,7 +109,7 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
   }).pipe(withPreviewScope),
 );
 
-it.effect("preview_open opens a bot thread in the bot's own profile unless it names one", () =>
+it.effect("preview_open opens a bot thread in the bot's own profile and denies overrides", () =>
   Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
@@ -178,14 +178,16 @@ it.effect("preview_open opens a bot thread in the bot's own profile unless it na
         .handle("preview_open", { open: false, ...input })
         .pipe(Stream.unwrap, Stream.runCollect);
     yield* open({});
-    yield* open({ profileId: "default" });
+    expect(yield* open({ profileId: "default" }).pipe(Effect.flip)).toMatchObject({
+      code: "capability_denied",
+    });
     botThread = false;
     yield* open({});
     expect(requests.map(({ input }) => (input as { profileId?: string }).profileId)).toEqual([
       "bot-12345678",
-      "default",
       undefined,
     ]);
+    expect(registered).toHaveLength(1);
     expect(registered[0]).toEqual({
       id: "bot-12345678",
       name: "Bot: Researcher",

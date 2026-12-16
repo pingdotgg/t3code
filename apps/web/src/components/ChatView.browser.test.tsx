@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
+import { TRULY_FREE_THEME } from "@t3tools/shared/themePalettes";
 import appCss from "~/index.css?inline";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
@@ -913,9 +914,9 @@ describe("a bot's secret request", () => {
   };
 
   // Placement is layout, so these tests load the app's styles; the rest of the file runs without.
-  function appStyles(): Disposable {
+  function appStyles(themeCss = ""): Disposable {
     const style = document.createElement("style");
-    style.textContent = appCss;
+    style.textContent = appCss + themeCss;
     document.head.append(style);
     return { [Symbol.dispose]: () => style.remove() };
   }
@@ -937,7 +938,8 @@ describe("a bot's secret request", () => {
   }
 
   it("keeps bot messages and the composer clear of details as the pane resizes", async () => {
-    using _style = appStyles();
+    using _style = appStyles(TRULY_FREE_THEME.css);
+
     using _environment = installFakeEnvironment([chat]);
     using _bots = answerRpc(WS_METHODS.botsList, () =>
       Effect.succeed({ bots: [{ ...bot, latestThreadId: chat.id }] }),
@@ -950,7 +952,7 @@ describe("a bot's secret request", () => {
     await expect.element(answer).toBeInViewport();
     const editor = page.getByTestId("composer-editor");
     const toggle = page.getByRole("button", { name: "Toggle bot details panel" });
-    for (const width of [1180, 1788, 880]) {
+    for (const width of [1180, 1788]) {
       await page.viewport(width, 1084);
       await vi.waitFor(() => {
         const details = document
@@ -960,12 +962,40 @@ describe("a bot's secret request", () => {
           .element()
           .closest('[data-slot="composer-shell"]')!
           .getBoundingClientRect();
+        const pane = document.querySelector<HTMLElement>("[data-bot-pane]")!;
+        const conversation = pane.querySelector<HTMLElement>(
+          '[data-workspace-area="conversation"]',
+        )!;
+        expect(getComputedStyle(pane).backgroundImage).toContain("linear-gradient");
+        expect(getComputedStyle(conversation).backgroundImage).toBe("none");
+        expect(getComputedStyle(conversation).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+        expect(
+          getComputedStyle(conversation.closest("[data-chat-workspace]")!).backgroundColor,
+        ).toBe("rgba(0, 0, 0, 0)");
+        expect(pane.getBoundingClientRect().right).toBe(window.innerWidth);
+        expect(pane.getBoundingClientRect().bottom).toBe(window.innerHeight);
         expect(details.width).toBeGreaterThan(0);
         for (const rect of [answer.element().getBoundingClientRect(), composer]) {
           expect(rect.right <= details.left || rect.top >= details.bottom).toBe(true);
         }
       });
     }
+    const card = () => document.querySelector("[data-thread-details-card]");
+    await page.viewport(880, 1084);
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await expect.element(editor).toBeInViewport();
+    await userEvent.click(toggle);
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    await page.viewport(1180, 1084);
+    await vi.waitFor(() =>
+      expect(card()!.getBoundingClientRect().left).toBeGreaterThan(
+        editor.element().getBoundingClientRect().right,
+      ),
+    );
+    await page.viewport(880, 1084);
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await page.viewport(1180, 1084);
+    await vi.waitFor(() => expect(card()).not.toBeNull());
     await userEvent.click(toggle);
     await vi.waitFor(() => expect(document.querySelector("[data-thread-details-card]")).toBeNull());
     await expect.element(editor).toBeInViewport();
