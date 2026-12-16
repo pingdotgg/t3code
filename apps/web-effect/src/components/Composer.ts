@@ -330,7 +330,6 @@ import {
   DictationNotice,
   QUIET_NO_SPEECH_MS,
   VoiceLevelPill,
-  VoiceLevelRow,
   VoiceSetupDialog,
 } from "./composer/ComposerVoice.ts";
 import { ComposerQuestionPanel, QuestionOptionRef } from "./composer/ComposerQuestionPanel.ts";
@@ -10187,10 +10186,10 @@ export const ComposerNoDeps = ComposerDef.make({
       });
     },
     ReceivedCitation: ($, { citation }) => {
-      // apps/web's canInsertComposerText: a choice-only or answered question, or dictation,
-      // leaves nowhere to put the quote.
+      // apps/web's canInsertComposerText: a choice-only or answered question leaves nowhere to
+      // put the quote. The draft stays editable while it records.
       const question = openQuestion($.model, $.props);
-      if ((question !== null && !answerTyping(question, $.props)) || dictating($.model)) {
+      if (question !== null && !answerTyping(question, $.props)) {
         const m = messagesFor($.reads.i18n.locale);
         return $.send(
           Toast.Owner,
@@ -11008,15 +11007,10 @@ export const ComposerNoDeps = ComposerDef.make({
     const question = openQuestion(model, props);
     // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
     const promptText = question === null ? model.draft : question.customAnswer;
-    // apps/web: the level row stands in for an empty draft; a draft that already had text stays
-    // readable, and its level floats above the composer instead.
-    const coversDraft =
-      model.voiceTarget === "prompt" &&
-      !model.voiceDraftHadText &&
-      (model.voice === "recording" || model.voice === "transcribing" || model.voice === "cleaning");
+    // apps/web: the draft stays readable and editable while it records; the level floats above
+    // the composer.
     const levelFloats =
       model.voiceTarget === "prompt" &&
-      model.voiceDraftHadText &&
       (model.voice === "recording" || model.voice === "transcribing");
     const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
@@ -11318,9 +11312,6 @@ export const ComposerNoDeps = ComposerDef.make({
                           m,
                         ),
                     h.div.class("relative grid text-sm leading-relaxed").children(
-                      // From the first sound until the transcript lands, so stopping never
-                      // flashes the placeholder.
-                      coversDraft && VoiceLevelRow(h, model.voice === "recording"),
                       h.div
                         .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
                         .ref(PromptRef)
@@ -11331,10 +11322,7 @@ export const ComposerNoDeps = ComposerDef.make({
                         .attr("data-composer-key", composerFocusKey(props))
                         .attr("data-composer-prompt", "true")
                         .attr("tabindex", "-1")
-                        // The draft keeps its place and height under the level row; only its text
-                        // hides. Opacity, not visibility: a hidden editor hands focus elsewhere.
                         .class(
-                          coversDraft ? "opacity-0" : "",
                           "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                         )
                         .onMount(
@@ -11370,7 +11358,6 @@ export const ComposerNoDeps = ComposerDef.make({
                       // The host shows none of the draft until the editor loads; this holds its text
                       // and height meanwhile, so a saved draft is there from the first frame.
                       promptText.length > 0 &&
-                        !coversDraft &&
                         h.div
                           .key("draft-preview")
                           .attr("aria-hidden", "true")
@@ -11379,8 +11366,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           )
                           .children(promptText),
                       // apps/web shows the placeholder only while the draft holds nothing at all.
-                      !coversDraft &&
-                        promptText.length === 0 &&
+                      promptText.length === 0 &&
                         model.attachments.length === 0 &&
                         model.pending.length === 0 &&
                         model.reattach.length === 0 &&

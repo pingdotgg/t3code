@@ -450,6 +450,7 @@ const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (
 );
 
 const dictationLevel = Locator.attr("data-chat-composer-dictation-level", "true");
+const dictationPill = Locator.attr("data-chat-composer-dictation-pill", "true");
 
 it.effect("the mic sits apart from Send, which keeps its own fill, as apps/web (#53995)", () =>
   Effect.gen(function* () {
@@ -498,7 +499,7 @@ it.effect(
 );
 
 it.effect(
-  "the mic becomes Stop and a level row covers the draft; Skip inserts without cleanup",
+  "the mic becomes Stop, the level floats above an empty draft that stays editable; Skip inserts without cleanup, as apps/web (#56328)",
   () =>
     Effect.gen(function* () {
       const core = yield* SettingsCoreApi.SettingsCoreApi;
@@ -507,15 +508,14 @@ it.effect(
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
 
       yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
-      yield* play.expect(dictationLevel).toExist();
+      yield* play.expect(dictationPill).toExist();
+      yield* play.expect(dictationLevel).toBeAbsent();
       yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
       yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
-      // The level row stays until the transcript lands, so the placeholder never flashes.
       yield* play.expect(Locator.text("Cleaning up…")).toExist();
-      yield* play.expect(dictationLevel).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Skip" }));
       yield* expectDraft(play, "hello world");
-      yield* play.expect(dictationLevel).toBeAbsent();
+      yield* play.expect(dictationPill).toBeAbsent();
     }).pipe(
       Effect.provide(
         composerLayers({

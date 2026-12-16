@@ -130,23 +130,8 @@ export const MountOwnerVoiceLevel = Mount.makeStream(
 );
 
 /**
- * apps/web's ComposerDictationLevel: while the draft records, a full row of level bars stands in
- * for its text, until the transcript lands. After Stop the bars hold their shape, dimmed.
- */
-export const VoiceLevelRow = <Msg>(h: Html.H<Msg>, live: boolean) =>
-  h.div
-    .key("dictation-level")
-    .attr("data-chat-composer-dictation-level", "true")
-    // Reaches past the editor's inset, so the row lines up with attach and send.
-    .class(
-      "pointer-events-none absolute inset-y-0 -inset-x-1 z-10 flex items-center text-foreground sm:-inset-x-2",
-      live ? "" : "opacity-50",
-    )
-    .children(h.div.class("h-8 w-full").onMount(MountVoiceLevel({})));
-
-/**
- * apps/web's ComposerDictationLevelPill: the short meter for a draft that already had text when
- * dictation began. It floats above the composer, so the text stays readable.
+ * apps/web's ComposerDictationLevelPill: the short meter that floats above the composer while it
+ * records, so the draft stays readable and editable.
  */
 export const VoiceLevelPill = <Msg>(h: Html.H<Msg>, live: boolean) =>
   h.div
