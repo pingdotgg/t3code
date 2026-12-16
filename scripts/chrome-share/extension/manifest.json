@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "T3 Share Tab",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "key": "MCowBQYDK2VwAyEAdnmgnfn/5ZOUvURMxvwb9ZCIfBV3GPoDu3SCu1d4QZw=",
-  "permissions": ["activeTab", "nativeMessaging", "scripting"],
+  "permissions": ["activeTab", "nativeMessaging", "scripting", "sidePanel"],
   "background": { "service_worker": "worker.js" },
-  "action": { "default_popup": "share.html", "default_title": "Share tab details with T3" },
+  "side_panel": { "default_path": "share.html" },
+  "action": { "default_title": "T3 Share Tab" },
   "commands": { "_execute_action": { "suggested_key": { "default": "Alt+Shift+Y" } } }
 }

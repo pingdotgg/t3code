@@ -1,74 +1,152 @@
 <!doctype html>
 <html lang="en">
   <meta charset="utf-8" />
-  <title>Share tab details</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>T3 Share Tab</title>
   <style>
-    body {
-      width: 320px;
-      margin: 18px;
-      font: 14px/1.5 system-ui;
+    :root {
       color-scheme: light dark;
-      background: Canvas;
-      color: CanvasText;
+      --muted: light-dark(#556073, #adb9ca);
+      --line: light-dark(#dce1e8, #39414d);
+      --accent: light-dark(#1852b8, #9ec2ff);
     }
-    strong,
-    p {
-      display: block;
+    body {
+      margin: 0;
+      padding: 20px 16px;
+      font: 14px/1.5 system-ui;
+      color: light-dark(#182334, #eef3fb);
+      background: light-dark(#fff, #161a21);
       overflow-wrap: anywhere;
     }
-    input:not([type="checkbox"]),
-    button {
-      box-sizing: border-box;
-      width: 100%;
-      padding: 9px;
-      font: inherit;
-      margin-top: 6px;
+    header,
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+    }
+    h1 {
+      font-size: 19px;
+      letter-spacing: -0.5px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 13px;
+      margin: 22px 0 9px;
+    }
+    p {
+      margin: 6px 0;
+      color: var(--muted);
+    }
+    small {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    strong {
+      display: block;
+      white-space: pre-wrap;
+    }
+    section,
+    article {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 10px;
+    }
+    #origin {
+      font-weight: 600;
+      color: var(--accent);
+    }
+    #page {
+      margin-top: 16px;
+      background: light-dark(#f6f8fc, #202632);
     }
     button {
-      background: #2158ce;
-      color: white;
-      border: 0;
-      border-radius: 6px;
       cursor: pointer;
+      color: var(--accent);
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font: 600 13px system-ui;
+    }
+    button:hover {
+      border-color: var(--accent);
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    button.primary {
+      width: 100%;
+      margin-top: 12px;
+      color: white;
+      background: #2158ce;
+      border: 0;
+      padding: 11px;
+    }
+    button.primary:hover {
+      background: #1745ac;
+    }
+    label:not([hidden]) {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 10px;
+    }
+    input {
+      margin: 0;
+      accent-color: #2158ce;
+    }
+    pre {
+      white-space: pre-wrap;
+      max-height: 190px;
+      overflow: auto;
+      background: Canvas;
+      padding: 8px;
+      font: 12px/1.5 monospace;
+    }
+    #status {
+      color: var(--accent);
+      position: sticky;
+      top: 0;
+      background: Canvas;
+      z-index: 1;
+    }
+    #status:not(:empty) {
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+    #status.error {
+      color: light-dark(#b32519, #ffb2aa);
     }
   </style>
-  <h2>Share with T3</h2>
-  <strong id="origin"></strong>
-  <p id="title"></p>
-  <form hidden>
-    <p>Share the title and site above. Use a code from your own T3 conversation.</p>
-    <label
-      >One-time code<input
-        required
-        autocomplete="off"
-        spellcheck="false"
-        maxlength="12"
-        pattern="[a-fA-F0-9]{12}"
-    /></label>
-    <label><input type="checkbox" id="include" /> Include a page outline</label>
-    <p id="notice" hidden>
-      Review this text for private information. The preview below shows the current outline.
-    </p>
-    <pre
-      hidden
-      style="
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
-        max-height: 175px;
-        overflow: auto;
-        border: 1px solid #8888;
-        padding: 8px;
-      "
-    ></pre>
-    <label><input type="checkbox" id="live" /> Allow repeated reads for 15 minutes</label>
-    <p hidden id="warning">
-      T3 can reread this tab without asking again, even in the background. If you include the
-      outline, future page text is shared too. Reopen here to disconnect. Navigation ends access.
-    </p>
-    <button>Share once</button>
-  </form>
-  <p role="status"></p>
-  <button id="stop" hidden>Disconnect</button>
+  <header>
+    <h1>Share with T3</h1>
+    <button id="refresh">Refresh</button>
+  </header>
+  <p id="status" role="status"></p>
+  <section id="page">
+    <small>Current tab</small><strong id="title">Checking tab…</strong>
+    <div id="origin"></div>
+    <label hidden id="option"><input id="include" type="checkbox" />Include page outline</label>
+    <pre hidden tabindex="0"></pre>
+    <p id="hint"></p>
+  </section>
+  <h2>Pending requests</h2>
+  <div id="requests"></div>
+  <p id="empty">Checking T3…</p>
+  <div id="connected" hidden>
+    <h2>Connected tabs</h2>
+    <div id="sessions"></div>
+  </div>
+  <p>
+    <small
+      >Only approve requests from a thread you recognize. Closing the panel keeps live connections
+      active. Navigation or closing a shared tab disconnects it.</small
+    >
+  </p>
   <script src="outline.js"></script>
   <script src="share.js"></script>
 </html>

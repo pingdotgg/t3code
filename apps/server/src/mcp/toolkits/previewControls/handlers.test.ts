@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
@@ -106,12 +107,34 @@ it.effect("preview controls enforce capability and Chrome shares are session bou
       if (!request || !("expiresInSeconds" in request)) throw Error("No Chrome request");
       const { code } = request;
       expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({ status: "waiting" });
+      const description = yield* Effect.promise(
+        () =>
+          new Promise<string>((resolve, reject) => {
+            const socket = NodeNet.connect(ChromeShare.socketPath(code), () =>
+              socket.write('"describe"\n'),
+            );
+            socket.on("error", reject).once("data", (data) => resolve(data.toString()));
+          }),
+      );
+      expect(description).not.toContain(code);
+      expect(description).not.toContain("preview-controls-provider-session");
+      const panel = JSON.parse(description);
+      expect(panel).toMatchObject({
+        threadId,
+        thread: threadId,
+        project: "project:mcp-test",
+        live: false,
+      });
+      expect(panel.panelKey).toMatch(/^[a-f0-9]{32}$/);
+      const waiting = yield* Effect.forkChild(
+        call("t3_chrome_read", { code, wait: true }, ["preview"]),
+      );
       const ack = yield* Effect.promise(
         () =>
           new Promise<string>((resolve, reject) => {
             const client = NodeNet.connect(ChromeShare.socketPath(code), () =>
               client.write(
-                `{"code":"${code}","origin":"https://example.org","title":"Test","outline":"Books","extra":"ignored"}\n`,
+                `{"code":"${panel.panelKey}","origin":"https://example.org","title":"Test","outline":"Books","extra":"ignored"}\n`,
               ),
             );
             client.on("error", reject).once("data", (data) => resolve(data.toString()));
@@ -121,7 +144,7 @@ it.effect("preview controls enforce capability and Chrome shares are session bou
       expect(
         yield* call("t3_chrome_read", { code, cancel: true }, ["preview"], "another-session"),
       ).toEqual({ status: "unknown_or_expired" });
-      expect(yield* call("t3_chrome_read", { code }, ["preview"])).toEqual({
+      expect(yield* Fiber.join(waiting)).toEqual({
         origin: "https://example.org",
         title: "Test",
         outline: "Books",

@@ -1,3 +1,6 @@
+import * as Option from "effect/Option";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as Effect from "effect/Effect";
 import * as Preview from "../../../preview/Manager.ts";
 import { requireThreadMcpCapability } from "../../McpInvocationContext.ts";
@@ -18,9 +21,26 @@ const access = Effect.gen(function* () {
 export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
   t3_chrome_request: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const owner = yield* shareOwner;
+      const scope = yield* requireThreadMcpCapability("preview");
+      const owner = ChromeShare.ownerFor(scope);
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const shell = yield* threads
+        .getThreadShell(scope.thread.threadId)
+        .pipe(Effect.mapError(unavailable));
+      const projects = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const project =
+        shell && Option.isSome(projects)
+          ? yield* projects.value.getById(shell.projectId).pipe(Effect.mapError(unavailable))
+          : Option.none();
+      const label = {
+        thread: (shell?.title || scope.thread.threadId).slice(0, 160),
+        project: (Option.getOrUndefined(project)?.title || shell?.projectId || "T3 Code").slice(
+          0,
+          100,
+        ),
+      };
       return yield* Effect.tryPromise({
-        try: () => ChromeShare.begin(owner, input.live),
+        try: () => ChromeShare.begin(owner, input.live, label),
         catch: unavailable,
       });
     }),
@@ -28,7 +48,9 @@ export const layer = McpToolAccess.toLayer(PreviewControlsToolkit, {
   t3_chrome_read: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const owner = yield* shareOwner;
-      return yield* Effect.promise(() => ChromeShare.read(owner, input.code, input.cancel));
+      return yield* Effect.promise(() =>
+        ChromeShare.read(owner, input.code, input.cancel, input.wait),
+      );
     }),
   ),
   t3_preview_list: McpToolAccess.readsAsCaller((input) =>

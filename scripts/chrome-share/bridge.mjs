@@ -25,6 +25,58 @@ const id = NodeCrypto.createHash("sha256")
 const origin = "chrome-extension://" + id + "/";
 const host = "dev.t3code.share_tab";
 process.umask(0o077);
+// Only probe same-user sockets in our private runtime directory. Never send a tab
+// to a path supplied by the panel, or return the agent's read code to Chrome.
+async function discover() {
+  const dir = runtimeDirectory();
+  const sockets = NodeFS.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isSocket() && /^t3-share-[a-f0-9]{20}\.sock$/.test(entry.name))
+    .slice(0, 128);
+  const requests = await Promise.all(
+    sockets.map(
+      ({ name }) =>
+        new Promise((resolve) => {
+          const socket = NodeNet.connect(NodePath.join(dir, name));
+          let text = "";
+          socket
+            .setEncoding("utf8")
+            .setTimeout(1000, () => socket.destroy())
+            .on("connect", () => socket.write('"describe"\n'))
+            .on("error", () => socket.destroy())
+            .on("close", () => resolve(null))
+            .on("data", (part) => {
+              text += part;
+              if (text.length > 4096) socket.destroy();
+            })
+            .on("end", () => {
+              try {
+                const { thread, threadId, project, live, expiresAt, panelKey } = JSON.parse(text);
+                if (
+                  typeof thread === "string" &&
+                  typeof project === "string" &&
+                  typeof threadId === "string" &&
+                  typeof live === "boolean" &&
+                  Number.isFinite(expiresAt) &&
+                  expiresAt > Date.now() &&
+                  /^[a-f0-9]{32}$/.test(panelKey)
+                )
+                  resolve({
+                    thread,
+                    threadId,
+                    project,
+                    live,
+                    expiresAt,
+                    code: name.slice(9, 29) + panelKey,
+                  });
+              } catch {
+                /* closed, expired or older broker */
+              }
+            });
+        }),
+    ),
+  );
+  return requests.filter(Boolean).sort((a, b) => a.expiresAt - b.expiresAt);
+}
 function native() {
   let bytes = Buffer.alloc(0);
   let client;
@@ -48,6 +100,14 @@ function native() {
       try {
         const d = JSON.parse(bytes.subarray(4, length + 4));
         bytes = bytes.subarray(length + 4);
+        if (!client && d?.action === "list") {
+          clearTimeout(timeout);
+          void discover().then(
+            (requests) => send({ requests }, false),
+            () => send({ error: true }, false),
+          );
+          continue;
+        }
         if (!client && d?.action === "probe") {
           const file = NodePath.join(runtimeDirectory(), "t3-share-tab.last-seen");
           const fd = NodeFS.openSync(
@@ -70,7 +130,12 @@ function native() {
           return process.exit(1);
         if (!client) {
           code = d.code;
-          client = NodeNet.connect(socketPath(code));
+          const panel = /^[a-f0-9]{52}$/.test(code);
+          client = NodeNet.connect(
+            panel
+              ? NodePath.join(runtimeDirectory(), "t3-share-" + code.slice(0, 20) + ".sock")
+              : socketPath(code),
+          );
           client.on("error", () => process.exit(1));
           client.on("close", () => process.exit(0));
           if (d.live === true) {
@@ -82,7 +147,9 @@ function native() {
             });
           } else client.once("data", (data) => send({ ok: data.toString() === "ok" }, true));
         }
-        client.write(JSON.stringify(d) + "\n");
+        client.write(
+          JSON.stringify({ ...d, code: code.length === 52 ? code.slice(20) : code }) + "\n",
+        );
       } catch {
         return process.exit(1);
       }
@@ -93,7 +160,7 @@ const tools = [
   {
     name: "chrome_request_share",
     description:
-      "Request a code for a snapshot or live:true for repeated reads for 15 minutes. Show it to the user for manual entry in T3 Share Tab. Never enter it yourself.",
+      "Request a code for a snapshot or live:true for repeated reads for 15 minutes. Use it internally for reads. Ask the user to approve in the T3 Share Tab side panel. Never enter it yourself.",
     inputSchema: {
       type: "object",
       properties: { live: { type: "boolean" } },

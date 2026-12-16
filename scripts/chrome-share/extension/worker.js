@@ -1,4 +1,9 @@
 importScripts("outline.js");
+chrome.action.onClicked.addListener((tab) => {
+  void chrome.sidePanel.open({ windowId: tab.windowId }).then(() => {
+    chrome.runtime.sendMessage({ action: "granted", windowId: tab.windowId }).catch(() => {});
+  });
+});
 function checkHost() {
   return chrome.runtime.sendNativeMessage("dev.t3code.share_tab", { action: "probe" }).then(
     (reply) => reply?.ok === true,
@@ -57,12 +62,15 @@ async function connect(msg, respond) {
   if (
     !frame?.documentId ||
     frame.result !== url ||
+    frame.documentId !== msg.documentId ||
     new URL(url).origin !== details.origin ||
     sessions.has(tabId)
   )
     throw Error();
   const port = chrome.runtime.connectNative("dev.t3code.share_tab");
   const info = {
+    thread: msg.thread,
+    sessionId: crypto.randomUUID(),
     origin: details.origin,
     outline: details.outline !== undefined,
     until: Date.now() + 900000,
@@ -95,10 +103,19 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
     checkHost().then(respond);
     return true;
   }
+  if (msg.action === "sessions") {
+    respond(
+      Array.from(sessions, ([tabId, session]) => ({ tabId, ...session.info })).filter(
+        (s) => s.active,
+      ),
+    );
+    return;
+  }
   if (msg.action === "connect") {
     connect(msg, respond).catch(() => respond({ active: false }));
     return true;
   }
-  if (msg.action === "stop") stop(msg.tabId);
+  if (msg.action === "stop" && sessions.get(msg.tabId)?.info.sessionId === msg.sessionId)
+    stop(msg.tabId);
   respond(sessions.get(msg.tabId)?.info ?? { active: false });
 });

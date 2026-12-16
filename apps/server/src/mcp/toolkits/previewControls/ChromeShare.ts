@@ -23,6 +23,8 @@ export interface Snapshot {
   outline?: string;
 }
 interface Request {
+  label: { thread: string; project: string };
+  wake?: () => void;
   managementId: string;
   expiresAt: number;
   site?: string;
@@ -74,13 +76,27 @@ function clear(code: string) {
   if (!request) return;
   NodeTimers.clearTimeout(request.timer);
   pending.delete(code);
+  request.wake?.();
   request.connection?.destroy();
   request.finish?.(undefined);
   if (request.server.listening) request.server.close();
 }
-export async function read(owner: string, code: string, cancel = false) {
+export async function read(owner: string, code: string, cancel = false, wait = false) {
   const req = pending.get(code);
   if (!req || req.owner !== owner) return { status: "unknown_or_expired" as const };
+  if (wait && !cancel && !req.details && !req.connection) {
+    if (req.wake) return { status: "busy" as const };
+    await new Promise<void>((resolve) => {
+      // oxlint-disable-next-line effecttsgo/global-timers -- bounded wait also runs in the standalone native host.
+      const timer = NodeTimers.setTimeout(() => req.wake?.(), 25000);
+      req.wake = () => {
+        NodeTimers.clearTimeout(timer);
+        delete req.wake;
+        resolve();
+      };
+    });
+    if (pending.get(code) !== req) return { status: "unknown_or_expired" as const };
+  }
   if (cancel || req.details) clear(code);
   if (cancel) return { status: "cancelled" as const };
   if (req.connection) {
@@ -103,7 +119,11 @@ export async function read(owner: string, code: string, cancel = false) {
 export function cleanup(owner: string) {
   for (const [code, req] of pending) if (req.owner === owner) clear(code);
 }
-export async function begin(owner: string, live = false) {
+export async function begin(
+  owner: string,
+  live = false,
+  label = { thread: "Standalone session", project: "Local adapter" },
+) {
   if (
     pending.size >= 64 ||
     Array.from(pending.values()).filter((r) => r.owner === owner).length >= 4
@@ -111,6 +131,7 @@ export async function begin(owner: string, live = false) {
     throw Error("Too many outstanding requests");
   const code = NodeCrypto.randomBytes(6).toString("hex");
   const path = socketPath(code);
+  const panelKey = NodeCrypto.randomBytes(16).toString("hex");
   const server = NodeNet.createServer((client) => {
     client.on("error", () => client.destroy()).setTimeout(2000, () => client.destroy());
     let pinned: { origin: string; outline: boolean } | undefined;
@@ -123,7 +144,25 @@ export async function begin(owner: string, live = false) {
         const d: unknown = JSON.parse(text);
         text = "";
         const req = pending.get(code);
-        if (!req || req.details || !valid(d) || !("code" in d) || d.code !== code)
+        if (req && !req.details && !req.connection && d === "describe") {
+          client.end(
+            JSON.stringify({
+              ...req.label,
+              threadId: decodeURIComponent(owner.split("/")[1] ?? ""),
+              panelKey,
+              live,
+              expiresAt: req.expiresAt,
+            }),
+          );
+          return;
+        }
+        if (
+          !req ||
+          req.details ||
+          !valid(d) ||
+          !("code" in d) ||
+          (d.code !== code && d.code !== panelKey)
+        )
           return client.destroy();
         if (req.live) {
           if (!req.connection) {
@@ -143,6 +182,7 @@ export async function begin(owner: string, live = false) {
             req.timer.unref();
             client.write("connected\n");
 
+            req.wake?.();
             pinned = { origin, outline };
             return;
           }
@@ -169,17 +209,19 @@ export async function begin(owner: string, live = false) {
         };
         server.close();
         client.end("ok");
+        req.wake?.();
       } catch {
         client.destroy();
       }
     });
   });
   // oxlint-disable-next-line effecttsgo/global-timers -- the standalone native host shares this unref-able expiry timer outside the Effect runtime.
-  const timer = NodeTimers.setTimeout(() => clear(code), 120000);
+  const timer = NodeTimers.setTimeout(() => clear(code), 600000);
   timer.unref();
   pending.set(code, {
+    label,
     managementId: NodeCrypto.randomUUID(),
-    expiresAt: wallTime() + 120000,
+    expiresAt: wallTime() + 600000,
     server,
     timer,
     owner,
@@ -194,7 +236,7 @@ export async function begin(owner: string, live = false) {
     clear(code);
     throw error;
   }
-  return { code, expiresInSeconds: 120 };
+  return { code, expiresInSeconds: 600 };
 }
 
 // Never expose the pairing token, provider session, outline or title via Settings.

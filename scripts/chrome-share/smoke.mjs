@@ -90,6 +90,18 @@ try {
     if (r.isError) throw Error("tool failed");
     return JSON.parse(r.content[0].text);
   }
+  // Only the disposable fixture can operate its side panel via messages.
+  NodeFS.appendFileSync(
+    NodePath.join(ext, "share.js"),
+    `
+chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
+  if(!msg.fixture || sender.id!==chrome.runtime.id)return;
+  if(msg.fixture==="outline")include.click();
+  if(msg.fixture==="approve")document.querySelectorAll("#requests button")[msg.index]?.click();
+  if(msg.fixture==="disconnect")document.querySelector("#sessions button")?.click();
+  reply({title:$("#title").textContent, count:pending.length, enabled:!!document.querySelector("#requests button:enabled"), outline:!preview.hidden, status:$("#status").textContent,empty:$("#empty").textContent, active:connected.length});
+});`,
+  );
   context = await chromium.launchPersistentContext(root, {
     headless: false,
     executablePath: process.env.T3_TEST_CHROME,
@@ -119,90 +131,78 @@ try {
   NodeAssert.equal((await read()).status, "waiting");
   console.log("PASS: Codex app-server request and unapproved read");
   const key = (...args) => NodeChildProcess.execFileSync("xdotool", args, { env });
-  key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(1500);
-  key("type", "000000000000");
-  key("key", "Return");
-  await NodeTimersPromises.setTimeout(1200);
+  const pause = NodeTimersPromises.setTimeout;
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  const panel = (fixture = "state", index = 0) =>
+    worker.evaluate(
+      async (msg) => {
+        try {
+          return await chrome.runtime.sendMessage(msg);
+        } catch {
+          return null;
+        }
+      },
+      { fixture, index },
+    );
+  async function until(test) {
+    let state;
+    for (let i = 0; i < 80; i++) {
+      state = await panel();
+      if (state && test(state)) return state;
+      await pause(200);
+    }
+    throw Error("Unexpected fixture state " + JSON.stringify(state));
+  }
+  const grant = async () => {
+    await page.bringToFront();
+    key("key", "alt+shift+y");
+    await until((s) => s.enabled && s.title !== "Do not share");
+  };
+  await grant();
+  await until((s) => s.count === 2);
   NodeAssert.equal((await read()).status, "waiting");
-  console.log("PASS: wrong code did not deliver");
-  key("key", "ctrl+a");
-  key("type", "--delay", "25", code);
-  key("key", "Return");
-  let result;
-  for (let n = 0; n < 25; n++) {
-    await NodeTimersPromises.setTimeout(200);
-    result = await read();
-    if (!result.status) break;
-  }
-  NodeAssert.deepEqual(result, { origin: site, title: "Shared fixture" });
-  console.log("PASS: active tab metadata only");
-  NodeAssert.ok(NodeFS.statSync(NodePath.join(root, "t3-share-tab.last-seen")).mtimeMs > 0);
-  console.log("PASS: Chrome contacted registered native host");
+  await background.bringToFront();
+  await until((s) => !s.enabled);
+  await page.bringToFront();
+  await until((s) => s.title === "Shared fixture" && s.enabled);
+  console.log("PASS: panel survives tab switches and blocks ungranted tabs");
+  // Keep the same rendered button through a full native list refresh.
+  await pause(2300);
+  await panel("approve", 1);
+  await until((s) => s.status.startsWith("Shared once") && s.count === 1);
+  NodeAssert.deepEqual(await read(), { origin: site, title: "Shared fixture" });
   NodeAssert.equal((await read()).status, "unknown_or_expired");
-  console.log("PASS: second read rejected");
   NodeAssert.equal((await tool("chrome_read_share", { code: other.code })).status, "waiting");
-  console.log("PASS: concurrent request remains unapproved");
-  key("key", "Escape");
+  NodeAssert.ok(NodeFS.statSync(NodePath.join(root, "t3-share-tab.last-seen")).mtimeMs > 0);
+  console.log("PASS: discovery, explicit choice, one-time consumption and host contact");
   const outlineRequest = await tool("chrome_request_share");
-  key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(1500);
-  key("type", outlineRequest.code);
-  key("key", "Tab", "space");
-  await NodeTimersPromises.setTimeout(1800);
-  key("key", "shift+Tab");
-  key("key", "Return");
-  let snapshot;
-  for (let n = 0; n < 25; n++) {
-    await NodeTimersPromises.setTimeout(200);
-    snapshot = await tool("chrome_read_share", { code: outlineRequest.code });
-    if (!snapshot.status) break;
-  }
-  NodeAssert.deepEqual(snapshot, {
+  await until((s) => s.count === 2 && s.enabled);
+  await panel("outline");
+  await until((s) => s.outline && s.enabled);
+  await panel("approve", 1);
+  await until((s) => s.count === 1 && s.enabled);
+  NodeAssert.deepEqual(await tool("chrome_read_share", { code: outlineRequest.code }), {
     origin: site,
     title: "Shared fixture",
     outline: "[h1] Books\n[a] Next\n[label] Search",
   });
-  console.log("PASS: opt-in outline excludes hidden, editable and input data");
-  key("key", "Escape");
-  const pause = NodeTimersPromises.setTimeout;
+  console.log("PASS: optional outline excludes hidden, editable and input data");
   async function attach(outline = false) {
     const request = await tool("chrome_request_share", { live: true });
     const current = (cancel = false) => tool("chrome_read_share", { code: request.code, cancel });
-    await page.bringToFront();
-    await pause(350);
-    key("key", "alt+shift+y");
-    await pause(1600);
-    key("type", request.code);
-    key("key", "Tab", "Tab", "space");
+    await grant();
+    await until((s) => s.count === 2 && s.enabled && !s.active);
     if (outline) {
-      key("key", "shift+Tab", "space");
-      await pause(1600);
-      key("key", "shift+Tab");
-      key("key", "Return");
-    } else key("key", "Tab", "Return");
-    await pause(1000);
-    let initial = await current();
-    for (let n = 0; n < 20 && initial.status === "waiting"; n++) {
-      await pause(300);
-      initial = await current();
+      await panel("outline");
+      await until((s) => s.outline && s.enabled);
     }
+    await panel("approve", 1);
+    await until((s) => s.active === 1 && s.count === 1);
+    const initial = await current();
     NodeAssert.equal(initial.connected, true, JSON.stringify(initial));
     NodeAssert.equal(Boolean(initial.outline), outline);
-    key("key", "Escape");
-    await pause(300);
     return current;
   }
-  const mismatch = await tool("chrome_request_share", { live: true });
-  key("key", "alt+shift+y");
-  await pause(1600);
-  key("type", mismatch.code);
-  key("key", "Return");
-  await pause(1600);
-  NodeAssert.equal((await tool("chrome_read_share", { code: mismatch.code })).status, "waiting");
-  await tool("chrome_read_share", { code: mismatch.code, cancel: true });
-  key("key", "Escape");
-  console.log("PASS: one-time approval cannot activate live mode");
   const first = await attach();
   await page.evaluate(() => {
     document.title = "Updated";
@@ -217,13 +217,11 @@ try {
     document.querySelector("h1").textContent = "Changed";
   });
   NodeAssert.match((await second()).outline, /Changed/);
-  key("key", "alt+shift+y");
-  await pause(1600);
-  key("key", "Return");
-  await pause(1300);
+  await panel("disconnect");
+  await until((s) => !s.active);
+  await pause(250);
   NodeAssert.equal((await second()).status, "unknown_or_expired");
   console.log("PASS: live outline and Chrome disconnect");
-  key("key", "Escape");
   const third = await attach();
   await page.reload();
   await pause(350);
@@ -234,15 +232,9 @@ try {
   await pause(350);
   NodeAssert.equal((await fourth()).status, "unknown_or_expired");
   console.log("PASS: cross-origin navigation revokes");
-  key("key", "alt+shift+y");
-  await NodeTimersPromises.setTimeout(1200);
-  const restricted = await tool("chrome_request_share");
-  key("type", restricted.code);
-  key("key", "Return");
-  await NodeTimersPromises.setTimeout(1200);
-  NodeAssert.equal((await tool("chrome_read_share", { code: restricted.code })).status, "waiting");
+  await until((s) => !s.enabled && !s.active);
+  NodeAssert.equal((await tool("chrome_read_share", { code: other.code })).status, "waiting");
   console.log("PASS: restricted page did not deliver");
-  key("key", "Escape");
   await page.goto(site + "/close");
   const fifth = await attach();
   await page.close();
