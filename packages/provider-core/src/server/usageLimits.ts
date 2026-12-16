@@ -173,7 +173,7 @@ export function resolveUsageLimitsAfterProbe(input: {
       usageProbeTime(retainedWorkspace, "workspace") ?? retainedWorkspace.checkedAt,
     );
   }
-  if (!published) return probed;
+  if (!published || published.needsUsageAccess) return probed;
   const previous = probes.get(published.windows);
   if (
     published.unavailable &&
