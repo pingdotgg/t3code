@@ -8193,3 +8193,216 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapter forwarded child tool calls", () => {
+  it.effect(
+    "drops forwarded child tool updates without splitting replies, overwriting plans, or corrupting read repair",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const sharedPath = path.join(process.cwd(), "package.json");
+        const childId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        const rootRead = {
+          toolCallId: "call_root_read",
+          kind: "read",
+          title: "Running client_view_file",
+          locations: [{ path: sharedPath }],
+        } as const;
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+        let readTextFile: Parameters<RuntimeService["handleReadTextFile"]>[0] | undefined;
+        const emit = (update: EffectAcpSchema.SessionUpdate) =>
+          sessionUpdate === undefined
+            ? Effect.die("the adapter must handle session updates")
+            : sessionUpdate(
+                normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }),
+              );
+        const serveRead = () =>
+          readTextFile === undefined
+            ? Effect.die("the adapter must handle fs/read_text_file")
+            : readTextFile(
+                { sessionId: "mock-session-1", path: sharedPath },
+                { method: "fs/read_text_file", id: "read-1" },
+              ).pipe(Effect.orDie);
+        const instanceId = ProviderInstanceId.make("antigravity-forwarded-child-test");
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          makeRuntime: (input) =>
+            makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime): RuntimeService => ({
+                ...runtime,
+                handleSessionUpdate: (handler) =>
+                  Effect.sync(() => {
+                    sessionUpdate = handler;
+                  }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                handleReadTextFile: (handler) =>
+                  Effect.sync(() => {
+                    readTextFile = handler;
+                  }).pipe(Effect.andThen(runtime.handleReadTextFile(handler))),
+                prompt: () =>
+                  Effect.gen(function* () {
+                    // Early child fs/read_text_file arrives before its tool_call announcement.
+                    yield* serveRead();
+                    yield* emit({
+                      sessionUpdate: "tool_call",
+                      toolCallId: `${childId}:call_early_read`,
+                      kind: "read",
+                      title: "Running client_view_file",
+                      status: "in_progress",
+                      locations: [{ path: sharedPath }],
+                    });
+                    yield* emit({
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: `${childId}:call_early_read`,
+                      status: "completed",
+                    });
+
+                    // Parent streams a reply while a background child runs tools, checklist updates, and reads.
+                    yield* emit({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "**every " },
+                    });
+                    yield* emit({
+                      sessionUpdate: "tool_call",
+                      toolCallId: `${childId}:call_edit`,
+                      kind: "edit",
+                      title: "Edit src/child.ts",
+                      status: "in_progress",
+                    });
+                    yield* emit({
+                      sessionUpdate: "tool_call_content_chunk",
+                      toolCallId: `${childId}:call_edit`,
+                      content: { type: "content", content: { type: "text", text: "child patch" } },
+                    } as EffectAcpSchema.SessionUpdate);
+                    yield* emit({
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: `${childId}:call_edit`,
+                      status: "completed",
+                    });
+                    yield* emit({
+                      sessionUpdate: "tool_call",
+                      toolCallId: `${childId}:call_steps`,
+                      kind: "other",
+                      title: "Run update_steps",
+                      status: "in_progress",
+                      rawInput: {
+                        steps: [{ title: "Child checklist item", status: "in_progress" }],
+                      },
+                    });
+                    yield* emit({
+                      sessionUpdate: "tool_call",
+                      toolCallId: `${childId}:call_read`,
+                      kind: "read",
+                      title: "Running client_view_file",
+                      status: "in_progress",
+                      locations: [{ path: sharedPath }],
+                    });
+                    yield* serveRead();
+                    yield* emit({
+                      sessionUpdate: "tool_call_update",
+                      toolCallId: `${childId}:call_read`,
+                      status: "completed",
+                    });
+                    yield* emit({
+                      sessionUpdate: "agent_message_chunk",
+                      content: { type: "text", text: "delegated worker**" },
+                    });
+                    yield* emit({ sessionUpdate: "usage_update", used: 9000, size: 1048576 });
+
+                    // Root's own read of the same path must not consume the child's early read outcome.
+                    yield* emit({ sessionUpdate: "tool_call", ...rootRead, status: "in_progress" });
+                    yield* emit({
+                      sessionUpdate: "tool_call_update",
+                      ...rootRead,
+                      status: "completed",
+                    });
+                    return { stopReason: "end_turn" as const };
+                  }),
+              })),
+            ),
+        });
+        const threadId = ThreadId.make("thread-antigravity-forwarded-child");
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-forwarded-child"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const collected = yield* session.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkScoped,
+        );
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            modelSelection,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "summarize the delegated work",
+          }),
+        );
+        const events = yield* Fiber.join(collected);
+
+        const completedReplies = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed"
+            ? [event.turnItem.text]
+            : [],
+        );
+        assert.deepEqual(completedReplies, ["**every delegated worker**"]);
+
+        const leakedChildItems = events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId?.startsWith(`${childId}:`) === true,
+        );
+        assert.deepEqual(leakedChildItems, []);
+        assert.deepEqual(
+          events.filter((event) => event.type === "plan.updated"),
+          [],
+        );
+
+        const rootReadStatuses = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === rootRead.toolCallId
+            ? [event.turnItem.status]
+            : [],
+        );
+        assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
