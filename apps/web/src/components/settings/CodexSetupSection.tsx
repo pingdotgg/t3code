@@ -18,10 +18,11 @@ import type {
 } from "@t3tools/contracts";
 import { codexAuthHandoffUrl } from "@t3tools/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@t3tools/shared/providerAuthReturnUrl";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -192,6 +193,9 @@ function ManagedCodexSetup({
   const [awaitingProvider, setAwaitingProvider] = useState<"sign-in" | "handoff" | null>(null);
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    onError: () => setError(gt`Could not copy the sign-in link.`),
+  });
   // The setup or sign-in this client started. Its follow-up steps (sign in
   // once the install lands, open the page once the flow waits) belong to it
   // alone, so Cancel, a new attempt, or unmounting abort them.
@@ -570,6 +574,22 @@ function ManagedCodexSetup({
             : gt`Signing in...`}
     </Button>
   );
+  const copyLinkControl =
+    url && auth?.phase === "waiting" && handoffQuery.data?.phase !== "finished" ? (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => {
+          copyToClipboard(url);
+          // Only this card's desktop listener catches the redirect; without it the user pastes the final URL.
+          if (clientCallback && window.desktopBridge && receivingCallback.current !== url)
+            setCallbackHelpOpen(true);
+        }}
+      >
+        {isCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
+        <T>Copy link</T>
+      </Button>
+    ) : null;
   const callbackCompletion =
     !handoff && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
@@ -695,6 +715,7 @@ function ManagedCodexSetup({
             {authActive ? (
               <>
                 {waitingControl}
+                {copyLinkControl}
                 {!finishingSignIn && (
                   <Button
                     size="sm"
