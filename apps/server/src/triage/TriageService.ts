@@ -143,11 +143,18 @@ const make = Effect.gen(function* () {
   const cloning = new Set<string>();
 
   // The playbook's prune rule, since agents reuse our clone and never reach it:
-  // other commits' clones go once nothing in them is uncommitted or unpushed.
-  // Excluding the folder's own commit covers our clones, which have no remote refs.
+  // other commits' clones go once nothing in them is uncommitted, unpushed or
+  // stashed. Excluding the folder's own commit covers our clones, which have no
+  // remote refs. The flag overrides a status.showUntrackedFiles=no config.
   const isCleanClone = (directory: string, commit: string) =>
     Effect.all([
-      runGit("checkStaleSourceStatus", directory, ["status", "--porcelain"], 10_000),
+      runGit(
+        "checkStaleSourceStatus",
+        directory,
+        ["status", "--porcelain", "--untracked-files=normal"],
+        10_000,
+      ),
+      runGit("checkStaleSourceStash", directory, ["for-each-ref", "refs/stash"], 10_000),
       runGit(
         "checkStaleSourceCommits",
         directory,

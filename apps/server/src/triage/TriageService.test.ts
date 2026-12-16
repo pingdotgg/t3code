@@ -6,6 +6,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -38,7 +39,10 @@ const RELEASE_COMMIT = "7027b1f";
 
 /** The service over a stub git that answers each command with `answer`. */
 const makeTriage = (
-  answer: (command: string) => Effect.Effect<string, GitCommandError> = (command) =>
+  answer: (
+    command: string,
+    input: GitVcsDriver.ExecuteGitInput,
+  ) => Effect.Effect<string, GitCommandError> = (command) =>
     Effect.succeed(
       command === "ls-remote"
         ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
@@ -57,7 +61,7 @@ const makeTriage = (
         execute: (input) => {
           const command = input.args[0] ?? "";
           commands.push(command);
-          return answer(command).pipe(
+          return answer(command, input).pipe(
             Effect.map((stdout) => ({
               exitCode: ChildProcessSpawner.ExitCode(0),
               stdout,
@@ -128,5 +132,71 @@ it.effect("removes clean clones of earlier builds from the source cache", () =>
     yield* triage.prepare({ client: {} });
 
     assert.deepEqual((yield* fs.readDirectory(source)).toSorted(), [RELEASE_COMMIT]);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("keeps clones of earlier builds with stashed or untracked work", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const source = `${config.baseDir}/source`;
+    const run = (cwd: string, ...args: string[]) =>
+      git
+        .execute({
+          operation: "test",
+          cwd,
+          args: [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            ...args,
+          ],
+        })
+        .pipe(Effect.map((result) => result.stdout.trim()));
+    const makeClone = Effect.fn(function* (
+      name: string,
+      setup: (cwd: string) => Effect.Effect<unknown, PlatformError.PlatformError | GitCommandError>,
+    ) {
+      const staging = yield* fs.makeTempDirectory({ directory: config.baseDir });
+      yield* run(staging, "init", "--quiet");
+      yield* fs.writeFileString(`${staging}/file.txt`, name);
+      yield* run(staging, "add", "file.txt");
+      yield* run(staging, "commit", "--quiet", "-m", "a");
+      yield* setup(staging);
+      const commit = yield* run(staging, "rev-parse", "HEAD");
+      yield* fs.rename(staging, `${source}/${commit}`);
+      return commit;
+    });
+    yield* fs.makeDirectory(source, { recursive: true });
+    const stashed = yield* makeClone("stashed", (cwd) =>
+      fs.writeFileString(`${cwd}/file.txt`, "b").pipe(Effect.andThen(run(cwd, "stash", "--quiet"))),
+    );
+    const untracked = yield* makeClone("untracked", (cwd) =>
+      run(cwd, "config", "status.showUntrackedFiles", "no").pipe(
+        Effect.andThen(fs.writeFileString(`${cwd}/repro.txt`, "x")),
+      ),
+    );
+    yield* makeClone("clean", () => Effect.void);
+    yield* fs.makeDirectory(`${source}/${RELEASE_COMMIT}/.git`, { recursive: true });
+    const { triage } = yield* makeTriage((command, input) =>
+      ["status", "for-each-ref", "rev-list"].includes(command)
+        ? git.execute(input).pipe(Effect.map((result) => result.stdout))
+        : Effect.succeed(
+            command === "ls-remote"
+              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              : `${RELEASE_COMMIT}\n`,
+          ),
+    );
+
+    yield* triage.prepare({ client: {} });
+
+    assert.deepEqual(
+      (yield* fs.readDirectory(source)).toSorted(),
+      [RELEASE_COMMIT, stashed, untracked].toSorted(),
+    );
   }).pipe(Effect.provide(TestLayer)),
 );
