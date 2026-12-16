@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useRef, useSyncExternalStore } from "react";
 import { Platform, View } from "react-native";
-import Svg, { parse, Rect, SvgAst, Text, type JsxAST } from "react-native-svg";
+import Svg, { parse, Rect, SvgAst, Text, type JsxAST, type XmlAST } from "react-native-svg";
 import { inlineStyles } from "react-native-svg/css";
 import { useResolveClassNames } from "uniwind";
 
@@ -79,9 +79,24 @@ class ProjectIconRasterizeError extends Schema.TaggedError<ProjectIconRasterizeE
 
 const SVG_DATA_URL_PREFIX = "data:image/svg+xml;base64,";
 
+// The parser turns `viewBox="1"` into a number, and react-native-svg calls `.trim()` on these
+// while rendering, where a throw takes down the screen instead of failing the tile.
+function stringifyTrimmedProps(node: XmlAST): XmlAST {
+  for (const name of ["viewBox", "preserveAspectRatio"]) {
+    const value = node.props[name];
+    if (value !== undefined && typeof value !== "string") node.props[name] = String(value);
+  }
+  for (const child of node.children) {
+    if (typeof child !== "string") stringifyTrimmedProps(child);
+  }
+  return node;
+}
+
 function svgTile(uri: string, scheme: FaviconColorScheme): TileContent {
   const xml = Result.getOrThrow(Base64.decodeString(uri.slice(SVG_DATA_URL_PREFIX.length)));
-  const ast = parse(resolveSvgColorScheme(xml, scheme), inlineStyles);
+  const ast = parse(resolveSvgColorScheme(xml, scheme), (root) =>
+    stringifyTrimmedProps(inlineStyles(root)),
+  );
   if (!ast) throw new Error("SVG has no root element");
   // The tile overrides width and height. Keep the drawing's coordinate system when it has no viewBox.
   if (!ast.props.viewBox) {
