@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId, type ThreadJumpKeybindingCommand } from "@t3tools/contracts";
-import { use, useEffect } from "react";
+import { use, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 
@@ -67,6 +67,20 @@ export function getHardwareKeyboardCommandRegistrationVersion(): number {
 export function subscribeToHardwareKeyboardCommandRegistrations(listener: () => void): () => void {
   registrationListeners.add(listener);
   return () => registrationListeners.delete(listener);
+}
+
+// React Compiler drops unread memo dependencies, so the registry version must be read.
+function registeredCommands(_registrationVersion: number) {
+  return getRegisteredHardwareKeyboardCommands();
+}
+
+export function useRegisteredHardwareKeyboardCommands() {
+  const registrationVersion = useSyncExternalStore(
+    subscribeToHardwareKeyboardCommandRegistrations,
+    getHardwareKeyboardCommandRegistrationVersion,
+    getHardwareKeyboardCommandRegistrationVersion,
+  );
+  return useMemo(() => registeredCommands(registrationVersion), [registrationVersion]);
 }
 
 export function dispatchHardwareKeyboardCommand(command: HardwareKeyboardCommand): boolean {
