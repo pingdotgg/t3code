@@ -62,6 +62,7 @@ export function parseDelimitedPreview(
     else truncated = true;
     cell = "";
   };
+  const boundary = delimiter === "," ? /[",\r\n]/g : delimiter === ";" ? /[";\r\n]/g : /["\t\r\n]/g;
   for (let index = rowStart; index < text.length; index++) {
     const char = text[index];
     if (char === '"') {
@@ -86,8 +87,15 @@ export function parseDelimitedPreview(
         if (rows.length === maxRows)
           return { rows, truncated: truncated || index < text.length - 1 };
       }
-    } else if (cell.length <= maxCellLength) cell += char;
-    else truncated = true;
+    } else {
+      boundary.lastIndex = index + 1;
+      const next = boundary.exec(text)?.index ?? text.length;
+      if (cell.length <= maxCellLength) {
+        const available = Math.floor(maxCellLength) + 1 - cell.length;
+        cell += text.slice(index, Math.min(next, index + available));
+      } else truncated = true;
+      index = next - 1;
+    }
   }
   if (rowStart < text.length) {
     endCell();
