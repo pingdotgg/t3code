@@ -14,6 +14,7 @@ import {
   type Project,
   type TaskFolder,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -796,6 +797,70 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a moved subagent report cut short still closes its code fence and says it was cut", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const run = (yield* a.orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+      const records = Array.from({ length: 80 }, (_, index) => ({
+        name: `Scholarship ${index}`,
+        eligibility: "Junior (11th grade) when applying; US citizen or permanent resident",
+      }));
+      const result = `Here are the matches.\n\n\`\`\`json\n${JSON.stringify(records, null, 2)}\n\`\`\``;
+      expect(result.length).toBeGreaterThan(8_000);
+      const now = run.requestedAt;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "subagent.updated",
+            threadId,
+            id: EventId.make("event:report:fenced"),
+            occurredAt: now,
+            payload: {
+              id: NodeId.make("node:report:fenced"),
+              threadId,
+              runId: run.id,
+              parentNodeId: run.rootNodeId!,
+              origin: "provider_native",
+              createdBy: "agent",
+              driver: ProviderDriverKind.make("codex"),
+              providerInstanceId: modelSelection.instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Find scholarships. " + "Check every criterion. ".repeat(120),
+              title: "Scholarship search",
+              model: null,
+              status: "completed",
+              result,
+              startedAt: null,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const reports = there.messages.find((message) =>
+        message.text.includes("## Scholarship search"),
+      );
+      expect(reports).toBeDefined();
+      // An odd number of fences leaves the rest of the note rendered as one code block.
+      expect(reports!.text.split("```").length % 2).toBe(1);
+      expect(reports!.text).toMatch(/truncated/i);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
