@@ -2093,13 +2093,21 @@ export const layerWithOptions = (
       // frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
+        options?: {
+          readonly providerActivity?: boolean;
+          /** Done once the first check has closed the session or left it open, or cannot run. */
+          readonly checked?: Deferred.Deferred<void>;
+        },
       ) {
+        const checked =
+          options?.checked === undefined
+            ? Effect.void
+            : Deferred.succeed(options.checked, undefined);
         const key = sessionKey(providerSessionId);
         const current = yield* Ref.get(sessions);
         const entry = current.get(key);
         if (entry === undefined || entry.busyTurns.size > 0) {
-          return;
+          return yield* checked;
         }
 
         // A pending update can skip the timer. Register the checking fiber before it can release.
@@ -2122,11 +2130,31 @@ export const layerWithOptions = (
           yield* cancelIdleFiber(previous);
           yield* checkWhenIdle(
             entry.runtime,
-            releaseIfStillIdle({ providerSessionId, idleFiber }),
+            releaseIfStillIdle({ providerSessionId, idleFiber }).pipe(Effect.ensuring(checked)),
             undefined,
             entry.requestIdleRelease,
           );
-        }).pipe(Effect.forkIn(layerScope, { startImmediately: true }));
+        }).pipe(Effect.ensuring(checked), Effect.forkIn(layerScope, { startImmediately: true }));
+      });
+
+      // A new turn on an idle session an update has asked for would keep the update waiting, so
+      // the session's idle check runs to its verdict first. A busy or pinned session stays open:
+      // its turn or background work may never end, and other threads must not wait behind it.
+      const yieldIdleSessionToUpdate = Effect.fnUntraced(function* (
+        providerSessionId: ProviderSessionId,
+        entry: LiveSessionEntry,
+      ) {
+        if (
+          entry.requestIdleRelease === undefined ||
+          entry.busyTurns.size > 0 ||
+          !(yield* Deferred.isDone(entry.requestIdleRelease))
+        ) {
+          return false;
+        }
+        const checked = yield* Deferred.make<void>();
+        yield* scheduleIdleReleaseInternal(providerSessionId, { checked });
+        yield* Deferred.await(checked);
+        return true;
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
@@ -3633,7 +3661,11 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const existing = (yield* Ref.get(sessions)).get(key);
+              const found = (yield* Ref.get(sessions)).get(key);
+              const idleChecked =
+                found !== undefined &&
+                (yield* yieldIdleSessionToUpdate(input.providerSessionId, found));
+              const existing = idleChecked ? (yield* Ref.get(sessions)).get(key) : found;
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
@@ -3655,7 +3687,8 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
                 });
-                yield* touchActivity(input.providerSessionId);
+                // The check that just kept the session is already waiting to run again.
+                if (!idleChecked) yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
               }
 

@@ -1308,6 +1308,73 @@ it.effect(
     }).pipe(Effect.provide(ProviderInstallationGate.layer)),
 );
 
+it.effect(
+  "a new turn joins a busy or pinned session an update waits for, and leaves an idle one to it",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const backgroundWork = yield* Ref.make(false);
+      const gate = yield* ProviderInstallationGate.ProviderInstallationGate;
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-update-new-turns");
+        const providerSessionId = idAllocator.derive.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+        const runtime = yield* manager.open(input);
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+        });
+        yield* runtime.resumeThread({ providerThread });
+        const updated = yield* Deferred.make<void>();
+        yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          Effect.gen(function* () {
+            yield* gate
+              .update([modelSelection.instanceId], Deferred.succeed(updated, undefined))
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            // A running turn may never end, so another open is not held behind it.
+            assert.strictEqual(yield* manager.open(input), runtime);
+            yield* Ref.set(backgroundWork, true);
+          }),
+        );
+
+        // Background work the close would kill keeps the session, and a turn can still reach it.
+        assert.strictEqual(yield* manager.open(input), runtime);
+        assert.isFalse(yield* Deferred.isDone(updated));
+
+        // Once that work is over, the next open gives the session up instead of reusing it.
+        yield* Ref.set(backgroundWork, false);
+        const replacement = yield* manager.open(input);
+        assert.notStrictEqual(replacement, runtime);
+        assert.isTrue(yield* Deferred.isDone(updated));
+        assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            hasPendingBackgroundWork: Ref.get(backgroundWork),
+            installationGateLayer: Layer.succeed(
+              ProviderInstallationGate.ProviderInstallationGate,
+              gate,
+            ),
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(ProviderInstallationGate.layer)),
+);
+
 it.effect("ProviderSessionManagerV2 releases sessions when their provider instance retires", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
