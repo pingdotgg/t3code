@@ -338,8 +338,13 @@ function measureChatRows(
       if (item.type === "shelfGap") continue;
       if (item.type === "shelf") {
         shelfExpanded = item.data.expanded;
-      } else if (shelfExpanded || item.type === "showMore") {
+      } else if (item.type === "showMore") {
         continue;
+      } else if (shelfExpanded) {
+        const isSelectedRow =
+          (item.type === "thread" || item.type === "threadGroup" || item.type === "threadSlim") &&
+          item.data.context.selected;
+        if (!isSelectedRow) continue;
       }
       activeKeys.add(item.key);
       const liveHeight = views.get(item.key)?.getFrame().height;
@@ -1371,7 +1376,11 @@ function ChatsContent() {
     ) {
       inExpandedShelf = entry.expanded;
       collapsedItemCount++;
-    } else if (!inExpandedShelf) {
+    } else if (
+      !inExpandedShelf ||
+      (entry.type === "list-thread" &&
+        selectedThreadKey === `${entry.item.thread.environmentId}:${entry.item.thread.id}`)
+    ) {
       collapsedItemCount++;
     }
   }
@@ -1446,6 +1455,7 @@ function ChatsContent() {
       return undefined;
     }
     let lastRowIndex = shelfIndex;
+    let estimatedRowsHeight = 0;
     for (let i = shelfIndex + 1; i < items.length; i++) {
       const entry = items[i];
       if (
@@ -1457,10 +1467,16 @@ function ChatsContent() {
         break;
       }
       lastRowIndex = i;
+      estimatedRowsHeight +=
+        entry.type === "list-thread"
+          ? entry.item.variant === "slim"
+            ? 44
+            : 72
+          : entry.type === "list-pending"
+            ? 72
+            : 36;
     }
     if (lastRowIndex === shelfIndex) return undefined;
-    const expandedRowCount = lastRowIndex - shelfIndex;
-    const estimatedRowsHeight = expandedRowCount * 72;
     if (
       pendingShelfExpand.spaceBelowHeader !== null &&
       estimatedRowsHeight <= pendingShelfExpand.spaceBelowHeader
@@ -1488,7 +1504,8 @@ function ChatsContent() {
   useEffect(() => {
     if (pendingShelfExpand === null) return;
     const shelfType = `list-${pendingShelfExpand.kind}-shelf` as const;
-    const shelfEntry = items.find((entry) => entry.type === shelfType);
+    const shelfIndex = items.findIndex((entry) => entry.type === shelfType);
+    const shelfEntry = shelfIndex >= 0 ? items[shelfIndex] : undefined;
     const shelfGone =
       searchQuery !== "" ||
       !shelfEntry ||
@@ -1497,6 +1514,21 @@ function ChatsContent() {
         shelfEntry.type !== "list-settled-shelf");
     const shelfSettled = shelfGone || shelfEntry.expanded;
     if (!shelfSettled) return;
+    const nextRow = shelfIndex >= 0 ? items[shelfIndex + 1] : undefined;
+    const hasExpandedRows =
+      nextRow !== undefined &&
+      nextRow.type !== "list-working-shelf" &&
+      nextRow.type !== "list-snoozed-shelf" &&
+      nextRow.type !== "list-settled-shelf";
+    if (
+      !shelfGone &&
+      pendingShelfExpand.kind === "settled" &&
+      !hasExpandedRows &&
+      shelfEntry.count > 0 &&
+      !olderSettledFailed
+    ) {
+      return;
+    }
     let cancelled = false;
     let firstFrame: number | undefined;
     let secondFrame: number | undefined;
@@ -1523,7 +1555,7 @@ function ChatsContent() {
       if (firstFrame !== undefined) cancelAnimationFrame(firstFrame);
       if (secondFrame !== undefined) cancelAnimationFrame(secondFrame);
     };
-  }, [pendingShelfExpand, items, searchQuery, shelfAnchorItem]);
+  }, [pendingShelfExpand, items, searchQuery, shelfAnchorItem, olderSettledFailed]);
   const chatsList = useMemo(
     () => (
       <View ref={listViewRef} layout={{ flex: 1 }}>

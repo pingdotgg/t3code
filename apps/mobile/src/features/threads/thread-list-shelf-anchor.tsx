@@ -122,7 +122,6 @@ function syncThreadListShelfAnchor(input: {
   if (pendingExpandKey === "list-settled-shelf" && input.awaitingExpandedFooter) {
     return;
   }
-  input.pendingExpandKeyRef.current = null;
   const scrollTarget = resolveThreadListShelfExpandScrollTarget({
     data,
     shelfKey: pendingExpandKey,
@@ -137,12 +136,16 @@ function syncThreadListShelfAnchor(input: {
     paddingBottom: input.paddingBottom,
     expandedFooterHeight: input.expandedFooterHeight,
   });
-  if (scrollTarget === null) return;
+  if (scrollTarget === null) {
+    input.pendingExpandKeyRef.current = null;
+    return;
+  }
   if (input.pendingScrollFrameRef.current !== null) {
     cancelAnimationFrame(input.pendingScrollFrameRef.current);
   }
   input.pendingScrollFrameRef.current = requestAnimationFrame(() => {
     input.pendingScrollFrameRef.current = null;
+    input.pendingExpandKeyRef.current = null;
     void list.scrollToIndex({
       index: scrollTarget.index,
       viewPosition: scrollTarget.viewPosition,
@@ -202,6 +205,10 @@ export function useThreadListShelfAnchor(input: {
       pendingExpandKeyRef.current = shelfKey;
     } else if (pendingExpandKeyRef.current === shelfKey) {
       pendingExpandKeyRef.current = null;
+      if (pendingScrollFrameRef.current !== null) {
+        cancelAnimationFrame(pendingScrollFrameRef.current);
+        pendingScrollFrameRef.current = null;
+      }
     }
   };
 
