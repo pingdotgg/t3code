@@ -691,7 +691,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       "/proc/5000/environ": "PATH=/usr/bin\0",
     };
     const procAgent: Record<string, string> = {
-      "/proc/4242/stat": "4242 (node) S 4300 4242 4242 0",
+      "/proc/4242/stat": "4242 (node) S 1 4242 4242 0",
       "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
       "/proc/4300/stat": `4300 (agy acp) S ${process.pid} 4300 4300 0`,
     };
@@ -725,7 +725,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
                   : Effect.succeed(processOutput(lsofStdout));
               }
               if (input.args[0] === "-A") {
-                return Effect.succeed(processOutput(`4242 4300 4242\n4300 ${process.pid} 4300\n`));
+                return Effect.succeed(processOutput(`4242 1 4242\n4300 ${process.pid} 4300\n`));
               }
               if (environmentFails) {
                 return Effect.fail(
@@ -739,7 +739,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
               environmentReads += 1;
               return Effect.succeed(
                 processOutput(
-                  `  4242 4300 4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
+                  `  4242 1 4242 node server.js PATH=/usr/bin ${PortScanner.AGENT_THREAD_ENV}=thread-agent HOME=/Users/dev\n` +
                     `  4300 ${process.pid} 4300 agy acp ${PortScanner.AGENT_THREAD_ENV}=thread-agent\n` +
                     "  5000     1 5000 postgres -D /data PATH=/usr/bin\n",
                 ),
@@ -929,6 +929,59 @@ effectIt.effect.each(["linux", "darwin"] as const)(
         yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("thread-agent")])),
       ).toBe(false);
     }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.each(["linux", "darwin"] as const)(
+  "still pins a session on a server a command started directly under its agent CLI on %s",
+  (platform) => {
+    // `bash -lc "python3 -m http.server"` execs the server in place, so it is the command's group
+    // leader and a direct child of the CLI, like a stdio MCP server, but carries the command's name.
+    const missing = FileSystem.makeNoop({});
+    const procFiles: Record<string, string> = {
+      "/proc/4300/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`,
+      "/proc/4300/stat": `4300 (codex) S ${process.pid} 4300 4300 0`,
+      "/proc/4500/environ": `${PortScanner.AGENT_THREAD_ENV}=thread-agent\0COMMAND_ID=call-1\0`,
+      "/proc/4500/stat": "4500 (python3) S 4300 4500 4500 0",
+    };
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const content = procFiles[path];
+              return content === undefined ? missing.readFileString(path) : Effect.succeed(content);
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) =>
+              Effect.succeed(
+                processOutput(
+                  input.command === "lsof"
+                    ? "p4500\ncpython3\nn127.0.0.1:8000\n"
+                    : input.args.includes("-E")
+                      ? `4500 4300 4500 python3 -m http.server ${PortScanner.AGENT_THREAD_ENV}=thread-agent COMMAND_ID=call-1\n`
+                      : `4300 ${process.pid}\n`,
+                ),
+              ),
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          FetchHttpClient.layer,
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      yield* scanner.watchAgentCommandStops({
+        variable: "COMMAND_ID",
+        onStop: () => Effect.void,
+        onStopAbandoned: () => Effect.void,
+      });
+      expect(
+        yield* scanner.hasAgentServerForThreads(new Set([ThreadId.make("thread-agent")])),
+      ).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
 
