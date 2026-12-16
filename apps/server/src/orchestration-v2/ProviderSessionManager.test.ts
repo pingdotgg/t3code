@@ -1288,11 +1288,21 @@ it.effect(
         yield* TestClock.adjust("1 second");
         assert.isTrue(yield* manager.isLive(providerSessionId));
 
+        // Another thread starting work meanwhile waits for the update instead of joining the runtime.
+        const lateThreadId = ThreadId.make("thread-opens-during-update");
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId: lateThreadId, now })],
+        });
+        const lateOpen = yield* manager
+          .open({ threadId: lateThreadId, providerSessionId, modelSelection, runtimePolicy })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+
         // Work that ends without a provider event leaves the next idle check to notice.
         yield* Ref.set(backgroundWork, false);
         yield* TestClock.adjust("2 minutes");
-        assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.isTrue(yield* Deferred.isDone(updated));
+        assert.notStrictEqual(yield* Fiber.join(lateOpen), runtime);
+        assert.deepInclude(yield* Ref.get(state), { openCount: 2, closeCount: 1 });
       }).pipe(
         Effect.provide(
           layerTest({

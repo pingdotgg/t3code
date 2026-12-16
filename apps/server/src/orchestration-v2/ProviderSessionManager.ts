@@ -3633,7 +3633,15 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
-              const existing = (yield* Ref.get(sessions)).get(key);
+              let existing = (yield* Ref.get(sessions)).get(key);
+              // New work on a session an update is draining would keep it from ever closing.
+              if (
+                existing?.requestIdleRelease !== undefined &&
+                (yield* Deferred.isDone(existing.requestIdleRelease))
+              ) {
+                yield* installationGate.execute(existing.runtime.instanceId, Effect.void);
+                existing = (yield* Ref.get(sessions)).get(key);
+              }
               const target = {
                 providerSessionId: input.providerSessionId,
                 instanceId: input.modelSelection.instanceId,
