@@ -600,7 +600,10 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const awaitPromptSettled = () =>
     agy.harness.awaitEventOf(
       "turn_item.updated",
-      (e) => e.turnItem.type === "assistant_message" && e.turnItem.status === "completed",
+      (e) =>
+        e.turnItem.threadId === agy.threadId &&
+        e.turnItem.type === "assistant_message" &&
+        e.turnItem.status === "completed",
       "prompt settled",
     );
 
@@ -2243,8 +2246,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       if (!duringPrompt) {
         yield* TestClock.adjust("10 minutes");
         yield* report;
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher found it."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
       }
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
@@ -2304,8 +2309,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("The researcher finished."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         yield* turn.awaitTerminal();
 
@@ -2486,8 +2493,10 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           content: "[swarm] new board message #1",
         });
         yield* profile.writeMembers("worker-1", "mentions");
+        yield* Queue.clear(agy.scheduledFinalizes);
         yield* agy.send(u.msg("Round 1 summary."));
         yield* agy.send(AGY_USAGE);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
         yield* TestClock.adjust("3 seconds");
         yield* turn1.awaitTerminal();
         assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
@@ -2513,8 +2522,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* agy.harness.awaitEventOf("message.updated", (e) =>
           e.message.text.includes("Waiting on @author for round 2."),
         );
-        const reactivated = agy.harness.eventsOf("subagent.updated").at(-1)?.subagent;
-        assert.deepEqual([reactivated?.status, reactivated?.runId], ["running", turn2.runId]);
+        const reactivated = (yield* agy.harness.awaitEventOf(
+          "subagent.updated",
+          (e) => e.subagent.runId === turn2.runId && e.subagent.status === "running",
+        )).subagent;
+        assert.deepEqual([reactivated.status, reactivated.runId], ["running", turn2.runId]);
 
         yield* agy.harness.awaitEventOf(
           "turn_item.updated",
@@ -2738,6 +2750,122 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           [authorFinal()?.status, authorFinal()?.result],
           ["idle", "Round 2 done after prompt settlement."],
         );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  // Slow outliving-subagent disk scans must not block permissions, session updates, or Stop.
+  it.effect(
+    "does not block permissions, updates, or Stop while outliving-subagent reconciliation reads disk",
+    () =>
+      Effect.gen(function* () {
+        let gateReads = false;
+        let gateOnNextPrompt = false;
+        let reportAtWork = true;
+        let readEntered = yield* Deferred.make<void>();
+        let releaseRead = yield* Deferred.make<void>();
+        const armReadGate = Effect.gen(function* () {
+          readEntered = yield* Deferred.make<void>();
+          releaseRead = yield* Deferred.make<void>();
+          gateReads = true;
+        });
+
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: {
+            onPrompt: Effect.fn("reconcileOffPermit.onPrompt")(
+              function* (_payload, _promptOptions, ctrl) {
+                yield* ctrl.emitSessionUpdate(
+                  normalizeAntigravitySessionUpdate({
+                    sessionId: SESSION_ID,
+                    update: swarmAddTool(
+                      "call_swarm_slow",
+                      "worker",
+                      "Slow scan test",
+                      "completed",
+                      "worker-1",
+                    ),
+                  }).update,
+                );
+                if (gateOnNextPrompt) {
+                  gateOnNextPrompt = false;
+                  yield* armReadGate;
+                }
+                return END_TURN;
+              },
+            ),
+          },
+          flavorOverrides: {
+            outlivingSubagentsAtWork: () => Effect.succeed([]),
+            subagentsOutlivingPrompt: ({ nativeTaskIds }) =>
+              Effect.gen(function* () {
+                if (gateReads) {
+                  gateReads = false;
+                  yield* Deferred.succeed(readEntered, undefined);
+                  yield* Deferred.await(releaseRead);
+                }
+                return {
+                  atWork: reportAtWork ? nativeTaskIds : [],
+                  parked: [],
+                  ended: [],
+                };
+              }),
+          },
+        });
+
+        const turn = yield* agy.thread.startTurn("start worker");
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+
+        // Trigger an async reconcile via usage_update while blocking the disk read.
+        yield* armReadGate;
+        reportAtWork = false;
+        yield* Queue.clear(agy.scheduledFinalizes);
+        yield* agy.send(AGY_USAGE);
+        yield* Deferred.await(readEntered);
+
+        // Permissions and subsequent session updates must complete while the read is blocked.
+        const permission = yield* agy.controller().requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: {
+            toolCallId: "call_subagent_cmd",
+            kind: "execute",
+            title: "git status",
+            status: "pending",
+          },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" },
+          ],
+        });
+        assert.deepEqual(permission, {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+        yield* agy.send(u.msg("Progress while disk read is blocked."));
+        yield* agy.harness.awaitEventOf("message.updated", (e) =>
+          e.message.text.includes("Progress while disk read is blocked."),
+        );
+        // Close the reopened reply so the blocked reconcile can schedule deferred finalize.
+        yield* agy.send(AGY_USAGE);
+
+        yield* Deferred.succeed(releaseRead, undefined);
+        assert.equal(yield* Queue.take(agy.scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+
+        // Stop must also complete immediately while followPrompt's reconcile read is blocked.
+        reportAtWork = true;
+        gateOnNextPrompt = true;
+        yield* Queue.clear(agy.promptCallbacks);
+        const turn2 = yield* agy.thread.startTurn("start worker 2");
+        yield* Deferred.await(readEntered);
+        yield* turn2.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn2.awaitTerminal()).status, "interrupted");
+
+        const subagentEventCount = agy.harness.eventsOf("subagent.updated").length;
+        yield* Deferred.succeed(releaseRead, undefined);
+        yield* Queue.take(agy.promptCallbacks);
+        assert.equal(agy.harness.eventsOf("subagent.updated").length, subagentEventCount);
       }).pipe(Effect.provide(layerSession)),
   );
 
