@@ -1010,7 +1010,6 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                     variant="ghost-muted"
                     aria-expanded={showEarlier}
                     onClick={() => setShowEarlier((current) => !current)}
-                    className="w-full justify-start"
                   >
                     <ChevronDownIcon
                       aria-hidden
