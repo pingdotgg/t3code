@@ -51,6 +51,8 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
   ...(await importOriginal()),
   useServerConfigs: (() => state.configs) as never,
   useQuietThreadShells: (() => state.threads) as never,
+  useQuietThreadShell: (() => null) as never,
+  useChildThreadInputs: (() => []) as never,
   useProjects: (() => state.projects) as never,
   useDelegatedUnderParent: (() => state.delegated) as never,
 }));

@@ -41,6 +41,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
+import { resolveEntryType } from "@t3tools/shared/directoryEntries";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -1831,14 +1832,15 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
         sourceDirectory: string,
         destinationDirectory: string,
       ): Effect.fn.Return<void, PlatformError | BundleNotSelfContainedError> {
-        for (const entry of yield* fs.readDirectory(sourceDirectory)) {
+        for (const { name: entry, type } of yield* fs.readDirectoryEntries(sourceDirectory)) {
           const sourceEntry = path.join(sourceDirectory, entry);
           const destinationEntry = path.join(destinationDirectory, entry);
-          const linkTarget = yield* fs.readLink(sourceEntry).pipe(Effect.option);
-          if (Option.isSome(linkTarget)) {
-            const absoluteSourceTarget = path.isAbsolute(linkTarget.value)
-              ? linkTarget.value
-              : path.resolve(path.dirname(sourceEntry), linkTarget.value);
+          const kind = type === "Unknown" ? (yield* fs.lstat(sourceEntry)).type : type;
+          if (kind === "SymbolicLink") {
+            const linkTarget = yield* fs.readLink(sourceEntry);
+            const absoluteSourceTarget = path.isAbsolute(linkTarget)
+              ? linkTarget
+              : path.resolve(path.dirname(sourceEntry), linkTarget);
             const sourceRelativeTarget = path.relative(source, absoluteSourceTarget);
             if (
               sourceRelativeTarget === ".." ||
@@ -1860,11 +1862,8 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
                   output: `Could not isolate ${sourceEntry}: ${String(cause)}`,
                 }),
             });
-          } else {
-            const info = yield* fs.stat(sourceEntry);
-            if (info.type === "Directory") {
-              yield* restoreRelativeSymlinks(sourceEntry, destinationEntry);
-            }
+          } else if (kind === "Directory") {
+            yield* restoreRelativeSymlinks(sourceEntry, destinationEntry);
           }
         }
       },
@@ -3333,15 +3332,14 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const stageEntries = yield* fs.readDirectory(stageDistDir);
+  const stageEntries = yield* fs.readDirectoryEntries(stageDistDir);
   yield* fs.makeDirectory(outputDir, { recursive: true });
 
   const copiedArtifacts: string[] = [];
-  for (const entry of stageEntries) {
+  for (const { name: entry, type } of stageEntries) {
     const from = path.join(stageDistDir, entry);
-    const stat = yield* fs.stat(from).pipe(Effect.orElseSucceed(() => null));
-    if (!stat || (stat.type !== "File" && !(includeDirectories && stat.type === "Directory")))
-      continue;
+    const kind = yield* resolveEntryType(fs, from, type).pipe(Effect.orElseSucceed(() => null));
+    if (kind !== "File" && !(includeDirectories && kind === "Directory")) continue;
 
     const to = path.join(outputDir, entry);
     // Replace whatever a reused output dir already holds at this path. fs.cp refuses to

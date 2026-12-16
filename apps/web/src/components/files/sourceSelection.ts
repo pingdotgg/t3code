@@ -286,9 +286,8 @@ export class SourceSelection {
     this.#pressed = false;
     this.#clicking = false;
     if (this.#ends?.anchor === 0 && this.#ends.focus === text.length) {
-      const range = root.ownerDocument
-        .getSelection()
-        ?.getComposedRanges({ shadowRoots: [root] })[0];
+      const selection = root.ownerDocument.getSelection();
+      const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
       // Redrawing Select All's range here would cancel the click that clears it.
       if (range && !rowOf(range.startContainer) && !rowOf(range.endContainer)) return;
     }

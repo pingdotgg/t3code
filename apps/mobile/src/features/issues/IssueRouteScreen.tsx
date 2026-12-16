@@ -780,7 +780,6 @@ export function IssueRoute({
                     ) : null}
                     <LinkedThreads params={params} host={detail.host} url={detail.url} />
                     <WorkflowRunsAbout
-                      environmentId={target.environmentId}
                       item={{
                         subject: detail.url,
                         issue: {

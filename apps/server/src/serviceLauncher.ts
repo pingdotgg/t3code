@@ -864,6 +864,38 @@ const servingLockPath = (baseDir: string) =>
 export const serviceLauncherIsServing = (baseDir: string): Promise<boolean> =>
   serviceLauncherIsRunning(servingLockPath(baseDir)).catch(() => false);
 
+/** The launch agent's program lives here, not in a versioned directory, so its path never changes. */
+export const serviceLauncherDir = (baseDir: string) =>
+  NodePath.join(baseDir, "runtime", "launcher");
+
+/**
+ * Copies `entryPath` into `launcherDir` as the program for `version`. Each file is renamed over its
+ * predecessor, so the program never goes missing and a running launcher keeps its old inode.
+ */
+export async function publishServiceLauncher(
+  launcherDir: string,
+  entryPath: string,
+  version: string,
+): Promise<void> {
+  await NodeFSP.mkdir(launcherDir, { recursive: true });
+  const staging = await NodeFSP.mkdtemp(NodePath.join(launcherDir, ".staging-"));
+  try {
+    const entry = NodePath.join(staging, NodePath.basename(entryPath));
+    const sentinel = NodePath.join(staging, ".install-complete");
+    // cp -c clones on APFS and copies where it cannot; fs.copyFile never clones on macOS.
+    if (!(await runCp(["-c", "-p", entryPath, entry]))) {
+      await NodeFSP.rm(entry, { force: true });
+      await NodeFSP.copyFile(entryPath, entry);
+      await NodeFSP.chmod(entry, (await NodeFSP.stat(entryPath)).mode);
+    }
+    await NodeFSP.writeFile(sentinel, `${version}\n`);
+    await NodeFSP.rename(entry, NodePath.join(launcherDir, NodePath.basename(entryPath)));
+    await NodeFSP.rename(sentinel, NodePath.join(launcherDir, ".install-complete"));
+  } finally {
+    await NodeFSP.rm(staging, { recursive: true, force: true });
+  }
+}
+
 // Mirror acquireServerOwnership: the lock, then a live pre-lock server-runtime.json owner;
 // leave other failures for server startup to report.
 export async function stateDirOwned(baseDir: string): Promise<boolean> {

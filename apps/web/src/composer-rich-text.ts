@@ -209,7 +209,12 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
         const length = end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
         // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
-        if (stack.some((frame) => frame.mark === mark)) {
+        // A closer pairs with the nearest opener, so a repeat opener from a later run replaces it.
+        if (top && top.mark === mark && top.delimiter[0] === char && top.start < runStart) {
+          stack.pop();
+          push(top.start, top.start + top.delimiter.length);
+          for (const piece of top.pieces) push(piece.start, piece.end, piece.marks);
+        } else if (stack.some((frame) => frame.mark === mark)) {
           push(index, end);
           index = end;
           continue;

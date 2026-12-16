@@ -587,6 +587,18 @@ describe("resolveShortcutCommand", () => {
     }
   });
 
+  it("keeps the two effort shortcuts distinct on French AZERTY and Dvorak", () => {
+    const resolve = (code: string, key: string) =>
+      resolveShortcutCommand(
+        event({ code, key, ctrlKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context: { composerFocus: true, editableFocus: true } },
+      );
+    assert.equal(resolve("Comma", "."), "composer.decreaseEffort");
+    assert.equal(resolve("Period", "/"), "composer.increaseEffort");
+    assert.equal(resolve("KeyW", "<"), "composer.decreaseEffort");
+    assert.equal(resolve("KeyE", ">"), "composer.increaseEffort");
+  });
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },

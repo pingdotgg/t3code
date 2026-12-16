@@ -1465,7 +1465,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
           return {
             hostRequest,
-            result: { ok: true, endpointRuntimeStatus } satisfies EnvironmentCloudRelayConfigResult,
+            result: {
+              ok: true,
+              endpointRuntimeStatus,
+            } satisfies EnvironmentCloudRelayConfigResult,
           };
         }),
       );

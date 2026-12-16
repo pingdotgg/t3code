@@ -5,6 +5,8 @@ import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
+export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
 const replacedMode = (fs: FileSystem.FileSystem, targetPath: string) =>
   fs.stat(targetPath).pipe(
@@ -32,7 +34,7 @@ export const writeFileStringAtomically = (input: {
       const tempDirectory = yield* Effect.acquireRelease(
         fs.makeTempDirectory({
           directory: targetDirectory,
-          prefix: "t3-write-",
+          prefix: ATOMIC_WRITE_TEMP_PREFIX,
         }),
         (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
       );

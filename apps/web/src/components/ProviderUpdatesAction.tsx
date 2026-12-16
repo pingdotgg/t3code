@@ -1,9 +1,10 @@
+import { useAtomSet } from "@effect/atom-react";
 import {
   AuthProvidersManageScope,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
 } from "@t3tools/contracts";
-
+import { Atom } from "effect/reactivity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -29,6 +30,11 @@ import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
+export const providerUpdateCheckFailedAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("provider-update-check-failed"),
+);
+
 // `refreshModels` always drops the server's hour-long latest-version cache. `modelCatalogOnly`
 // drops it only when the model manifest changed.
 export function useCheckProviderUpdates(environmentIds?: readonly EnvironmentId[]) {
@@ -44,6 +50,7 @@ export function useCheckProviderUpdates(environmentIds?: readonly EnvironmentId[
     reportFailure: false,
   });
   const inFlight = useRef<Promise<void> | null>(null);
+  const setCheckFailed = useAtomSet(providerUpdateCheckFailedAtom);
 
   const check = async (quiet: boolean, reloadSecrets?: boolean) => {
     const failures = await Promise.all(
@@ -58,12 +65,16 @@ export function useCheckProviderUpdates(environmentIds?: readonly EnvironmentId[
             environmentId,
             input: { refreshModels: true, ...(reloadSecrets ? { reloadSecrets } : {}) },
           });
-          if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return [];
+          if (result._tag !== "Failure") return [];
+          if (isAtomCommandInterrupted(result)) return null;
           const error = squashAtomCommandFailure(result);
           return [`${label}: ${thrownErrorMessage(error, m) ?? gt`Refresh failed.`}`];
         }),
     );
-    const lines = failures.flat();
+    const lines = failures.flatMap((failure) => failure ?? []);
+    if (lines.length > 0 || (failures.length > 0 && !failures.includes(null))) {
+      setCheckFailed(lines.length > 0);
+    }
     if (quiet || lines.length === 0) return;
     toastManager.add(
       stackedThreadToast({

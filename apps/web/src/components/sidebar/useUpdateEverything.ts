@@ -105,11 +105,13 @@ export function useUpdateEverything(
     restarts,
     run: async ({
       downloadLocal,
+      resolveInstallVersion,
       installLocal,
       skipVersionDependentServers = false,
     }: {
-      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
-      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+      downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+      resolveInstallVersion?: (reportError: ReportLocalUpdateError) => Promise<string | null>;
+      installLocal?: (reportError: ReportLocalUpdateError, version: string) => Promise<boolean>;
       skipVersionDependentServers?: boolean;
     }) => {
       const updateTargets = skipVersionDependentServers
@@ -160,7 +162,8 @@ export function useUpdateEverything(
       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
       try {
         const outcome = await runUpdateEverything({
-          ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
+          prepareLocal: () =>
+            downloadLocal ? downloadLocal(reportLocalError) : Promise.resolve(localVersion),
           updateProviders: async () => {
             const runs = await providers.updateAll({ quiet: true });
             const outcomes = runs.map((run) => {
@@ -253,13 +256,18 @@ export function useUpdateEverything(
             },
             resolve,
           );
-        if (outcome.localReady && installLocal) {
-          if (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS)) {
-            setUpdateEverythingRun(
-              (run) => run && { ...run, phase: "installing", restartAt: null },
-            );
-            saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
-            if (await installLocal(reportLocalError)) return;
+        if (
+          outcome.localVersion !== null &&
+          installLocal &&
+          (await waitForUpdateRestart(UPDATE_RESTART_DELAY_MS))
+        ) {
+          setUpdateEverythingRun((run) => run && { ...run, phase: "installing", restartAt: null });
+          const version = resolveInstallVersion
+            ? await resolveInstallVersion(reportLocalError)
+            : outcome.localVersion;
+          if (version !== null) {
+            saveUpdateEverythingResult({ ...result(finishedServers), localVersion: version });
+            if (await installLocal(reportLocalError, version)) return;
             clearSavedUpdateEverythingResult();
           }
         }

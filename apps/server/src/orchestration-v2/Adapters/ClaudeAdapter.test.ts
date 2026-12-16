@@ -3200,6 +3200,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
           providerThread: h.providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        assert.isNotNull(prepared);
         const applyInput = {
           providerThread: {
             ...h.providerThread,
@@ -3472,8 +3473,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #15708 Stop must warn about an unread steer
-  // PR-D (#54965) moves foreground bash to background on unread steer; adapt assertions until PR-D lands.
+  // regression: #15708, #54965 Stop must warn about an unread steer, and foreground commands move to background when unread
   it.effect.each([
     {
       readBy: "none",
@@ -3485,12 +3485,21 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     },
     {
       readBy: "assistant",
-      title: "does not warn about a steer Claude read before Stop",
+      title: "lets Claude read a steer after moving its foreground command to the background",
     },
   ] as const)("$title", ({ readBy }) =>
     Effect.gen(function* () {
       const toolUseId = "toolu-unread-steer-bash";
-      const h = yield* makeClaudeHarness();
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          onBackgroundTasks: (id) =>
+            Effect.sync(() => {
+              moves.push(id);
+              return moves.length === 2;
+            }),
+        },
+      });
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
@@ -3502,12 +3511,18 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           { userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
+      yield* TestClock.adjust("2 seconds");
       yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.");
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
+      yield* TestClock.adjust(999);
+      assert.deepEqual(moves, []);
       if (readBy === "started") {
         yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
       }
+      // The first move can race task registration three seconds after the tool call.
+      yield* TestClock.adjust(1);
+      assert.deepEqual(moves, readBy === "started" ? [] : [toolUseId]);
       yield* h.claude.emitAndWait(
         F.taskStarted({
           taskId: "task-unread-steer-bash",
@@ -3518,7 +3533,13 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         }),
       );
       if (readBy === "assistant") {
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(moves, [toolUseId, toolUseId]);
         yield* h.claude.emitAndWait(F.assistantText("Noted.", { userMessageUuids: [steerUuid] }));
+      }
+      if (readBy === "started") {
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(moves, []);
       }
       const eventsBefore = h.harness.events().length;
       yield* h.runtime.interruptTurn({
@@ -3526,6 +3547,9 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         providerTurnId: h.lastProviderTurn().id,
       });
       assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+
+      yield* TestClock.adjust("2 seconds");
+      if (readBy === "none") assert.deepEqual(moves, [toolUseId]);
 
       const notices = h.harness
         .events()
@@ -6948,7 +6972,6 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         ["dev-server", false, false],
         [WAKE_TASK_ID, false, false],
       ]);
-      // PR-D adds unmatchedKind to awaitBackgroundTasks; match current { matched } contract.
       assert.deepStrictEqual(
         yield* awaitTasks({
           providerThread: h.providerThread,
@@ -10140,7 +10163,7 @@ describe("ClaudeAdapter fork customizations", () => {
         ? options.systemPrompt.append
         : undefined;
     assert.isString(append);
-    assert.include(append ?? "", "Use `delegate_task` for subagents (never native subagent tools)");
+    assert.include(append ?? "", "Use `delegate_task` for subagents (never native tools)");
     assert.notInclude(append ?? "", "use your native tool");
     if (typeof options.settings === "object" && options.settings !== null) {
       assert.isUndefined(options.settings.env?.CLAUDE_CODE_SUBAGENT_MODEL);

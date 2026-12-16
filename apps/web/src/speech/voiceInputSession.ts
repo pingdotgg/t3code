@@ -64,6 +64,8 @@ export type VoiceInputTarget = {
   /** A target that can outlive its editor (a thread draft) keeps recording when the owner changes. */
   readonly persistent: boolean;
   readonly open: (() => void) | null;
+  readonly waitForDraft?: VoiceInputControllerDependencies["waitForDraft"];
+  readonly waitForSubmission?: VoiceInputControllerDependencies["waitForDraft"];
   readonly readDraft: () => DraftInput | null;
   readonly commitDraft: (text: string, selection: DraftInput["selection"]) => void;
   readonly readContext: () => VoiceRecordingContext;
@@ -76,6 +78,7 @@ export type VoiceInputSessionSnapshot = {
   readonly recordingStartedAt: number | null;
   /** The draft already held text when this recording began, so its meter must not cover it. */
   readonly draftHadText: boolean;
+  readonly sendPending: boolean;
 };
 
 export type VoiceInputSessionActivity = {
@@ -128,12 +131,14 @@ export class VoiceInputSession {
     target: null,
     recordingStartedAt: null,
     draftHadText: false,
+    sendPending: false,
   };
   private activity = SILENT_ACTIVITY;
   // Kept here, not in a meter, so a meter that remounts (a thread switch) draws the same recording.
   private readonly levelHistory = new Float32Array(VOICE_LEVEL_HISTORY);
   private readonly listeners = new Set<() => void>();
   private readonly activityListeners = new Set<() => void>();
+  private readonly levelListeners = new Set<() => void>();
   private disposed = false;
   private onSpeechStatus: ((status: EnvironmentSpeechStatus) => void) | undefined;
 
@@ -191,6 +196,7 @@ export class VoiceInputSession {
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
+        for (const listener of this.levelListeners) listener();
         this.publishActivity({ ...this.activity, level, levels: this.activity.levels + 1 });
       },
       onError: (failure: VoiceInputFailure) => {
@@ -244,6 +250,14 @@ export class VoiceInputSession {
       releaseRecording: async () => platform.cancelRecording(),
       deleteRecording: platform.deleteRecording,
       postProcess,
+      waitForDraft: (signal) => {
+        const target = this.target;
+        const waiting = this.pendingSubmission && target?.waitForSubmission?.(signal);
+        if (!waiting) return target?.waitForDraft?.(signal);
+        return waiting.then(() =>
+          signal.aborted ? undefined : this.target?.waitForDraft?.(signal),
+        );
+      },
       onPostProcessingError: async (error) => {
         const m = await getMessages();
         const added = m(msg("The original transcript was added."));
@@ -270,7 +284,12 @@ export class VoiceInputSession {
         if (this.disposed) return;
         const recordingStartedAt =
           state.phase !== "recording" ? null : (this.snapshot.recordingStartedAt ?? Date.now());
-        this.publish({ ...this.snapshot, state, recordingStartedAt });
+        this.publish({
+          ...this.snapshot,
+          state,
+          recordingStartedAt,
+          sendPending: voiceInputBlocksSubmission(state) && this.pendingSubmission !== null,
+        });
         if (state.phase !== "recording" && state.phase !== "transcribing")
           this.publishActivity(SILENT_ACTIVITY);
         if (state.phase === "error") {
@@ -306,6 +325,12 @@ export class VoiceInputSession {
     return () => this.activityListeners.delete(listener);
   };
 
+  /** Notifies as each level joins the history, so a meter can draw it without a React render. */
+  readonly subscribeLevel = (listener: () => void): (() => void) => {
+    this.levelListeners.add(listener);
+    return () => this.levelListeners.delete(listener);
+  };
+
   readonly getActivity = (): VoiceInputSessionActivity => this.activity;
 
   /** The recording's levels so far, mutated in place as each one arrives. */
@@ -325,6 +350,7 @@ export class VoiceInputSession {
     this.target = target;
     this.onSpeechStatus = onSpeechStatus;
     this.levelHistory.fill(0);
+    for (const listener of this.levelListeners) listener();
     this.publishActivity(SILENT_ACTIVITY);
     const draftHadText = (target.readDraft()?.text.trim().length ?? 0) > 0;
     this.publish({ ...this.snapshot, target, draftHadText });
@@ -348,6 +374,7 @@ export class VoiceInputSession {
       return false;
     }
     this.pendingSubmission = { ownerKey, submit };
+    this.publish({ ...this.snapshot, sendPending: true });
     if (this.controller.currentState.phase === "recording") {
       void this.controller.stop();
     }
@@ -488,6 +515,7 @@ const IDLE_SNAPSHOT: VoiceInputSessionSnapshot = {
   target: null,
   recordingStartedAt: null,
   draftHadText: false,
+  sendPending: false,
 };
 const noSubscription = () => () => {};
 
@@ -503,17 +531,19 @@ export function useVoiceInputSessionSnapshot(
   return state === snapshot.state ? snapshot : { ...snapshot, state };
 }
 
-export function useVoiceInputSessionActivity(
+export function useVoiceInputSessionActivity<T>(
   session: VoiceInputSession | null,
   ownerKey: string | null,
-): VoiceInputSessionActivity {
-  // Activity changes many times a second, so only the owning editor reads it.
+  select: (activity: VoiceInputSessionActivity) => T,
+): T {
+  // Activity changes many times a second, so only the owning editor reads it, and only the part
+  // it shows: a reader of the live text does not re-render for each level.
   const owns = useSyncExternalStore(
     session?.subscribe ?? noSubscription,
     () => session !== null && ownerKey !== null && session.ownerKey === ownerKey,
   );
   return useSyncExternalStore(owns && session ? session.subscribeActivity : noSubscription, () =>
-    owns && session ? session.getActivity() : SILENT_ACTIVITY,
+    select(owns && session ? session.getActivity() : SILENT_ACTIVITY),
   );
 }
 
@@ -542,6 +572,18 @@ export function useVoiceOwnerPresented(ownerKey: string | null): boolean {
     subscribePresentation,
     () => ownerKey !== null && presentedOwners.has(ownerKey),
   );
+}
+
+export function backgroundVoiceInput() {
+  for (const session of sessions.keys()) {
+    if (
+      session.ownerKey !== null &&
+      !presentedOwners.has(session.ownerKey) &&
+      voiceInputBlocksSubmission(session.state)
+    )
+      return session;
+  }
+  return null;
 }
 
 export function hasPresentedActiveVoiceInput(): boolean {

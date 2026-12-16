@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/global-date -- UI snooze presets use local calendar boundaries and Intl labels.
 import * as DateTime from "effect/DateTime";
-import { DEFAULT_SNOOZE_PRESETS, type SnoozePresetSetting } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SNOOZE_PRESETS,
+  INDEFINITE_SNOOZE_UNTIL,
+  type SnoozePresetSetting,
+} from "@t3tools/contracts/settings";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
@@ -210,8 +214,7 @@ const WEEKDAY_INDEX = {
   saturday: 6,
 } as const;
 
-/** Keeps the existing ISO-date wire format; only the timer is disabled, not early-wake rules. */
-export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+export { INDEFINITE_SNOOZE_UNTIL };
 
 export function isIndefiniteSnooze(snoozedUntil: string): boolean {
   return Date.parse(snoozedUntil) === Date.parse(INDEFINITE_SNOOZE_UNTIL);

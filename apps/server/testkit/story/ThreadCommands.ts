@@ -78,7 +78,12 @@ const queuedRunId = (
   indexOrRunId: number | RunId,
 ): RunId | undefined =>
   typeof indexOrRunId === "number"
-    ? projection.runs.filter((run) => run.status === "queued")[indexOrRunId]?.id
+    ? projection.runs
+        .filter((run) => run.status === "queued")
+        .toSorted(
+          (left, right) =>
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+        )[indexOrRunId]?.id
     : indexOrRunId;
 
 const orFail = <A>(value: A | undefined, message: string): Effect.Effect<A, StepFailed> =>
@@ -325,7 +330,11 @@ export const Thread = {
     }),
   }),
 
-  promoteQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  promoteQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    options: { readonly unattended?: boolean } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-message.promote-to-steer (${String(indexOrRunId)})`,
     threadId,
@@ -345,6 +354,7 @@ export const Thread = {
         threadId: tid,
         queuedRunId: queued,
         targetRunId,
+        ...(options.unattended === undefined ? {} : { unattended: options.unattended }),
       };
     }),
   }),

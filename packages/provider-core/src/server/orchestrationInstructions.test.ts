@@ -144,8 +144,8 @@ describe("T3 device instructions", () => {
       nativeSubagents: false,
     } as const;
     const mcpPrompt = t3AcpPromptWithInstructions({ prompt: "Delegate work.", state: mcpState });
-    assert.include(mcpPrompt, "Use `delegate_task` for subagents (never native subagent tools)");
-    assert.include(mcpPrompt, "Pick the configured `profile` from `orchestrator_capabilities`");
+    assert.include(mcpPrompt, "Use `delegate_task` for subagents (never native tools)");
+    assert.include(mcpPrompt, "Pick the best-fitting `profile` from `orchestrator_capabilities`");
     assert.equal(
       t3AcpPromptWithInstructions({
         prompt: "Next turn.",

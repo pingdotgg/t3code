@@ -29,7 +29,9 @@ import {
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -51,6 +53,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
+import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
 import { ThreadViewers } from "./ThreadViewers.ts";
 import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import * as EventSink from "./EventSink.ts";
@@ -785,12 +788,32 @@ export const layer: Layer.Layer<
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | ChildProcessSpawner.ChildProcessSpawner
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    // A stalled read (an unresponsive mount) must not hold the run's event stream.
+    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
+      readMessageMediaSizes(markdown, workspaceRoot).pipe(
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
+        Effect.forkDetach,
+        Effect.flatMap((read) =>
+          Fiber.join(read).pipe(
+            Effect.timeoutOption("2 seconds"),
+            Effect.tap((sizes) =>
+              Option.isNone(sizes) ? Effect.forkDetach(Fiber.interrupt(read)) : Effect.void,
+            ),
+          ),
+        ),
+        Effect.map(Option.getOrUndefined),
+      );
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const viewers = yield* ThreadViewers;
     const eventSink = yield* EventSink.EventSinkV2;
@@ -1146,6 +1169,15 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
+            // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
+            ...(persistedStatus === "failed"
+              ? {
+                  cancelUnsettledEffects: {
+                    effectTypes: ["provider-turn.steer"],
+                    reason: `Run ${input.run.id} failed during steer delivery.`,
+                  },
+                }
+              : {}),
             keepStoredContextUsage: true,
           });
           if (!result.committed) {
@@ -1868,6 +1900,38 @@ export const layer: Layer.Layer<
           }
           return { event, accepted };
         });
+        // A finished reply records its images' sizes once, so clients reserve their space on
+        // first render instead of resizing rows as each asset URL arrives.
+        const withMessageMediaSizes = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterEvent,
+        ) {
+          if (
+            event.type === "message.updated" &&
+            event.message.role === "assistant" &&
+            !event.message.streaming &&
+            event.message.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
+            return mediaSizes === undefined
+              ? event
+              : { ...event, message: { ...event.message, mediaSizes } };
+          }
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            !event.turnItem.streaming &&
+            event.turnItem.mediaSizes === undefined
+          ) {
+            const mediaSizes = yield* readMediaSizes(
+              event.turnItem.text,
+              input.checkpointScope.cwd,
+            );
+            return mediaSizes === undefined
+              ? event
+              : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+          }
+          return event;
+        });
         // Per-event ingestion avoids adding a span for every provider snapshot.
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
@@ -2136,7 +2200,9 @@ export const layer: Layer.Layer<
         });
         const providerEventConsumer = eventSink
           .consumeProviderEvents(
+            // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
+              Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
@@ -2424,7 +2490,7 @@ export const layer: Layer.Layer<
           );
         const extraRoots = input.runtimePolicy.workspaceFolders?.extraRoots ?? [];
         const reservationAcquired = yield* Deferred.make<void>();
-        const providerEventFiber = yield* (
+        const consumeEvents = (
           extraRoots.length === 0
             ? providerEventConsumer
             : withTurnStartReservation(
@@ -2435,15 +2501,7 @@ export const layer: Layer.Layer<
                   Effect.andThen(providerEventConsumer),
                 ),
               )
-        ).pipe(
-          Effect.ensuring(endPreviewActivity),
-          Effect.ensuring(eventSubscription.close),
-          Effect.forkDetach,
-        );
-        if (extraRoots.length > 0)
-          yield* Deferred.await(reservationAcquired).pipe(
-            Effect.onInterrupt(() => Fiber.interrupt(providerEventFiber)),
-          );
+        ).pipe(Effect.ensuring(endPreviewActivity), Effect.ensuring(eventSubscription.close));
 
         // A provider turn is a sign that the session is still alive. Keep
         // its already-issued MCP credential valid even when the agent goes
@@ -2454,10 +2512,32 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        const appContext = yield* touchMcpCredential.pipe(
-          Effect.andThen(McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
-          Effect.onError(() => Fiber.interrupt(providerEventFiber)),
+        // Install the consumer's finalizers before Stop can interrupt startup. Once we
+        // submit the turn, the consumer must outlive the startup worker.
+        const prepared = yield* Effect.acquireUseRelease(
+          Effect.forkDetach(consumeEvents, { startImmediately: true }),
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              if (extraRoots.length > 0) yield* Deferred.await(reservationAcquired);
+              yield* touchMcpCredential;
+              const appContext = yield* McpAppModelContext.forProvider(
+                mcpAppModelContext,
+                input.run.threadId,
+              );
+              // Check after the context read: ingestion can settle the run while
+              // it awaits. A failed ownership read fails the start below.
+              const shouldStart =
+                input.shouldStartProviderTurn === undefined
+                  ? Exit.succeed(true)
+                  : yield* Effect.exit(input.shouldStartProviderTurn());
+              if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
+              return { providerEventFiber, appContext, shouldStart };
+            }),
+          (fiber, exit) =>
+            Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
+        if (prepared === null) return;
+        const { providerEventFiber, appContext, shouldStart } = prepared;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2483,16 +2563,6 @@ export const layer: Layer.Layer<
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        // Check after the context read: ingestion can settle the run while
-        // it awaits. A failed ownership read fails the start below.
-        const shouldStart =
-          input.shouldStartProviderTurn === undefined
-            ? Exit.succeed(true)
-            : yield* Effect.exit(input.shouldStartProviderTurn());
-        if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-          yield* Fiber.interrupt(providerEventFiber);
-          return;
-        }
 
         const compact =
           input.message.attachments.length === 0 &&

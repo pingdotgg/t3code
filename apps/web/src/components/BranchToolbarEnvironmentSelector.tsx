@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { textDirection } from "~/textDirection";
 
 interface BranchToolbarEnvironmentSelectorProps {
   autoEnvironmentLabel?: string | undefined;
@@ -93,7 +94,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         />
         <ComposerContextLabel>
           {activeEnvironment?.label ? (
-            <span data-privacy="project">{activeEnvironment.label}</span>
+            <span data-privacy="project" dir={textDirection(activeEnvironment.label)}>
+              {activeEnvironment.label}
+            </span>
           ) : (
             t("Run on")
           )}
@@ -114,6 +117,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
     );
   }
 
+  const triggerLabel = autoEnvironmentLabel ?? activeEnvironment?.label;
   return (
     <Select
       modal={false}
@@ -162,7 +166,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           />
         )}
         <ComposerContextLabel>
-          <span data-privacy={autoEnvironmentLabel ? undefined : "project"}>
+          <span
+            data-privacy={autoEnvironmentLabel ? undefined : "project"}
+            dir={triggerLabel ? textDirection(triggerLabel) : undefined}
+          >
             <SelectValue />
           </span>
         </ComposerContextLabel>
@@ -213,7 +220,11 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
                 >
                   <span className="flex w-full min-w-0 items-center gap-1.5">
                     <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
-                    <span data-privacy="project" className="min-w-0 flex-1 truncate">
+                    <span
+                      data-privacy="project"
+                      className="min-w-0 flex-1 truncate"
+                      dir={textDirection(env.label)}
+                    >
                       {env.label}
                     </span>
                     <ProjectPinButton

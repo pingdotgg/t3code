@@ -60,6 +60,8 @@ const mocks = vi.hoisted(() => ({
   draft: "",
   appleSpeech: false,
   storedDraft: "" as string | null,
+  renders: 0,
+  onLevel: undefined as ((level: number) => void) | undefined,
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -190,6 +192,7 @@ function mockPlatform(
   input: Omit<Parameters<typeof createBrowserVoiceInputPlatform>[0], "prepared">,
 ) {
   mocks.platforms.push(environmentId);
+  mocks.onLevel = input.onLevel;
   return {
     recorder: {
       uri: `blob:${environmentId}`,
@@ -302,6 +305,7 @@ function Probe(props: {
   });
   useLayoutEffect(() => {
     mocks.voice = value;
+    mocks.renders++;
   });
   return props.showWizard ? (
     <VoiceInputSetup
@@ -679,6 +683,19 @@ it("cleans text on a cloud-only draft environment only while cleanup is separate
   await screen.rerender(<Probe />);
   await act(() => mocks.voice.stop());
   expect(mocks.cleanupCalls).toHaveLength(1);
+});
+
+it("does not re-render the recording editor for microphone levels", async () => {
+  setup({ destination: THREAD_ENV });
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  const renders = mocks.renders;
+  expect(mocks.onLevel).toBeDefined();
+  await act(() => {
+    for (let tick = 0; tick < 5; tick++) mocks.onLevel?.(tick / 5);
+  });
+  expect(mocks.renders).toBe(renders);
 });
 
 it("delivers a queued submission for a persistent draft after switching owners", async () => {

@@ -81,6 +81,7 @@ export interface SelectableMarkdownTextProps {
   readonly onLinkPress?: (href: string) => void;
   readonly onCiteText?: ((text: string) => void) | undefined;
   readonly onCiteFormula?: ((text: string) => void) | undefined;
+  readonly onCopyThought?: () => void;
   readonly fileContextMenu?: (href: string) => MarkdownFileContextMenu | undefined;
   readonly onFileContextMenuAction?: (href: string, actionId: string) => void;
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;

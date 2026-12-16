@@ -482,7 +482,6 @@ function IssueDetailContent({
   renderSupplement,
   onIssueChanged,
 }: IssueDetailPanelProps) {
-  const m = useMessages();
   const referenceHost = issueReferenceHost(
     rawReference.tracker,
     rawReference.host,
@@ -625,7 +624,7 @@ function IssueDetailContent({
       loadComments({ environmentId, input: { ...reference, cursor } }),
     );
     if (failure) {
-      toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
+      toastManager.add({ type: "error", title: messages(msg("Older comments could not be read")) });
     }
   };
 
@@ -645,10 +644,10 @@ function IssueDetailContent({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The issue could not be updated")),
+        title: messages(msg("The issue could not be updated")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -673,10 +672,10 @@ function IssueDetailContent({
     if (result._tag === "Failure") {
       toastManager.add({
         type: "error",
-        title: m(msg("The state could not be changed")),
+        title: messages(msg("The state could not be changed")),
         description: readableFailure(
           squashAtomCommandFailure(result),
-          m(msg("The tracker refused it.")),
+          messages(msg("The tracker refused it.")),
         ),
       });
       return;
@@ -894,7 +893,6 @@ function IssueDetailContent({
           </PullRequestMetaLine>
 
           <WorkflowRunsAbout
-            environmentId={environmentId}
             item={{
               subject: detail.url,
               issue: { ...reference, host: reference.host ?? detail.host },

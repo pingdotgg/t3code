@@ -158,17 +158,15 @@ function SwitchPlan({
           : {
               ...(local.status === "available"
                 ? {
-                    downloadLocal: async (reportError) =>
-                      (
-                        await downloadLocalUpdate(bridge, {
-                          notifyDownloaded: false,
-                          reportError,
-                        })
-                      ).status === "downloaded",
+                    downloadLocal: (reportError) =>
+                      downloadLocalUpdate(bridge, {
+                        notifyDownloaded: false,
+                        reportError,
+                      }),
                   }
                 : {}),
-              // Install only a build the database check covers, pinned so nothing replaces it.
-              installLocal: async (reportError) => {
+              // A newer build can finish downloading while the other machines switch tracks.
+              resolveInstallVersion: async (reportError) => {
                 const { downloadedVersion } = await bridge.getUpdateState();
                 if (
                   downloadedVersion === null ||
@@ -180,12 +178,12 @@ function SwitchPlan({
                       ? gt`This app downloaded nothing, not ${{ version: release.version }} or newer.`
                       : gt`This app downloaded ${{ downloaded: downloadedVersion }}, not ${{ version: release.version }} or newer.`,
                   );
-                  return false;
+                  return null;
                 }
-                return installLocalUpdate(bridge, reportError, {
-                  expectedVersion: downloadedVersion,
-                });
+                return downloadedVersion;
               },
+              installLocal: (reportError, version) =>
+                installLocalUpdate(bridge, version, reportError),
             },
       ),
     );

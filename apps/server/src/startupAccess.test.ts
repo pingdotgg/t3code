@@ -137,6 +137,18 @@ it("skips proxy fake-IP and link-local addresses when naming a pairing URL", () 
       platform: "linux",
     }),
   ).toBe("http://192.168.1.42:3773");
+  expect(
+    resolveHeadlessConnectionString("0.0.0.0", 3773, {
+      interfaces: { utun1500: [ipv4("198.18.0.1")] },
+      platform: "linux",
+    }),
+  ).toBe("http://127.0.0.1:3773");
+  expect(
+    resolveHeadlessConnectionString("198.18.0.1", 3773, {
+      interfaces,
+      platform: "linux",
+    }),
+  ).toBe("http://198.18.0.1:3773");
 });
 
 it("skips NixOS container and systemd-nspawn veths for a private-network pairing URL", () => {

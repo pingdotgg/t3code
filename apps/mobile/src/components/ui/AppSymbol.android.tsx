@@ -2,8 +2,10 @@ import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
+import IconAlarmFilled from "@tabler/icons-react-native/IconAlarmFilled";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
 import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
+import IconAlertCircleFilled from "@tabler/icons-react-native/IconAlertCircleFilled";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
@@ -42,6 +44,7 @@ import IconChevronUp from "@tabler/icons-react-native/IconChevronUp";
 import IconCircle from "@tabler/icons-react-native/IconCircle";
 import IconCircleFilled from "@tabler/icons-react-native/IconCircleFilled";
 import IconCircleCheck from "@tabler/icons-react-native/IconCircleCheck";
+import IconCircleCheckFilled from "@tabler/icons-react-native/IconCircleCheckFilled";
 import IconCircleDashed from "@tabler/icons-react-native/IconCircleDashed";
 import IconCircleDot from "@tabler/icons-react-native/IconCircleDot";
 import IconCircleX from "@tabler/icons-react-native/IconCircleX";
@@ -85,6 +88,7 @@ import IconGitBranch from "@tabler/icons-react-native/IconGitBranch";
 import IconGitMerge from "@tabler/icons-react-native/IconGitMerge";
 import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
 import IconHammer from "@tabler/icons-react-native/IconHammer";
+import IconHelpCircleFilled from "@tabler/icons-react-native/IconHelpCircleFilled";
 import IconHome from "@tabler/icons-react-native/IconHome";
 import IconInfoCircle from "@tabler/icons-react-native/IconInfoCircle";
 import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
@@ -133,6 +137,7 @@ import IconStar from "@tabler/icons-react-native/IconStar";
 import IconStarFilled from "@tabler/icons-react-native/IconStarFilled";
 import IconStethoscope from "@tabler/icons-react-native/IconStethoscope";
 import IconSun from "@tabler/icons-react-native/IconSun";
+import IconShieldExclamation from "@tabler/icons-react-native/IconShieldExclamation";
 import IconShieldQuestion from "@tabler/icons-react-native/IconShieldQuestion";
 import IconTarget from "@tabler/icons-react-native/IconTarget";
 import IconTerminal2 from "@tabler/icons-react-native/IconTerminal2";
@@ -147,6 +152,8 @@ import IconSitemap from "@tabler/icons-react-native/IconSitemap";
 import IconUpload from "@tabler/icons-react-native/IconUpload";
 import IconUserCircle from "@tabler/icons-react-native/IconUserCircle";
 import IconUserCheck from "@tabler/icons-react-native/IconUserCheck";
+import IconUserExclamation from "@tabler/icons-react-native/IconUserExclamation";
+import IconUserFilled from "@tabler/icons-react-native/IconUserFilled";
 import IconUserX from "@tabler/icons-react-native/IconUserX";
 import IconUserQuestion from "@tabler/icons-react-native/IconUserQuestion";
 import IconUserPlus from "@tabler/icons-react-native/IconUserPlus";
@@ -220,7 +227,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chart.bar": IconChartBar,
   checkmark: IconCheck,
   "checkmark.circle": IconCircleCheck,
-  "checkmark.circle.fill": IconCircleCheck,
+  "checkmark.circle.fill": IconCircleCheckFilled,
   circle: IconCircle,
   "circle.fill": IconCircleFilled,
   "circle.dashed": IconCircleDashed,
@@ -228,6 +235,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "circle.dashed.inset.filled": IconCircleDot,
   "calendar.badge.clock": IconCalendarClock,
   alarm: IconAlarm,
+  "alarm.fill": IconAlarmFilled,
   clock: IconClock,
   timer: IconClock,
   "face.smiling": IconMoodPlus,
@@ -254,6 +262,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "envelope.badge": IconMail,
   "exclamationmark.triangle": IconAlertTriangle,
   "exclamationmark.circle": IconAlertCircle,
+  "exclamationmark.circle.fill": IconAlertCircleFilled,
   eye: IconEye,
   "eye.slash": IconEyeOff,
   fish: IconFish,
@@ -288,6 +297,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   pencil: IconPencil,
   "pencil.circle": IconPencil,
   "person.crop.circle": IconUserCircle,
+  "person.crop.circle.badge.exclamationmark.fill": IconUserExclamation,
+  "person.fill": IconUserFilled,
   "person.2": IconUsers,
   "person.fill.checkmark": IconUserCheck,
   "person.fill.xmark": IconUserX,
@@ -329,12 +340,15 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "text.bubble": IconMessage,
   "quote.bubble": IconQuote,
   "questionmark.bubble": IconMessageCircleQuestion,
+  "questionmark.circle.fill": IconHelpCircleFilled,
   "exclamationmark.shield": IconShieldQuestion,
+  "exclamationmark.shield.fill": IconShieldExclamation,
   "bubble.left.and.bubble.right": IconMessage,
   "bubble.left": IconMessage,
   "plus.bubble": IconMessagePlus,
   "ellipsis.bubble": IconMessageDots,
   robot: IconRobot,
+  "user.exclamation": IconUserExclamation,
   // The iOS Bot menu uses `cpu` for the custom "robot" glyph; Android falls back to the same icon.
   cpu: IconRobot,
   "text.word.spacing": IconLetterSpacing,
@@ -359,7 +373,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.commit"
     | "git.issue"
     | "file.diff"
-    | "robot",
+    | "robot"
+    | "user.exclamation",
     Icon
   >
 >;
@@ -371,7 +386,8 @@ const SF_ICON_LOOKUP: Partial<
     | "git.commit"
     | "git.issue"
     | "file.diff"
-    | "robot",
+    | "robot"
+    | "user.exclamation",
     Icon
   >
 > = ANDROID_ICON_BY_SF_SYMBOL;

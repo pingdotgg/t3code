@@ -41,6 +41,7 @@ import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { NoiseDeviceApproval } from "./NoiseDeviceApproval";
+import { openAccount } from "../layout/account-presentation";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;
@@ -411,7 +412,6 @@ function T3ConnectSection({
   const t = useUiTranslation();
   const gt = useGT();
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
-  const navigation = useNavigation();
   const { connectedEnvironments, onSetEnvironmentEnabled, onRemoveEnvironmentPress } =
     useRemoteConnections();
   const { connectedCloudEnvironments } = splitEnvironmentSections({
@@ -436,7 +436,7 @@ function T3ConnectSection({
           label={gt`Sign in to ${{ product: "T3 Connect" }}`}
           description={gt`Reach your machines from anywhere, no network setup.`}
           disabled={!isLoaded}
-          onPress={() => navigation.navigate("SettingsAuth")}
+          onPress={openAccount}
         />
       )}
       {isSignedIn && Platform.OS === "android" ? (

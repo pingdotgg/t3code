@@ -51,6 +51,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   threadRuntimeIsActive,
+  type EnvironmentThreadShell,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
   type ThreadStructure,
@@ -740,6 +741,19 @@ export function limitRecoveryOwnsSnooze(input: {
   );
 }
 
+export function threadLimitRecoveryOwnsSnooze(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.runtime?.status === "failed" &&
+    thread.runtime.lastErrorClass === "usage_limit" &&
+    limitRecoveryOwnsSnooze({
+      runId: thread.latestRun?.runId,
+      resetAt: thread.runtime.usageLimitResetAt,
+      recovery: thread.limitRecovery,
+      snoozedUntil: thread.snoozedUntil,
+    })
+  );
+}
+
 export function threadRuntimeHasInterruptibleRun(
   runtime: ThreadStructureRuntime | null | undefined,
 ): boolean {
@@ -816,6 +830,8 @@ export interface PendingBackgroundWorkItem {
   readonly kind: BackgroundWorkKind;
   readonly label: string;
   readonly childThreadId: ThreadId | undefined;
+  /** Only the user can finish it, such as unlocking a phone; listed first. */
+  readonly needsUserAction: boolean;
 }
 
 export interface PendingBackgroundWorkPresentation {
@@ -909,11 +925,13 @@ export function presentPendingBackgroundWork(
             ? t(BACKGROUND_WORK_KINDS[task.kind].singular)
             : label,
         childThreadId: task.kind === "subagent" ? task.childThreadId : undefined,
+        needsUserAction: task.needsUserAction === true,
       };
     })
     // `map` returned a new array; Hermes has no `toSorted`.
     .sort(
       (left, right) =>
+        Number(right.needsUserAction) - Number(left.needsUserAction) ||
         BACKGROUND_WORK_KINDS[left.kind].order - BACKGROUND_WORK_KINDS[right.kind].order,
     );
   const [only] = items;
@@ -942,6 +960,37 @@ export function presentPendingBackgroundWork(
   };
 }
 
+/**
+ * Awaited work only the user can finish, such as unlocking a phone, apart from the thread's own
+ * background work. The thread reads as Input because of `userAction`, so it is shown on its own.
+ */
+export function splitPendingBackgroundWork(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+  t: UiTranslator = translateUi.bind(null, "en"),
+) {
+  const forUser = presentPendingBackgroundWork(
+    tasks.filter((task) => task.needsUserAction === true),
+    t,
+  );
+  return {
+    userAction:
+      forUser === null
+        ? null
+        : {
+            ...forUser,
+            title: t("Waiting on you · {tasks}", {
+              tasks: joinWithAnd(
+                forUser.items.map((item) => item.label),
+                t,
+              ),
+            }),
+          },
+    background: presentPendingBackgroundWork(
+      tasks.filter((task) => task.needsUserAction !== true),
+      t,
+    ),
+  };
+}
 export interface ProviderGoalPresentation {
   readonly title: string;
   readonly objective: string;

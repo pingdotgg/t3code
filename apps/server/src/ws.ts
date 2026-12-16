@@ -35,6 +35,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -332,7 +333,7 @@ import { serveNoiseMedia } from "./auth/noiseMedia.ts";
 import * as ConnectNoise from "./auth/connectNoise.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { isPrivateBrowserThread } from "./preview/privateBrowserTab.ts";
-import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
+import * as RpcInstrumentation from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
@@ -1266,7 +1267,7 @@ function projectFileFailureContext(
 const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
-const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
+const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
 
 type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
@@ -3268,7 +3269,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provide(intakeContext),
+                    Effect.provideService(
+                      CanRememberProjectApproval,
+                      currentSession.scopes.includes(AuthSettingsWriteScope),
+                    ),
+                  ),
                 )
                 .pipe(
                   Effect.map((result) => ({ sequence: result.sequence })),
@@ -3875,53 +3882,56 @@ const layerWsRpc = (
               Effect.andThen(
                 startup
                   .enqueueCommand(
-                    threadLaunch.resolveClientWorkspaceStrategy(input).pipe(
-                      Effect.tap((workspaceStrategy) =>
-                        threadLaunch.checkWorktreeBase({
-                          commandId: input.commandId,
-                          projectId: input.projectId,
-                          workspaceStrategy,
-                          ...(input.forkFrom === undefined ? {} : { forkFrom: input.forkFrom }),
-                        }),
-                      ),
-                      Effect.flatMap((workspaceStrategy) =>
-                        ThreadMessageIntake.launchThread({
-                          commandId: input.commandId,
-                          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
-                          ...(input.reuseExistingThread === undefined
-                            ? {}
-                            : { reuseExistingThread: input.reuseExistingThread }),
-                          ...(input.forkFrom === undefined ? {} : { forkFrom: input.forkFrom }),
-                          projectId: input.projectId,
-                          title: input.title,
-                          ...(input.generateTitle === undefined
-                            ? {}
-                            : { generateTitle: input.generateTitle }),
-                          modelSelection: input.modelSelection,
-                          runtimeMode: input.runtimeMode,
-                          interactionMode: input.interactionMode,
-                          workspaceStrategy,
-                          ...(input.group === undefined ? {} : { group: input.group }),
-                          ...(input.initialMessage === undefined
-                            ? {}
-                            : {
-                                initialMessage: {
-                                  ...(input.initialMessage.messageId === undefined
-                                    ? {}
-                                    : { messageId: input.initialMessage.messageId }),
-                                  text: input.initialMessage.text,
-                                  attachments: input.initialMessage.attachments,
-                                  ...(input.initialMessage.context === undefined
-                                    ? {}
-                                    : { context: input.initialMessage.context }),
-                                },
-                              }),
-                          createdBy: "user",
-                          creationSource: input.creationSource ?? "web",
-                        }),
-                      ),
-                      Effect.provide(intakeContext),
-                    ),
+                    Effect.gen(function* () {
+                      const projectCheckStartedAt =
+                        input.workspaceStrategy.type === "worktree" &&
+                        input.workspaceStrategy.baseRef === undefined
+                          ? DateTime.formatIso(yield* DateTime.now)
+                          : undefined;
+                      const workspaceStrategy =
+                        yield* threadLaunch.resolveClientWorkspaceStrategy(input);
+                      yield* threadLaunch.checkWorktreeBase({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        workspaceStrategy,
+                        ...(input.forkFrom === undefined ? {} : { forkFrom: input.forkFrom }),
+                      });
+                      return yield* ThreadMessageIntake.launchThread({
+                        ...(projectCheckStartedAt && { projectCheckStartedAt }),
+                        commandId: input.commandId,
+                        ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+                        ...(input.reuseExistingThread === undefined
+                          ? {}
+                          : { reuseExistingThread: input.reuseExistingThread }),
+                        ...(input.forkFrom === undefined ? {} : { forkFrom: input.forkFrom }),
+                        projectId: input.projectId,
+                        title: input.title,
+                        ...(input.generateTitle === undefined
+                          ? {}
+                          : { generateTitle: input.generateTitle }),
+                        modelSelection: input.modelSelection,
+                        runtimeMode: input.runtimeMode,
+                        interactionMode: input.interactionMode,
+                        workspaceStrategy,
+                        ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.initialMessage === undefined
+                          ? {}
+                          : {
+                              initialMessage: {
+                                ...(input.initialMessage.messageId === undefined
+                                  ? {}
+                                  : { messageId: input.initialMessage.messageId }),
+                                text: input.initialMessage.text,
+                                attachments: input.initialMessage.attachments,
+                                ...(input.initialMessage.context === undefined
+                                  ? {}
+                                  : { context: input.initialMessage.context }),
+                              },
+                            }),
+                        createdBy: "user",
+                        creationSource: input.creationSource ?? "web",
+                      });
+                    }).pipe(Effect.provide(intakeContext)),
                   )
                   .pipe(
                     Effect.map((result) => ({
@@ -3961,6 +3971,13 @@ const layerWsRpc = (
                           cause,
                         }),
                       ThreadLaunchBaseRefError: (cause) =>
+                        new OrchestrationV2ThreadLaunchError({
+                          commandId: input.commandId,
+                          projectId: input.projectId,
+                          message: cause.message,
+                          cause,
+                        }),
+                      ThreadLaunchBaseRefRequiredError: (cause) =>
                         new OrchestrationV2ThreadLaunchError({
                           commandId: input.commandId,
                           projectId: input.projectId,
@@ -4863,8 +4880,7 @@ const layerWsRpc = (
             vcsStatusBroadcaster.streamBranchStatus(input),
           [WS_METHODS.vcsRefreshBranch]: (input) =>
             vcsStatusBroadcaster.refreshBranchStatus(input).pipe(Effect.asVoid),
-          [WS_METHODS.subscribeWorktreeSetup]: (input) =>
-            worktreeSetupTracker.stream(input.threadId),
+          [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input),
           [WS_METHODS.worktreeSetupCancel]: (input) =>
             worktreeSetupTracker
               .cancel(input.threadId)
@@ -5281,7 +5297,7 @@ export interface WsConnectionContext {
   readonly clientAnalyticsProps?: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
-  readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation>;
+  readonly middleware: Layer.Layer<RpcScopeAuthorization | RpcInstrumentation.RpcInstrumentation>;
 }
 
 export const makeWsRoute = <E, R>(
@@ -5332,7 +5348,10 @@ export const makeWsRoute = <E, R>(
       );
       const middleware = Layer.merge(
         RpcAuthorization.layer(session.scopes),
-        rpcInstrumentationLayer,
+        RpcInstrumentation.makeRpcInstrumentationLayer({
+          userAgent: request.headers["user-agent"],
+          surface: undefined,
+        }),
       );
       const connection: WsConnectionContext = {
         session,
@@ -5483,7 +5502,10 @@ export const layer = Layer.unwrap(
         directFileAttachments: undefined,
         middleware: Layer.merge(
           RpcAuthorization.layer(session.scopes, { noiseSession: true }),
-          rpcInstrumentationLayer,
+          RpcInstrumentation.makeRpcInstrumentationLayer({
+            userAgent: undefined,
+            surface: undefined,
+          }),
         ),
       };
       const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {

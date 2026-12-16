@@ -20,7 +20,7 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useServerConfigs,
-  useThreadShell,
+  useQuietThreadShell,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
@@ -52,7 +52,7 @@ export function IssueThreadLinks({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const thread = useThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
+  const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const listsThreads =
     useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;

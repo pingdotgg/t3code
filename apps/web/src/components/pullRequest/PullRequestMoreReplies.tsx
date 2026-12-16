@@ -2,6 +2,7 @@ import { useUiTranslation } from "~/hooks/useUiTranslation";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import type { PullRequestReplyAvailability } from "./pullRequestDetail.logic";
 
@@ -11,6 +12,7 @@ export function PullRequestMoreReplies({
   url,
   threadRef,
 }: PullRequestReplyAvailability & { threadRef: ScopedThreadRef | null }) {
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const openLink = useOpenLink(threadRef);
   const t = useUiTranslation();
   if (!hasMoreReplies) return null;
@@ -19,7 +21,7 @@ export function PullRequestMoreReplies({
       <span>
         {moreReplies > 0
           ? t(moreReplies === 1 ? "{count} more reply" : "{count} more replies", {
-              count: moreReplies.toLocaleString(),
+              count: formatCount(moreReplies),
             })
           : t("More replies")}
       </span>

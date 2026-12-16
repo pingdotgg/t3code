@@ -55,6 +55,9 @@ import {
   useState,
 } from "react";
 import { msg, useGT, useMessages, select, plural, part, type Msg } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import type { MessageResolver } from "~/i18n/messages";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
@@ -87,7 +90,10 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -253,11 +259,15 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> 
 const loadCodeTab = () => import("./PullRequestCodeTab");
 const PullRequestCodeTab = lazy(loadCodeTab);
 
-function reportCheckoutCommandError(error: Error, t: ReturnType<typeof useUiTranslation>) {
+function reportCheckoutCommandError(
+  error: Error,
+  t: ReturnType<typeof useUiTranslation>,
+  m: MessageResolver,
+) {
   toastManager.add({
     type: "error",
     title: t("Could not copy checkout command"),
-    description: error.message,
+    description: thrownErrorMessage(error, m),
   });
 }
 
@@ -390,6 +400,7 @@ export function PullRequestDetailPanel({
   const t = useUiTranslation();
   const gt = useGT();
   const resolve = useMessages();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
@@ -654,7 +665,7 @@ export function PullRequestDetailPanel({
       toastManager.add({
         type: "error",
         title: failureTitle,
-        description: error.message,
+        description: thrownErrorMessage(error, m),
       }),
   });
   const copyFromShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -1664,7 +1675,7 @@ export function PullRequestDetailPanel({
         seed={matchingListEntry}
         summary={sharedSummary}
         checkoutCommand={checkoutCommand}
-        onCheckoutError={(error) => reportCheckoutCommandError(error, t)}
+        onCheckoutError={(error) => reportCheckoutCommandError(error, t, m)}
         number={reference.number}
         tabs={visibleTabs}
         activeTab={tab}
@@ -1684,6 +1695,9 @@ export function PullRequestDetailPanel({
       />
     );
   }
+
+  const detailFailure = detailQuery.failure;
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(detailFailure);
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
@@ -1940,17 +1954,18 @@ export function PullRequestDetailPanel({
                         detail.changedFiles === 1
                           ? "{count} changed file"
                           : "{count} changed files",
-                        { count: detail.changedFiles.toLocaleString() },
+                        { count: formatCount(detail.changedFiles) },
                       )}
                     >
                       <FileDiffIcon aria-hidden className="size-3 self-center" />
-                      {detail.changedFiles.toLocaleString()}
+                      {formatCount(detail.changedFiles)}
                     </span>
                     <PullRequestChangeBreakdownStat
                       environmentId={environmentId}
                       reference={reference}
                       additions={detail.additions}
                       deletions={detail.deletions}
+                      formatCount={formatCount}
                       className="shrink-0 font-mono text-2xs"
                       eager
                     />
@@ -2031,7 +2046,7 @@ export function PullRequestDetailPanel({
                       copiedLabel={gt`Checkout command copied`}
                       className="ml-auto font-mono"
                       tooltipSide="bottom"
-                      onError={(error) => reportCheckoutCommandError(error, t)}
+                      onError={(error) => reportCheckoutCommandError(error, t, m)}
                     />
                   ) : null
                 }
@@ -2071,8 +2086,8 @@ export function PullRequestDetailPanel({
                 files={gt`${plural(
                   { count: detail.changedFiles },
                   {
-                    one: part`${{ formatted: detail.changedFiles.toLocaleString() }} file`,
-                    other: part`${{ formatted: detail.changedFiles.toLocaleString() }} files`,
+                    one: part`${{ formatted: formatCount(detail.changedFiles) }} file`,
+                    other: part`${{ formatted: formatCount(detail.changedFiles) }} files`,
                   },
                 )}`}
                 diffStat={
@@ -2081,6 +2096,7 @@ export function PullRequestDetailPanel({
                     reference={reference}
                     additions={detail.additions}
                     deletions={detail.deletions}
+                    formatCount={formatCount}
                     className="shrink-0 font-mono text-xs"
                     eager
                   />
@@ -2164,16 +2180,12 @@ export function PullRequestDetailPanel({
                       activityError
                         ? t("Comments unavailable")
                         : t(detail.commentCount === 1 ? "{count} comment" : "{count} comments", {
-                            count: detail.commentCount.toLocaleString(),
+                            count: formatCount(detail.commentCount),
                           })
                     }
                   >
                     <MessageSquareIcon aria-hidden className="size-3" />
-                    {activityError
-                      ? "-"
-                      : activityPending
-                        ? "…"
-                        : detail.commentCount.toLocaleString()}
+                    {activityError ? "-" : activityPending ? "…" : formatCount(detail.commentCount)}
                   </span>
                   <span
                     className="inline-flex items-center gap-1"
@@ -2181,7 +2193,7 @@ export function PullRequestDetailPanel({
                       activityError
                         ? t("Commits unavailable")
                         : t(detail.commits.length === 1 ? "{count} commit" : "{count} commits", {
-                            count: detail.commits.length.toLocaleString(),
+                            count: formatCount(detail.commits.length),
                           })
                     }
                   >
@@ -2190,7 +2202,7 @@ export function PullRequestDetailPanel({
                       ? "-"
                       : activityPending
                         ? "…"
-                        : detail.commits.length.toLocaleString()}
+                        : formatCount(detail.commits.length)}
                   </span>
                   {detail.reviewDecision ? (
                     <PullRequestReviewDecisionGlyph decision={detail.reviewDecision} labeled />
@@ -2202,13 +2214,13 @@ export function PullRequestDetailPanel({
                       )}
                     >
                       <PullRequestReviewOutcomeIcon outcome="approved" className="size-3" />
-                      <span aria-hidden>{approvalCount.toLocaleString()}</span>
+                      <span aria-hidden>{formatCount(approvalCount)}</span>
                       <span className="sr-only">
                         {gt`${plural(
                           { count: approvalCount },
                           {
-                            one: part`${{ formatted: approvalCount.toLocaleString() }} approval`,
-                            other: part`${{ formatted: approvalCount.toLocaleString() }} approvals`,
+                            one: part`${{ formatted: formatCount(approvalCount) }} approval`,
+                            other: part`${{ formatted: formatCount(approvalCount) }} approvals`,
                           },
                         )}`}
                       </span>
@@ -2267,7 +2279,7 @@ export function PullRequestDetailPanel({
       >
         {detailQuery.error && !detail ? (
           <PullRequestsUnavailableState
-            {...(isPullRequestNotFound(detailQuery.failure)
+            {...(isPullRequestNotFound(detailFailure)
               ? {
                   title: gt`${select(
                     { term: changeRequestTermKind(terminology) },
@@ -2287,6 +2299,7 @@ export function PullRequestDetailPanel({
                   )}, or this account can't see it.`,
                 }
               : { error: detailQuery.error })}
+            {...(settingsProvider === undefined ? {} : { settingsEnvironmentId: environmentId })}
             refreshing={detailQuery.isPending}
             onRetry={refreshDetail}
             {...(fallback

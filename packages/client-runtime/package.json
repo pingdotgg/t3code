@@ -19,6 +19,7 @@
       "types": "./src/composerPrediction.ts",
       "default": "./src/composerPrediction.ts"
     },
+    "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"
@@ -58,6 +59,10 @@
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./weekday-label": {
+      "types": "./src/weekdayLabel.ts",
+      "default": "./src/weekdayLabel.ts"
     },
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
@@ -178,6 +183,10 @@
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
+    },
+    "./scheduled-task-send-mode": {
+      "types": "./src/scheduledTaskSendMode.ts",
+      "default": "./src/scheduledTaskSendMode.ts"
     },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",

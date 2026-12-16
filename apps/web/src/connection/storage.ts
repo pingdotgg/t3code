@@ -47,7 +47,6 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-
 import { projectFaviconCache } from "../assets/projectFaviconCache";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
@@ -129,6 +128,18 @@ function catalogError(operation: keyof typeof CATALOG_FAILURE, cause: unknown) {
   });
 }
 
+function catalogFailure(
+  operation: keyof typeof CATALOG_FAILURE,
+  cause: DOMException | null,
+  fallback: string,
+) {
+  if (cause !== null) return Effect.fail(catalogError(operation, cause));
+  return Effect.gen(function* () {
+    const m = yield* Effect.promise(() => getMessages());
+    return yield* catalogError(operation, m(fallback));
+  });
+}
+
 const PERSISTENCE_FAILURE = {
   "list-targets": ({ cause }: { cause: string }) => msg`Could not list targets: ${{ cause }}`,
   "list-disabled-targets": ({ cause }: { cause: string }) =>
@@ -173,7 +184,7 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
   return yield* Effect.callback<IDBDatabase, ConnectionTransientError>((resume) => {
     if (typeof indexedDB === "undefined") {
       resume(
-        Effect.fail(catalogError("open", msg("IndexedDB is unavailable in this browser context."))),
+        catalogFailure("open", null, msg("IndexedDB is unavailable in this browser context.")),
       );
       return;
     }
@@ -202,7 +213,7 @@ const openDatabase = Effect.fn("web.connectionStorage.openDatabase")(function* (
         }
       });
       request.addEventListener("error", () => {
-        resume(Effect.fail(catalogError("open", request.error ?? msg("Unknown IndexedDB error"))));
+        resume(catalogFailure("open", request.error, msg("Unknown IndexedDB error")));
       });
       request.addEventListener("success", () => {
         resume(Effect.succeed(request.result));
@@ -286,9 +297,7 @@ function readDatabaseValueOnConnection(database: IDBDatabase, storeName: string,
     try {
       const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
       request.addEventListener("error", () => {
-        resume(
-          Effect.fail(catalogError("read", request.error ?? msg("Unknown IndexedDB read error"))),
-        );
+        resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
       });
       request.addEventListener("success", () => {
         resume(Effect.succeed(request.result));
@@ -312,11 +321,7 @@ function writeDatabaseValueOnConnection(
       let applied = true;
       // Commit failures can fire abort without error; every failed write fires abort.
       transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("write", transaction.error ?? msg("Unknown IndexedDB write error")),
-          ),
-        );
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
       });
       transaction.addEventListener("complete", () => {
         resume(Effect.succeed(applied));
@@ -346,11 +351,7 @@ function removeDatabaseValueOnConnection(
     try {
       const transaction = database.transaction(storeName, "readwrite");
       transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("remove", transaction.error ?? msg("Unknown IndexedDB remove error")),
-          ),
-        );
+        resume(catalogFailure("remove", transaction.error, msg("Unknown IndexedDB remove error")));
       });
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
@@ -371,22 +372,14 @@ function removeDatabaseValuesInRangeOnConnection(
     try {
       const transaction = database.transaction(storeName, "readwrite");
       transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("remove", transaction.error ?? msg("Unknown IndexedDB cursor error")),
-          ),
-        );
+        resume(catalogFailure("remove", transaction.error, msg("Unknown IndexedDB cursor error")));
       });
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
       });
       const request = transaction.objectStore(storeName).openCursor(range);
       request.addEventListener("error", () => {
-        resume(
-          Effect.fail(
-            catalogError("remove", request.error ?? msg("Unknown IndexedDB cursor error")),
-          ),
-        );
+        resume(catalogFailure("remove", request.error, msg("Unknown IndexedDB cursor error")));
       });
       request.addEventListener("success", () => {
         const cursor = request.result;
@@ -419,11 +412,7 @@ function saveQueryOnConnection(
       const bytes = new TextEncoder().encode(payload).length;
       const transaction = database.transaction(QUERY_STORE_NAME, "readwrite");
       transaction.addEventListener("abort", () => {
-        resume(
-          Effect.fail(
-            catalogError("write", transaction.error ?? msg("Unknown IndexedDB write error")),
-          ),
-        );
+        resume(catalogFailure("write", transaction.error, msg("Unknown IndexedDB write error")));
       });
       transaction.addEventListener("complete", () => {
         resume(Effect.void);
@@ -772,12 +761,11 @@ export function makeBrowserPullRequestRoutingPermissions(
       ).pipe(Effect.asVoid),
     ),
     set: Effect.fn("PullRequestRoutingPermissions.set")(function* (entry, permission) {
-      const m = yield* Effect.promise(() => getMessages());
       const connectionKey = pullRequestRoutingConnectionKey(entry);
       if (connectionKey === null)
         return yield* new ConnectionBlockedError({
           reason: "configuration",
-          detail: m(msg("This environment does not have a saved connection endpoint.")),
+          ...translatableDetail(msg("This environment does not have a saved connection endpoint.")),
         });
       return yield* write(
         entry.target.environmentId,
@@ -1076,27 +1064,22 @@ export const layer = Layer.effectContext(
       ),
       saveThread: Effect.fn("storage.saveThread")(
         function* (environmentId, snapshot) {
-          const key = threadCacheKey(environmentId, snapshot.projection.thread.id);
-          yield* Effect.acquireUseRelease(
-            Effect.sync(() =>
-              threadWriteOrder.beginSave(environmentId, snapshot.projection.thread.id),
-            ),
-            (claimWrite) =>
-              Effect.gen(function* () {
-                const encoded = yield* encodeStoredThreadSnapshot({
-                  environmentId,
-                  threadId: snapshot.projection.thread.id,
-                  snapshot,
-                }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-                if (!claimWrite()) return;
-                // An older copy of a thread now too large to keep would paint stale on reopen.
-                yield* Option.match(encoded, {
-                  onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
-                  onSome: (payload) =>
-                    writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
-                });
-              }),
-            (claimWrite) => Effect.sync(claimWrite),
+          const threadId = snapshot.projection.thread.id;
+          const key = threadCacheKey(environmentId, threadId);
+          yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+            Effect.gen(function* () {
+              const encoded = yield* encodeStoredThreadSnapshot({
+                environmentId,
+                threadId,
+                snapshot,
+              }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+              if (!isLatest()) return;
+              // An older copy of a thread now too large to keep would paint stale on reopen.
+              yield* Option.match(encoded, {
+                onNone: () => removeDatabaseValue(database, THREAD_STORE_NAME, key),
+                onSome: (payload) => writeDatabaseValue(database, THREAD_STORE_NAME, key, payload),
+              });
+            }),
           );
         },
         Effect.mapError((cause) =>

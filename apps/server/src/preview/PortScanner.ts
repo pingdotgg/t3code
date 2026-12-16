@@ -618,9 +618,10 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentListener | null>>(new Map());
   const agentCommandStopWatchers = new Set<AgentCommandStopWatcher>();
   let runningAgents = 0;
-  // An agent that exited, or a cache cleared with a marked listener, owes one listener read: the
-  // servers it left may still run. So does startup, for agents that ran before a restart.
-  let agentScanPending = true;
+  // Servers can outlive their agent or a restart. Scans are serialized, and each covers
+  // only requests made before its socket snapshot. An exit during a scan needs another.
+  let requestedAgentScan = 1;
+  let completedAgentScan = 0;
   let agentRecoveryIntervalMs = AGENT_RECOVERY_BASE_INTERVAL_MS;
   let nextAgentRecoveryAtMs = 0;
 
@@ -714,7 +715,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
           ? new Map(yield* Effect.forEach(unread, readProcListener, { concurrency: 16 }))
           : yield* readPsListeners().pipe(
               Effect.orElseSucceed(() => {
-                agentScanPending = true;
+                requestedAgentScan += 1;
                 return new Map<number, AgentListener | null>();
               }),
             );
@@ -729,16 +730,19 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
 
   const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners", {
     attributes: routineSpan,
-  })(function* (terminalOwners: ReadonlyMap<number, ServerOwner>, pids: ReadonlyArray<number>) {
-    // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
-    agentScanPending = false;
+  })(function* (
+    terminalOwners: ReadonlyMap<number, ServerOwner>,
+    pids: ReadonlyArray<number>,
+    request: number,
+  ) {
     const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid))).pipe(
       Effect.onInterrupt(() =>
         Effect.sync(() => {
-          agentScanPending = true;
+          requestedAgentScan += 1;
         }),
       ),
     );
+    completedAgentScan = request;
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -1022,7 +1026,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
   // A server an agent started can outlive the agent, so listeners are read while the last scan
   // still found one or an agent is running / has since finished.
   const hasPossibleAgents = Effect.gen(function* () {
-    if (runningAgents > 0 || agentScanPending) return true;
+    if (runningAgents > 0 || requestedAgentScan !== completedAgentScan) return true;
     return [...(yield* Ref.get(agentThreadsRef)).values()].some((listener) => listener !== null);
   });
 
@@ -1035,8 +1039,11 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     if (terminalOwners.size === 0 && configuredUrls.length === 0 && !agentsPossible) {
       return { discovered: [], configured: new Map() } satisfies WebProbeSnapshot;
     }
+    const request = requestedAgentScan;
     const resolveOwners = (pids: ReadonlyArray<number>) =>
-      agentsPossible ? withAgentOwners(terminalOwners, pids) : Effect.succeed(terminalOwners);
+      agentsPossible
+        ? withAgentOwners(terminalOwners, pids, request)
+        : Effect.succeed(terminalOwners);
     const fromProc = yield* scanProcListeners(resolveOwners);
     if (fromProc !== null) return yield* probeWebServers(fromProc.listeners, configuredUrls);
     if (yield* Ref.get(lsofMissingRef)) return yield* probeWebServers([], configuredUrls);
@@ -1078,7 +1085,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
     yield* Ref.set(socketOwnersRef, new Map());
     yield* Ref.set(socketOwnerMissesRef, new Map());
     const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
-    if ([...threads.values()].some((listener) => listener !== null)) agentScanPending = true;
+    if ([...threads.values()].some((listener) => listener !== null)) requestedAgentScan += 1;
   });
 
   const emptyThreadSet: ReadonlySet<ThreadId> = new Set();
@@ -1114,10 +1121,11 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
                 if (!(yield* hasPossibleAgents)) return emptyThreadSet;
                 const state = yield* Ref.get(stateRef);
                 const terminalOwners = terminalOwnersOf(state);
-                const resolveOwners = (pids: ReadonlyArray<number>) =>
-                  withAgentOwners(terminalOwners, pids);
                 // Re-read ownership even while retained: a PID reused between polls must not pin a session.
                 yield* clearOwnerCaches;
+                const request = requestedAgentScan;
+                const resolveOwners = (pids: ReadonlyArray<number>) =>
+                  withAgentOwners(terminalOwners, pids, request);
                 // Inspect per-PID owners before presentation port deduplication so two listeners sharing
                 // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
                 const { owners } = yield* scanUnixListeners(resolveOwners);
@@ -1168,14 +1176,14 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
         const alreadyPossible = yield* hasPossibleAgents;
         let forcedRecovery = false;
         if (options?.refreshAgents === true) {
-          agentScanPending = true;
+          requestedAgentScan += 1;
           resetAgentRecoveryBackoff();
         } else if (
           options?.refreshAgents === "backoff" &&
           !alreadyPossible &&
           nowMs >= nextAgentRecoveryAtMs
         ) {
-          agentScanPending = true;
+          requestedAgentScan += 1;
           forcedRecovery = true;
         }
         const scannedAgents = alreadyPossible || options?.refreshAgents === true || forcedRecovery;
@@ -1228,13 +1236,12 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
 
   const pollTick = Effect.fnUntraced(
     function* () {
+      const { listeners } = yield* Ref.get(stateRef);
+      // Retaining without a subscriber is followed by the caller's own scan.
+      if (listeners.size === 0) return;
       const resetGeneration = pollResetGeneration;
       const configuredUrls = [
-        ...new Set(
-          [...(yield* Ref.get(stateRef)).listeners.values()].flatMap(
-            (subscription) => subscription.configuredUrls,
-          ),
-        ),
+        ...new Set([...listeners.values()].flatMap((subscription) => subscription.configuredUrls)),
       ];
       const snapshot = yield* scanSnapshot(configuredUrls);
       const notifications = yield* Ref.modify(stateRef, (state) => {
@@ -1392,7 +1399,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
       if (released) return;
       released = true;
       runningAgents -= 1;
-      agentScanPending = true;
+      requestedAgentScan += 1;
       resetPollDelay();
       resetAgentRecoveryBackoff();
     };
@@ -1509,7 +1516,7 @@ export const make = Effect.fn("PortDiscovery.make")(function* (stateDir: string)
       next.delete(input.pid);
       return next;
     });
-    agentScanPending = true;
+    requestedAgentScan += 1;
     const listed = (yield* scanOnce()).some(
       (server) =>
         server.pid === input.pid &&

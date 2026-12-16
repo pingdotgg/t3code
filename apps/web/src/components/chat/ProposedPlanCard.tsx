@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, useMessages } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -24,6 +25,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
   Dialog,
@@ -92,7 +94,9 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           type: "error",
           title: t("Could not copy plan"),
           description:
-            error instanceof Error ? error.message : t("An error occurred while copying."),
+            error instanceof Error
+              ? (thrownErrorMessage(error, messages) ?? error.message)
+              : t("An error occurred while copying."),
         }),
       );
     },
@@ -192,6 +196,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             data-thread-find-text="true"
             data-privacy="title"
             className="truncate text-sm font-medium text-foreground"
+            dir={textDirection(title)}
           >
             {title}
           </h3>

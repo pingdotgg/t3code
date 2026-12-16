@@ -233,7 +233,7 @@ function moveBetweenRows(event: KeyboardEvent<HTMLElement>) {
   const rows = Array.from(
     event.currentTarget.querySelectorAll<HTMLButtonElement>("[data-effort-row]:not(:disabled)"),
   );
-  const index = rows.findIndex((row) => row === document.activeElement);
+  const index = rows.findIndex((row) => row === event.currentTarget.ownerDocument.activeElement);
   const direction = event.key === "ArrowDown" ? 1 : -1;
   const next = arrow
     ? index === -1
@@ -314,7 +314,9 @@ function EffortSegments(props: {
             "[data-effort-level]:not(:disabled)",
           ),
         );
-        const index = levels.findIndex((level) => level === document.activeElement);
+        const index = levels.findIndex(
+          (level) => level === event.currentTarget.ownerDocument.activeElement,
+        );
         if (index === -1) return;
         // Left off the first level falls through to the picker, which returns to its search.
         const target = {

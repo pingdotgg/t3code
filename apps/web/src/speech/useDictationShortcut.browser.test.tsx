@@ -1,9 +1,10 @@
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { createRef, type RefObject, useRef } from "react";
+import { createRef, type RefObject } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../test/render";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { useDictationShortcut, type DictationKeyHandlers } from "./useDictationShortcut";
 import { useDictationSubmissionShortcut } from "./useDictationSubmissionShortcut";
@@ -23,11 +24,17 @@ function Probe({
   speech,
   targetRef,
   subscribeKeys,
+  onSubmitKey,
 }: {
   speech: ShortcutInput["speech"];
   targetRef?: RefObject<HTMLElement | null>;
   subscribeKeys?: ShortcutInput["subscribeKeys"];
+  onSubmitKey?: (event: KeyboardEvent) => void;
 }) {
+  useDictationSubmissionShortcut({
+    enabled: !!onSubmitKey,
+    onKeyDown: (event) => onSubmitKey?.(event),
+  });
   useDictationShortcut({
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
     speech,
@@ -307,15 +314,14 @@ it.each([
 );
 
 function SubmissionProbe({ onKeyDown }: { onKeyDown: (event: KeyboardEvent) => void }) {
-  const formRef = useRef<HTMLFormElement>(null);
-  useDictationSubmissionShortcut({ enabled: true, formRef, onKeyDown });
+  useDictationSubmissionShortcut({ enabled: true, onKeyDown });
   return (
     <>
       <div data-testid="timeline" tabIndex={0}>
         <button type="button">Copy</button>
         <input aria-label="Search" />
       </div>
-      <form ref={formRef} />
+      <form />
     </>
   );
 }
@@ -336,4 +342,28 @@ it("leaves dictation Enter to a focused button or field", async () => {
   (screen.getByRole("textbox", { name: "Search" }).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
   expect(onKeyDown).not.toHaveBeenCalled();
+});
+
+it("routes pop-out Escape to dictation and leaves Enter to the focused editor", async () => {
+  const view = window.open("about:blank", "", "popup,width=480,height=320");
+  if (!view) throw new Error("expected a pop-out window");
+  using _popout = { [Symbol.dispose]: () => view.close() };
+  const submit = vi.fn();
+  const speech = recording();
+  await using _screen = await render(
+    <OwnerWindowContext value={view}>
+      <Probe speech={speech} onSubmitKey={submit} />
+    </OwnerWindowContext>,
+  );
+  const field = view.document.createElement("textarea");
+  view.document.body.append(field);
+  const Key = (view as typeof window).KeyboardEvent;
+  view.document.body.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  field.focus();
+  field.dispatchEvent(new Key("keydown", { key: "Enter", bubbles: true }));
+  expect(submit).toHaveBeenCalledTimes(1);
+  const cancel = new Key("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  expect(field.dispatchEvent(cancel)).toBe(false);
+  expect(speech.cancel).toHaveBeenCalledOnce();
 });

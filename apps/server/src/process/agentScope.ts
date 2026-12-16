@@ -1,9 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- unit names and RAM size come from the host.
 import * as NodeCrypto from "node:crypto";
-import * as NodeOS from "node:os";
 
 import {
   type AgentControlGroups,
+  type AgentProcess,
   AgentScope,
   agentScopeCommand,
   type AgentScopeShape,
@@ -11,7 +11,7 @@ import {
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
-import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -34,11 +34,6 @@ export function ownedAgentSlice(stateDir: string): string {
   const hash = NodeCrypto.createHash("sha256").update(stateDir).digest("hex").slice(0, 12);
   return `app-t3code-agents-${hash}.slice`;
 }
-
-export const TotalMemoryBytes = Context.Reference<() => number>(
-  "t3/process/agentScope/TotalMemoryBytes",
-  { defaultValue: () => NodeOS.totalmem },
-);
 
 const GiB = 1024 ** 3;
 
@@ -108,6 +103,23 @@ const MAX_TRACKED_THREADS = 500;
 
 export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
+  if (platform === "darwin") {
+    const clock = yield* Clock.Clock;
+    const roots = new Map<number, AgentProcess>();
+    return {
+      ...AgentScope.defaultValue(),
+      processes: {
+        roots,
+        register(pid, agent, threadId) {
+          const entry = { agent, threadId, registeredAt: clock.currentTimeMillisUnsafe() };
+          roots.set(pid, entry);
+          return () => {
+            if (roots.get(pid) === entry) roots.delete(pid);
+          };
+        },
+      },
+    } satisfies AgentScopeShape;
+  }
   if (platform !== "linux") return AgentScope.defaultValue();
 
   const runner = yield* ProcessRunner.ProcessRunner;
@@ -116,7 +128,7 @@ export const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const { stateDir } = yield* ServerConfig.ServerConfig;
   const { hasOtherLiveOwner } = yield* ProviderProcesses.ProviderProcesses;
-  const totalMemoryBytes = yield* TotalMemoryBytes;
+  const totalMemoryBytes = yield* HostProcess.TotalMemoryBytes;
   const ownedSlice = ownedAgentSlice(stateDir);
   const layerScope = yield* Effect.scope;
 
@@ -536,6 +548,7 @@ export const make = Effect.gen(function* () {
     }),
     oomKilled,
     stop,
+    hold: () => Effect.void,
     kill,
     controlGroups,
     clear,

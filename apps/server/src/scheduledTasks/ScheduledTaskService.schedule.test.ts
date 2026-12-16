@@ -56,6 +56,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
     const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const outcomeDuringLookup = yield* Ref.make(false);
     const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const sentNow: Array<RunId> = [];
     const sql = yield* SqlClient.SqlClient;
     const modelSelection = {
       instanceId: ProviderInstanceId.make("codex"),
@@ -88,6 +89,14 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       }),
       decorateThreadManagement: (real) => ({
         ...real,
+        steerQueuedRun: (input) =>
+          real
+            .steerQueuedRun(input)
+            .pipe(
+              Effect.tap((steered) =>
+                steered ? Effect.sync(() => void sentNow.push(input.queuedRunId)) : Effect.void,
+              ),
+            ),
         getThreadRecords: (id, fields, filter) =>
           Effect.gen(function* () {
             if (
@@ -203,19 +212,48 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
         Date.parse("2026-07-01T09:03:03.000Z"),
       );
 
-      // PR-D (`4466d167b6`) sendMode/lastRunQueued assertions deferred until PR-D; hold the queued run directly.
-      const beforeHold = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
-      const queuedForHold = beforeHold.runs.filter((run) => run.status === "queued");
-      const heldAt = yield* DateTime.now;
+      // Accepted is not delivered: the agent has not read the waiting copy.
+      expect(listed?.lastRunQueued).toBe(true);
+
+      // A steering task sends the waiting copy now instead of skipping or adding a second one.
+      yield* service.upsert({ ...input, sendMode: "auto" });
+      yield* TestClock.adjust("61 seconds");
+      yield* runPoll();
+      expect(sentNow).toHaveLength(1);
+
+      // Promotion removed the queued run while the unread steer is still in flight; the next
+      // interval sees the unread steer and does not enqueue a second copy.
+      yield* TestClock.adjust("61 seconds");
+      yield* runPoll();
+      const recordsAfterSteer = yield* threadManagement.getThreadRecords(threadId, ["messages"]);
+      expect(
+        recordsAfterSteer.messages.filter((message) => message.scheduledTaskId === task.id),
+      ).toHaveLength(1);
+
+      // The provider declines the steer and its message returns to a held queue.
+      yield* effectWorker.drain();
+      const declinedMessage = recordsAfterSteer.messages.find(
+        (message) => message.scheduledTaskId === task.id,
+      )!;
+      const heldRunId = RunId.make("run:held-requeued");
       yield* eventSink.write({
-        events: queuedForHold.map((run, index) => ({
-          id: EventId.make(`seed:busy:hold-queued:${index}`),
-          type: "run.updated" as const,
-          threadId,
-          occurredAt: heldAt,
-          payload: { ...run, queueHeld: true },
-        })),
+        events: [
+          {
+            id: EventId.make("seed:busy:steer-requeued"),
+            type: "run.created",
+            threadId,
+            occurredAt: yield* DateTime.now,
+            payload: makeRun(threadId, heldRunId, yield* DateTime.now, {
+              ordinal: 3,
+              status: "queued",
+              queuePosition: 1,
+              queueHeld: true,
+              userMessageId: declinedMessage.id,
+            }),
+          },
+        ],
       });
+      yield* service.upsert({ ...input, sendMode: "queue" });
       yield* TestClock.adjust("61 seconds");
       yield* runPoll();
       const [blocked] = (yield* service.list()).tasks;

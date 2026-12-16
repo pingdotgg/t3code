@@ -205,6 +205,8 @@ const applicationServerSettingsTransferPolicy = {
   botCustomInstructions: "portable",
   botExcludedThreadIds: "local",
   botWatchedThreadIds: "local",
+  autoUpdateProviders: "local",
+  revokeCodexMcpToolApprovals: "local",
 } satisfies Record<keyof typeof ClientServerSettingsPatch.Type, "portable" | "local">;
 
 type PortableServerSetting = {

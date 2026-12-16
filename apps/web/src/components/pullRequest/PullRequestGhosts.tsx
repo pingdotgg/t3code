@@ -1,5 +1,6 @@
 import { useUiTranslation } from "~/hooks/useUiTranslation";
 import type { PullRequestListEntry, PullRequestSummary, ScopedThreadRef } from "@t3tools/contracts";
+import { textDirection } from "~/textDirection";
 import {
   ArrowLeftIcon,
   ChevronRightIcon,
@@ -19,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 
 import { useOpenLink } from "~/browser/useOpenLink";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -112,6 +114,7 @@ export function PullRequestDetailGhost({
 }) {
   const t = useUiTranslation();
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const resolve = useMessages();
   const openLink = useOpenLink(threadRef);
   const tabs = requestedTabs ?? resolveFilterOptions(DEFAULT_DETAIL_TABS, resolve);
@@ -231,7 +234,8 @@ export function PullRequestDetailGhost({
                   {seed ? (
                     <h1
                       data-privacy="title"
-                      className="truncate text-base font-semibold leading-snug"
+                      className="min-w-0 flex-1 truncate text-base font-semibold leading-snug"
+                      dir={textDirection(seed.title)}
                     >
                       {seed.title}
                     </h1>
@@ -339,13 +343,14 @@ export function PullRequestDetailGhost({
                   <GhostBar className="h-3 w-10" />
                 ) : (
                   t(changedFiles === 1 ? "{count} file" : "{count} files", {
-                    count: changedFiles.toLocaleString(),
+                    count: formatCount(changedFiles),
                   })
                 )
               }
               diffStat={
                 seed ? (
                   <PullRequestDiffStat
+                    formatCount={formatCount}
                     additions={seed.additions ?? 0}
                     deletions={seed.deletions ?? 0}
                     className="shrink-0 font-mono text-xs"

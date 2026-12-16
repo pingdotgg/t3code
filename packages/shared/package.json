@@ -41,6 +41,7 @@
       "types": "./src/botMention.ts",
       "import": "./src/botMention.ts"
     },
+    "./directoryEntries": "./src/directoryEntries.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",
       "import": "./src/formatBytes.ts"
@@ -91,6 +92,10 @@
     "./themePalettes": {
       "types": "./src/themePalettes.ts",
       "import": "./src/themePalettes.ts"
+    },
+    "./sidebarRowLayout": {
+      "types": "./src/sidebarRowLayout.ts",
+      "import": "./src/sidebarRowLayout.ts"
     },
     "./themeCss": {
       "types": "./src/themeCss.ts",

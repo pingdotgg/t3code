@@ -898,6 +898,7 @@ function scheduledTask(id: string, runtimeMode: "auto" | "full-access"): Schedul
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
     runtimeMode,
     interactionMode: "default",
+    sendMode: "queue",
     createdBy: "user",
     creationSource: "web",
     nextRunAt: null,

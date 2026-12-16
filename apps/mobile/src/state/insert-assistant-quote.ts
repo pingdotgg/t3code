@@ -10,7 +10,7 @@ import {
 export async function insertAssistantQuote(input: {
   readonly draftKey: string;
   readonly quote: AssistantCitation | ResponseContextRecord;
-  readonly flushPendingInput: () => Promise<void>;
+  readonly flushPendingInput: () => Promise<unknown>;
   readonly signal: AbortSignal;
 }): Promise<"inserted" | "full" | "cancelled"> {
   if (input.signal.aborted) return "cancelled";

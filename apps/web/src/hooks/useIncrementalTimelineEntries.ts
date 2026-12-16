@@ -104,6 +104,7 @@ export function useIncrementalTimelineEntries(
       ...timelineInput,
       visibleTurnItems: withoutDuplicateProviderErrorMessages(timelineInput.visibleTurnItems),
       resolve: timelineInput.resolve ?? resolve,
+      locale,
     },
     remembered,
   );

@@ -174,6 +174,8 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand", {
         .map((entry) => path.join(dir, entry)),
     );
   }
+  // Older Linux distributions and some setups expose only the `bin/idea.sh`-style shell launcher.
+  if (platform === "linux" && jetbrains) candidates.push(`${command}.sh`);
   const probeZed = editor.id === "zed";
   const rejected = new Set<string>();
   for (const candidate of candidates) {

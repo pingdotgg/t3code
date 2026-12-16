@@ -64,12 +64,9 @@ it.effect(
       );
       assert.deepStrictEqual(
         drivers.kinds,
-        sourceControlDefinitions.definitions
-          .map(({ kind }) => kind)
-          .filter((kind) => kind !== "tanstack-source"),
+        sourceControlDefinitions.definitions.map(({ kind }) => kind),
       );
       assert.deepStrictEqual(drivers.loaded(), []);
-      assert.strictEqual(yield* drivers.get(kind("tanstack-source")), null);
       assert.strictEqual(yield* drivers.get(kind("missing")), null);
       assert.deepStrictEqual(built, []);
       failing.add("gitlab");
