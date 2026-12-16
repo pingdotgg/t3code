@@ -753,13 +753,16 @@ async function restoreDatabaseBackup(
       await NodeFSP.rm(`${pending.dbPath}${suffix}`, { force: true });
     }
     const source = databaseBackupFile(backupDir, suffix);
-    // Only sidecars are optional. A missing main backup must never delete the live database.
-    if (suffix === "" || (await pathExists(source))) {
+    if (await pathExists(source)) {
       // Restore into the symlink target; cloning would replace the link.
       const target = await restoreTarget(livePath);
       await copyDatabaseFile(source, target);
       await syncFile(target);
       directories.add(NodePath.dirname(target));
+    } else if (suffix === "") {
+      throw new Error(
+        `Cannot restore ${mainTarget}. The main database is missing from ${backupDir}. Stop the service and preserve that folder, ${mainTarget}, and its -wal and -shm files. Recover the matching backup before restarting.`,
+      );
     } else {
       await NodeFSP.rm(livePath, { force: true });
     }
